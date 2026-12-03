@@ -68,7 +68,9 @@ fn assert_results(document: &Value, case: &ProtocolCase, route: &str) {
         "{} {route}: {document}",
         case.name
     );
-    let package_limit = route == "package" && label(&items[1]) == "incomplete";
+    let package_limit = route == "package"
+        && matches!(case.name, "safe-sb" | "violated-sb")
+        && label(&items[1]) == "incomplete";
     if package_limit {
         assert_eq!(
             items[1]["record"]["cause"]["kind"], "limit-reached",
