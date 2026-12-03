@@ -48,7 +48,8 @@ pub use monitor::{
 };
 pub use output::NativeResult;
 pub use prove::{
-    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits, ProveResult,
+    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
+    prove_with_providers_and_limits_and_certification, ProveResult,
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};

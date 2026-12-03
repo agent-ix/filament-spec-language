@@ -1270,6 +1270,7 @@ pub fn analyze_with_providers_and_limits(
         options,
         cancel,
         fsl_replay::Operation::Analyze,
+        None,
     )
 }
 
@@ -1282,6 +1283,7 @@ pub(super) fn run_with_operation(
     options: &ProviderOptions,
     cancel: &Cancel,
     operation: fsl_replay::Operation,
+    certification_override: Option<fsl_replay::CertificationPolicy>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
     let (entry, family) = if operation == fsl_replay::Operation::Prove {
         (
@@ -1302,8 +1304,18 @@ pub(super) fn run_with_operation(
     })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
         let (input, mut intake) = match read(directory, bytes, limits, caller, family)? {
-            Readout::Source(input, intake) => (*input, intake),
-            Readout::Package(selection) => {
+            Readout::Source(mut input, intake) => {
+                input.certification_override = apply_certification_override(
+                    certification_override,
+                    input.certification_override,
+                );
+                (*input, intake)
+            }
+            Readout::Package(mut selection) => {
+                selection.certification_override = apply_certification_override(
+                    certification_override,
+                    selection.certification_override,
+                );
                 return run_package(*selection, negotiate, providers, options, cancel, operation);
             }
         };
@@ -1320,6 +1332,16 @@ pub(super) fn run_with_operation(
         result.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         Ok(result)
     })
+}
+
+/// The caller's explicit prove override precedes the request's already
+/// validated `require_certified` member; an absent caller value preserves it.
+#[implements("FSpec-FR-833-AC-14")]
+pub(super) fn apply_certification_override(
+    caller: Option<fsl_replay::CertificationPolicy>,
+    request: Option<fsl_replay::CertificationPolicy>,
+) -> Option<fsl_replay::CertificationPolicy> {
+    caller.or(request)
 }
 
 /// FSL's engines with the caller's process providers registered beside them,
