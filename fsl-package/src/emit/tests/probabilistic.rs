@@ -2626,6 +2626,7 @@ fn projected_bounded_claim(
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
+#[trace("FR-531-AC-74")]
 #[test]
 fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pending() {
     use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
@@ -2644,11 +2645,17 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
         assert!(
             matches!(form.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
         );
-        for profiles in [
-            &[][..],
-            &[InfiniteTrace][..],
-            &[EventPositionFalseExtension, InfiniteTrace][..],
-        ] {
+        let projected =
+            projected_bounded_claim(&body, Some(&[EventPositionFalseExtension, InfiniteTrace]))
+                .unwrap();
+        assert_eq!(
+            projected.profile.identity(),
+            EventPositionFalseExtension.identity()
+        );
+        assert!(
+            matches!(projected.form, fsl_semantics::check::PackageProbabilityClaimBody::Formula { horizon: actual, .. } if actual == horizon)
+        );
+        for profiles in [&[][..], &[InfiniteTrace][..]] {
             let projected = projected_bounded_claim(&body, Some(profiles));
             assert!(
                 matches!(
@@ -2678,7 +2685,9 @@ fn bounded_probability_projection_uses_its_profile_and_leaves_other_forms_pendin
 #[trace("FR-531-AC-75")]
 #[test]
 fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles() {
-    use fsl_semantics::check::TemporalProfile::{EventPositionFalseExtension, InfiniteTrace};
+    use fsl_semantics::check::TemporalProfile::{
+        EventPositionFalseExtension, InfiniteTrace, Timed,
+    };
     use fsl_semantics::check::{Event, PackageProbabilityClaimBody, ProbForm};
     let body = "{ probability >= 0.5 [ steps from holds(true) until holds(false) within 2 <= 1 ] }";
     let projected = projected_bounded_claim(body, None).unwrap();
@@ -2690,18 +2699,32 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
         matches!(projected.form, PackageProbabilityClaimBody::Projected { form }
         if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
     );
+    let with_unrelated_profile =
+        projected_bounded_claim(body, Some(&[EventPositionFalseExtension, InfiniteTrace])).unwrap();
+    assert_eq!(
+        with_unrelated_profile.profile.identity(),
+        EventPositionFalseExtension.identity()
+    );
+    assert!(
+        matches!(with_unrelated_profile.form, PackageProbabilityClaimBody::Projected { form }
+        if matches!(*form, ProbForm::Probability { event: Event::Compare { .. }, .. }))
+    );
     for profiles in [
         &[][..],
         &[InfiniteTrace][..],
-        &[EventPositionFalseExtension, InfiniteTrace][..],
+        &[EventPositionFalseExtension, Timed][..],
     ] {
-        assert!(matches!(
-            projected_bounded_claim(body, Some(profiles)),
-            Err(crate::BareClauseRefusal::Pending {
-                fact: "probabilistic-measure-profile",
-                ..
-            })
-        ));
+        let projected = projected_bounded_claim(body, Some(profiles));
+        assert!(
+            matches!(
+                projected,
+                Err(crate::BareClauseRefusal::Pending {
+                    fact: "probabilistic-measure-profile",
+                    ..
+                })
+            ),
+            "profile selections {profiles:?}: {projected:?}"
+        );
     }
 }
 
