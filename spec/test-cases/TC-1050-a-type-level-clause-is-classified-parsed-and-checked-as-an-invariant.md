@@ -29,13 +29,13 @@ Admit TC-235's K2 package (21 charges) with the changes below, compile it in a
 `with_parsed_type_invariants`, and read each clause's role and each type's
 effective invariants. Tag the tests `#[trace("TC-1050", "FR-366-AC-n")]`.
 
-1. K2 plus the `quire` clause `Extra` (`self.placed or not self.placed`) on
+1. K2 plus the `filament`-language clause `Extra` (`self.placed or not self.placed`) on
    `OrderLifecycle`, which no transition names (M06 run 4). Read the roles of
    `Extra` and `NotYetPlaced` and the effective invariants of
    `OrderLifecycle`.
 2. K2 plus `ExpressLifecycle` as in M19 run 1, and `Extra` on `OrderLifecycle`.
    Read the roles and the effective invariants of `ExpressLifecycle`.
-3. K2 with `Money/NonNegative` in `ocl` (M03 run 4), then in `quire`
+3. K2 with `Money/NonNegative` in `ocl` (M03 run 4), then in `filament`
    (`self.amount_minor >= 0`) plus `TaxedMoney` (M17 run 1). Read the roles and
    the effective invariants of `Money` and `TaxedMoney`.
 4. Read the package of step 1 with its clause records in reverse document order.
@@ -65,7 +65,7 @@ effective invariants. Tag the tests `#[trace("TC-1050", "FR-366-AC-n")]`.
 2. `NotYetPlaced` is `Guard` for `ExpressLifecycle`; its effective invariants
    are `[Extra]`.
 3. In `ocl` the clause is `Unevaluated`, kept with its text and span; in
-   `quire` it is `Invariant`. The effective invariants of `Money` and of
+   `filament` it is `Invariant`. The effective invariants of `Money` and of
    `TaxedMoney` are each `[NonNegative]`.
 4. The roles and effective invariants equal those of step 1.
 5. The compile refuses with one refusal, `wrong_snapshot`/`forbidden-pre-read`,

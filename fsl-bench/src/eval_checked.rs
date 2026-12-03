@@ -1,62 +1,151 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked programs through the public replay run spine (QSL-2116).
 
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{
+    from_admitted, from_admitted_slots, Cancel, CardinalityBound, CollectionKind, CollectionType,
+    Decimal, FieldValue, Integer, NodeKey, PathSegment, Rational, Value, ValueType,
+};
 use fsl_replay::spine::{Call, CallArgument, CallOutcome, DependencyInput, SpineLimits};
+use ix_trace_rs::implements;
+
+const PACKAGE_NAME: &str = "fuzz/eval-checked";
 
 /// A complete, checked-on-entry function program and its argument.
 pub struct GeneratedProgram {
     /// Source code for the function.
     pub source: String,
-    /// Integer passed to its `x` parameter.
-    pub argument: i64,
-    /// Whether the program takes the generated integer argument.
-    pub parameterized: bool,
+    /// Generated argument, when the program takes a parameter.
+    pub argument: Option<CallArgument>,
 }
 
 /// Build a small program from fuzzer input. All constants are bounded before
 /// being embedded in the source or argument.
+#[implements("FR-100-AC-24")]
 pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
     let value = i64::from(data.first().copied().unwrap_or(0) % 32);
-    let selector = data.get(1).copied().unwrap_or(0) % 7;
-    let (signature, body, parameterized) = match selector {
-        0 => ("(x: Integer): Integer", "x + 1", true),
-        1 => ("(): Rational[0, 1; 1, 2]", "rational(1, 2)", false),
-        2 => ("(): Decimal[0, 9; 0, 0; exact]", "decimal(3, 0)", false),
-        3 => ("(): Float64[exact]", "convert<Float64[exact]>(3)", false),
-        4 => ("(): Boolean", "true", false),
-        5 => ("(): Text[0, 8; nfc]", "Text(\"text\")", false),
-        _ => ("(): Option<Int[0, 9]>", "Some(3)", false),
+    let selector = data.get(1).copied().unwrap_or(0) % 10;
+    let second = i64::from(data.get(2).copied().unwrap_or(0) % 32);
+    let third = i64::from(data.get(3).copied().unwrap_or(0) % 32);
+    let (declarations, signature, body, argument) = match selector {
+        0 => (
+            "",
+            "(x: Int[0, 31]): Integer",
+            "x + 1",
+            Some(CallArgument {
+                parameter: "x".to_owned(),
+                value: Value::Integer(Integer::from(value)),
+            }),
+        ),
+        1 => {
+            let denominator = u8::from(data.get(2).copied().unwrap_or(0) % 2) + 1;
+            let rational = Rational::new(Integer::one(), Integer::from(i64::from(denominator)))
+                .expect("the generated denominator is nonzero");
+            (
+                "",
+                "(x: Rational[0, 1; 1, 2]): Boolean",
+                "x = rational(1, 2)",
+                Some(CallArgument {
+                    parameter: "x".to_owned(),
+                    value: Value::Rational(rational),
+                }),
+            )
+        }
+        2 => (
+            "",
+            "(x: Decimal[0, 9; 0, 0; exact]): Boolean",
+            "x = decimal(3, 0)",
+            Some(CallArgument {
+                parameter: "x".to_owned(),
+                value: Value::Decimal(Decimal::new(Integer::from(value % 10), 0)),
+            }),
+        ),
+        3 => ("", "(): Float64[exact]", "convert<Float64[exact]>(3)", None),
+        4 => (
+            "",
+            "(x: Boolean): Boolean",
+            "not x",
+            Some(CallArgument {
+                parameter: "x".to_owned(),
+                value: Value::Boolean(data.get(2).copied().unwrap_or(0) % 2 == 0),
+            }),
+        ),
+        5 => ("", "(): Text[0, 8; nfc]", "Text(\"text\")", None),
+        6 => ("", "(): Option<Int[0, 9]>", "Some(3)", None),
+        7 => {
+            let bound = Some(
+                CardinalityBound::new(1, 3).expect("the generated collection bound is nonempty"),
+            );
+            let collection = from_admitted(
+                CollectionType::new(CollectionKind::Sequence, ValueType::Integer, bound),
+                vec![
+                    Value::Integer(Integer::from(second)),
+                    Value::Integer(Integer::from(third)),
+                ],
+            );
+            (
+                "",
+                "(xs: Sequence<Integer>[1, 3]): Boolean",
+                "xs[0] >= 0",
+                Some(CallArgument {
+                    parameter: "xs".to_owned(),
+                    value: collection,
+                }),
+            )
+        }
+        8 => {
+            let declaration = NodeKey::new(
+                PACKAGE_NAME,
+                vec![PathSegment::Text("Sample".to_owned())],
+                0,
+            )
+            .expect("the generated record identity is valid");
+            let record = from_admitted_slots(
+                declaration,
+                vec![FieldValue::Present(Value::Integer(Integer::from(second)))].into_boxed_slice(),
+            );
+            (
+                "record Sample { amount: Integer; }\n",
+                "(sample: Sample): Boolean",
+                "sample.amount >= 0",
+                Some(CallArgument {
+                    parameter: "sample".to_owned(),
+                    value: record,
+                }),
+            )
+        }
+        _ => (
+            "enum Status { OPEN, CLOSED }\n",
+            "(): Boolean",
+            if data.get(2).copied().unwrap_or(0) % 2 == 0 {
+                "Status::OPEN = Status::CLOSED"
+            } else {
+                "Status::CLOSED = Status::OPEN"
+            },
+            None,
+        ),
     };
     GeneratedProgram {
         source: format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
-             function generated using v{signature} pure {{ {body} }}\n"
+             {declarations}function generated using v{signature} pure {{ {body} }}\n"
         ),
-        argument: value,
-        parameterized,
+        argument,
     }
 }
 
 /// Run a generated function through `fsl_replay::spine::run`.
+#[implements("FR-100-AC-24")]
 pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spine::RunRefusal>> {
     let call = Call::new(
         "generated".to_owned(),
-        if input.parameterized {
-            vec![CallArgument {
-                parameter: "x".to_owned(),
-                value: Value::Integer(Integer::from(input.argument)),
-            }]
-        } else {
-            Vec::new()
-        },
+        input.argument.clone().into_iter().collect(),
         crate::world::AMPLE,
         Default::default(),
     );
     fsl_replay::spine::run(
         fsl_foundation::SourceIdentity::new("agent-ix", "fsl-bench-eval"),
-        "fuzz/eval-checked".to_owned(),
+        PACKAGE_NAME.to_owned(),
         "generated.native",
         input.source.as_bytes(),
         &fsl_semantics::model::intake::PackageInput::new(),
@@ -70,19 +159,60 @@ pub fn run(input: &GeneratedProgram) -> Result<CallOutcome, Box<fsl_replay::spin
 
 #[cfg(test)]
 mod tests {
+    use filament_exact::Value;
     use ix_trace_rs::trace;
 
     #[trace("FR-100-AC-24")]
     #[test]
     fn a_generated_program_runs_to_an_outcome() {
-        for selector in 0..7 {
+        for selector in 0..10 {
             let outcome = super::run(&super::from_bytes(&[7, selector]))
-                .expect("the generated program has no front-end refusal");
+                .unwrap_or_else(|error| panic!("selector {selector}: {error:?}"));
             assert!(
                 matches!(outcome, fsl_replay::spine::CallOutcome::Completed(_)),
                 "selector {selector}: {outcome:?}"
             );
         }
+    }
+
+    #[trace("FR-100-AC-24")]
+    #[test]
+    fn generated_non_integer_call_arguments_cover_composite_shapes() {
+        let cases = [
+            (1, "Rational"),
+            (2, "Decimal"),
+            (4, "Boolean"),
+            (7, "Collection"),
+            (8, "Composite"),
+        ];
+        for (selector, expected) in cases {
+            let input = super::from_bytes(&[7, selector, 3, 5]);
+            let Some(argument) = input.argument.as_ref() else {
+                panic!("selector {selector} must generate a call argument");
+            };
+            let actual = match &argument.value {
+                Value::Rational(_) => "Rational",
+                Value::Decimal(_) => "Decimal",
+                Value::Boolean(_) => "Boolean",
+                Value::Collection(_) => "Collection",
+                Value::Composite(_) => "Composite",
+                Value::Enum(_) => "Enum",
+                _ => "other",
+            };
+            assert_eq!(actual, expected, "selector {selector}");
+            let outcome = super::run(&input).expect("the generated call is accepted");
+            assert!(
+                matches!(outcome, fsl_replay::spine::CallOutcome::Completed(_)),
+                "selector {selector}: {outcome:?}"
+            );
+        }
+        let enum_input = super::from_bytes(&[7, 9, 1]);
+        assert!(enum_input.source.contains("enum Status { OPEN, CLOSED }"));
+        assert!(enum_input.source.contains("Status::CLOSED = Status::OPEN"));
+        assert!(matches!(
+            super::run(&enum_input).expect("generated enum expressions run"),
+            fsl_replay::spine::CallOutcome::Completed(_)
+        ));
     }
 
     #[trace("FR-100-AC-24")]

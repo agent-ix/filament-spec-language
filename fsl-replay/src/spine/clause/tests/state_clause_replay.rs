@@ -321,12 +321,17 @@ fn case_targeting_with_witness(
     adjust: impl FnOnce(&mut ReplayRequestWire, &mut (NodeKey, OccurrenceKey)),
 ) -> Case {
     let mut identity = clause_identity(&unit, clause);
+    let function_target = request_target.member() == crate::TargetMember::Function;
     let mut wire = request(
         &unit.bytes,
         &unit.domain_document,
         &documents.bytes,
         request_target,
     );
+    if function_target {
+        wire.invocation = Some(crate::test_invocation_ref());
+        wire.source_invocation = Some(crate::test_invocation_ref());
+    }
     adjust(&mut wire, &mut identity);
     let payload = StateClauseCounterexample {
         observation: documents.observation.clone(),

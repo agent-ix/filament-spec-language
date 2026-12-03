@@ -267,7 +267,7 @@ fn check_graph_with_s3_input_limit(
 /// FR-322-AC-294: the emitter joins each explicit clock selection to one
 /// checked source locus and writes the selected typed clock beside the exact
 /// emitted declaration id. The clock name comes from the checked clause.
-#[trace("TC-134", "FR-322-AC-294")]
+#[trace("TC-134", "FSpec-FR-322-AC-294")]
 #[test]
 fn event_position_binding_uses_the_exact_checked_selection() {
     let compiled = compile(&unit(
@@ -294,7 +294,7 @@ fn event_position_binding_uses_the_exact_checked_selection() {
 /// FR-322-AC-344, FR-322-AC-361: two structurally equal clauses share one
 /// node with two `claim` occurrences, and the package carries one binding row
 /// and one name row per occurrence ordinal, each name the clause's own.
-#[trace("TC-233", "FR-322-AC-344", "FR-322-AC-361")]
+#[trace("TC-233", "FSpec-FR-322-AC-344", "FSpec-FR-322-AC-361")]
 #[test]
 fn a_shared_clause_node_carries_one_binding_and_one_name_per_occurrence() {
     let body = "eventually[0,1] holds(true)";
@@ -341,7 +341,7 @@ fn a_shared_clause_node_carries_one_binding_and_one_name_per_occurrence() {
 
 /// FR-322-AC-343, FR-322-AC-345: a clause's name is no part of its identity,
 /// and the name rows are present exactly when the graph holds a clause.
-#[trace("TC-233", "FR-322-AC-343", "FR-322-AC-345")]
+#[trace("TC-233", "FSpec-FR-322-AC-343", "FSpec-FR-322-AC-345")]
 #[test]
 fn names_follow_clauses_and_never_enter_node_identity() {
     let body = "eventually[0,1] holds(true)";
@@ -496,7 +496,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
 
 /// FR-322-AC-294: the compatibility entry point cannot invent a selection
 /// for a profile whose checked declarations require clock configuration.
-#[trace("TC-134", "TC-138", "FR-322-AC-294", "FR-050-AC-2")]
+#[trace("TC-134", "TC-138", "FSpec-FR-322-AC-294", "FR-050-AC-2")]
 #[test]
 fn configured_temporal_clause_without_selection_refuses_emission() {
     let source_text = unit(
@@ -721,7 +721,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
     "TC-134",
     "TC-138",
     "TC-1308",
-    "FR-322-AC-294",
+    "FSpec-FR-322-AC-294",
     "FR-513-AC-9",
     "FR-050-AC-2"
 )]
@@ -2589,7 +2589,7 @@ fn the_requirement_node_is_the_clause_node_and_changes_with_the_captures() {
 /// units both select the model, the clause row's `source_unit` is the unit
 /// that declares the clause, whichever of the two it is, never the other
 /// unit that selects the same model.
-#[trace("FR-322-AC-359")]
+#[trace("FSpec-FR-322-AC-359")]
 #[test]
 fn a_clause_row_names_the_unit_that_declares_the_clause() {
     let clause = declared("Bound", "eventually[0,1] holds(true)");
@@ -2643,10 +2643,9 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
     }
 }
 
-/// FSpec FR-322 "Formula intervals": an unbounded operator contributes no
+/// FSpec "Formula intervals": an unbounded operator contributes no
 /// interval operand, a bounded one holds its canonical text right after the
 /// operator name.
-#[trace("FR-322")]
 #[test]
 fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text() {
     let compiled = compile(&unit(INFINITE, &declared("Free", EVENTUALLY_TWO)));

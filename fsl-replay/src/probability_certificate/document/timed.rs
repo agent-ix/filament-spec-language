@@ -2935,58 +2935,104 @@ fn window_written<'a>(
             to_included: interval.upper_closed(),
         })
     };
-    let sub = |at: fsl_semantics::check::FormulaNodeId,
-               predicates: &mut Vec<&'a fsl_semantics::check::CheckedPredicate>| {
-        window_written(formula, at.index(), base, predicates).map(Box::new)
-    };
-    Some(match formula.formula().nodes().get(index)? {
-        FormulaNode::Constant(value) => Written::Truth(*value),
-        FormulaNode::Holds { .. } => {
-            predicates.push(formula.condition(index)?);
-            Written::Predicate {
-                index: predicates.len() - 1,
-                reads_clock: false,
+    enum Build {
+        Not,
+        And,
+        Or,
+        Implies,
+        Eventually(Span),
+        Always(Span),
+        Until(Span),
+    }
+    enum Task {
+        Visit(usize),
+        Build(Build),
+    }
+    let mut pending = vec![Task::Visit(index)];
+    let mut results = Vec::new();
+    while let Some(task) = pending.pop() {
+        match task {
+            Task::Visit(index) => match formula.formula().nodes().get(index)? {
+                FormulaNode::Constant(value) => results.push(Written::Truth(*value)),
+                FormulaNode::Holds { .. } => {
+                    predicates.push(formula.condition(index)?);
+                    results.push(Written::Predicate {
+                        index: predicates.len() - 1,
+                        reads_clock: false,
+                    });
+                }
+                FormulaNode::Not(inner) => {
+                    pending.extend([Task::Build(Build::Not), Task::Visit(inner.index())])
+                }
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right) => {
+                    let build = match &formula.formula().nodes()[index] {
+                        FormulaNode::And(..) => Build::And,
+                        FormulaNode::Or(..) => Build::Or,
+                        _ => Build::Implies,
+                    };
+                    pending.extend([
+                        Task::Build(build),
+                        Task::Visit(right.index()),
+                        Task::Visit(left.index()),
+                    ]);
+                }
+                FormulaNode::Unary {
+                    operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
+                    interval: Some(CheckedInterval::Timed(interval)),
+                    operand,
+                } => {
+                    let span = span(interval)?;
+                    let build = if *operator == UnaryTemporal::Eventually {
+                        Build::Eventually(span)
+                    } else {
+                        Build::Always(span)
+                    };
+                    pending.extend([Task::Build(build), Task::Visit(operand.index())]);
+                }
+                FormulaNode::Binary {
+                    operator: BinaryTemporal::Until,
+                    interval: Some(CheckedInterval::Timed(interval)),
+                    left,
+                    right,
+                } => {
+                    let span = span(interval)?;
+                    pending.extend([
+                        Task::Build(Build::Until(span)),
+                        Task::Visit(right.index()),
+                        Task::Visit(left.index()),
+                    ]);
+                }
+                _ => return None,
+            },
+            Task::Build(build) => {
+                let last = Box::new(results.pop().expect("last window operand was read"));
+                let written = match build {
+                    Build::Not => Written::Not(last),
+                    Build::Eventually(span) => Written::Eventually(span, last),
+                    Build::Always(span) => Written::Always(span, last),
+                    binary => {
+                        let first = Box::new(results.pop().expect("first window operand was read"));
+                        match binary {
+                            Build::And => Written::And(first, last),
+                            Build::Or => Written::Or(first, last),
+                            Build::Implies => Written::Implies(first, last),
+                            Build::Until(span) => Written::Until(span, first, last),
+                            _ => unreachable!("unary frames were handled above"),
+                        }
+                    }
+                };
+                results.push(written);
             }
         }
-        FormulaNode::Not(inner) => Written::Not(sub(*inner, predicates)?),
-        FormulaNode::And(left, right) => {
-            let left = sub(*left, predicates)?;
-            Written::And(left, sub(*right, predicates)?)
-        }
-        FormulaNode::Or(left, right) => {
-            let left = sub(*left, predicates)?;
-            Written::Or(left, sub(*right, predicates)?)
-        }
-        FormulaNode::Implies(left, right) => {
-            let left = sub(*left, predicates)?;
-            Written::Implies(left, sub(*right, predicates)?)
-        }
-        FormulaNode::Unary {
-            operator: operator @ (UnaryTemporal::Eventually | UnaryTemporal::Always),
-            interval: Some(CheckedInterval::Timed(interval)),
-            operand,
-        } => {
-            let span = span(interval)?;
-            let body = sub(*operand, predicates)?;
-            if *operator == UnaryTemporal::Eventually {
-                Written::Eventually(span, body)
-            } else {
-                Written::Always(span, body)
-            }
-        }
-        FormulaNode::Binary {
-            operator: BinaryTemporal::Until,
-            interval: Some(CheckedInterval::Timed(interval)),
-            left,
-            right,
-        } => {
-            let span = span(interval)?;
-            let left = sub(*left, predicates)?;
-            Written::Until(span, left, sub(*right, predicates)?)
-        }
-        _ => return None,
-    })
+    }
+    results.pop()
 }
+
+#[cfg(test)]
+#[path = "timed/window_written_tests.rs"]
+mod window_written_tests;
 
 /// Whether the formula is a plain form: one `eventually`, `always` or
 /// `until` over state predicates whose window opens at zero. Its monitor is

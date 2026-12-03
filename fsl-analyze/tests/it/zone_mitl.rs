@@ -39,12 +39,12 @@ fn whole(value: i64) -> Rational {
     Rational::from_integer(Integer::from(value))
 }
 
-/// FR-242's TT-3 behaviour: `Settles` is proved over `Rpc` with `T = 3 ms`
+/// the requirement's TT-3 behaviour: `Settles` is proved over `Rpc` with `T = 3 ms`
 /// and with `T = 4 ms`, each certificate accepted by the core, which
 /// rebuilds the claim automaton itself; under `eventually[0 ms, 3 ms)` it
 /// is refuted (FR-237-AC-1's `Settles` half) by `send` at 0 then `reply`
 /// after delay 3, the exact boundary, and that counterexample reproduces.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[trace("TC-692", "FR-237-AC-1")]
 #[test]
 fn settles_is_proved_and_its_strict_variant_refuted() {
@@ -177,7 +177,7 @@ fn verdict(interval: &str) -> &'static str {
 
 /// QSL-2129 MITL breadth, closed bound: `reply` is forced by the server
 /// deadline at 3 ms, so the claim over `[0 ms, 3 ms]` holds.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn a_closed_bound_holds_at_its_boundary() {
     assert_eq!(verdict("[0 ms, 3 ms]"), "holds");
@@ -186,7 +186,7 @@ fn a_closed_bound_holds_at_its_boundary() {
 /// QSL-2129 MITL breadth, open bound: `reply` may fire at exactly 3 ms, which
 /// the open interval `(0 ms, 3 ms)` excludes, so the claim is refuted at the
 /// boundary delay.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn an_open_bound_excludes_its_boundary() {
     let world = settles(4, "(0 ms, 3 ms)");
@@ -200,7 +200,7 @@ fn an_open_bound_excludes_its_boundary() {
 /// QSL-2129 MITL breadth, punctual bound: `[3 ms, 3 ms]` needs a position at
 /// exactly 3 ms, and `reply` at 1 ms leaves none, so the claim is refuted; the
 /// punctual `[0 ms, 0 ms]` is the waiting position itself, which is waiting.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn a_punctual_bound_needs_a_position_at_its_instant() {
     assert_eq!(verdict("[3 ms, 3 ms]"), "violated");
@@ -210,7 +210,7 @@ fn a_punctual_bound_needs_a_position_at_its_instant() {
 /// QSL-2129 MITL breadth, nested operators: `eventually[0,3]` wrapping the
 /// same `eventually[0,3]` holds where the flat claim does, and wrapping the
 /// open inner bound is refuted where the open flat claim is.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn nested_timed_operators_compose() {
     let nested = |outer: &str, inner: &str| {
@@ -237,7 +237,7 @@ fn nested_timed_operators_compose() {
 /// QSL-2129 MITL breadth, nested `until`: a timed `until` under a timed
 /// `eventually` composes the same way. The reply is forced at 3 ms, so the
 /// closed bounds hold and the open inner bound, which excludes 3 ms, does not.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn nested_until_operators_compose() {
     let nested = |outer: &str, inner: &str| {
@@ -371,35 +371,31 @@ temporal Boundary using tt over (c: M::Call) clock \"model-time\" on origin {{ {
         checked_verdict(&world, holds);
     }
 
-    #[trace("FR-242", "FR-234", "FR-237")]
     #[test]
     fn open_lower_bound_excludes_the_boundary_instant() {
         eventual("(1 ms, 3 ms]", 2, true);
         eventual("(1 ms, 3 ms]", 1, false);
     }
 
-    #[trace("FR-242", "FR-234", "FR-237")]
     #[test]
     fn closed_lower_bound_includes_the_boundary_instant() {
         eventual("[1 ms, 3 ms]", 1, true);
         eventual("[1 ms, 3 ms]", 0, false);
     }
 
-    #[trace("FR-242", "FR-234", "FR-237")]
     #[test]
     fn open_upper_bound_excludes_the_boundary_instant() {
         eventual("[1 ms, 3 ms)", 2, true);
         eventual("[1 ms, 3 ms)", 3, false);
     }
 
-    #[trace("FR-242", "FR-234", "FR-237")]
     #[test]
     fn closed_upper_bound_includes_the_boundary_instant() {
         eventual("[1 ms, 3 ms]", 3, true);
         eventual("[1 ms, 3 ms]", 4, false);
     }
 
-    #[trace("FR-242-AC-2", "FR-234-AC-3", "FR-237")]
+    #[trace("FR-242-AC-2", "FR-234-AC-3")]
     #[test]
     fn punctual_bound_requires_the_exact_instant() {
         eventual("[2 ms, 2 ms]", 2, true);
@@ -407,7 +403,6 @@ temporal Boundary using tt over (c: M::Call) clock \"model-time\" on origin {{ {
         eventual("[2 ms, 2 ms]", 3, false);
     }
 
-    #[trace("FR-242", "FR-234", "FR-237")]
     #[test]
     fn always_with_each_admitted_bound_kind() {
         for (interval, outside) in [
@@ -461,20 +456,18 @@ temporal NestedIntervals using tt over (c: M::Call) clock \"model-time\" on orig
         )
     }
 
-    /// FR-245: the admission instance reads no claim, so an atom undefined
+ /// the admission instance reads no claim, so an atom undefined
     /// at a state only the subject's own product reaches does not reject a
     /// certificate the search proved.
-    #[trace("FR-245", "FR-244")]
     #[test]
     fn an_atom_undefined_only_past_the_claims_window_leaves_the_certificate_accepted() {
         checked_verdict(&nested_with_a_late_phase(), true);
     }
 
-    /// FR-245: the admission instance is evidence for `admitted` alone. A
+ /// the admission instance is evidence for `admitted` alone. A
     /// certificate whose witness is moved off its initial node, ends on a
     /// node that is not quiescent, or whose admission nodes are relabelled
     /// as the claim's own is rejected, never accepted on trust.
-    #[trace("FR-245", "FR-244")]
     #[test]
     fn a_tampered_admission_instance_is_rejected() {
         use fsl_replay::DivergentTarget;
@@ -550,7 +543,6 @@ temporal NestedIntervals using tt over (c: M::Call) clock \"model-time\" on orig
         )
     }
 
-    #[trace("FR-242", "FR-234", "FR-237")]
     #[test]
     fn nested_until_with_inner_and_outer_bounds() {
         checked_verdict(&nested(3), true);
@@ -635,7 +627,6 @@ temporal Projection using inf over (c: M::Call) clock \"model-steps\" on origin 
         }
     }
 
-    #[trace("FR-1034", "FR-242", "FR-237")]
     #[test]
     fn unbounded_upper_bound_matches_the_actual_untimed_checker() {
         // All pulse events in this model occur at 2 ms, beyond the 1 ms

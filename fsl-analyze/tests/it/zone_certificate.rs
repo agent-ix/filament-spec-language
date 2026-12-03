@@ -1200,7 +1200,7 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
 /// a Zeno loop. The `go`/`tock` cycle, whose `tock` needs `x >= 1 ms`, is
 /// the real divergence. Naming the `ping` loop as the witness is rejected
 /// `witness-fails`; the engine's own certificate is accepted.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
     let world = quiet(

@@ -1665,6 +1665,7 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
 /// pre-order: a part's own constraints, then each family's parts in turn.
 /// The nested parts wait on an explicit stack, so a part nested to any depth
 /// walks in constant native stack.
+#[implements("FR-356-AC-11")]
 fn constraints_of<'m>(
     part: &'m ConvexPart,
     found: &mut Vec<&'m fsl_semantics::check::ClockConstraint>,
@@ -9176,6 +9177,8 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 }
 
+#[cfg(test)]
+mod constraint_tests;
 #[cfg(test)]
 mod ordering_tests;
 #[cfg(test)]

@@ -851,10 +851,11 @@ fn missing_package_role(
         .roles
         .iter()
         .filter(|role| !role.replicated)
-        .find(|role| !selected.contains(role.model_identity.original().package()))
+        .find(|role| !selected.contains(role.model_package.as_str()))
         .map(|role| role.name.clone())
 }
 
+#[implements("FR-205-AC-1")]
 fn package_role_bindings(
     program: &fsl_eval::simulation::protocol::PackageProtocolProgram<'_>,
     binding: &crate::analyze::SubjectBinding<'_>,
@@ -871,9 +872,9 @@ fn package_role_bindings(
     program
         .roles
         .iter()
-        .filter(|role| !role.replicated)
+        .filter(|role| !role.replicated && !role.whole_model)
         .filter_map(|role| {
-            let package = role.model_identity.original().package();
+            let package = role.model_package.as_str();
             packages
                 .contains(package)
                 .then(|| fsl_eval::model_subject::RoleBinding {
@@ -1495,6 +1496,7 @@ fn every_behavior_result(
         subject,
         temporal_clock_selections: &[],
         item,
+        constraint: None,
         max_depth: form.max_depth,
         max_store_buffer: form.max_store_buffer,
         max_messages: form.max_messages,
@@ -2029,7 +2031,7 @@ mod tests {
             .is_some_and(|text| text.contains("a prefix was refused")));
     }
 
-    #[trace("TC-2805", "FR-990-AC-1")]
+    #[trace("FR-990-AC-1")]
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
         let output = recording_output(

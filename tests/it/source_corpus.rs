@@ -1430,7 +1430,7 @@ fn corpus_collection_call_values() {
     println!("{report}");
 }
 
-#[trace("FR-106", "FR-107", "FR-312-AC-1")]
+#[trace("FR-312-AC-1")]
 #[test]
 fn corpus_operations() {
     let directory = corpus_root().join("operations");
@@ -1519,7 +1519,6 @@ fn stage_parameter_models(directory: &Path, fixtures: &Path) -> Result<(), Strin
     Ok(())
 }
 
-#[trace("FR-104", "FR-106", "FR-107")]
 #[test]
 fn corpus_operation_parameters() {
     let fixtures = corpus_root().join("operations/parameters");

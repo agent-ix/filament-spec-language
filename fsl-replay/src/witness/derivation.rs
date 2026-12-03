@@ -130,36 +130,39 @@ pub fn derive_state_clause_witness(
 }
 
 fn classify_clause_outcome(
-    disposition: ClauseDisposition,
+    mut disposition: ClauseDisposition,
     witness: Option<SeparatingWitnessRecord>,
     stopped_call: Option<ExpressionLocation>,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    match disposition {
-        ClauseDisposition::Admit(failure)
-        | ClauseDisposition::SnapshotAdmission { failure, .. } => {
-            Err(DerivationRefusal::Replay(ReplayRefusal::Admission(failure)))
+    match &mut disposition {
+        ClauseDisposition::Admit(_) | ClauseDisposition::SnapshotAdmission { .. } => {
+            Err(DerivationRefusal::Replay(ReplayRefusal::Admission(
+                disposition
+                    .take_admission()
+                    .expect("matched admission disposition"),
+            )))
         }
-        ClauseDisposition::EvaluateFault(fault) => Err(DerivationRefusal::Fault(fault)),
-        ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(false))) => {
-            Ok(witness)
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true))) => {
-            Err(DerivationRefusal::NotRefuted)
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Completed(_)) => Err(DerivationRefusal::Fault(
-            InternalFault::new("replay", "state-clause-completes-a-boolean"),
+        ClauseDisposition::EvaluateFault(_) => Err(DerivationRefusal::Fault(
+            disposition.take_fault().expect("matched fault disposition"),
         )),
-        ClauseDisposition::Evaluate(CallOutcome::Refused(refusal)) => {
-            Err(DerivationRefusal::Refused(separation_refusal(refusal)))
-        }
-        ClauseDisposition::Evaluate(
+        ClauseDisposition::Evaluate(_) => match disposition
+            .take_evaluation()
+            .expect("matched evaluation disposition")
+        {
+            CallOutcome::Completed(CallValue::Boolean(false)) => Ok(witness),
+            CallOutcome::Completed(CallValue::Boolean(true)) => Err(DerivationRefusal::NotRefuted),
+            CallOutcome::Completed(_) => Err(DerivationRefusal::Fault(InternalFault::new(
+                "replay",
+                "state-clause-completes-a-boolean",
+            ))),
+            CallOutcome::Refused(refusal) => {
+                Err(DerivationRefusal::Refused(separation_refusal(refusal)))
+            }
             CallOutcome::Incomplete(_)
             | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
-            | CallOutcome::RelationshipLimit(_),
-        ) => Err(DerivationRefusal::Exhausted),
-        ClauseDisposition::Evaluate(CallOutcome::Undefined { reason, location }) => location
-            .map_or_else(
+            | CallOutcome::RelationshipLimit(_) => Err(DerivationRefusal::Exhausted),
+            CallOutcome::Undefined { reason, location } => location.map_or_else(
                 || {
                     Err(DerivationRefusal::Fault(InternalFault::new(
                         "replay",
@@ -176,6 +179,7 @@ fn classify_clause_outcome(
                     })
                 },
             ),
+        },
         ClauseDisposition::MissingName { .. } => Err(DerivationRefusal::Fault(InternalFault::new(
             "replay",
             "state-clause-resolved-by-name",

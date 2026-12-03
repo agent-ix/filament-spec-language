@@ -1023,6 +1023,7 @@ fn witness(fixture: &Fixture) -> fsl_replay::TemporalCounterexample<ProtocolTran
             temporal_clock_selections: &[],
             subject: fixture.subject(),
             item: fsl_replay::ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,

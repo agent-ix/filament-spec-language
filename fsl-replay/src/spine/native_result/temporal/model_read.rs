@@ -3,6 +3,7 @@
 
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -23,6 +24,16 @@ pub struct ModelBindingRead {
 }
 
 impl ModelBindingRead {
+    #[cfg(test)]
+    pub(super) fn object_type_ref(&self) -> &EffectiveIdRead {
+        &self.object_type
+    }
+
+    #[implements("FR-356-AC-14")]
+    pub(super) fn replace_object_type(&mut self, object_type: EffectiveIdRead) {
+        self.object_type = object_type;
+    }
+
     /// Restore the canonical reference without asserting model membership.
     pub fn typed(&self) -> ObjectReference {
         let ReferenceTag::Reference = self.kind;

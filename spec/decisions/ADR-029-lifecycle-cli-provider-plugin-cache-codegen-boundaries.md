@@ -51,6 +51,20 @@ relationships:
     type: relates_to
   - target: ix://agent-ix/filament-spec-language/ADR-035
     type: relates_to
+  - target: ix://agent-ix/filament-spec-language/FR-1054
+    type: relates_to
+  - target: ix://agent-ix/filament-spec-language/FR-1055
+    type: relates_to
+  - target: ix://agent-ix/filament-spec-language/FR-1056
+    type: relates_to
+  - target: ix://agent-ix/filament-spec-language/FR-1057
+    type: relates_to
+  - target: ix://agent-ix/filament-spec-language/FR-1058
+    type: relates_to
+  - target: ix://agent-ix/filament-spec-language/FR-1059
+    type: relates_to
+  - target: ix://agent-ix/filament-spec-language/NFR-143
+    type: relates_to
 ---
 # ADR-029: Lifecycle, CLI, provider, plugin and code-generation boundaries (ARCH-50)
 
@@ -804,7 +818,15 @@ pub trait PreparedEntries {
         cancel: &Cancel,
     ) -> Result<Evaluation<Value>, CallFailure>;
     /// The same contract as `CheckedPackageEvaluation::evaluate_clause`,
-    /// returning its `evaluation` member.
+    /// returning its complete clause records.
+    fn evaluate_clause(
+        &self,
+        clause: &QualifiedName,
+        input: &AdmittedObservations,
+        accounting: &ScalarLimits,
+        cancel: &Cancel,
+    ) -> Result<ClauseEvaluation, CallFailure>;
+    /// The Evaluation projection of evaluate_clause.
     fn evaluate(
         &self,
         clause: &QualifiedName,
@@ -834,8 +856,15 @@ produced (ADR-011 E5). Bytes read from a file are never a `generate` or
 as for ADR-011 FB-03 and FB-04.
 
 **EB-3 The interpreter is the reference.** S6a defines what a checked
-package means. Replay runs only through S6a (ADR-011 FB-07). AOT and JIT are
-faster ways to get the same result.
+package means. Engines may search or sample through any selected backend
+(FR-1054), preparing once per run or once per worker. Core certificate
+checkers and counterexample replay evaluate only through S6a (FR-1055,
+ADR-011 FB-07). Backend selection changes no certification: an accepted
+core certificate retains Certified, and a first-party proof without a
+checker retains Uncertified under ADR-018 PC-1. Statistical EN-4 means
+ADR-024 ST-1: it interpreter-rechecks FR-1055's seeded sample subset and a
+difference is Fault, never a measured result. AOT and JIT are faster ways
+to get the same result.
 
 **EB-4 JIT semantics.** A JIT run returns the same `Evaluation` as the
 interpreter for the same package, entry, arguments, environment and
@@ -855,8 +884,13 @@ accounting limits. In detail:
 4. **Budgets.** For every accounting limit, the JIT run is `Incomplete` with
    the same charge point and limit as the interpreter's run. The JIT may
    group charges if this holds.
-5. **Limits.** Node, byte and work limits bound a run, checked explicitly.
-   Depth is not a limit, and a native stack overflow is never the failure. Compile work
+5. **Limits.** Caller resource limits bound a run, checked explicitly;
+   frame memory follows NFR-130's work and logical live-occurrence policy,
+   without a runtime physical-byte quota.
+   Depth is not a limit, and a native stack overflow is never the failure.
+   Recursive groups keep growable EntryFrame activations and use guaranteed
+   tail calls; other native calls have a worst-case depth computed during
+   prepare (FR-1056). Compile work
    and code size are bounded by `PrepareLimits`, and reaching one settles a
    `Limit` failure of `prepare`.
 6. **Failures.** A JIT internal error is `Fault` (exit 30) and never a
@@ -894,12 +928,32 @@ because an `xtask` edge to the driver's `generate` would be an FSL to CG test-ti
 that FB-11 forbids (amendment 2026-11-14, QSL-1942; it replaces the 2026-11-08 amendment that gave
 `fsl-aot` to the IR lane).
 
+FR-1059 fixes the explicit toolchain inputs, repeatable artifact build,
+prepare accounting and cancellation, and the PL-3-framed child evaluation
+contract. Semantic call charges are checked in the child and returned with
+the result; they are not replaced by parent process or transport costs.
+The generator receives the prepare meter and cancellation handle so the
+FR-294 node charges apply inside translation, before a node is translated.
+This is a build-and-run contract, not evidence of a shipped fsl-aot crate.
+
 **EB-7 Building the JIT.** This record fixes the seam and EB-4. `fsl-jit` is
 built after the engines stabilize. Its code generator is Cranelift, for now,
 behind the seam (ADR-035, deciding RES-56, with the criteria that would
 reopen it); EB-4 binds whichever generator `fsl-jit` uses. FR-560 fixes the JIT's coverage,
 FR-561 its kernel-call boundary and FR-562 its fast-path rule
 (amendment 2026-11-08).
+
+The checked-term translator is iterative and generic over
+cranelift_module::Module (FR-1058); this does not replace CG's AOT Rust
+artifact generator. Generated operations retain FR-561's per-operation
+fixed-symbol shims and immutable operand pools. An inlined successful
+charge is permitted only through the exact-kernel owner's stable meter cell
+and preserves charge points, capture, denial and cancellation (FR-1057).
+FR-560's phase-2 coverage includes model access, quantifiers, case and seq,
+and complete FR-265 clause records beside Evaluation. FR-295 extends the
+seeded parity generator with recursion, clause entries and larger bodies.
+NFR-143 adds Linux-target, hardened-host, unsafe/dependency and differential
+fuzz evidence without changing FR-567's Driver-host qualification ownership.
 
 ### 8. Selecting a backend
 

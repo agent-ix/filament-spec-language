@@ -616,7 +616,7 @@ fn source_model_undefined_carries_its_counterexample() {
         let disposition = run_clause(fixture.model_request())
             .expect("the source request reports")
             .disposition;
-        let ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) = disposition
+        let ClauseDisposition::Temporal(TemporalVerdict::Undefined { cause, .. }) = &disposition
         else {
             panic!("{body}: an undefined verdict, found {disposition:?}")
         };

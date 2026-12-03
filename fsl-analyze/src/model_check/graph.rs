@@ -6,6 +6,7 @@
 //! it is keyed, and each retained edge keeps the permutation its target was
 //! canonicalised by: the annotated quotient (AQ-1).
 
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_semantic_value::catalog::CatalogCode;
@@ -80,6 +81,24 @@ pub trait RetainedTransitionSystem: TransitionSystem {
         state: &Self::State,
     ) -> Result<Self::Reconstruction, quire_canonical::Error>;
 
+    /// Capture reconstruction under the operation's canonical identity allowance.
+    fn reconstruction_with_identity(
+        &self,
+        state: &Self::State,
+        _identity: IdentityLimits,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        self.reconstruction(state)
+    }
+
+    /// Restore under the operation's canonical identity allowance.
+    fn restore_with_identity(
+        &self,
+        reconstruction: &Self::Reconstruction,
+        _identity: IdentityLimits,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore(reconstruction)
+    }
+
     /// Rebuild a state from its captured data without calling `successors`.
     fn restore(
         &self,
@@ -95,16 +114,34 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
         &self,
         state: &ModelSimState,
     ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        self.reconstruction_with_identity(state, IdentityLimits::default())
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn reconstruction_with_identity(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
         if let Some(payload) = self.packed_state(state) {
             return Ok(ModelReconstruction::Packed(payload));
         }
-        encode(&self.key(state), IdentityLimits::default()).map(ModelReconstruction::CanonicalKey)
+        encode(&self.key(state), identity).map(ModelReconstruction::CanonicalKey)
     }
 
     #[implements("FR-101-AC-21")]
     fn restore(
         &self,
         reconstruction: &Self::Reconstruction,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore_with_identity(reconstruction, IdentityLimits::default())
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn restore_with_identity(
+        &self,
+        reconstruction: &Self::Reconstruction,
+        identity: IdentityLimits,
     ) -> Result<Self::State, StateRebuildError> {
         match reconstruction {
             ModelReconstruction::Packed(payload) => self
@@ -114,8 +151,8 @@ impl RetainedTransitionSystem for ModelSystem<'_> {
                 })?
                 .map_err(|stop| StateRebuildError::Restore(format!("{:?}", stop.cause))),
             ModelReconstruction::CanonicalKey(key) => self
-                .restore_state_key_for_reconstruction(key, IdentityLimits::default())
-                .map_err(|error| StateRebuildError::Restore(error.to_string())),
+                .restore_state_key_for_reconstruction(key, identity)
+                .map_err(model_restore_error),
         }
     }
 }
@@ -148,6 +185,24 @@ where
     ) -> Result<Self::State, StateRebuildError> {
         self.restore_reconstruction(reconstruction)
             .map_err(StateRebuildError::Restore)
+    }
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn reconstruction_with_identity(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<Self::Reconstruction, quire_canonical::Error> {
+        ProtocolSystem::reconstruction_with_identity(self, state, identity)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn restore_with_identity(
+        &self,
+        reconstruction: &Self::Reconstruction,
+        identity: IdentityLimits,
+    ) -> Result<Self::State, StateRebuildError> {
+        self.restore_reconstruction_with_identity(reconstruction, identity)
+            .map_err(model_restore_error)
     }
 }
 
@@ -355,6 +410,9 @@ pub enum StateRebuildError {
     /// Encoding the replayed state failed.
     #[error(transparent)]
     Encoding(#[from] quire_canonical::Error),
+    /// A retained identity reader stopped under the operation allowance.
+    #[error(transparent)]
+    KeyEncoding(EncodingRefusal),
     /// A retained root did not match any initial state.
     #[error("the retained graph root no longer matches an initial state")]
     MissingRoot,
@@ -366,6 +424,19 @@ pub enum StateRebuildError {
     MissingTransition,
 }
 
+#[implements("FR-259-AC-7")]
+pub(super) fn model_restore_error(
+    error: fsl_eval::simulation::model::ModelRestoreError,
+) -> StateRebuildError {
+    use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
+    match error {
+        ModelRestoreError::Key(ModelKeyError::Encoding(error)) => {
+            StateRebuildError::KeyEncoding(error)
+        }
+        other => StateRebuildError::Restore(other.to_string()),
+    }
+}
+
 impl StateRebuildError {
     pub(super) fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
@@ -374,6 +445,7 @@ impl StateRebuildError {
                 ModelCheckRefusal::Encoding(EncodingRefusal::of(&error, identity))
             }
             Self::Expansion(stop) => ModelCheckRefusal::StateUnobservable(stop),
+            Self::KeyEncoding(error) => ModelCheckRefusal::Encoding(error),
             Self::UnknownState
             | Self::Restore(_)
             | Self::Canonicalization(_)
@@ -411,6 +483,9 @@ type RetainResult<S: RetainedTransitionSystem> = Result<
 /// Why a graph could not be retained.
 #[derive(Debug, thiserror::Error)]
 pub enum RetainError {
+    /// Canonical symmetry stopped with its original key cause.
+    #[error(transparent)]
+    Key(ModelKeyError),
     /// An initial state failed while it settled.
     #[error(transparent)]
     Initial(ProtocolRefusal),
@@ -422,6 +497,8 @@ pub enum RetainError {
 impl RetainError {
     pub(super) fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
+            Self::Key(ModelKeyError::Encoding(error)) => ModelCheckRefusal::Encoding(error),
+            Self::Key(other) => ModelCheckRefusal::KeyConstruction(other),
             Self::Initial(error) => ModelCheckRefusal::Protocol(error),
             Self::Encoding(error) => {
                 ModelCheckRefusal::Encoding(EncodingRefusal::of(&error, identity))
@@ -541,14 +618,17 @@ fn canonical<S: TransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     state: S::State,
-) -> Result<(S::State, Permutation), CatalogCode> {
+    identity: IdentityLimits,
+) -> Result<(S::State, Permutation), ModelKeyExpansionError> {
     if group.is_trivial() {
         return Ok((state, Permutation::identity()));
     }
-    match system.canonical(&state, group) {
-        Some(Ok(canonical)) => Ok(canonical),
-        Some(Err(stop)) => Err(stop.cause),
-        None => Err(NOT_OFFERED),
+    match system.canonical_with_identity(&state, group, identity) {
+        Some(result) => result,
+        None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
+            cause: NOT_OFFERED,
+            limit: None,
+        })),
     }
 }
 
@@ -648,7 +728,7 @@ where
     } = hooks;
     let RetainConfig {
         limits,
-        identity,
+        identity: identity_limits,
         max_depth,
         fingerprint: fingerprint_options,
     } = config;
@@ -665,9 +745,11 @@ where
     let mut fingerprint_key_inputs = 0_u64;
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
-        let state = match canonical(system, group, state) {
+        let state = match canonical(system, group, state, identity_limits) {
             Ok((state, _)) => state,
-            Err(cause) => {
+            Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => {
+                let cause = stop.cause;
                 let outcome = Outcome::Stopped {
                     stats: graph.stats(0),
                     frontier: Vec::new(),
@@ -713,7 +795,7 @@ where
                 fingerprint_key_inputs,
             });
         }
-        let reconstruction = system.reconstruction(&state)?;
+        let reconstruction = system.reconstruction_with_identity(&state, identity_limits)?;
         let stored_key = fingerprint_options.is_none().then(|| key.clone());
         let stored_identity = fingerprint_options.map(|_| identity.clone());
         let id = graph.insert(state, reconstruction, stored_key, stored_identity, 0, None);
@@ -800,9 +882,11 @@ where
         };
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
-            let (state, permutation) = match canonical(system, group, state) {
+            let (state, permutation) = match canonical(system, group, state, identity_limits) {
                 Ok(canonical) => canonical,
-                Err(cause) => {
+                Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+                Err(ModelKeyExpansionError::Expansion(stop)) => {
+                    let cause = stop.cause;
                     break 'run Outcome::Stopped {
                         stats: graph.stats(transitions),
                         frontier: graph.frontier(source, &queue),
@@ -810,7 +894,7 @@ where
                     };
                 }
             };
-            let order = encode(&transition, identity)?;
+            let order = encode(&transition, identity_limits)?;
             let state_key = key(&state)?;
             if fingerprint_options.is_some() {
                 fingerprint_key_inputs = fingerprint_key_inputs.saturating_add(1);
@@ -894,7 +978,8 @@ where
                 // A new state always requires an edge from an existing depth,
                 // so depth is bounded by the number of allocated state records.
                 let parent = graph.edges.len();
-                let reconstruction = system.reconstruction(&state)?;
+                let reconstruction =
+                    system.reconstruction_with_identity(&state, identity_limits)?;
                 let stored_key = fingerprint_options.is_none().then(|| key.clone());
                 let stored_identity = fingerprint_options.map(|_| state_identity.clone());
                 let id = graph.insert(
@@ -1005,6 +1090,78 @@ mod worker_capacity_tests {
 
         fn restore(&self, reconstruction: &u8) -> Result<u8, StateRebuildError> {
             Ok(*reconstruction)
+        }
+
+        fn reconstruction_with_identity(
+            &self,
+            state: &u8,
+            identity: IdentityLimits,
+        ) -> Result<u8, quire_canonical::Error> {
+            encode(state, identity)?;
+            Ok(*state)
+        }
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-32")]
+    #[test]
+    fn retained_reconstruction_receives_the_operation_identity_allowance() {
+        let run = |input_bytes| {
+            retain_reduced_with_key(
+                &OneState,
+                &SymmetryGroup::default(),
+                None,
+                RetainConfig {
+                    limits: Limits::default(),
+                    identity: IdentityLimits { input_bytes },
+                    max_depth: None,
+                    fingerprint: None,
+                },
+                1,
+                RetainHooks::<OneState, _, _, _, _>::new(
+                    |_: &OneState, _: &[u8], _: usize| {},
+                    || false,
+                    // Reuse an already minted canonical key: reconstruction still
+                    // has to honor this operation's actual allowance.
+                    |_: &u8| Ok(vec![b'0']),
+                    |_: &u8, _: usize| Ok(()),
+                ),
+            )
+        };
+        let denied = run(0)
+            .err()
+            .expect("reconstruction must apply the byte allowance");
+        let RetainError::Encoding(quire_canonical::Error::Limit(limit)) = denied else {
+            panic!("{denied:?}")
+        };
+        assert_eq!(limit.required, 1);
+        for allowance in [1, 16_777_216, u64::MAX] {
+            let complete = run(allowance).expect("the one-byte state fits");
+            assert!(matches!(complete.outcome, Outcome::Exhaustive(_)));
+            assert_eq!(complete.graph.states()[0].reconstruction, 0);
+        }
+    }
+
+    #[trace("FR-259-AC-7", "TC-729")]
+    #[test]
+    fn model_reconstruction_preserves_typed_codec_resources() {
+        use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError};
+        for error in [
+            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                1000,
+                1001,
+            )),
+            EncodingRefusal::Allocation { requested: 4096 },
+        ] {
+            let restored = model_restore_error(ModelRestoreError::Key(ModelKeyError::Encoding(
+                error.clone(),
+            )));
+            let ModelCheckRefusal::Encoding(actual) =
+                restored.model_refusal(IdentityLimits { input_bytes: 1000 })
+            else {
+                panic!("a codec resource refusal must survive reconstruction");
+            };
+            assert_eq!(actual, error);
         }
     }
 

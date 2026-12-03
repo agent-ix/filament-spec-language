@@ -23,7 +23,6 @@ use super::refusal::{
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
 
 /// A located refusal attributed to the model form that produced it.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct StateModelRefusal {
     /// The original static question's typed cause, retaining its raw vocabulary.
     pub cause: CheckCause,

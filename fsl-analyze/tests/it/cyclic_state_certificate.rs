@@ -499,7 +499,7 @@ fn a_violated_quantity_past_the_rational_budget_settles_incomplete() {
 /// settlement, it stops on the storage budget, although the first solve fits
 /// that storage and reaches the rational budget itself. The refused bytes are
 /// therefore the cyclic-subject check's, which reads the graph after the solve.
-#[trace("TC-3187", "FR-201-AC-65", "FR-203")]
+#[trace("TC-3187", "FR-201-AC-65")]
 #[test]
 fn a_storage_stop_while_reading_the_cyclic_subject_names_the_storage_budget() {
     let world = World::new(&model(false, &claim("Likely", ">= rational(3,5)", UNTIL)));
@@ -624,7 +624,7 @@ fn cancelling_the_cyclic_subject_check_past_the_rational_budget_keeps_its_cause(
 /// The budget bounds each part of a rational separately: both parts of
 /// `Link`'s least value 24/25 take five bits, so 8 bits keeps the exact
 /// answer although numerator and denominator together are longer.
-#[trace("TC-3187", "FR-201")]
+#[trace("TC-3187")]
 #[test]
 fn an_acyclic_value_whose_parts_fit_the_rational_budget_is_exact() {
     let world = World::new(&crate::prob_world::link(

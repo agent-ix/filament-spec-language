@@ -109,6 +109,17 @@ pub enum StatisticalLimit { MaxSamples, MaxDraws, MaxCycleSteps }  // setting() 
 - The method, `min_cycles` and `max_witnesses` SHALL be request settings,
   recorded in the result, and none enters the obligation identity.
 
+### Interpreter audit setting
+
+For phase-2 non-interpreter execution, FR-189's `StatisticalRequest` SHALL
+carry the caller's explicit positive `audit_samples: Option<u64>` count,
+setting `statistical.audit_samples`, with omission, zero and out-of-range
+behavior defined by [FR-1055](FR-1055-keep-certificate-checks-and-replay-on-the-interpreter.md).
+It is a request setting with no numeric default, not a StatisticalLimits
+budget, witness-retention setting or obligation-identity input. Audit work
+SHALL preserve this requirement's primary sample merge, counts, choice
+indices and stopping prefix; a cancelled audit publishes no measurement.
+
 ### Workers
 
 The worker-execution contract below applies to routes that execute worker

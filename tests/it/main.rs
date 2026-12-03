@@ -100,6 +100,7 @@ mod forms_refusal_cause;
 mod function_claim_selection;
 mod guarantee_planner;
 mod half_open_watermark;
+mod model_conformance_locus;
 mod observation_model_header;
 mod outcome_diagnostic_details;
 mod package_run_route;

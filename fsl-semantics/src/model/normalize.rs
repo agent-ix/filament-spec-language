@@ -1037,6 +1037,7 @@ fn validate_selection(domain_package: &DomainPackage) -> Result<(), ModelRefusal
 /// `normalize.record` charge, so a refusal retains the meter for the exact
 /// records already processed.
 #[ix_trace_rs::string_edge]
+#[implements("FR-208-AC-12")]
 fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRefusal> {
     let mut record_types: Vec<_> = domain_package
         .records
@@ -1464,10 +1465,10 @@ fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRe
                     .name("transitions")
                     .index(position)
                     .name("guard");
-                if clause.language != "quire" {
+                if clause.language != "filament" {
                     refusals.push(malformed(
                         path.clone(),
-                        "guard must name a quire clause used by a transition",
+                        "guard must name a Filament clause used by a transition",
                     ));
                 } else if !machine_chain.iter().any(|owner_key| {
                     *owner_key == clause.owner
@@ -1481,7 +1482,7 @@ fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRe
                     // invariant from this machine.
                     refusals.push(malformed(
                         path.clone(),
-                        "guard must name a quire clause used by a transition",
+                        "guard must name a Filament clause used by a transition",
                     ));
                 }
             }
@@ -2225,7 +2226,7 @@ fn check_node<'a>(
             } else {
                 None
             };
-            if let Some(meaning) = container_meaning.filter(|_| clause.language == "quire") {
+            if let Some(meaning) = container_meaning.filter(|_| clause.language == "filament") {
                 refusals.push(ModelRefusal {
                     code: Code::UnsupportedConstruct,
                     cause: ModelRefusalCause::UnsupportedDeclarationForm {
@@ -4564,7 +4565,7 @@ mod tests {
                 DomainPackageRecord::Clause(ClauseRecord {
                     key: clause_key.clone(),
                     owner: clause_owner.clone(),
-                    language: "quire".to_owned(),
+                    language: "filament".to_owned(),
                     text: "true".to_owned(),
                 }),
             ]);
@@ -4678,7 +4679,7 @@ mod tests {
         )));
     }
 
-    /// A refused quire clause on a namespace names its own position among
+    /// A refused Filament clause on a namespace names its own position among
     /// the owner's clauses, not the first.
     #[test]
     fn a_refused_clause_names_its_position_among_the_owners_clauses() {
@@ -4699,14 +4700,14 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: DeclarationKey::fixture("model/Scope/Second"),
                 owner: scope,
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
         ]);
         let NormalizeOutcome::Refused(refusals) =
             normalize(&package, ModelNormalizationLimits::UNLIMITED)
         else {
-            panic!("a quire clause on a namespace must be refused");
+            panic!("a Filament clause on a namespace must be refused");
         };
         let members: Vec<_> = refusals
             .iter()
@@ -4746,7 +4747,7 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: clause_key.clone(),
                 owner,
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
         ]);
@@ -4790,14 +4791,14 @@ mod tests {
                 DomainPackageRecord::Clause(ClauseRecord {
                     key: clause_key.clone(),
                     owner,
-                    language: "quire".to_owned(),
+                    language: "filament".to_owned(),
                     text: "true".to_owned(),
                 }),
             ]);
             let NormalizeOutcome::Refused(refusals) =
                 normalize(&package, ModelNormalizationLimits::UNLIMITED)
             else {
-                panic!("quire clause on {owner_name} must refuse");
+                panic!("Filament clause on {owner_name} must refuse");
             };
             assert!(refusals.iter().any(|refusal| {
                 refusal.code == Code::UnsupportedConstruct
@@ -4961,7 +4962,7 @@ mod tests {
             NormalizeOutcome::Completed(_)
         ));
 
-        for language in ["quire", "ocl"] {
+        for language in ["filament", "ocl"] {
             let clause_key = DeclarationKey::fixture("model.Store.get/Contract");
             let mut records = valid.records.clone();
             records.push(DomainPackageRecord::Clause(ClauseRecord {
@@ -4971,9 +4972,9 @@ mod tests {
                 text: "true".to_owned(),
             }));
             let outcome = normalize(&package(records), ModelNormalizationLimits::UNLIMITED);
-            if language == "quire" {
+            if language == "filament" {
                 let NormalizeOutcome::Refused(refusals) = outcome else {
-                    panic!("a persistence operation declares no quire contract");
+                    panic!("a persistence operation declares no Filament contract");
                 };
                 assert!(refusals.iter().any(|refusal| {
                     refusal.code == Code::UnsupportedConstruct && matches!(&refusal.cause,
@@ -5057,7 +5058,7 @@ mod tests {
     /// at `derivation_facts`, and a diamond lattice's exponentially many
     /// ancestor paths are never walked at all. Growing each package tenfold
     /// leaves the refusal's work flat.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
         let declarations = ModelNormalizationLimits {
@@ -5141,7 +5142,7 @@ mod tests {
     /// normalizes with 2,661 retained facts (241 for the types, 2,420 for the
     /// members), and every inherited member holds exactly one inherit fact,
     /// no qualify fact, linked to the same member in the preceding type.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
         let depth = 120;
@@ -5198,7 +5199,7 @@ mod tests {
     /// `declaration_records`, even though the walk would pass
     /// `ancestor_steps` 5. With records unlimited, the walk reaches that
     /// ceiling and stops at the ancestor-edge ceiling.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
         let chain = deep_chain_with_wide_root(10, 0);
@@ -5242,10 +5243,10 @@ mod tests {
         }
     }
 
-    /// The default limits are NFR-012's finite ceilings, and a
+ /// The default limits are the requirement's finite ceilings, and a
     /// completed view records the limits it was normalized under: the
     /// defaults, or a caller's limits as given.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn the_default_limits_are_finite_and_recorded_with_the_view() {
         assert_eq!(

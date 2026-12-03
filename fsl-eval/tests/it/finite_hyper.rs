@@ -112,7 +112,7 @@ fn three_trace_determinism_proves_and_names_a_violating_pair() {
     );
 }
 
-#[trace("TC-1786", "FR-739-AC-1")]
+#[trace("FSpec-TC-1786", "FSpec-FR-739-AC-1")]
 #[test]
 fn finite_population_folds_identical_identities_and_rejects_conflicts() {
     let row = |identity: &str| FiniteTrace {

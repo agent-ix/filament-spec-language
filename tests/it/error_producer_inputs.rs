@@ -929,8 +929,8 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
     assert!(DOCUMENTATION.contains("| invalid_runtime_input |"));
 }
 
+// ADR-013 context: duplicate model selections are refused at producer intake.
 #[test]
-#[trace("ADR-013")]
 fn duplicate_real_model_selections_produce_duplicate_selection() {
     use fsl_semantics::model::intake::{admit_selections, package_input};
     let document = population_fixture::document(false);
@@ -1559,7 +1559,7 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
 }
 
 #[test]
-#[trace("FR-106", "FR-285-AC-1")]
+#[trace("FR-285-AC-1")]
 fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{

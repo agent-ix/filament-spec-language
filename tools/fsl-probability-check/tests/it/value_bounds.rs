@@ -1756,7 +1756,7 @@ fn tight_zero(proof: Value) -> Value {
 /// shifted value exactly 0: the claim-side `upper` whose tight actions reach an
 /// activated state is rejected `InequalityFails` at the first one breadth-first,
 /// here the activated initial state.
-#[trace("TC-3151", "FR-1042-AC-28")]
+#[trace("TC-3151")]
 #[trace("FR-1051-AC-17")]
 #[test]
 fn a_strict_quantile_upper_of_zero_with_tight_activation_is_rejected() {
@@ -1780,7 +1780,7 @@ fn a_strict_quantile_exact_zero_with_tight_activation_is_rejected_at_the_initial
 /// FR-1042-AC-29, FR-1043 "Forms and documents": where activation is
 /// unreachable the checker refuses an offered numeric bound document, in
 /// either role, at the initial key.
-#[trace("TC-3151", "FR-1042-AC-29")]
+#[trace("TC-3151")]
 #[test]
 fn a_numeric_quantile_bound_without_activation_is_rejected() {
     let never = |text: String| text.replace("from holds(true)", "from holds(false)");
@@ -1917,7 +1917,7 @@ fn from_two_initials(source: &str, second: (u64, bool), exact: ExactProbLimits) 
 /// two initial states it is refused as the exact document is, and EN-5 proves
 /// nothing from the interval route. Each claim below is false at one of the
 /// two initial states.
-#[trace("TC-3151", "FR-1042-AC-30")]
+#[trace("TC-3151")]
 #[test]
 fn measure_bounds_over_two_initial_states_prove_nothing() {
     let interval = ExactProbLimits {
@@ -1960,7 +1960,7 @@ fn measure_bounds_over_two_initial_states_prove_nothing() {
 
 /// FR-1042 "Pairing", FR-1043-AC-3's maximum of 0: where only a path that
 /// never activates attains 0, the claim-side `upper` is accepted.
-#[trace("TC-3151", "FR-1042-AC-28")]
+#[trace("TC-3151")]
 #[test]
 fn a_strict_quantile_upper_of_zero_without_tight_activation_is_accepted() {
     let source = w(">=", "rational(1,4)")

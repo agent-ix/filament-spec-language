@@ -336,9 +336,8 @@ fn a_run_that_completes_inside_its_horizon_holds() {
     assert_eq!(depth, 1);
 }
 
-/// FR-495: a possibly-zero divisor in a declared projection-aligned hyper
+/// a possibly-zero divisor in a declared projection-aligned hyper
 /// `match` is refused by S3 at the divisor expression.
-#[trace("FR-495")]
 #[test]
 fn an_unproved_projected_match_divisor_is_refused_at_s3() {
     assert_hyper_division_refused_in(
@@ -349,9 +348,8 @@ fn an_unproved_projected_match_divisor_is_refused_at_s3() {
     );
 }
 
-/// FR-495 refuses this unproved divisor before projected skip moves are
+/// the requirement refuses this unproved divisor before projected skip moves are
 /// evaluated.
-#[trace("FR-495")]
 #[test]
 fn a_projected_match_divisor_is_refused_before_skipping_moves() {
     assert_hyper_division_refused_in(

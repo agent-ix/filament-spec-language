@@ -1,0 +1,781 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Context-bound analyze persistence through the existing native result readers.
+
+use ix_trace_rs::implements;
+use std::rc::Rc;
+
+use filament_exact::{Cancel, CancelCause};
+use filament_semantic_value::catalog::Category;
+use fsl_analyze::analyze::document::{AnalyzeSelection, SettledRun};
+use fsl_replay::planner::{read_analyze_record, EntryOrigin, ResultEntryRefusal};
+use fsl_replay::{Certification, Operation, OutcomeDocumentRead, TerminalRecord, TerminalValue};
+use fsl_route::ProviderOrigin;
+use quire_canonical::{Encode, Limits, Writer};
+use serde::{Deserialize, Serialize};
+use serde_json::{value::RawValue, Value};
+
+use super::execution::{AnalyzeInputs, AnalyzeMeaningError, Package};
+use super::{NativeResult, RunCause, RunError, RunResult};
+
+/// Explicit resource ceilings for one persisted result read or write.
+#[derive(Clone, Copy, Debug)]
+pub struct AnalyzeReadLimits {
+    /// Maximum encoded carrier and canonical operation-meaning bytes.
+    pub bytes: u64,
+    /// Maximum result items accepted by the reader.
+    pub items: usize,
+    /// Cumulative native value-replay case work across the read.
+    pub replay_cases: u64,
+}
+
+/// A persisted analyze value was not admitted; no partial typed value is returned.
+#[derive(Debug, thiserror::Error)]
+pub enum AnalyzeReadError {
+    /// The original caller cancellation or deadline was observed.
+    #[error("analyze result reading stopped: {0:?}")]
+    Cancelled(CancelCause),
+    /// An encoded-byte or item bound was exceeded.
+    #[error("analyze result exceeds {resource} limit {limit}")]
+    Limit {
+        /// The explicit ceiling that stopped admission.
+        resource: &'static str,
+        /// The caller-supplied ceiling value.
+        limit: u64,
+    },
+    /// Native value replay exhausted the read's cumulative work allowance.
+    #[error("analyze result replay exceeded its case allowance")]
+    ReplayLimit,
+    /// The stored operation or item did not match this admitted invocation.
+    #[error("analyze result context differs at {0}")]
+    Context(&'static str),
+    /// A native persisted form has no authority-preserving reader in this slice.
+    #[error("unsupported persisted analyze form at {0}")]
+    Unsupported(&'static str),
+    /// Closed-carrier or item member/type admission failed.
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    /// The authoritative outcome reader retained its original source.
+    #[error(transparent)]
+    Outcome(#[from] fsl_replay::OutcomeReadError),
+    /// The authoritative record reader retained its original source.
+    #[error(transparent)]
+    Record(#[from] ResultEntryRefusal),
+    /// The native outcome assembly retained its original typed refusal.
+    #[error(transparent)]
+    Item(#[from] fsl_replay::OutcomeItemError),
+    /// The authoritative assignments reader retained its original source.
+    #[error(transparent)]
+    Assignments(#[from] fsl_replay::PluginResultRefusal),
+    /// The native request-item reader refused the expected request.
+    #[error(transparent)]
+    Request(#[from] fsl_replay::planner::Fault),
+    /// The original canonical encoder refusal.
+    #[error(transparent)]
+    Canonical(#[from] quire_canonical::Error),
+    /// The canonical reader refused the native outcome bytes.
+    #[error(transparent)]
+    CanonicalRead(#[from] quire_canonical::ReadError),
+    /// The original meaning projection refusal.
+    #[error(transparent)]
+    Meaning(#[from] AnalyzeMeaningError),
+    /// The original owner output encoding refusal.
+    #[error(transparent)]
+    Output(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
+    /// The native graph could not resolve a document-held identity.
+    #[error("native analyze identity was refused: {0}")]
+    Identity(String),
+    /// The source target's original selection refusal.
+    #[error("native source target selection was refused: {0:?}")]
+    SourceTarget(Box<fsl_replay::value_check::Selection>),
+    /// The package target's original selection refusal.
+    #[error("native package target selection was refused: {0:?}")]
+    PackageTarget(Box<fsl_replay::value_check::PackageSelection>),
+    /// The original native evaluation invariant failure.
+    #[error("native value replay failed: {0:?}")]
+    Evaluation(filament_semantic_value::catalog::InternalFault),
+}
+
+/// Typed observations retained for downstream policy; this type makes no storage decision.
+pub struct AnalyzeFacts {
+    /// Native terminal records in request order.
+    pub records: Vec<TerminalRecord>,
+    /// Each record's admitted producer origin; absent for a record without one.
+    pub origins: Vec<Option<ProviderOrigin>>,
+    /// The owner category, including internal failure separately from item labels.
+    pub category: Category,
+    /// Whether the outcome carries elapsed wall-clock measurements.
+    /// Native analyze writers emit no such measurements; time-limit causes remain in `records`.
+    pub contains_wall_time: bool,
+}
+
+/// An owner-admitted result bound to one complete operation meaning.
+pub struct AnalyzeValue {
+    document: OutcomeDocumentRead,
+    meaning: Vec<u8>,
+    facts: AnalyzeFacts,
+}
+
+impl AnalyzeValue {
+    /// The exact validated native document, without persistence metadata.
+    #[implements("FR-621-AC-33")]
+    pub fn document(&self) -> &OutcomeDocumentRead {
+        &self.document
+    }
+    /// The native result facts, without reclassifying any terminal cause.
+    #[implements("FR-621-AC-36")]
+    pub fn facts(&self) -> &AnalyzeFacts {
+        &self.facts
+    }
+}
+
+/// The original admitted context, retained while a one-shot execution is consumed.
+pub struct AnalyzeReadContext<'a> {
+    selection: AnalyzeSelection<'a>,
+    sources: crate::Sources,
+    cancel: &'a Cancel,
+    inputs: AnalyzeInputs<'a>,
+    session: Rc<()>,
+}
+
+/// The original settlement continuation and source owner; it can be consumed once.
+pub struct AnalyzeCompute<'a> {
+    execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
+    sources: crate::Sources,
+    cancel: &'a Cancel,
+    session: Rc<()>,
+    registry: &'a fsl_route::Registry,
+}
+
+impl<'a> AnalyzeCompute<'a> {
+    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-36")]
+    pub(super) fn new(
+        execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
+        sources: crate::Sources,
+        cancel: &'a Cancel,
+        session: Rc<()>,
+        registry: &'a fsl_route::Registry,
+    ) -> Self {
+        Self {
+            execute,
+            sources,
+            cancel,
+            session,
+            registry,
+        }
+    }
+
+    /// Execute the original operation once, without refilling admission budgets.
+    ///
+    /// # Errors
+    /// Preserves the original cause and source provisions.
+    #[implements("FR-620-AC-18")]
+    pub fn execute(self) -> Result<RunResult, Box<RunError>> {
+        self.execute_with_facts().map(|(result, _)| result)
+    }
+
+    /// Execute once and move the original native facts alongside the unchanged result.
+    /// Facts remain available when this result has no supported persisted representation.
+    ///
+    /// # Errors
+    /// Preserves the original cause and source provisions.
+    #[implements("FR-620-AC-18", "FR-621-AC-36")]
+    pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
+        let settled = (self.execute)().map_err(|cause| {
+            Box::new(RunError {
+                cause,
+                sources: self.sources.clone(),
+            })
+        })?;
+        let origins = settled
+            .records
+            .iter()
+            .map(|record| {
+                if record.settled_by_disposition() {
+                    return None;
+                }
+                record
+                    .backend()
+                    .and_then(|backend| self.registry.descriptor(backend))
+                    .map(fsl_route::BackendDescriptor::origin)
+            })
+            .collect();
+        let facts = AnalyzeFacts {
+            records: settled.records,
+            origins,
+            category: settled.category,
+            contains_wall_time: false,
+        };
+        let result = RunResult {
+            exit_code: settled.exit_code,
+            value: NativeResult::analyze_document(settled.document),
+            outcome: None,
+            requirements: None,
+            sources: self.sources,
+        };
+        Ok((result, facts))
+    }
+
+    /// Finish an admitted hit through the original source owner.
+    /// If a stop was observed after lookup, the original continuation settles it.
+    ///
+    /// # Errors
+    /// A stop retains the original operation error; the value must belong to `reader`.
+    #[implements("FR-620-AC-21")]
+    #[implements("FR-620-AC-20", "FR-621-AC-33")]
+    pub fn finish(
+        self,
+        reader: &AnalyzeReadContext<'_>,
+        value: AnalyzeValue,
+    ) -> Result<RunResult, AnalyzeFinishError> {
+        if !Rc::ptr_eq(&self.session, &reader.session) {
+            return Err(AnalyzeFinishError::Read(AnalyzeReadError::Context(
+                "/owner",
+            )));
+        }
+        if self.cancel.poll() {
+            return self.execute().map_err(AnalyzeFinishError::Operation);
+        }
+        reader
+            .check_meaning(
+                &value.meaning,
+                u64::try_from(value.meaning.len()).unwrap_or(u64::MAX),
+            )
+            .map_err(AnalyzeFinishError::Read)?;
+        if self.cancel.poll() {
+            return self.execute().map_err(AnalyzeFinishError::Operation);
+        }
+        Ok(RunResult {
+            exit_code: value.facts.category.exit_code(),
+            value: NativeResult::analyze_document(value.document.as_json()),
+            outcome: None,
+            requirements: None,
+            sources: self.sources,
+        })
+    }
+}
+
+/// Finishing preserved either its reader refusal or its original operation error.
+#[derive(Debug, thiserror::Error)]
+pub enum AnalyzeFinishError {
+    /// The typed value did not belong to this admitted context.
+    #[error(transparent)]
+    Read(#[from] AnalyzeReadError),
+    /// The original operation settled an observed stop with its native failure.
+    #[error(transparent)]
+    Operation(Box<RunError>),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredAnalyze {
+    meaning: Vec<u8>,
+    outcome: Box<RawValue>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadItem {
+    request_index: u64,
+    claim_name: Option<String>,
+    request: Value,
+    category: String,
+    record: Value,
+    #[serde(default)]
+    counterexample: Option<Value>,
+    #[serde(default)]
+    replay: Option<Value>,
+    #[serde(default)]
+    certificate: Option<Value>,
+    #[serde(default)]
+    exploration: Option<Value>,
+    #[serde(default)]
+    axes: Option<Value>,
+    #[serde(default)]
+    diagnostics: Option<Value>,
+    #[serde(default)]
+    notes: Option<Value>,
+}
+
+impl<'a> AnalyzeReadContext<'a> {
+    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-36")]
+    pub(super) fn new(
+        selection: AnalyzeSelection<'a>,
+        sources: crate::Sources,
+        cancel: &'a Cancel,
+        inputs: AnalyzeInputs<'a>,
+        session: Rc<()>,
+    ) -> Self {
+        Self {
+            selection,
+            sources,
+            cancel,
+            inputs,
+            session,
+        }
+    }
+
+    /// The same admitted registry and effective selected requests used by execution.
+    #[implements("FR-620-AC-19")]
+    pub fn selection(&self) -> &AnalyzeSelection<'a> {
+        &self.selection
+    }
+
+    #[implements("FR-621-AC-35")]
+    fn check_cancel(&self) -> Result<(), AnalyzeReadError> {
+        if self.cancel.poll() {
+            return Err(AnalyzeReadError::Cancelled(
+                self.cancel.cause().unwrap_or(CancelCause::Requested),
+            ));
+        }
+        Ok(())
+    }
+
+    #[implements("FR-621-AC-34")]
+    fn check_meaning(&self, meaning: &[u8], max_bytes: u64) -> Result<(), AnalyzeReadError> {
+        if self
+            .inputs
+            .canonical_request(&self.selection, &self.sources, max_bytes)?
+            != meaning
+        {
+            return Err(AnalyzeReadError::Context("/meaning"));
+        }
+        Ok(())
+    }
+
+    /// Read a bounded, context-bound persisted result through native readers.
+    ///
+    /// # Errors
+    /// Preserves malformed, quota, context, unsupported-form and native evidence refusals.
+    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-33", "FR-621-AC-35")]
+    pub fn read(
+        &self,
+        bytes: &[u8],
+        limits: AnalyzeReadLimits,
+    ) -> Result<AnalyzeValue, AnalyzeReadError> {
+        self.check_cancel()?;
+        let result: Result<_, AnalyzeReadError> = (|| {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+                return Err(AnalyzeReadError::Limit {
+                    resource: "bytes",
+                    limit: limits.bytes,
+                });
+            }
+            let stored: StoredAnalyze = serde_json::from_slice(bytes)?;
+            self.check_meaning(&stored.meaning, limits.bytes)?;
+            let value = self.validate(stored.outcome.get().as_bytes(), stored.meaning, limits)?;
+            Ok(value)
+        })();
+        self.check_cancel()?;
+        result
+    }
+
+    /// Admit a fresh result and expose its typed facts before downstream policy runs.
+    /// This applies exactly the persisted reader's native/context validation.
+    ///
+    /// # Errors
+    /// Unsupported evidence and original native refusals leave `result` unchanged.
+    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-35", "FR-621-AC-36")]
+    pub fn validate_fresh(
+        &self,
+        result: &RunResult,
+        limits: AnalyzeReadLimits,
+    ) -> Result<AnalyzeValue, AnalyzeReadError> {
+        self.check_cancel()?;
+        let result: Result<_, AnalyzeReadError> = (|| {
+            let meaning =
+                self.inputs
+                    .canonical_request(&self.selection, &self.sources, limits.bytes)?;
+            let bytes = result.value.to_bytes()?;
+            let value = self.validate(&bytes, meaning, limits)?;
+            Ok(value)
+        })();
+        self.check_cancel()?;
+        result
+    }
+
+    /// Encode a fresh result using the same native validation as persisted reads.
+    /// Unsupported forms leave the caller's original fresh result unchanged.
+    ///
+    /// # Errors
+    /// Preserves the reader/encoder's original typed refusal.
+    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-35")]
+    pub fn encode(
+        &self,
+        result: &RunResult,
+        limits: AnalyzeReadLimits,
+    ) -> Result<Vec<u8>, AnalyzeReadError> {
+        self.check_cancel()?;
+        let result: Result<_, AnalyzeReadError> = (|| {
+            let meaning =
+                self.inputs
+                    .canonical_request(&self.selection, &self.sources, limits.bytes)?;
+            let bytes = result.value.to_bytes()?;
+            let admitted = self.validate(&bytes, meaning, limits)?;
+            let outcome = RawValue::from_string(
+                String::from_utf8(bytes).map_err(|_| AnalyzeReadError::Context("/outcome"))?,
+            )?;
+            let stored = StoredAnalyze {
+                meaning: admitted.meaning,
+                outcome,
+            };
+            let mut bytes = Vec::new();
+            let native = quire_canonical::read(stored.outcome.get().as_bytes(), limits.bytes)?;
+            let mut writer = Writer::new(&mut bytes, Limits::new(limits.bytes));
+            writer.begin_object()?;
+            writer.name("meaning")?;
+            writer.serialize(&stored.meaning)?;
+            writer.name("outcome")?;
+            native.encode_into(&mut writer)?;
+            writer.end_object()?;
+            writer.finish()?;
+            Ok(bytes)
+        })();
+        self.check_cancel()?;
+        result
+    }
+
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-33", "FR-621-AC-36")]
+    fn validate(
+        &self,
+        bytes: &[u8],
+        meaning: Vec<u8>,
+        limits: AnalyzeReadLimits,
+    ) -> Result<AnalyzeValue, AnalyzeReadError> {
+        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+            return Err(AnalyzeReadError::Limit {
+                resource: "bytes",
+                limit: limits.bytes,
+            });
+        }
+        let document = fsl_replay::read_outcome_document(bytes)?;
+        if document.operation() != Operation::Analyze {
+            return Err(AnalyzeReadError::Context("/operation"));
+        }
+        if document.items().len() > limits.items {
+            return Err(AnalyzeReadError::Limit {
+                resource: "items",
+                limit: u64::try_from(limits.items).unwrap_or(u64::MAX),
+            });
+        }
+        if document.items().len() != self.selection.requests().len() {
+            return Err(AnalyzeReadError::Context("/items"));
+        }
+        if !document.diagnostics().is_empty()
+            || !document.artifacts().is_empty()
+            || document.result().is_some()
+        {
+            return Err(AnalyzeReadError::Unsupported(
+                "/diagnostics-artifacts-result",
+            ));
+        }
+        let registry = document
+            .registry()
+            .ok_or(AnalyzeReadError::Context("/registry"))?;
+        let expected_registry: Vec<_> = self
+            .selection
+            .registry()
+            .descriptors()
+            .map(|descriptor| descriptor.id().as_str())
+            .collect();
+        let actual_registry: Vec<_> = registry
+            .iter()
+            .map(fsl_analyze::analyze::document::RegistryEntry::read)
+            .collect::<Result<Vec<_>, _>>()?;
+        if actual_registry
+            .iter()
+            .map(|entry| entry.backend.as_str())
+            .collect::<Vec<_>>()
+            != expected_registry
+        {
+            return Err(AnalyzeReadError::Context("/registry"));
+        }
+        let graph = self
+            .inputs
+            .wire_graph(&self.selection)
+            .map_err(AnalyzeReadError::Identity)?;
+        let providers: Vec<_> = self.selection.indexed_providers().collect();
+        let mut records = Vec::new();
+        let mut origins = Vec::new();
+        let mut counterexamples = Vec::new();
+        let mut remaining = limits.replay_cases;
+        let mut gaps = Vec::new();
+        for (position, (item, expected)) in document
+            .items()
+            .iter()
+            .zip(self.selection.requests())
+            .enumerate()
+        {
+            self.check_cancel()?;
+            let read: ReadItem = serde_json::from_value(item.clone())?;
+            if expected["request_index"].as_u64() != Some(read.request_index)
+                || read.claim_name.as_ref() != self.selection.claim_names().get(position)
+                || graph
+                    .structural_value(&read.request)
+                    .map_err(AnalyzeReadError::Identity)?
+                    != *expected
+            {
+                return Err(AnalyzeReadError::Context("/items/request"));
+            }
+            let provider = providers
+                .iter()
+                .find_map(|(index, provider)| {
+                    (Some(index.get()) == usize::try_from(read.request_index).ok())
+                        .then_some(*provider)
+                })
+                .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
+            let origin = provider.origin();
+            if read.record["backend"].as_str() != Some(provider.id().as_str()) {
+                return Err(AnalyzeReadError::Context("/items/record/backend"));
+            }
+            if read.certificate.is_some() || read.axes.is_some() || read.notes.is_some() {
+                return Err(AnalyzeReadError::Unsupported("/items/evidence"));
+            }
+            let kind = expected["kind"]
+                .as_str()
+                .ok_or(AnalyzeReadError::Context("/items/request/kind"))?;
+            let entry = read_analyze_record(
+                &read.record,
+                read.request_index,
+                kind,
+                match origin {
+                    ProviderOrigin::Linked => EntryOrigin::FirstParty,
+                    ProviderOrigin::Process => EntryOrigin::Plugin,
+                },
+                read.counterexample.is_some(),
+            )?;
+            if let Some(reached) = &entry.limit_reached {
+                self.inputs
+                    .validate_reached_limit(expected, reached, provider)?;
+            }
+            let record = entry.record;
+            if record.value().category().as_str() != read.category {
+                return Err(AnalyzeReadError::Context("/items/category"));
+            }
+            if matches!(
+                record.value(),
+                TerminalValue::Proved {
+                    certification: Certification::Certified,
+                    ..
+                }
+            ) {
+                return Err(AnalyzeReadError::Unsupported("/items/certified-proof"));
+            }
+            if let TerminalValue::Refuted = record.value() {
+                if kind != "value-validity"
+                    || read
+                        .record
+                        .get("cause")
+                        .is_some_and(|cause| !cause.is_null())
+                {
+                    return Err(AnalyzeReadError::Unsupported("/items/counterexample"));
+                }
+                let found = self.replay_assignment(&read, expected, &graph, &mut remaining)?;
+                counterexamples.push(fsl_analyze::analyze::ItemCounterexample {
+                    request_index: record.request_index(),
+                    backend: provider.id().clone(),
+                    counterexample: fsl_analyze::analyze::Counterexample::Assignments(Box::new(
+                        found,
+                    )),
+                    wire: Ok(read
+                        .counterexample
+                        .clone()
+                        .ok_or(AnalyzeReadError::Context("/items/counterexample"))?),
+                });
+            } else if read.counterexample.is_some() || read.replay.is_some() {
+                return Err(AnalyzeReadError::Context("/items/counterexample"));
+            }
+            // These details are outside this slice's native persisted evidence contract.
+            if read.exploration.is_some() || read.diagnostics.is_some() {
+                return Err(AnalyzeReadError::Unsupported("/items/details"));
+            }
+            if self.inputs.required(read.request_index)
+                && !matches!(
+                    record.value(),
+                    TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+                )
+            {
+                gaps.push(ExpectedGap {
+                    request_index: read.request_index,
+                    reason: "not-proved",
+                    result: read.record["result"]
+                        .as_str()
+                        .ok_or(AnalyzeReadError::Context("/items/record/result"))?
+                        .to_owned(),
+                });
+            }
+            records.push(record);
+            origins.push(Some(origin));
+        }
+        let expected_aggregate = ExpectedAggregate {
+            status: if gaps.is_empty() {
+                "complete"
+            } else {
+                "incomplete"
+            },
+            gaps,
+        };
+        if document.aggregate() != Some(&serde_json::to_value(expected_aggregate)?) {
+            return Err(AnalyzeReadError::Context("/aggregate"));
+        }
+        let routes = records
+            .iter()
+            .filter_map(|record| {
+                self.selection
+                    .route(record.request_index())
+                    .map(|route| (record.request_index(), route))
+            })
+            .collect();
+        let native =
+            fsl_analyze::analyze::analyze_document_routed(&records, &counterexamples, &routes)?;
+        let native_json = serde_json::to_value(&native)?;
+        if document.as_json()["last_stage"] != native_json["last_stage"] {
+            return Err(AnalyzeReadError::Context("/last_stage"));
+        }
+        let category = native.category();
+        if document.category() != category.as_str() {
+            return Err(AnalyzeReadError::Context("/category"));
+        }
+        Ok(AnalyzeValue {
+            document,
+            meaning,
+            facts: AnalyzeFacts {
+                records,
+                origins,
+                category,
+                contains_wall_time: false,
+            },
+        })
+    }
+
+    #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34")]
+    fn replay_assignment(
+        &self,
+        item: &ReadItem,
+        expected: &Value,
+        graph: &fsl_semantics::check::wire_id::WireGraph,
+        remaining: &mut u64,
+    ) -> Result<fsl_analyze::value_check::ValueCounterexample, AnalyzeReadError> {
+        let replay = item
+            .replay
+            .as_ref()
+            .and_then(Value::as_object)
+            .ok_or(AnalyzeReadError::Context("/items/replay"))?;
+        let target = replay
+            .get("target")
+            .and_then(Value::as_object)
+            .ok_or(AnalyzeReadError::Context("/items/replay/target"))?;
+        if replay.len() != 2
+            || target.len() != 1
+            || target.get("function").and_then(Value::as_str) != item.claim_name.as_deref()
+        {
+            return Err(AnalyzeReadError::Context("/items/replay/target"));
+        }
+        let request = fsl_replay::planner::read_premise_item(expected)?;
+        let name = item
+            .claim_name
+            .as_deref()
+            .ok_or(AnalyzeReadError::Context("/items/claim_name"))?;
+        let target = match &self.inputs.package {
+            Package::Source(package) => {
+                fsl_replay::value_check::ValueTarget::select(package, name, &request.key.claim)
+                    .map_err(|error| AnalyzeReadError::SourceTarget(Box::new(error)))?
+            }
+            Package::Admitted(_, _, _, native) => {
+                fsl_replay::value_check::ValueTarget::select_package(
+                    native,
+                    name,
+                    &request.key.claim,
+                )
+                .map_err(|error| AnalyzeReadError::PackageTarget(Box::new(error)))?
+            }
+        }
+        .with_limits(fsl_replay::AccountingLimits(self.inputs.limits.accounting));
+        let found = item
+            .counterexample
+            .as_ref()
+            .ok_or(AnalyzeReadError::Context("/items/counterexample"))?;
+        let structural = graph
+            .structural_value(found)
+            .map_err(AnalyzeReadError::Identity)?;
+        let assignments = fsl_replay::read_assignment_counterexample(&structural)?;
+        if assignments.len() != target.parameters().len() {
+            return Err(AnalyzeReadError::Context("/items/counterexample/values"));
+        }
+        let mut values = Vec::new();
+        for (assignment, parameter) in assignments.into_iter().zip(target.parameters()) {
+            if assignment.parameter != parameter.node() {
+                return Err(AnalyzeReadError::Context("/items/counterexample/parameter"));
+            }
+            values.push(match &assignment.value {
+                fsl_replay::WitnessValue::Boolean(value) => filament_exact::Value::Boolean(*value),
+                fsl_replay::WitnessValue::Integer(value) => {
+                    filament_exact::Value::Integer((*value).into())
+                }
+                fsl_replay::WitnessValue::ExactInteger(value) => {
+                    filament_exact::Value::Integer(value.clone())
+                }
+                _ => return Err(AnalyzeReadError::Unsupported("/items/counterexample/value")),
+            });
+        }
+        let (verdict, cases) = target
+            .evaluate_with_case_budget(&values, self.cancel, *remaining)
+            .map_err(AnalyzeReadError::Evaluation)?;
+        *remaining = remaining
+            .checked_sub(cases)
+            .ok_or(AnalyzeReadError::ReplayLimit)?;
+        if matches!(verdict, fsl_replay::value_check::Verdict::CaseLimit) {
+            return Err(AnalyzeReadError::ReplayLimit);
+        }
+        let fsl_replay::value_check::Verdict::Violated(violation) = verdict else {
+            return Err(AnalyzeReadError::Context("/items/counterexample/replay"));
+        };
+        let (reproduced, cases, exhausted) = target
+            .replay_with_case_budget(&values, &violation, self.cancel, *remaining)
+            .map_err(AnalyzeReadError::Evaluation)?;
+        *remaining = remaining
+            .checked_sub(cases)
+            .ok_or(AnalyzeReadError::ReplayLimit)?;
+        if exhausted {
+            return Err(AnalyzeReadError::ReplayLimit);
+        }
+        if reproduced.is_none()
+            || item
+                .replay
+                .as_ref()
+                .and_then(|replay| replay["reproduced"].as_bool())
+                != Some(true)
+        {
+            return Err(AnalyzeReadError::Context("/items/replay"));
+        }
+        let reproduced = reproduced.ok_or(AnalyzeReadError::Context("/items/replay"))?;
+        Ok(fsl_analyze::value_check::ValueCounterexample {
+            claim: request.key.claim,
+            parameters: target
+                .parameters()
+                .iter()
+                .map(|parameter| parameter.node().clone())
+                .collect(),
+            reproduced,
+        })
+    }
+}
+
+#[derive(Serialize)]
+struct ExpectedGap {
+    request_index: u64,
+    reason: &'static str,
+    result: String,
+}
+#[derive(Serialize)]
+struct ExpectedAggregate {
+    status: &'static str,
+    gaps: Vec<ExpectedGap>,
+}

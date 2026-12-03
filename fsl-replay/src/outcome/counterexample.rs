@@ -3291,13 +3291,13 @@ mod tests {
     /// FR-364 retains the existing model arm when an unbounded task queue is
     /// carried as its checked continuation.
     #[trace(
-        "TC-372-RT-25",
         "FR-237-AC-7",
         "FR-237-AC-10",
         "FR-237-AC-11",
         "FR-237-AC-12",
         "FR-364-AC-2"
     )]
+
     #[test]
     fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         let release = step(1).transition;
@@ -4128,7 +4128,7 @@ mod tests {
     /// closure stutter among its model steps is written without it, and a
     /// position past the dropped stutter is re-indexed onto the written
     /// lasso.
-    #[trace("TC-523", "FR-128-AC-14", "FR-364-AC-29")]
+    #[trace("TC-523", "FR-128-AC-14", "FSpec-FR-364-AC-29")]
     #[test]
     fn a_mixed_engine_lasso_is_written_without_its_closure_stutters() {
         let CounterexampleKind::UndefinedEvaluation(mut evaluation) = undefined_at(false) else {

@@ -267,7 +267,6 @@ mod tests {
         assert_eq!(budget.work_scope().consumed_work(), 3);
     }
 
-    #[trace("FR-255")]
     #[test]
     fn a_cancelled_handle_stops_the_next_charge() {
         let cancel = Cancel::new();

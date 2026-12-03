@@ -2,6 +2,7 @@
 //! What the temporal evaluator returns: an outcome that settles the clause
 //! on the trace, and the typed refusals of a trace it cannot read.
 
+use ix_trace_rs::implements;
 use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_exact::Incomplete;
 use filament_semantic_value::catalog::Category;
@@ -87,6 +88,9 @@ impl TemporalOutcome {
 /// Why a trace cannot be read at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalRefusal {
+    /// A source identity read stopped with its original canonical cause.
+    #[error(transparent)]
+    Encoding(crate::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -215,6 +219,7 @@ impl TemporalRefusal {
     /// `unsupported_construct`/`expression-form` for a profile or trace shape
     /// the evaluator does not read, and
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::EmptyTrace
@@ -243,6 +248,17 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
+            Self::Encoding(error) => match error {
+                crate::simulation::EncodingRefusal::Limit(limit) => {
+                    filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)
+                }
+                crate::simulation::EncodingRefusal::Allocation { .. } => {
+                    CatalogCode::new("resource_exhausted", "allocation-failed")
+                }
+                crate::simulation::EncodingRefusal::NoEncoding(_) => {
+                    CatalogCode::new("invalid_runtime_input", "invalid-value")
+                }
+            },
             Self::Fault(fault) => fault.catalog_code(),
         }
     }

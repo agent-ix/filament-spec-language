@@ -41,7 +41,7 @@ use crate::counter::{subject, CONTRACT, UNLIMITED};
 mod replay_contracts;
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{analyze_items, split_records, Engines};
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);

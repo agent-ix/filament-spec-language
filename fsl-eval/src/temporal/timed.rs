@@ -33,6 +33,7 @@
 //! Work: one unit for each atom read at a position, one for each (node,
 //! position) value and one for each window position a scan reads.
 
+use ix_trace_rs::implements;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause, FormulaNode,
     TemporalProfile, UnaryTemporal,
@@ -202,8 +203,10 @@ impl From<Incomplete> for Stop {
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::Encoding(error) => Self::Refused(TemporalRefusal::Encoding(error)),
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),

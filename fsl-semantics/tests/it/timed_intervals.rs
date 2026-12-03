@@ -358,13 +358,13 @@ fn only_interval(clause: &CheckedTemporalClause) -> &TimedInterval {
     interval
 }
 
-/// FR-234 "Forms", over the timed `Config` model: `Settles` is timed safety,
+/// "Forms", over the timed `Config` model: `Settles` is timed safety,
 /// `always holds(I)` a timed invariant and an `on origin` interval-only
 /// formula a bounded window whose horizon is the sum of its upper bounds.
 /// `always eventually[0 ms, 5 ms] holds(P)` is in ADR-014 A-4's safety
 /// fragment as ADR-018 IV-4 states it: `TimedSafety`. An unbounded
 /// `eventually` is outside the fragment: `TimedLiveness`.
-#[trace("TC-689", "FR-234")]
+#[trace("TC-689")]
 #[test]
 fn timed_clauses_classify_in_fr234_order() {
     for (body, form) in [
@@ -536,13 +536,13 @@ fn a_punctual_interval_is_unsupported_outside_a_bounded_window() {
     assert_eq!(bounded.unsupported_punctual(), None);
 }
 
-/// FR-233 as FR-234 reads it: `model-time` over a model with no time source
+/// FR-233 as the requirement reads it: `model-time` over a model with no time source
 /// refuses `invalid_timed_model`/`model-time-on-untimed-model` at the clock
 /// clause naming the model; `clock "model-steps"` contradicts the timed
 /// profile and refuses `ill_typed`/`type-mismatch` at the clock string
 /// (FR-233-AC-5); `model-time` over a record trace subject refuses
 /// `invalid_timed_model`/`model-time-on-trace-subject` at the clock (FR-642).
-#[trace("TC-689", "FR-234")]
+#[trace("TC-689")]
 #[trace("TC-2389", "FR-233-AC-5")]
 #[trace("TC-1664", "FR-642-AC-1")]
 #[test]
@@ -652,7 +652,7 @@ fn a_unit_spelled_role_over_a_trace_subject_refuses_under_the_timed_profile() {
 /// (FR-943), and a bound whose unit is unknown or of another
 /// dimension refuses at the unit. A supplied time source whose unit is no
 /// time unit is a broken input, not a refusal: FR-230 checks the unit.
-#[trace("TC-689", "FR-234")]
+#[trace("TC-689")]
 #[test]
 fn timed_bounds_are_time_quantities_of_the_unit_graph() {
     let (text, cause) = refused("eventually[0, 3] holds(c.healthy)");
@@ -747,7 +747,7 @@ fn timed_bounds_are_time_quantities_of_the_unit_graph() {
 
 /// A clause that checks under the timed profile emits the FSpec FR-370 timed
 /// interval member and reaches the package check.
-#[trace("TC-689", "FR-234")]
+#[trace("TC-689")]
 #[test]
 fn a_checked_timed_clause_reaches_package_check() {
     let body = "eventually[0 ms, 3 ms] holds(c.versionNumber = 2)";

@@ -183,8 +183,8 @@ pub(crate) fn admit_checked_package_with_budget(
 ///
 /// # Errors
 /// Preserves strict-reader refusals and cumulative typed budget denials.
-#[cfg(feature = "test-support")]
-pub(crate) fn admit_checked_package_with_evidence(
+#[implements("FR-255-AC-16")]
+pub fn admit_checked_package_with_evidence(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,

@@ -56,7 +56,6 @@ fn verdict(
 /// ADR-022 7.2: from `Mid` the game can reach `Lost`, from which no operation
 /// leaves, so `CanStillWin` is false; with `restart` (`Lost -> Start`) every
 /// reachable state still reaches `Won`, so it is true.
-#[trace("FR-1051")]
 #[test]
 fn reference_decides_always_possible_by_the_backward_fixpoint() {
     use crate::graph_world::{game_world, CAN_STILL_WIN};
@@ -85,7 +84,6 @@ fn reference_decides_always_possible_by_the_backward_fixpoint() {
 /// `possible` holds when every initial state reaches the target: phase 3 is
 /// reachable from `Start`; a phase that is both 2 and 3 is reachable from
 /// nowhere.
-#[trace("FR-1051")]
 #[test]
 fn reference_decides_possible_from_every_initial_state() {
     use crate::graph_world::game_world;
@@ -102,7 +100,6 @@ fn reference_decides_possible_from_every_initial_state() {
 
 /// ADR-022 7.3: from `a = 0, b = 0` the steps may come in either order, two
 /// distinct paths to `done`; sequencing `stepB` after `stepA` leaves one.
-#[trace("FR-1051")]
 #[test]
 fn reference_decides_unique_path_by_counting_edge_sequences() {
     use crate::graph_world::job_world;
@@ -129,7 +126,6 @@ fn reference_decides_unique_path_by_counting_edge_sequences() {
 /// Disjunction and implication in a claim predicate are evaluated, not
 /// refused: phase 2 or 3 is reachable; "phase 2 and 3" in either order is not;
 /// phase 3 together with "3 implies 2" is not.
-#[trace("FR-1051")]
 #[test]
 fn reference_evaluates_disjunction_and_implication_in_claim_predicates() {
     use crate::graph_world::game_world;

@@ -59,7 +59,7 @@ pub(super) fn argument<'n>(node: &'n Value, name: &str) -> &'n Value {
 /// FR-465 "Terminal": `terminal any` is a node declared at `P`, `terminal`
 /// with `mode` the text `any` and `condition` an empty optional, named by the
 /// clause's `terminal` argument; the reader admits it.
-#[trace("FR-465-AC-7", "FR-383-AC-5", "TC-947")]
+#[trace("FSpec-FR-465-AC-7", "FR-383-AC-5", "FSpec-TC-947")]
 #[test]
 fn terminal_any_emits_a_node_with_no_condition() {
     let lowered = admitted(&flow("on origin", "terminal any;"));
@@ -89,7 +89,7 @@ fn terminal_any_emits_a_node_with_no_condition() {
 
 /// FR-465 "Terminal": `terminal when` is mode `when` with the checked
 /// Boolean condition, read over `over`.
-#[trace("FR-465-AC-7", "FR-383-AC-5", "TC-947")]
+#[trace("FSpec-FR-465-AC-7", "FR-383-AC-5", "FSpec-TC-947")]
 #[test]
 fn terminal_when_emits_the_condition_over_the_model_observation() {
     let lowered = admitted(&flow(
@@ -111,7 +111,7 @@ fn terminal_when_emits_the_condition_over_the_model_observation() {
 /// FR-464 stage `terminal`: under `on origin` the condition may read the
 /// protocol captures, which are the very binder nodes the clause's `captures`
 /// records name.
-#[trace("FR-465-AC-7", "TC-947")]
+#[trace("FSpec-FR-465-AC-7", "FSpec-TC-947")]
 #[test]
 fn an_origin_terminal_condition_may_read_a_capture() {
     let lowered = admitted(&format!(
@@ -131,7 +131,7 @@ fn an_origin_terminal_condition_may_read_a_capture() {
 }
 
 /// FR-464 stage `terminal`: under `on each`, a constant condition is admitted.
-#[trace("FR-465-AC-7", "TC-947")]
+#[trace("FSpec-FR-465-AC-7", "FSpec-TC-947")]
 #[test]
 fn an_each_terminal_condition_reads_nothing() {
     let lowered = admitted(&flow("on each (t: Tick)", "terminal when { true };"));
@@ -141,7 +141,7 @@ fn an_each_terminal_condition_reads_nothing() {
 
 /// FR-465 "Terminal", TC-947 TM9: a protocol without a `terminal` member
 /// names none, while `any` and `when` each name their own terminal node.
-#[trace("FR-465-AC-7", "FR-383-AC-5", "TC-947")]
+#[trace("FSpec-FR-465-AC-7", "FR-383-AC-5", "FSpec-TC-947")]
 #[test]
 fn the_absent_any_and_when_terminals_are_three_clauses() {
     let none = admitted(&flow("on origin", ""));

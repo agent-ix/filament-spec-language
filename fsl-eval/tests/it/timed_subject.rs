@@ -39,6 +39,7 @@ mod paid_initial;
 mod paid_local_loops;
 mod paid_step_copy;
 mod stack_safe_collection_write;
+mod stack_safe_post_routes;
 mod stack_safe_step_value;
 mod task_source_memo;
 

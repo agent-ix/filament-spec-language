@@ -3763,7 +3763,7 @@ fn protocol_roles_bind_to_their_own_model_in_a_two_model_package() {
 }
 
 #[test]
-#[trace("FR-425-AC-13", "FR-1015-AC-15")]
+#[trace("FSpec-FR-425-AC-13", "FR-1015-AC-15")]
 fn whole_model_roles_on_two_selected_models_are_auto_bound() {
     let (exit, value) = export_two_model_protocol(
         "role a on Counter;\nrole b on Spec;\n",

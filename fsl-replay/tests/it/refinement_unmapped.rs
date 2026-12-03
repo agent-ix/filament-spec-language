@@ -1020,7 +1020,7 @@ fn the_most_specific_admitted_row_maps_the_object_whatever_the_row_order() {
 /// decided with the receiver lifted against that row's target type. Reversing
 /// the two object rows preserves both receivers and neither decision is a
 /// `Fault`.
-#[trace("TC-546", "FR-141-AC-16", "FSpec-FR-375-AC-39", "TC-2114")]
+#[trace("TC-546", "FR-141-AC-16", "FSpec-FR-375-AC-39", "FSpec-TC-2114")]
 #[test]
 fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
     let queue = "object Q::Queue from R::Ring {}";

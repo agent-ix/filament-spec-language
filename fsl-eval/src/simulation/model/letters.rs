@@ -25,6 +25,7 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, Meter, NodeKey, ObjectReference, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
 use fsl_semantics::source::{CheckedNode, TemporalClauseNode};
@@ -112,6 +113,7 @@ pub enum LettersPreparationError {
 /// reads that follow. The observation is not charged to the engine's meter,
 /// as `state_predicates` does not charge it; charging it needs a ruling.
 pub struct ClauseLetters<'s, 'a> {
+    identity: IdentityLimits,
     system: &'s ModelSystem<'a>,
     node: ClauseSource<'s>,
     /// Base package bindings extended with literals from this separately
@@ -184,7 +186,21 @@ impl<'a> ModelSystem<'a> {
         &'s self,
         node: &'s TemporalClauseNode,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
-        self.letters(ClauseSource::Source(node))
+        self.clause_letters_with_identity(node, IdentityLimits::default())
+    }
+
+    /// Construct source letters with the operation's canonical identity allowance.
+    /// Observation-document admission continues to use its distinct limits.
+    ///
+    /// # Errors
+    /// As [`Self::clause_letters`].
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn clause_letters_with_identity<'s>(
+        &'s self,
+        node: &'s TemporalClauseNode,
+        identity: IdentityLimits,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
+        self.letters(ClauseSource::Source(node), identity)
     }
 
     /// Prepare source policy letters on the caller's original representation
@@ -244,6 +260,7 @@ impl<'a> ModelSystem<'a> {
             }
         }
         Ok(ClauseLetters {
+            identity: IdentityLimits::default(),
             system: self,
             node: ClauseSource::Source(node),
             first_capture_read: None,
@@ -273,11 +290,28 @@ impl<'a> ModelSystem<'a> {
         clause: &'s CheckedTemporalClause,
         key: &'s NodeKey,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
-        self.letters(ClauseSource::Package {
-            clause,
-            key,
-            use_claim: None,
-        })
+        self.package_clause_letters_with_identity(clause, key, IdentityLimits::default())
+    }
+
+    /// Construct package letters under the operation identity allowance.
+    ///
+    /// # Errors
+    /// As the corresponding default constructor.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn package_clause_letters_with_identity<'s>(
+        &'s self,
+        clause: &'s CheckedTemporalClause,
+        key: &'s NodeKey,
+        identity: IdentityLimits,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
+        self.letters(
+            ClauseSource::Package {
+                clause,
+                key,
+                use_claim: None,
+            },
+            identity,
+        )
     }
 
     /// Prepare letters for the actual package claim under the retained invocation ledger.
@@ -287,19 +321,37 @@ impl<'a> ModelSystem<'a> {
         clause: &'s CheckedTemporalClause,
         claim: &'s filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
+        self.package_clause_letters_for_use_with_identity(clause, claim, IdentityLimits::default())
+    }
+
+    /// Construct package letters under the operation identity allowance.
+    ///
+    /// # Errors
+    /// As the corresponding default constructor.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn package_clause_letters_for_use_with_identity<'s>(
+        &'s self,
+        clause: &'s CheckedTemporalClause,
+        claim: &'s filament_semantic_value::provenance::OccurrenceKey,
+        identity: IdentityLimits,
+    ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         if self.input().reference_budget().is_none() {
             return Err(LettersRefusal::NativeJoinBudgetUnavailable);
         }
-        self.letters(ClauseSource::Package {
-            clause,
-            key: claim.node(),
-            use_claim: Some(claim),
-        })
+        self.letters(
+            ClauseSource::Package {
+                clause,
+                key: claim.node(),
+                use_claim: Some(claim),
+            },
+            identity,
+        )
     }
 
     fn letters<'s>(
         &'s self,
         node: ClauseSource<'s>,
+        identity: IdentityLimits,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         let ValueType::Reference(ref parameter) = node.clause().over().1 else {
             return Err(LettersRefusal::OverNotReference);
@@ -344,6 +396,7 @@ impl<'a> ModelSystem<'a> {
             ClauseSource::Package { .. } => None,
         };
         Ok(ClauseLetters {
+            identity,
             system: self,
             node,
             first_capture_read,
@@ -749,8 +802,8 @@ impl ClauseLetters<'_, '_> {
     fn observe(&self, state: &ModelSimState) -> Result<Rc<Observed>, AtomStop> {
         let key = self
             .system
-            .canonical_state_key_ref(state)
-            .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
+            .canonical_state_key_ref_with_identity(state, self.identity)
+            .map_err(AtomStop::Encoding)?;
         let known = self
             .observed
             .borrow()

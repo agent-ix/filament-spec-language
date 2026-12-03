@@ -624,7 +624,7 @@ fn binder_refuses_unbound_nodes_and_unsupported_forms() {
     );
 }
 
-#[trace("TC-636", "FR-201", "FR-282")]
+#[trace("TC-636")]
 #[test]
 fn cancelled_checker_preserves_cause_before_and_during_graph_reconstruction() {
     let world = world_with(UNLIKELY);
