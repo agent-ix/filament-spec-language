@@ -85,6 +85,7 @@ pub(crate) enum ComponentPass {
 /// adjacency. The caller supplies the original work or cancellation operation;
 /// probability closedness retains its separate successor-edge pass.
 #[allow(clippy::type_complexity)]
+#[implements("FR-921-AC-23")]
 pub(crate) fn component_assignment<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],
@@ -153,6 +154,7 @@ pub(crate) fn component_assignment<E>(
 
 /// Components in ascending least-node order, with ascending members, matching
 /// the node discovery order used by timed certificate witnesses.
+#[implements("FR-245-AC-5", "FR-249-AC-1")]
 pub(crate) fn ordered_components<E>(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],

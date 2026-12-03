@@ -2057,6 +2057,7 @@ struct CheckerGraph {
 /// producer's component labels enter. `tick` is charged once per stack step,
 /// assigned node, predecessor edge and successor edge.
 #[allow(clippy::type_complexity)]
+#[implements("FR-921-AC-23")]
 fn bottom_components(
     edges: &[Vec<usize>],
     reverse: &[Vec<usize>],

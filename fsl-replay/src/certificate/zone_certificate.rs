@@ -4165,6 +4165,7 @@ impl<O> Checker<'_, '_, O> {
     /// divergence the checker cannot rule out. The components are computed
     /// once, under the caller's `cancel`, and divergence is propagated back
     /// along the valid edges.
+    #[implements("FR-245-AC-5")]
     fn divergent(&self) -> Step<Vec<bool>, O> {
         let count = self.certificate.nodes.len();
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];

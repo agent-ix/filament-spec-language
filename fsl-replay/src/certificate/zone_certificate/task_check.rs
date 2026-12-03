@@ -1585,6 +1585,7 @@ struct Divergence {
 
 /// The strongly connected components of the quotient, and with them the
 /// vertices from which a cycle through a positive delay is reachable.
+#[implements("FR-249-AC-1")]
 fn quotient_graph<O>(quotient: &TaskProductQuotient, work: &Work<'_>) -> Step<Divergence, O> {
     let spend = || {
         if work.charge() {
