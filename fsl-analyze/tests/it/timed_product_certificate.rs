@@ -378,12 +378,18 @@ fn check_in_timed_scope(
 }
 
 fn assert_default_work_stop(world: &World, claim: &str, document: &Value) {
-    let Err(ProbabilityDocumentError::Accounting(incomplete)) = check(world, claim, document) else {
-        panic!("the smaller standalone allowance stops before accepting this timed proof");
+    let checked = check(world, claim, document);
+    let Err(ProbabilityDocumentError::Accounting(incomplete)) = checked else {
+        panic!(
+            "the smaller standalone allowance stops before accepting this timed proof: {checked:?}"
+        );
     };
     assert_eq!(incomplete.limit_kind, filament_exact::LimitKind::WorkUnits);
     assert_eq!(incomplete.limit, 1_000_000);
-    assert_eq!(incomplete.charge_point, filament_exact::ChargePoint::GraphEdge);
+    assert_eq!(
+        incomplete.charge_point,
+        filament_exact::ChargePoint::GraphEdge
+    );
 }
 
 pub(crate) fn accepted(world: &World, claim: &str, document: &Value) -> bool {
@@ -1892,15 +1898,19 @@ fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
         "{checked:?}"
     );
     for other in ["workload", "workload-maximum"] {
+        let checked =
+            check_in_timed_scope(&world, "AtLeastMin", &relabelled(&document(&least), other));
         assert!(
-            objective_mismatch(&world, "AtLeastMin", &relabelled(&document(&least), other)),
-            "{other}"
+            matches!(checked, Err(ProbabilityDocumentError::OptimizationMismatch)),
+            "{other}: {checked:?}"
         );
     }
     for other in ["workload", "workload-minimum"] {
+        let checked =
+            check_in_timed_scope(&world, "AtMostMax", &relabelled(&document(&most), other));
         assert!(
-            objective_mismatch(&world, "AtMostMax", &relabelled(&document(&most), other)),
-            "{other}"
+            matches!(checked, Err(ProbabilityDocumentError::OptimizationMismatch)),
+            "{other}: {checked:?}"
         );
     }
 }
