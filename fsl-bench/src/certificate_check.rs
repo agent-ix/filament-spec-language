@@ -23,6 +23,7 @@ use fsl_replay::{
     TemporalCertificateCheck, ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
+use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
 const INPUT_BYTES: usize = 64;
@@ -313,6 +314,7 @@ fn document_limits() -> ProbabilityDocumentLimits {
     }
 }
 
+#[implements("FR-201-AC-9", "FR-201-AC-10")]
 fn probability(mutation: u8, index: usize, byte: u8) {
     let model = base_model("bench/certificate-probability", "probabilistic Same using inf on M under every scheduler on origin { probability >= 0.5 [ eventually holds(true) ] }\n");
     let world = World::build_with_context(&model, &fsl_cst::ParserContext::new())
