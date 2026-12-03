@@ -466,15 +466,21 @@ fn reset_ranks(
     Ok(ranks)
 }
 
+/// The explored prefix and the post-window payoffs at its activation frontier
+/// jointly define the reset process whose certificate is constructed below.
+struct WindowResetBoundary<'a> {
+    prefix: &'a crate::exact_probabilistic::ProbProduct,
+    post_values: &'a [(
+        crate::exact_probabilistic::ProbStateId,
+        filament_exact::Rational,
+    )],
+}
+
 #[implements("FR-196-AC-16", "FR-204-AC-57")]
 #[implements("FR-621-AC-33")]
 fn reset_certificate(
     system: &ModelSystem<'_>,
-    prefix: &crate::exact_probabilistic::ProbProduct,
-    active: &[(
-        crate::exact_probabilistic::ProbStateId,
-        filament_exact::Rational,
-    )],
+    boundary: WindowResetBoundary<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     limits: &crate::exact_probabilistic::ExactProbLimits,
     document_limits: ProbabilityDocumentLimits,
@@ -482,8 +488,9 @@ fn reset_certificate(
     accounting: &mut accounting::Capture,
 ) -> Result<OnEachWindowReset, fsl_replay::ProbabilityDocumentError> {
     use crate::exact_probabilistic::UnboundedObjective;
-    let Some((product, terminal)) = crate::exact_probabilistic::build_reset_process(prefix, active)
-        .map_err(|_| fsl_replay::ProbabilityDocumentError::Unsupported)?
+    let Some((product, terminal)) =
+        crate::exact_probabilistic::build_reset_process(boundary.prefix, boundary.post_values)
+            .map_err(|_| fsl_replay::ProbabilityDocumentError::Unsupported)?
     else {
         return Ok(OnEachWindowReset {
             value: None,
@@ -725,8 +732,10 @@ fn on_each_window_document(
             }
             let reset = reset_certificate(
                 system,
-                &product,
-                &post_values,
+                WindowResetBoundary {
+                    prefix: &product,
+                    post_values: &post_values,
+                },
                 claim,
                 limits,
                 document_limits,

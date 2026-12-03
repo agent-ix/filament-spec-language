@@ -6101,7 +6101,7 @@ fn unavailable_graph_item(
     let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
-    Ok(item_document(
+    item_document(
         document["items"][0].clone(),
         ItemMembers {
             accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(record)
@@ -6117,7 +6117,7 @@ fn unavailable_graph_item(
             disposed: true,
             smt_cross_check_disagreement: None,
         },
-    )?)
+    )
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries

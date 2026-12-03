@@ -99,6 +99,11 @@ fn missing_key() -> RecordingRefusal {
     )
 }
 
+struct DeclaringCase {
+    path: Vec<String>,
+    subject: NodeSubject,
+}
+
 impl ProtocolOrderKeys {
     pub fn subject(&self, node: ProtocolNodeId) -> Result<NodeSubject, RecordingRefusal> {
         self.controls.get(&node).cloned().ok_or_else(missing_key)
@@ -474,11 +479,11 @@ impl<'a> Protocol<'a> {
                 ranged: false,
             }];
             let mut package_binders = vec![program.over.clone()];
-            let mut pending: Vec<(ProtocolNodeId, Option<(Vec<String>, NodeSubject)>)> =
+            let mut pending: Vec<(ProtocolNodeId, Option<DeclaringCase>)> =
                 vec![(program.root, None)];
             while let Some((id, parent_case)) = pending.pop() {
                 let control = program.controls.get(&id)?;
-                if let Some((path, subject)) = parent_case {
+                if let Some(DeclaringCase { path, subject }) = parent_case {
                     let case_id = ProtocolNodeId(controls.len());
                     order_keys.controls.insert(case_id, subject);
                     controls.push(CheckedControl {
@@ -594,13 +599,13 @@ impl<'a> Protocol<'a> {
                         // they never become package node identities or evidence.
                         pending.push((
                             *child,
-                            Some((
+                            Some(DeclaringCase {
                                 path,
-                                NodeSubject {
+                                subject: NodeSubject {
                                     anchor: anchor.clone(),
                                     member: Some(Member::Label(label.clone())),
                                 },
-                            )),
+                            }),
                         ));
                     }
                 } else {

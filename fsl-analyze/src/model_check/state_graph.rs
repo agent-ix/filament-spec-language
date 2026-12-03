@@ -886,7 +886,7 @@ fn check_state_graph_with_accounting(
         fingerprint: request.fingerprint,
         spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
     }
-    .run(initial, accounting.as_deref_mut())?;
+    .run(initial, accounting)?;
     let items = views
         .iter()
         .zip(&request.items)

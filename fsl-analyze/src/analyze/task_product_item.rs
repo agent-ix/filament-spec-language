@@ -205,9 +205,11 @@ pub(super) fn item<'a>(
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
                         &product,
                         certificate_simulation,
-                        &model,
-                        checked_claim,
-                        &claim,
+                        TaskProofClaim {
+                            model: &model,
+                            checked_claim,
+                            claim: &claim,
+                        },
                         bounds,
                         cancel,
                         &mut accounting,
@@ -677,6 +679,12 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
     }
 }
 
+struct TaskProofClaim<'a> {
+    model: &'a str,
+    checked_claim: &'a fsl_semantics::check::CheckedScheduleClaim,
+    claim: &'a OccurrenceKey,
+}
+
 /// Source closure or the symbolic task pass, then FR-418's checker.
 ///
 /// The engine closes its source graph without a reachable release, or explores
@@ -688,14 +696,17 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
 fn prove<'a>(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-    model: &str,
-    checked_claim: &fsl_semantics::check::CheckedScheduleClaim,
-    claim: &OccurrenceKey,
+    selected: TaskProofClaim<'_>,
     bounds: super::EngineBounds,
     cancel: &filament_exact::Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> TaskProof {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
+    let TaskProofClaim {
+        model,
+        checked_claim,
+        claim,
+    } = selected;
     let fault = || TaskProof {
         verdict: ProofVerdict::Fault,
         certificate: None,

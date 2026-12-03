@@ -30,8 +30,6 @@ use fsl_semantics::check::{AbstractSide, Capability, CheckedRefinement, Declarat
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
 
-use fsl_foundation::budget::Budget;
-
 use super::items::model_refusal;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
@@ -98,7 +96,6 @@ pub(super) fn refinement_item<'a>(
             fsl_route::Mode::Bounded,
             en1::BACKEND_ID,
             move |cancel| {
-                let retained = limits.engines.item_budget(limits.accounting, cancel);
                 run(
                     index,
                     RefinementTarget {
@@ -109,8 +106,7 @@ pub(super) fn refinement_item<'a>(
                     &concrete,
                     abstract_initial,
                     &form,
-                    limits.model_check_search,
-                    &retained,
+                    &limits,
                     cancel,
                 )
             },
@@ -134,8 +130,7 @@ fn run(
     concrete: &ModelSimulationRequest<'_>,
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
-    search: super::ModelCheckSearchOptions,
-    retained: &Budget,
+    limits: &AnalyzeLimits,
     cancel: &Cancel,
 ) -> EngineReport {
     let RefinementTarget {
@@ -143,6 +138,8 @@ fn run(
         package,
         claim,
     } = target;
+    let search = limits.model_check_search;
+    let retained = limits.engines.item_budget(limits.accounting, cancel);
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     super::accounting::update(&mut accounting, |core| {
         core.set_limit("max_candidates", concrete.expansion.max_candidates)?;
@@ -174,7 +171,7 @@ fn run(
                 abstract_protocol_binding: None,
                 max_depth: form.max_depth,
                 limits: form.limits,
-                retained: Some(retained),
+                retained: Some(&retained),
             },
             cancel,
             &mut accounting,
@@ -216,7 +213,7 @@ fn run(
                 &systems,
                 payload,
                 &form.limits,
-                Some(retained),
+                Some(&retained),
             )?;
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
                 steps = Some(counterexample_steps(refinement, &systems, mapped)?);
@@ -341,10 +338,6 @@ impl<'a> PackageRefinementSubject<'a> {
                     meter: self.limits.accounting,
                     emit: self.limits.emit,
                 };
-                let retained = self
-                    .limits
-                    .engines
-                    .item_budget(self.limits.accounting, cancel);
                 run(
                     index,
                     RefinementTarget {
@@ -355,8 +348,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
-                    self.limits.model_check_search,
-                    &retained,
+                    &self.limits,
                     cancel,
                 )
             },
