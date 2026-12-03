@@ -687,6 +687,9 @@ impl SourceGraph {
         let scoped = system
             .scoped_probability_worker(work.clone(), cancel)
             .map_err(|failure| match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
+                    stop,
+                ) => ProductRefusal::Expansion(stop),
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     ProductRefusal::Admission(failure)
                 }

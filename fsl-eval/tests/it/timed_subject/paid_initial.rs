@@ -191,7 +191,7 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
                 &mut denied,
                 &Cancel::new()
             ),
-            Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+            Err(ModelKeyError::Denied)
         ));
     }
 }
