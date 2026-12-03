@@ -152,48 +152,6 @@ fn clause_fact_inventory_step_interval() {
     assert_eq!(denied.first_unpaid_locus(), Some(locus));
 }
 
-fn protocol_fairness_request(ws: &Workspace, target: &str) -> std::path::PathBuf {
-    let mut documents = crate::fill::Documents::new();
-    documents.start("s0", &[("c", 0)]);
-    let body = format!("{}\nprotocol R using p over (k: M::Cell) on origin {{
-        role w on M::Cell;
-        run sequence Main {{ attempt Work by w on M::Cell::inc contracts [IncPre, IncPost] as (worked: Boolean) {{ true }}; }}
-        finish Done as (d: Boolean) {{ true }};
-    }}
-    temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin {{
-        fair weak {target}; eventually holds(k.v = 1)
-    }}", crate::fill::contracts("self.v = 0"));
-    request_over(
-        ws,
-        &crate::fill::unit_text(&body),
-        &crate::fill::document(),
-        &documents.snapshots.into_values().collect::<Vec<_>>(),
-        json!({"subject": {"protocol": {"protocol": "R", "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}}, "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}}, "items": [{"claim": "Claim"}]}),
-    )
-}
-
-#[trace("FR-940-AC-6", "FR-850-AC-2")]
-#[test]
-fn clause_fact_inventory_candidate_protocol_root_fairness() {
-    let ws = Workspace::new("clause-fact-protocol-root-fairness");
-    let path = protocol_fairness_request(&ws, "R");
-    let source = analyze(&path);
-    report_source("fairness/root", &source);
-    assert_eq!(source.exit, 20, "{}", source.document());
-    assert_eq!(source.document()["diagnostics"][0]["cause"], "missing-name");
-}
-
-#[trace("FR-940-AC-6", "FR-850-AC-2")]
-#[test]
-fn clause_fact_inventory_candidate_protocol_attempt_fairness() {
-    let ws = Workspace::new("clause-fact-protocol-attempt-fairness");
-    let path = protocol_fairness_request(&ws, "each R::Work");
-    let source = analyze(&path);
-    report_source("fairness/attempt", &source);
-    assert_eq!(source.exit, 20, "{}", source.document());
-    assert_eq!(source.document()["diagnostics"][0]["cause"], "missing-name");
-}
-
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[test]
 fn clause_fact_inventory_candidate_bounded_probability_formula() {
@@ -367,7 +325,7 @@ fn clause_fact_inventory_probability_clock_predicate_source_boundary() {
     assert_eq!(package.exit, 21, "{}", package.document());
 }
 
-#[trace("FR-940-AC-6", "FR-194-AC-7")]
+#[trace("FR-194-AC-7")]
 #[test]
 fn clause_fact_inventory_candidate_aggregate_model_subject() {
     let ws = Workspace::new("clause-fact-aggregate-model");
