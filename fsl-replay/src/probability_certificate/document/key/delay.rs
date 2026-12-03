@@ -166,7 +166,7 @@ pub fn digital_probability_product_key_with_delay(
                 unit,
                 amounts,
             })
-            .map(ProbabilityProductKey),
+            .map(ProbabilityProductKey::from_canonical_bytes),
         None => Err(ModelKeyError::Unsupported("digital product is an array")),
     };
     quire_canonical::drop_value(product);

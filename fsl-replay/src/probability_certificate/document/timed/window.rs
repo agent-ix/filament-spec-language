@@ -1079,6 +1079,11 @@ impl WindowWatch<'_> {
 }
 
 impl Keyed {
+    #[implements("FR-921-AC-38")]
+    pub(super) fn delay_weighted(&self) -> bool {
+        self.query.delay_scale().is_some()
+    }
+
     /// Physical duration sums in the original model unit. The window clock
     /// is the denominator's authoritative elapsed-tick counter.
     #[implements("FR-196-AC-32", "FR-920-AC-15", "FR-921-AC-38")]

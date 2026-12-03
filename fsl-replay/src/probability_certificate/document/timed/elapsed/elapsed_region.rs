@@ -1167,7 +1167,7 @@ impl Context<'_, '_, '_> {
                     self.storage,
                     &mut captured,
                     &mut queue,
-                    &|state| {
+                    &|state, work| {
                         digital_key(
                             self.system,
                             self.timed,
@@ -1176,6 +1176,7 @@ impl Context<'_, '_, '_> {
                             &self.caps,
                             self.scale,
                             self.window,
+                            Some(work),
                         )
                     },
                 )?;
@@ -1269,7 +1270,7 @@ impl Context<'_, '_, '_> {
                         self.storage,
                         &mut captured,
                         &mut queue,
-                        &|state| {
+                        &|state, work| {
                             digital_key(
                                 self.system,
                                 self.timed,
@@ -1278,6 +1279,7 @@ impl Context<'_, '_, '_> {
                                 &self.caps,
                                 self.scale,
                                 self.window,
+                                Some(work),
                             )
                         },
                     )?;

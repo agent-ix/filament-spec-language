@@ -922,6 +922,8 @@ fn digital_state_key(
         &caps,
         subject.grid,
         subject.bound,
+        // Concrete run matching derives only non-window phases.
+        None,
     )?;
     let key = match subject.activation_binding {
         Some(instance) => super::window::activation_key(&key, instance)

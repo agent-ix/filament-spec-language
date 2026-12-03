@@ -3937,12 +3937,12 @@ fn enumerate_digital_deadline(
         &caps,
         key_scale,
         deadline,
-        &mut window::Arithmetic {
+        Some(&mut window::Arithmetic {
             limits,
             meter,
             storage,
             cancel,
-        },
+        }),
     )?;
     reserve_storage(
         storage,
@@ -4143,7 +4143,14 @@ fn enumerate_digital_deadline(
                 &mut pending,
                 &|state, work| {
                     digital_key(
-                        system, timed, binding, state, &caps, key_scale, deadline, work,
+                        system,
+                        timed,
+                        binding,
+                        state,
+                        &caps,
+                        key_scale,
+                        deadline,
+                        Some(work),
                     )
                 },
             )?;
@@ -4224,12 +4231,12 @@ fn enumerate_digital_deadline(
                     &caps,
                     key_scale,
                     deadline,
-                    &mut window::Arithmetic {
+                    Some(&mut window::Arithmetic {
                         limits,
                         meter,
                         storage,
                         cancel,
-                    },
+                    }),
                 )?;
                 admit_region_state(
                     target.clone(),
@@ -4398,7 +4405,14 @@ fn enumerate_digital_deadline(
                 &mut pending,
                 &|state, work| {
                     digital_key(
-                        system, timed, binding, state, &caps, key_scale, deadline, work,
+                        system,
+                        timed,
+                        binding,
+                        state,
+                        &caps,
+                        key_scale,
+                        deadline,
+                        Some(work),
                     )
                 },
             )?;
@@ -4583,12 +4597,12 @@ fn enumerate_digital_deadline(
                     &caps,
                     key_scale,
                     deadline,
-                    &mut window::Arithmetic {
+                    Some(&mut window::Arithmetic {
                         limits,
                         meter,
                         storage,
                         cancel,
-                    },
+                    }),
                 )?;
                 admit_region_state(
                     target.clone(),
@@ -5613,12 +5627,6 @@ fn enumerate_region_deadline(
                     subdivisions,
                     key_scale,
                     deadline,
-                    &mut window::Arithmetic {
-                        limits,
-                        meter,
-                        storage,
-                        cancel,
-                    },
                 )?;
                 admit_region_state(
                     target.clone(),
@@ -5685,12 +5693,6 @@ fn enumerate_region_deadline(
                     subdivisions,
                     key_scale,
                     deadline,
-                    &mut window::Arithmetic {
-                        limits,
-                        meter,
-                        storage,
-                        cancel,
-                    },
                 )?;
                 admit_region_state(
                     target.clone(),
@@ -5748,12 +5750,6 @@ fn enumerate_region_deadline(
                     subdivisions,
                     key_scale,
                     deadline,
-                    &mut window::Arithmetic {
-                        limits,
-                        meter,
-                        storage,
-                        cancel,
-                    },
                 )?;
                 admit_region_state(
                     entry_key.clone(),
@@ -6255,7 +6251,7 @@ fn digital_key(
     caps: &[u64],
     scale: u64,
     deadline: u64,
-    work: &mut window::Arithmetic<'_>,
+    mut work: Option<&mut window::Arithmetic<'_>>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let (discrete_bytes, _) = system
         .state_key(
@@ -6316,7 +6312,12 @@ fn digital_key(
         // clock slot, with its own monitor and accumulator members.
         // Before an `on each` guard first holds no window product has started.
         let started = !keyed.pending;
-        let delay_sums = if started {
+        let delay_sums = if started && keyed.delay_weighted() {
+            // Concrete run matching only derives non-window phases. A Delay
+            // window always requires the original item's accounting scope.
+            let work = work
+                .as_deref_mut()
+                .ok_or(ProbabilityDocumentError::Malformed)?;
             keyed.delay_sums(work)?
         } else {
             None
@@ -6341,6 +6342,7 @@ fn digital_key(
             window: started.then_some((deadline, keyed.window.w)),
         };
         if let Some((true_sum, total_sum)) = delay_sums {
+            let work = work.ok_or(ProbabilityDocumentError::Malformed)?;
             let mut admission = crate::probability_certificate::ProbabilityKeyAdmission::new(
                 work.meter,
                 work.storage,
@@ -6459,7 +6461,16 @@ fn next_digital_delay(
     cancel: &Cancel,
     work: &mut window::Arithmetic<'_>,
 ) -> Result<Option<(ProbabilityProductKey, RegionState)>, ProbabilityDocumentError> {
-    let current_key = digital_key(system, timed, binding, current, caps, scale, deadline, work)?;
+    let current_key = digital_key(
+        system,
+        timed,
+        binding,
+        current,
+        caps,
+        scale,
+        deadline,
+        Some(work),
+    )?;
     let delta = rational_units(1, scale)?;
     let mut state = current.clone();
     // An undecided window measure stays open at its cap `w = H + 1` (a
@@ -6499,7 +6510,14 @@ fn next_digital_delay(
             tied: Vec::new(),
         };
         let key = digital_key(
-            system, timed, binding, &reached, caps, scale, deadline, work,
+            system,
+            timed,
+            binding,
+            &reached,
+            caps,
+            scale,
+            deadline,
+            Some(work),
         )?;
         if key != current_key {
             return Ok(Some((key, reached)));
@@ -6543,7 +6561,16 @@ fn digital_idle_delay(
     else {
         return Ok(None);
     };
-    let key = digital_key(system, timed, binding, &state, caps, scale, deadline, work)?;
+    let key = digital_key(
+        system,
+        timed,
+        binding,
+        &state,
+        caps,
+        scale,
+        deadline,
+        Some(work),
+    )?;
     Ok(Some((key, state)))
 }
 
@@ -7071,12 +7098,12 @@ fn digital_discrete_delay_choice(
                 caps,
                 scale,
                 deadline,
-                &mut window::Arithmetic {
+                Some(&mut window::Arithmetic {
                     limits,
                     meter,
                     storage,
                     cancel,
-                },
+                }),
             )?;
             admit_region_state(target.clone(), delayed, reached, pending, limits, storage)?;
             append_checker_edge(
@@ -7123,12 +7150,12 @@ fn digital_discrete_delay_choice(
                     caps,
                     scale,
                     deadline,
-                    &mut window::Arithmetic {
+                    Some(&mut window::Arithmetic {
                         limits,
                         meter,
                         storage,
                         cancel,
-                    },
+                    }),
                 )?;
                 admit_region_state(
                     target.clone(),
@@ -7712,7 +7739,7 @@ impl WorkloadRun<'_, '_> {
                 self.caps,
                 self.scale,
                 self.deadline,
-                work,
+                Some(work),
             )? == digital_key(
                 self.system,
                 self.timed,
@@ -7721,7 +7748,7 @@ impl WorkloadRun<'_, '_> {
                 self.caps,
                 self.scale,
                 self.deadline,
-                work,
+                Some(work),
             )?;
             if same {
                 forever = true;
@@ -7856,12 +7883,12 @@ impl WorkloadRun<'_, '_> {
                 self.caps,
                 self.scale,
                 self.deadline,
-                &mut window::Arithmetic {
+                Some(&mut window::Arithmetic {
                     limits: self.limits,
                     meter,
                     storage,
                     cancel: self.cancel,
-                },
+                }),
             )?;
             admit_region_state(
                 target.clone(),
@@ -7954,10 +7981,10 @@ fn digital_workload_choices(
     let trajectory = run.trajectory(
         current,
         &mut window::Arithmetic {
-            limits,
+            limits: run.limits,
             meter,
             storage,
-            cancel,
+            cancel: run.cancel,
         },
     )?;
     let windows = run.windows(&trajectory)?;
