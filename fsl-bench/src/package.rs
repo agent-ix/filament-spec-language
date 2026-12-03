@@ -83,6 +83,24 @@ pub const MODEL_COUNTS: [usize; 3] = [1, 10, 100];
 /// The emission scaling points used to measure timed-model package emission.
 pub const EMIT_MODEL_COUNTS: [usize; 6] = [1, 10, 100, 250, 500, 1_000];
 
+// Fixed benchmark phase policy: strict admission measures completed reads.
+// I2 work is independent of the scalar evaluation work in world::AMPLE.
+const I2_WORK_UNITS: u64 = 1 << 30;
+
+/// Strict-read limits shared by the timed package/read axis and its probes:
+/// 2^30 I2 work units, with all byte, storage and structural bounds unchanged.
+#[must_use]
+pub fn read_limits() -> fsl_package::V2ReadLimits {
+    fsl_package::V2ReadLimits::bounded(1 << 24).with_work(I2_WORK_UNITS)
+}
+
+fn replay_stage_limits() -> std::collections::BTreeMap<String, u64> {
+    std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::I2WorkUnits.name().to_owned(),
+        I2_WORK_UNITS,
+    )])
+}
+
 /// Build the checked-domain inputs for one workload size.
 ///
 /// # Panics
@@ -199,7 +217,7 @@ pub fn replay_request(
         backend: "fsl-bench".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         accounting_limits: crate::world::AMPLE,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
@@ -435,7 +453,7 @@ impl ReplayProbeArtifact {
             backend: "fsl-bench".to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
             accounting_limits: crate::world::AMPLE,
-            stage_limits: std::collections::BTreeMap::new(),
+            stage_limits: replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,
             declared_domains: Vec::new(),
@@ -600,7 +618,7 @@ mod tests {
                 fsl_semantics::library::LibraryName::new("package")
                     .expect("benchmark library identity"),
                 &fixture.packages,
-                fsl_package::V2ReadLimits::bounded(1 << 24),
+                super::read_limits(),
                 fsl_package::EmitLimits::new(1 << 32),
                 fsl_package::SourceWitnessSupplier::new(&fixture.emission),
             );
@@ -627,6 +645,59 @@ mod tests {
             let result = fsl_replay::replay(request, limits);
             assert!(result.is_ok(), "M={count} replay succeeds: {result:?}");
         }
+    }
+
+    #[trace("FR-255-AC-1", "FR-255-AC-17")]
+    #[test]
+    fn package_read_honors_zero_i2_work() {
+        let fixture = super::fixture(1).expect("timed package fixture compiles");
+        let result = fsl_package::read_evaluation_emission(
+            fixture.checked.package(),
+            &fixture.emission,
+            fsl_semantics::library::LibraryName::new("package")
+                .expect("benchmark library identity"),
+            &fixture.packages,
+            super::read_limits().with_work(0),
+            fsl_package::EmitLimits::new(1 << 32),
+            fsl_package::SourceWitnessSupplier::new(&fixture.emission),
+        );
+        let Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) = result else {
+            panic!("zero I2 work must refuse the checked package read");
+        };
+        let fsl_foundation::diagnostic::StageFailure::Limit(limit) = *refusal else {
+            panic!("zero I2 work must return a typed stage limit: {refusal:?}");
+        };
+        assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+        assert_eq!(limit.configured_bound(), 0);
+        assert!(
+            limit.actual() > 0,
+            "the first positive work charge is refused"
+        );
+    }
+
+    #[trace("FR-255-AC-1", "FR-255-AC-17")]
+    #[test]
+    fn replay_request_honors_zero_i2_work() {
+        let fixture = super::fixture(1).expect("timed replay fixture compiles");
+        let unit = source(1);
+        let invocation = super::invocation_reference();
+        let mut request =
+            super::replay_request(&fixture, &unit, &invocation).expect("request builds");
+        request
+            .stage_limits
+            .insert(fsl_foundation::Setting::I2WorkUnits.name().to_owned(), 0);
+        let result = fsl_replay::replay(request, fsl_replay::ReplayLimits::default());
+        let Err(fsl_replay::ReplayRefusal::PackageWithIdentity { refusal, .. }) = result else {
+            panic!("zero I2 work must refuse replay package admission: {result:?}");
+        };
+        assert_eq!(refusal.code(), fsl_foundation::Code::StageLimitExceeded);
+        let limit = refusal.limit().expect("typed I2 reader limit");
+        assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+        assert_eq!(limit.configured_bound(), 0);
+        assert!(
+            limit.actual() > 0,
+            "the first positive work charge is refused"
+        );
     }
 
     #[trace("NFR-141-AC-3")]
@@ -664,6 +735,7 @@ mod tests {
         assert_eq!(rebuilt.source_invocation, request.source_invocation);
         assert_eq!(rebuilt.byte_provision, request.byte_provision);
         assert_eq!(rebuilt.documents, request.documents);
+        assert_eq!(rebuilt.stage_limits, request.stage_limits);
         std::fs::remove_file(path).expect("artifact removed");
     }
 

@@ -3,9 +3,7 @@
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use fsl_bench::{package, widen};
-use fsl_package::{
-    emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier, V2ReadLimits,
-};
+use fsl_package::{emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
 use fsl_semantics::library::LibraryName;
 use std::hint::black_box;
 use std::time::Duration;
@@ -46,7 +44,7 @@ fn package_axes(criterion: &mut Criterion) {
         }
         let fixture = package::fixture(count).expect("timed package fixture compiles");
         let identity = LibraryName::new("package").expect("benchmark library identity");
-        let read_limits = V2ReadLimits::bounded(1 << 24);
+        let read_limits = package::read_limits();
         let mut read_group = criterion.benchmark_group("package/read");
         read_group.sample_size(10);
         read_group.measurement_time(Duration::from_secs(4));

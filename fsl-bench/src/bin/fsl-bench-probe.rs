@@ -271,7 +271,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     };
     let read_identity =
         fsl_semantics::library::LibraryName::new("package").expect("benchmark library identity");
-    let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let read_limits = package::read_limits();
     let witness_supplier = fsl_package::SourceWitnessSupplier::new(&fixture.emission);
     let started = Instant::now();
     let parse_calls: Option<u64> = None;
