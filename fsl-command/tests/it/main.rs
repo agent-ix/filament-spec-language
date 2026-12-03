@@ -18,6 +18,7 @@ mod fr311_s3_forms;
 mod inspect_handoff_locus;
 mod integer_division_request;
 mod missing_selection_schema;
+mod model_systems_admission;
 mod model_unit_request;
 mod native_source_projection;
 mod native_workflow_family_cases;
