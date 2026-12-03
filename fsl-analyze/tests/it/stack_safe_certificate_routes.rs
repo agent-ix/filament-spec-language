@@ -16,9 +16,9 @@ use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::{CheckedPackage, V2ReadLimits};
 use fsl_replay::{
-    check_closure, check_components, CertificateRequest, CheckItem, ClauseIdentity,
+    check_closure, check_components, CertificateRequest, Certification, CheckItem, ClauseIdentity,
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ProofCertificate, TemporalCertificateCheck,
+    ProofBasis, ProofCertificate, TemporalCertificateCheck, TerminalValue,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
 use fsl_semantics::check::{
@@ -519,13 +519,26 @@ fn stack_safe_prove_provider_deep() {
             Default::default(),
         );
         assert_eq!(results.records.len(), 1);
+        assert!(matches!(
+            results.records[0].value(),
+            TerminalValue::Proved {
+                basis: ProofBasis::Exhaustive,
+                certification: Certification::Certified,
+            }
+        ));
+        assert!(results.counterexamples.is_empty());
         let document = serde_json::to_value(results.document().expect("the proof document writes"))
             .expect("JSON");
-        assert_eq!(
-            document["items"][0]["record"]["result"],
-            json!("proved"),
-            "{document}"
-        );
+        assert_eq!(document["format"], json!("filament-outcome/1"));
+        assert_eq!(document["operation"], json!("analyze"));
+        assert_eq!(document["category"], json!("success"), "{document}");
+        assert_eq!(document["last_stage"], json!("S6c"));
+        let item = &document["items"][0];
+        assert_eq!(item["request_index"], json!(0));
+        assert_eq!(item["category"], json!("success"));
+        assert_eq!(item["basis"], json!({"type": "exhaustive"}));
+        assert_eq!(item["certification"], json!("certified"));
+        assert_eq!(item["result"], json!("proved"), "{document}");
     });
 }
 
