@@ -147,7 +147,7 @@ fn policy_action(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-203-AC-32")]
+#[implements("FR-196-AC-9", "FR-203-AC-32")]
 #[ix_trace_rs::string_edge]
 pub(super) fn check(
     system: &ModelSystem<'_>,
