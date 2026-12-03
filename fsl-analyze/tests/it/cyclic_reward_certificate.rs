@@ -579,7 +579,7 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         assert!(probe.has_reached(fsl_replay::RewardProbabilityPhase::Progress));
     }
 
-    let mut nondeterministic = source.clone();
+    let mut nondeterministic = source;
     let after = "post Aftered using v on M::Item::after { self.phase = 2 }";
     assert!(nondeterministic.body.contains(after));
     nondeterministic.body = nondeterministic
