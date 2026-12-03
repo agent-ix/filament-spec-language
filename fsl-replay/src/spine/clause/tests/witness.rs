@@ -1236,8 +1236,11 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
     for target in [json!(null), json!(0), json!([]), unknown] {
         let mut invalid = written.clone();
         invalid["extraction"]["outcome"]["diagnostics"][0]["targetSpan"] = target;
-        let error = crate::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
-            .expect_err("invalid optional targetSpan must refuse");
+        let Err(error) =
+            crate::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
+        else {
+            panic!("invalid optional targetSpan must refuse");
+        };
         assert!(error.to_string().contains("targetSpan"), "{error}");
     }
 }
