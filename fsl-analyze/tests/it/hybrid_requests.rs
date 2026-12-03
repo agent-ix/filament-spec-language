@@ -1220,8 +1220,7 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
 }
 
 /// FR-1021-AC-1 and FR-1021-AC-3: the provider receives the candidate with its
-/// exact Rational schedule, and the exact checker keeps the authored guard
-/// crossing at dwell eight.
+/// exact Rational schedule, and its enclosure proves the jump at the horizon.
 #[test]
 #[trace("TC-3035", "FR-1021-AC-1", "FR-1021-AC-3")]
 fn a_plan_validation_item_uses_the_exact_rational_guard_crossing() {
@@ -1271,6 +1270,14 @@ synthesis Reach using p grammar Tank domain Lengths
         serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
     assert_eq!(result.exit_code, 0, "{outcome}");
     assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
+    assert_eq!(
+        outcome["synthesis"]["certification"], "certified",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["synthesis"]["certificate"]["accepted"], true,
+        "{outcome}"
+    );
     assert_eq!(outcome["synthesis"]["plan"]["length"], 1, "{outcome}");
     assert_eq!(
         outcome["synthesis"]["plan"]["steps"][0]["delay"],
@@ -1435,6 +1442,59 @@ synthesis Reach using p grammar Tank domain Lengths
     );
 }
 
+/// FR-1021-AC-1: a scheduled dwell is accepted only when its whole nonlinear
+/// flow enclosure reaches the guard; a point/Euler endpoint is insufficient.
+#[test]
+#[trace("FR-1021-AC-1", "FSpec-FR-819-AC-1")]
+fn a_hybrid_plan_rejects_an_euler_only_nonlinear_guard_crossing() {
+    let workspace = Workspace::new("fr-1021-ac-1-hybrid-plan-nonlinear-boundary");
+    let unit = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.timed/v1";
+dimension Time;
+unit s : Time = rational(1, 1);
+hybrid Decay using p {
+  initial { mode Fill when { x = 10 and t = 0 }; }
+  mode Fill invariant { x >= 0 and t <= 1 } flow { x' = -x; t' = 1; }
+    transition to Drain when { x <= 5 } reset { x = x and t = t };
+  mode Drain invariant { x >= 0 } flow { x' = 0; t' = 0; }
+}
+type Lengths = Int[1, 1];
+synthesis Reach using p grammar Decay domain Lengths
+  satisfies { Reach.final.mode = Decay::Mode::Drain };
+"#;
+    workspace.write("unit.native", unit.as_bytes());
+    let request = workspace.write(
+        "request.json",
+        json!({"format": "native-run/1", "request": {
+            "models": [],
+            "program": {"source": {"file": "unit.native", "authority": "test",
+                "identity": "fr-1021-ac-1-hybrid-plan-nonlinear-boundary", "document": "HybridPlan", "formal_revision": 1}},
+            "synthesis": {"declaration": "Reach", "dwell_grid": {
+                "type": "rational", "numerator": "1", "denominator": "2"}}
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+
+    let result = fsl_command::command::run_with_providers(
+        &request,
+        &crate::analyze_cli_support::Fr290,
+        vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the nonlinear hybrid plan is evaluated by the reference provider");
+    let outcome: Value =
+        serde_json::from_str(&result.value.to_string()).expect("the result is JSON");
+    assert_eq!(result.exit_code, 0, "{outcome}");
+    assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
+    assert_eq!(
+        outcome["synthesis"]["plan"]["steps"][0]["delay"],
+        json!({"type": "rational", "numerator": "1", "denominator": "1"}),
+        "the 1/2 Euler estimate is not a guard proof; the sound enclosure reaches x <= 5 only at dwell 1: {outcome}"
+    );
+}
+
 /// FR-1021-AC-1: an already-satisfied final-mode goal remains feasible for
 /// the empty schedule after adding the terminal-layer witness interval.
 #[test]
@@ -1495,6 +1555,108 @@ synthesis Reach using p grammar Tank domain Lengths
         outcome["synthesis"]["objective"]["value"],
         json!({"type": "rational", "numerator": "0", "denominator": "1"})
     );
+}
+
+/// FR-1021-AC-1: the h >= 12 goal is certified infeasible, a run without a
+/// hybrid provider is unsupported, and a request without dwell_grid is refused.
+#[test]
+#[trace("FR-1021-AC-1")]
+fn a_hybrid_plan_preserves_infeasible_unsupported_and_missing_grid_outcomes() {
+    let workspace = Workspace::new("fr-1021-ac-1-hybrid-plan-controls");
+    let write_request = |identity: &str, goal: &str, grid: bool| {
+        let unit = format!(
+            r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+hybrid Tank using p {{
+  initial {{ mode Fill when {{ h = 0 }}; }}
+  mode Fill invariant {{ h <= 10 }} flow {{ h' = 1; }}
+    transition to Drain when {{ h >= 8 }} reset {{ h = h }};
+  mode Drain invariant {{ h >= 0 }} flow {{ h' = -2; }}
+}}
+type Lengths = Int[0, 1];
+synthesis Reach using p grammar Tank domain Lengths
+  satisfies {{ {goal} }};
+"#
+        );
+        workspace.write(&format!("{identity}.native"), unit.as_bytes());
+        let mut synthesis = json!({"declaration": "Reach"});
+        if grid {
+            synthesis["dwell_grid"] = json!({
+                "type": "rational", "numerator": "1", "denominator": "1"
+            });
+        }
+        workspace.write(
+            &format!("{identity}.json"),
+            json!({"format": "native-run/1", "request": {
+                "models": [],
+                "program": {"source": {"file": format!("{identity}.native"),
+                    "authority": "test", "identity": identity,
+                    "document": "HybridPlan", "formal_revision": 1}},
+                "synthesis": synthesis
+            }})
+            .to_string()
+            .as_bytes(),
+        )
+    };
+
+    let infeasible_request = write_request("h12-infeasible", "Reach.final.h >= 12", true);
+    let infeasible = fsl_command::command::run_with_providers(
+        &infeasible_request,
+        &crate::analyze_cli_support::Fr290,
+        vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the h >= 12 plan is evaluated");
+    let infeasible_outcome: Value =
+        serde_json::from_str(&infeasible.value.to_string()).expect("the result is JSON");
+    assert_eq!(infeasible.exit_code, 10, "{infeasible_outcome}");
+    assert_eq!(infeasible_outcome["synthesis"]["status"], "infeasible");
+    assert_eq!(
+        infeasible_outcome["synthesis"]["certification"],
+        "certified"
+    );
+    assert_eq!(
+        infeasible_outcome["synthesis"]["certificate"]["accepted"], true,
+        "the infeasibility is backed by the ordinary FR-193 enclosure: {infeasible_outcome}"
+    );
+
+    let unsupported_request =
+        write_request("no-provider", "Reach.final.mode = Tank::Mode::Drain", true);
+    let unsupported =
+        fsl_command::command::run(&unsupported_request, &crate::analyze_cli_support::Fr290)
+            .expect("missing hybrid provider produces the specified unsupported result");
+    let unsupported_outcome: Value =
+        serde_json::from_str(&unsupported.value.to_string()).expect("the result is JSON");
+    assert_eq!(unsupported.exit_code, 21, "{unsupported_outcome}");
+    assert_eq!(unsupported_outcome["synthesis"]["status"], "unsupported");
+    assert_eq!(
+        unsupported_outcome["synthesis"]["cause"]["dynamics"],
+        "hybrid-dynamics"
+    );
+
+    let missing_grid_request = write_request(
+        "missing-grid",
+        "Reach.final.mode = Tank::Mode::Drain",
+        false,
+    );
+    let refusal = fsl_command::command::run_with_providers(
+        &missing_grid_request,
+        &crate::analyze_cli_support::Fr290,
+        vec![Engine::hybrid_reference().expect("the reference provider registers")],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect_err("missing dwell_grid is refused before provider execution");
+    assert!(matches!(
+        refusal.cause,
+        fsl_command::command::RunCause::SynthesisRequest {
+            ref path,
+            code: fsl_foundation::Code::InvalidRuntimeInput,
+            cause: "missing-member",
+            ..
+        } if path == "/request/synthesis/dwell_grid"
+    ));
 }
 
 #[derive(Debug)]

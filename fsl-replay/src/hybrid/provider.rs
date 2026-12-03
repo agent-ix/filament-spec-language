@@ -639,7 +639,7 @@ mod plan_schedule_tests {
     }
 
     #[test]
-    #[trace("FR-1021-AC-3")]
+    #[trace("FR-1021-AC-1")]
     fn a_conjunctive_guard_requires_a_supported_boundary_crossing() {
         let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap();
         let one = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();

@@ -315,6 +315,7 @@ struct IncompleteResultInput<'a> {
 struct CandidateModelNames<'a> {
     clock: &'a str,
     elapsed: &'a str,
+    step: &'a str,
     goal_flag: &'a str,
     layer_prefix: &'a str,
     goal_marker: usize,
@@ -416,64 +417,6 @@ fn proved_result(input: PlanResultInput<'_>) -> super::RunResult {
             PlanDisposition::Feasible => 0,
             PlanDisposition::Infeasible => 10,
         },
-        value: super::output::NativeResult::synthesis_document(json!({"synthesis": document})),
-        outcome: None,
-        requirements: None,
-        sources,
-    }
-}
-
-#[implements("FR-1021-AC-1")]
-fn exact_feasible_result(
-    package: &str,
-    declaration: &str,
-    request: &super::plan_request::PlanRequest,
-    schedule: &[ScheduledTransition],
-    states: Vec<Value>,
-    counts: PlanCounts,
-    sources: crate::Sources,
-) -> super::RunResult {
-    let elapsed = schedule
-        .iter()
-        .fold(Rational::from_integer(Integer::zero()), |total, step| {
-            total.add(&step.dwell)
-        });
-    let rational = |value: &Rational| {
-        json!({
-            "type": "rational",
-            "numerator": value.numerator().to_string(),
-            "denominator": value.denominator().to_string(),
-        })
-    };
-    let steps = schedule
-        .iter()
-        .enumerate()
-        .map(|(index, step)| {
-            json!({
-                "index": index,
-                "operation": step.operation,
-                "arguments": [],
-                "delay": rational(&step.dwell),
-            })
-        })
-        .collect::<Vec<_>>();
-    let document = json!({
-        "format": "filament.plan-outcome/v1",
-        "package": package,
-        "declaration": declaration,
-        "status": "feasible",
-        "objective": {"direction": "minimize", "expression": "elapsed", "value": rational(&elapsed)},
-        "plan": {"length": schedule.len(), "steps": steps, "states": states},
-        "replay": {"outcome": "reproduced", "steps": schedule.len()},
-        "certificate": Value::Null,
-        "certification": "certified",
-        "bound": Value::Null,
-        "explored": {"states": counts.states, "work": counts.work, "nan_objectives": 0, "undefined_objectives": 0},
-        "limits": request.limits.by_setting().into_iter().map(|(setting, value)| (setting.to_owned(), json!(value))).collect::<serde_json::Map<_, _>>(),
-        "cause": Value::Null,
-    });
-    super::RunResult {
-        exit_code: 0,
         value: super::output::NativeResult::synthesis_document(json!({"synthesis": document})),
         outcome: None,
         requirements: None,
@@ -604,6 +547,7 @@ fn provider_validates_final_mode_candidate(
         });
     }
     let certificate_check = answer.check_exact_certificate(&provider_request);
+    drop(provider_request);
     Ok(
         if answer.verdict == fsl_replay::HybridPlanVerdict::Validated && certificate_check.is_ok() {
             FinalModeCandidate::Validated
@@ -717,12 +661,14 @@ fn stopped_result(
     })
 }
 
-/// Replace the original declaration by a model whose only transitions are
-/// the selected schedule, then append its exact-time hybrid claim.
+/// Replace the original declaration by FR-819's scheduled model and append
+/// the single bounded FR-193 item that checks its guards, completion and goal.
 #[implements("FSpec-FR-819-AC-1")]
 pub(super) fn candidate_source(
     source: &str,
     model: &HybridForm,
+    checked_model: &fsl_semantics::check::CheckedHybridModel,
+    checked_graph: &fsl_semantics::check::FslCheckedGraph,
     synthesis: &SynthesisForm,
     schedule: &[ScheduledTransition],
     goal: &HybridPlanGoal,
@@ -749,7 +695,7 @@ pub(super) fn candidate_source(
         horizon = horizon.add(&step.dwell);
     }
     let terminal_mode = mode;
-    let (clock, elapsed, goal_flag, layer_prefix) = fresh_names(source);
+    let (clock, elapsed, step_counter, goal_flag, layer_prefix) = fresh_names(source);
     let generated = render_model(
         source,
         model,
@@ -757,6 +703,7 @@ pub(super) fn candidate_source(
         CandidateModelNames {
             clock: &clock,
             elapsed: &elapsed,
+            step: &step_counter,
             goal_flag: &goal_flag,
             layer_prefix: &layer_prefix,
             goal_marker: usize::from(goal_matches(goal_mode(goal), terminal_mode)) * 2,
@@ -766,16 +713,25 @@ pub(super) fn candidate_source(
     let name = fresh_claim_name(&output, &synthesis.name.name);
     let goal_text = match goal {
         HybridPlanGoal::FinalMode { .. } => format!("h.{goal_flag} >= 1"),
-        HybridPlanGoal::Continuous(_) => {
-            let expression = source_expression(source, &synthesis.satisfies)?;
-            let prefix = format!("{}.final.", synthesis.name.name);
-            expression.replace(&prefix, "h.")
+        HybridPlanGoal::Continuous(expression) => {
+            checked_term_text(expression, checked_model, checked_graph)?
         }
     };
-    let time = rational_text(&horizon);
+    // The selected transition in the generated model carries the authored
+    // guard and exact scheduled clock/counter constraints. FR-193 checks that
+    // guard together with the reset image and target invariant on the
+    // provider's accepted flowpipe certificate. Repeating the guard as a
+    // temporal implication would ask interval boxes to retain correlations
+    // between the clock and authored variables at a boundary.
+    let schedule_claim = format!(
+        "(h.{step_counter} = {} implies ({goal_text}))",
+        schedule.len()
+    );
+    let horizon_bounds = temporal_interval_bounds(&horizon);
     output.push_str(&format!(
-        "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ eventually [{time}, {time}] holds({goal_text}) }}\n",
+        "\ntemporal {name} using {} over (h: {}) clock \"model-time\" on origin {{ always [{horizon_bounds}] holds({schedule_claim}) and eventually [{horizon_bounds}] holds(h.{step_counter} = {}) }}\n",
         model.profile.alias, model.name.name,
+        schedule.len(),
     ));
     Some(output)
 }
@@ -932,6 +888,10 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
         .to_u64()
         .ok_or_else(|| refused("/request/synthesis", "plan length is not representable"))?;
     let model = synthesis.model_form();
+    let checked_graph = compiled.checked.package().graph();
+    let Some(checked_model) = checked_graph.hybrid_models().get(synthesis.model().get()) else {
+        return Err(super::RunCause::AnalyzeFault);
+    };
     let Some(initial) =
         initial_modes(model).and_then(|modes| (modes.len() == 1).then_some(modes[0]))
     else {
@@ -1041,6 +1001,8 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                         let Some(candidate) = candidate_source(
                             source.source().text(),
                             model,
+                            checked_model,
+                            checked_graph,
                             synthesis.form(),
                             &schedule,
                             synthesis.goal(),
@@ -1069,17 +1031,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                                 &schedule,
                                 synthesis.goal(),
                             )? {
-                                FinalModeCandidate::Validated => {
-                                    return Ok(exact_feasible_result(
-                                        package,
-                                        synthesis.name(),
-                                        &request,
-                                        &schedule,
-                                        hybrid_plan_states(model, initial, &schedule),
-                                        meter.counts(),
-                                        make_sources(),
-                                    ));
-                                }
+                                FinalModeCandidate::Validated => {}
                                 FinalModeCandidate::NotApplicable => {}
                                 FinalModeCandidate::Rejected => {
                                     if let Some(source) = settle.cancel.cause() {
@@ -1094,7 +1046,6 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
                                     }
                                 }
                             }
-                            continue;
                         }
                         let Some(settled) = settle_generated_claim(
                             GeneratedClaimContext {
@@ -1355,6 +1306,7 @@ fn render_model(
     let CandidateModelNames {
         clock,
         elapsed,
+        step: step_counter,
         goal_flag,
         layer_prefix,
         goal_marker,
@@ -1368,7 +1320,7 @@ fn render_model(
     output.push_str("  initial {\n");
     for (mode_index, condition) in initials {
         output.push_str(&format!(
-            "    mode {} when {{ ({condition}) and {clock} = 0 and {elapsed} = 0 and {goal_flag} = {initial_goal_marker} }};\n",
+            "    mode {} when {{ ({condition}) and {clock} = 0 and {elapsed} = 0 and {step_counter} = 0 and {goal_flag} = {initial_goal_marker} }};\n",
             candidate_mode_name(
                 layer_prefix,
                 0,
@@ -1394,7 +1346,8 @@ fn render_model(
             let layer_name =
                 candidate_mode_name(layer_prefix, position, schedule.len(), source_mode);
             let terminal = position == schedule.len();
-            let mut invariant = format!("({original_invariant}) and {clock} >= 0");
+            let mut invariant =
+                format!("({original_invariant}) and {clock} >= 0 and {step_counter} = {position}");
             if let Some(step) = schedule
                 .get(position)
                 .filter(|step| step.source_mode == mode_position)
@@ -1409,7 +1362,7 @@ fn render_model(
                     output.push_str(&format!("    {variable}' = 0;\n"));
                 }
                 output.push_str(&format!(
-                    "    {clock}' = 0; {elapsed}' = 0; {goal_flag}' = 0;\n  }}\n",
+                    "    {clock}' = 0; {elapsed}' = 0; {step_counter}' = 0; {goal_flag}' = 0;\n  }}\n",
                 ));
                 continue;
             }
@@ -1417,7 +1370,7 @@ fn render_model(
                 output.push_str(&format!("    {}\n", source_slice(source, equation.span)?));
             }
             output.push_str(&format!(
-                "    {clock}' = 1; {elapsed}' = 1; {goal_flag}' = 0;\n  }}\n"
+                "    {clock}' = 1; {elapsed}' = 1; {step_counter}' = 0; {goal_flag}' = 0;\n  }}\n"
             ));
             let Some(step) = schedule
                 .get(position)
@@ -1440,8 +1393,9 @@ fn render_model(
                 0
             };
             output.push_str(&format!(
-                "  transition to {target} when {{ ({guard}) and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {goal_flag} = {reset_goal_marker} }};\n",
+                "  transition to {target} when {{ ({guard}) and {step_counter} = {position} and {clock} = {} }} reset {{ ({reset}) and {clock} = 0 and {step_counter} = {} and {goal_flag} = {reset_goal_marker} }};\n",
                 rational_text(&step.dwell),
+                position + 1,
             ));
         }
     }
@@ -1733,18 +1687,20 @@ impl Iterator for DwellVectors {
 }
 
 #[implements("FSpec-FR-819-AC-1")]
-fn fresh_names(source: &str) -> (String, String, String, String) {
+fn fresh_names(source: &str) -> (String, String, String, String, String) {
     for suffix in 0_u64.. {
         let clock = format!("fslPlanClock{suffix}");
         let elapsed = format!("fslPlanElapsed{suffix}");
+        let step = format!("fslPlanStep{suffix}");
         let goal = format!("fslPlanGoal{suffix}");
         let layer = format!("FslPlanCandidate{suffix}");
         if !source.contains(&clock)
             && !source.contains(&elapsed)
+            && !source.contains(&step)
             && !source.contains(&goal)
             && !source.contains(&layer)
         {
-            return (clock, elapsed, goal, layer);
+            return (clock, elapsed, step, goal, layer);
         }
     }
     unreachable!("a fresh generated identifier exists")
@@ -1766,7 +1722,95 @@ fn rational_text(value: &Rational) -> String {
     if value.denominator().to_string() == "1" {
         value.numerator().to_string()
     } else {
-        format!("{}/{}", value.numerator(), value.denominator())
+        format!("rational({}, {})", value.numerator(), value.denominator())
+    }
+}
+
+#[implements("FSpec-FR-819-AC-1")]
+fn temporal_interval_bounds(value: &Rational) -> String {
+    if value.denominator().to_string() == "1" {
+        format!("0, {}", rational_text(value))
+    } else {
+        // A fractional timed interval uses quantities at both ends. Hybrid
+        // model time is measured in seconds (FSpec FR-252).
+        format!("rational(0, 1) s, {} s", rational_text(value))
+    }
+}
+
+#[implements("FSpec-FR-819-AC-1")]
+fn checked_term_text(
+    term: &fsl_semantics::check::HybridTerm,
+    model: &fsl_semantics::check::CheckedHybridModel,
+    graph: &fsl_semantics::check::FslCheckedGraph,
+) -> Option<String> {
+    use fsl_semantics::check::{ArithmeticOp, CompareOp, HybridTerm, LogicOp};
+
+    let binary = |operator: &str, left: &HybridTerm, right: &HybridTerm| {
+        Some(format!(
+            "({} {operator} {})",
+            checked_term_text(left, model, graph)?,
+            checked_term_text(right, model, graph)?,
+        ))
+    };
+    match term {
+        HybridTerm::Variable(index) => Some(format!(
+            "h.{}",
+            model.variables.get(index.get())?.name.as_str()
+        )),
+        HybridTerm::ActivationVariable(_) | HybridTerm::Capture(_) => None,
+        HybridTerm::Constant(value) => Some(rational_text(value)),
+        HybridTerm::Boolean(value) => Some(value.to_string()),
+        HybridTerm::Negate(inner) => {
+            Some(format!("(-{})", checked_term_text(inner, model, graph)?))
+        }
+        HybridTerm::Not(inner) => {
+            Some(format!("not ({})", checked_term_text(inner, model, graph)?))
+        }
+        HybridTerm::Arithmetic(operator, left, right) => binary(
+            match operator {
+                ArithmeticOp::Add => "+",
+                ArithmeticOp::Sub => "-",
+                ArithmeticOp::Mul => "*",
+                ArithmeticOp::Div => "/",
+            },
+            left,
+            right,
+        ),
+        HybridTerm::Compare(operator, left, right) => binary(
+            match operator {
+                CompareOp::Eq => "=",
+                CompareOp::Ne => "!=",
+                CompareOp::Lt => "<",
+                CompareOp::Le => "<=",
+                CompareOp::Gt => ">",
+                CompareOp::Ge => ">=",
+            },
+            left,
+            right,
+        ),
+        HybridTerm::Logic(operator, left, right) => binary(
+            match operator {
+                LogicOp::And => "and",
+                LogicOp::Or => "or",
+                LogicOp::Implies => "implies",
+            },
+            left,
+            right,
+        ),
+        HybridTerm::Conditional(condition, yes, no) => Some(format!(
+            "if ({}) then ({}) else ({})",
+            checked_term_text(condition, model, graph)?,
+            checked_term_text(yes, model, graph)?,
+            checked_term_text(no, model, graph)?,
+        )),
+        HybridTerm::Call(function, arguments) => {
+            let name = graph.function_state(function.get())?.name;
+            let arguments = arguments
+                .iter()
+                .map(|argument| checked_term_text(argument, model, graph))
+                .collect::<Option<Vec<_>>>()?;
+            Some(format!("{}({})", name, arguments.join(", ")))
+        }
     }
 }
 
@@ -1794,8 +1838,6 @@ fn replace_model(source: &str, model: &HybridForm, generated: &str) -> Option<St
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fsl_forms::DeclarationForm;
-    use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
     #[trace("FR-1011-AC-1", "FSpec-FR-819-AC-1")]
@@ -1824,108 +1866,5 @@ mod tests {
             Some(0)
         );
         assert_eq!(remaining_deadline_ms(None, Duration::from_millis(40)), None);
-    }
-
-    const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
-        profile p = \"filament.temporal.infinite-trace/v1\";\n\
-        hybrid Tank using p {\n\
-          initial { mode Fill when { h = 0 }; }\n\
-          mode Fill invariant { h <= 10 } flow { h' = 1; }\n\
-            transition to Drain when { h >= 8 } reset { h = h };\n\
-          mode Drain invariant { h >= 0 } flow { h' = -2; }\n\
-        }\n\
-        type Lengths = Int[0, 1];\n\
-        synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode = Tank::Mode::Drain };\n";
-
-    #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-1")]
-    #[test]
-    fn candidate_model_keeps_authored_dynamics_and_exact_delay() {
-        let parsed = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            SourceIdentity::new("agent-ix", "test:hybrid-plan-source"),
-            "program.native",
-            SOURCE.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("the hybrid source parses");
-        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-        let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source forms");
-        let model = unit
-            .forms()
-            .iter()
-            .find_map(|form| match form.form() {
-                DeclarationForm::Hybrid(model) => Some(model.as_ref()),
-                _ => None,
-            })
-            .expect("the source declares a hybrid model");
-        let synthesis = unit
-            .forms()
-            .iter()
-            .find_map(|form| match form.form() {
-                DeclarationForm::Synthesis(synthesis) => Some(synthesis.as_ref()),
-                _ => None,
-            })
-            .expect("the source declares the hybrid plan");
-        let generated_text = candidate_source(
-            SOURCE,
-            model,
-            synthesis,
-            &[ScheduledTransition {
-                source_mode: 0,
-                transition: 0,
-                operation: "Drain".to_owned(),
-                dwell: Rational::from_integer(Integer::from(8_i64)),
-            }],
-            &HybridPlanGoal::FinalMode {
-                mode: fsl_semantics::check::ModeIndex::new(1),
-                equal: true,
-            },
-        )
-        .expect("the generated schedule is well formed");
-        let generated = fsl_cst::parse(
-            &fsl_cst::ParserContext::new(),
-            SourceIdentity::new("agent-ix", "test:hybrid-plan-generated"),
-            "generated.native",
-            generated_text.as_bytes(),
-            fsl_cst::Limits::default(),
-        )
-        .expect("the scheduled source parses");
-        assert!(
-            generated.is_admissible(),
-            "{:?}\n--- generated source ---\n{}",
-            generated.diagnostics(),
-            generated_text
-        );
-        let generated = fsl_forms::build_unit(&generated).expect("S2 reads the scheduled source");
-        assert!(generated.forms().iter().any(|form| {
-            matches!(form.form(), DeclarationForm::Temporal(temporal) if temporal.name.name == "FslPlanClaim0")
-        }));
-        assert!(generated_text.contains("fslPlanClock0' = 1"));
-        assert!(generated_text.contains("fslPlanGoal0 = 0"));
-        assert!(generated_text.contains("fslPlanGoal0 = 2"));
-        assert!(generated_text.contains("FslPlanCandidate0Layer0Fill"));
-        assert!(generated_text.contains("mode Drain invariant"));
-        assert!(generated_text.contains("eventually [8, 8] holds(h.fslPlanGoal0 >= 1)"));
-        assert!(!generated_text.contains("fslPlanStage0"));
-        assert!(generated_text.contains("h' = 1"));
-
-        let non_goal_candidate = candidate_source(
-            SOURCE,
-            model,
-            synthesis,
-            &[ScheduledTransition {
-                source_mode: 0,
-                transition: 0,
-                operation: "Drain".to_owned(),
-                dwell: Rational::from_integer(Integer::from(8_i64)),
-            }],
-            &HybridPlanGoal::FinalMode {
-                mode: fsl_semantics::check::ModeIndex::new(0),
-                equal: true,
-            },
-        )
-        .expect("the non-goal schedule is well formed");
-        assert!(non_goal_candidate.contains("fslPlanGoal0 = 0"));
-        assert!(non_goal_candidate.contains("eventually [8, 8] holds(h.fslPlanGoal0 >= 1)"));
     }
 }
