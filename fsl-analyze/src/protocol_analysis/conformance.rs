@@ -19,7 +19,6 @@ use ix_trace_rs::implements;
 
 type AccountingCapture = Result<ItemAccounting, AccountingError>;
 
-#[implements("FR-286-AC-31")]
 fn replay_accounting(accounting: &mut AccountingCapture, limits: ReplayLimits, reached: bool) {
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit("input_bytes", limits.input_bytes)?;
@@ -129,7 +128,8 @@ fn prefix_refusal(refused: super::recording::PrefixRefusal) -> crate::analyze::R
     reason = "the recording assessment binds the subject, package, recording, cancellation, and replay limits"
 )]
 #[ix_trace_rs::string_edge]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
+#[implements("FR-1032-AC-1", "FR-1032-AC-2")]
 fn recording_result(
     index: fsl_foundation::RequestIndex,
     package: &super::recording_input::Input<'_>,
@@ -445,6 +445,7 @@ pub(crate) fn package_global_recording_item<'a>(
     "FR-896-AC-9",
     "FR-990-AC-11"
 )]
+#[implements("FR-621-AC-33")]
 pub(crate) fn package_global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
@@ -698,6 +699,7 @@ fn missing_role_report(
     "FR-896-AC-9",
     "FR-990-AC-11"
 )]
+#[implements("FR-621-AC-33")]
 pub(crate) fn global_behavior_item<'a>(
     index: fsl_foundation::RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
@@ -1509,6 +1511,7 @@ fn pending_finish_in<M: fsl_eval::simulation::protocol::MemoryModel>(
     clippy::too_many_arguments,
     reason = "mirrors the existing wide signature; a parameter struct is a separate refactor"
 )]
+#[implements("FR-621-AC-33")]
 fn every_behavior_result(
     index: fsl_foundation::RequestIndex,
     protocol: &super::recording_input::Protocol<'_>,
@@ -1931,7 +1934,7 @@ fn replay_counterexample_in(
     }
 }
 
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 fn replay_byte_limit(
     bytes: usize,
     limits: ReplayLimits,

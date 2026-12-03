@@ -22,6 +22,7 @@ use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{Capability, CheckedHybridModel, DeclarationFamily};
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 
 use super::{AnalyzeItem, DeadlineSupply, EngineReport, HybridItem, Refusal};
@@ -55,6 +56,7 @@ pub(super) struct Spelling<'a> {
     clippy::too_many_arguments,
     reason = "the item binds the checked claim, provider candidates, spelling, and independent resource limits"
 )]
+#[implements("FR-621-AC-33")]
 pub(super) fn hybrid_item<'a>(
     package: &'a CheckedPackage,
     request_index: RequestIndex,

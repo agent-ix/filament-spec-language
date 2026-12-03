@@ -1026,6 +1026,7 @@ pub(crate) fn check_model_retaining_system<'a>(
 
 /// Retain the original model runtime and actual search accounting through native failures.
 #[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(crate) fn check_model_retaining_system_with_accounting<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1046,6 +1047,7 @@ pub(crate) fn check_model_retaining_system_with_accounting<'a>(
 
 /// Decide a model item while retaining actual entered-search metadata on its caller's core.
 #[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(crate) fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
@@ -1655,6 +1657,7 @@ pub(crate) fn check_protocol_retaining(
 
 /// Decide a protocol while retaining actual entered-search metadata through native failures.
 #[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(crate) fn check_protocol_retaining_with_accounting(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
@@ -4162,6 +4165,7 @@ where
     }
 
     #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-33")]
     fn capture_search_entry(&mut self) {
         if let Some(accounting) = self.accounting.as_deref_mut() {
             crate::analyze::accounting::update(accounting, |record| {
@@ -5137,6 +5141,7 @@ where
     /// monitor rejects is added as the run's first bad state.
     #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
     #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-33")]
     fn create(
         &mut self,
         key: Vec<u8>,

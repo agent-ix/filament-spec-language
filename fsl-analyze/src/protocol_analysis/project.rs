@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-570: project a checked global protocol onto one role.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
@@ -91,6 +92,7 @@ pub fn project(
     project_accounted(package, request, &mut |_| {})
 }
 
+#[implements("FR-621-AC-33")]
 pub(super) fn project_accounted(
     package: &CheckedPackageV2,
     request: ProjectionRequest,

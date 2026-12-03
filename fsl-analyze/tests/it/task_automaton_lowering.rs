@@ -1245,6 +1245,7 @@ fn a_dual_wcet_mode_switch_set_settles_certificate_unchecked() {
 /// FR-621's `certificate` members with the `task_product` part beside them.
 #[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
 #[test]
+#[trace("FR-621-AC-33", "FSpec-FR-331-AC-85")]
 fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
     let declarations = format!(
         "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
@@ -1280,6 +1281,7 @@ fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
 /// and its setting, never `proved`.
 #[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
 #[test]
+#[trace("FR-621-AC-33", "FSpec-FR-331-AC-85")]
 fn a_small_max_check_work_settles_limit_reached() {
     let declarations = format!(
         "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\

@@ -200,6 +200,7 @@ fn witness_samples_on_another_form_is_refused_naming_the_member() {
 /// one, and a budget that stops the exploration settles `incomplete`.
 #[trace("TC-1588", "FR-628-AC-1")]
 #[test]
+#[trace("FR-621-AC-33")]
 fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     let run = run(
         "sg-unique",
@@ -288,6 +289,7 @@ fn graph_counterexample_steps_name_their_states_by_key_alone() {
 /// `unsupported`.
 #[trace("TC-1588", "FR-628-AC-1")]
 #[test]
+#[trace("FR-621-AC-33")]
 fn a_backend_that_decides_no_state_graph_form_is_unsupported() {
     let run = run(
         "sg-unsupported",

@@ -200,6 +200,7 @@ fn bound_over(
 }
 
 /// The EN-1 run of `item` and its layer-6 settlement (FR-127).
+#[implements("FR-621-AC-33")]
 pub(super) fn settle_model_item(
     index: RequestIndex,
     item: ModelItem<'_>,
@@ -210,6 +211,7 @@ pub(super) fn settle_model_item(
 
 #[implements("FR-940-AC-61")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FR-621-AC-33")]
 fn settle_model_item_inner(
     index: RequestIndex,
     item: ModelItem<'_>,
@@ -405,6 +407,7 @@ pub(super) fn run_protocol_item(
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-621-AC-33")]
 pub(super) fn settle_protocol_item(
     index: RequestIndex,
     item: ProtocolItem<'_>,
@@ -688,6 +691,7 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
+#[implements("FR-621-AC-33")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     index: RequestIndex,
     item: TimedItem<'_, S>,
@@ -1303,6 +1307,7 @@ pub type RefinementReplayFn<'a> =
 /// FR-430-AC-8); the item is then its liveness half's, when `F_A` is
 /// non-empty.
 #[implements("FR-940-AC-61")]
+#[implements("FR-621-AC-33")]
 pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
     index: RequestIndex,
     item: TimedRefinementItem<'a, S>,

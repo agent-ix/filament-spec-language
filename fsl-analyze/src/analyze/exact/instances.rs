@@ -36,7 +36,7 @@ use super::{
 )]
 #[implements("FR-204-AC-46", "FSpec-FR-411-AC-12")]
 #[implements("FR-204-AC-59")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -466,7 +466,7 @@ fn reset_ranks(
 }
 
 #[implements("FR-196-AC-16", "FR-204-AC-57")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 fn reset_certificate(
     system: &ModelSystem<'_>,
     prefix: &crate::exact_probabilistic::ProbProduct,
@@ -590,8 +590,7 @@ fn reset_certificate(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
 )]
-#[implements("FR-204-AC-57")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-204-AC-57", "FR-286-AC-31", "FR-621-AC-33")]
 fn on_each_window_document(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,

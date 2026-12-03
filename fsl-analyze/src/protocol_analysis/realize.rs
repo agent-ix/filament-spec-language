@@ -22,6 +22,7 @@
 //! (PA-19). A forced refutation settles `refuted` only after the
 //! counterexample replay arm re-walks it over the arena (PA-20).
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
@@ -624,6 +625,7 @@ pub fn realize(
     realize_accounted(package, request, &mut |_| {})
 }
 
+#[implements("FR-621-AC-33")]
 pub(super) fn realize_accounted(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,

@@ -381,7 +381,7 @@ mod tests {
         assert_eq!(held["claim"]["path"][1], json!({"node": 0}));
     }
 
-    #[trace("FR-286-AC-31", "FR-621-AC-17", "FR-621-AC-31")]
+    #[trace("FR-621-AC-34", "FR-621-AC-17", "FR-621-AC-31")]
     #[test]
     fn accounting_references_share_the_items_actual_graph_scope() {
         use fsl_replay::outcome::accounting::ItemAccounting;

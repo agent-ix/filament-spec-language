@@ -59,7 +59,7 @@ use super::ModelCheckRefusal;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
 
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(super) fn capture_accounting(
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
@@ -69,7 +69,7 @@ pub(super) fn capture_accounting(
     }
 }
 
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 fn capture_stop(accounting: Option<&mut Result<ItemAccounting, AccountingError>>, halt: &Halt) {
     capture_accounting(accounting, |record| {
         crate::analyze::accounting::reached(record, halt.limit)
@@ -631,7 +631,7 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 /// [`ModelCheckRefusal`] when the subject does not admit, a root is
 /// unbounded, or an identity cannot be encoded; nothing is decided then.
 #[implements("FR-167-AC-7", "FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-35")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -639,7 +639,7 @@ pub fn check_state_graph(
     check_state_graph_with_accounting(request, cancel, None)
 }
 
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -1091,7 +1091,7 @@ pub fn check_and_settle_state_graph(
 ///
 /// # Errors
 /// Returns the same native pipeline refusal as `check_and_settle_state_graph`.
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub fn check_and_settle_state_graph_with_accounting(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -1278,7 +1278,7 @@ mod fingerprint_tests {
 /// The run phase 0 stopped before any exploration: every instance and the
 /// deadlock-freedom item decide nothing.
 #[implements("FR-126-AC-26")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 fn stopped_before_exploring(
     system: &ModelSystem<'_>,
     views: &[Vec<InstanceView<'_>>],

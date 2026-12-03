@@ -227,7 +227,7 @@ impl Phase<'_, '_> {
     /// request, retaining its accumulated walk evidence when a cancellation, a meter or an
     /// overflowing trace index stopped it, before the first walk in the last
     /// case.
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-33")]
     pub(super) fn run(
         &self,
         instances: &[&InstanceView<'_>],

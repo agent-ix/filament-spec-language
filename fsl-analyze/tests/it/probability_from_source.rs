@@ -1870,6 +1870,7 @@ fn a_written_verdict_bound_validates_against_the_pinned_schema() {
 /// accounting bound for both evidence kinds, including its reported value.
 #[trace("TC-2066", "FR-741-AC-6", "FR-255-AC-23", "FR-192-AC-1", "FR-203-AC-7")]
 #[test]
+#[trace("FR-621-AC-33", "FSpec-FR-331-AC-85")]
 fn native_probability_items_preserve_caller_accounting_limits() {
     for work_units in [0, 1] {
         let ws = Workspace::new(&format!("probability-accounting-{work_units}"));
