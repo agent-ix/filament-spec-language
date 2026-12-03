@@ -27,6 +27,7 @@ use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 
 use fsl_package::CheckedPackage;
+use ix_trace_rs::implements;
 
 use crate::application::CheckedClosureHandle;
 use crate::certificate::subject::{
@@ -316,6 +317,7 @@ impl From<RefinementQueryKind> for smt::RefinementQueryKind {
 /// # Errors
 ///
 /// [`SmtEncodingRefusal`] as FR-315 names it; no script is written.
+#[implements("FR-315-AC-6", "FR-315-AC-53", "FR-315-AC-56", "FR-492-AC-12")]
 pub fn encode_refinement_query(
     request: &RefinementQueryRequest<'_>,
     kind: RefinementQueryKind,
@@ -335,6 +337,7 @@ pub fn encode_refinement_query(
 }
 
 /// Build the producer's query subject from the retained package and facade inputs.
+#[implements("FR-315-AC-6")]
 fn query_subject<'a>(
     package: &'a CheckedPackage,
     subject: &RefinementQuerySubject<'a>,

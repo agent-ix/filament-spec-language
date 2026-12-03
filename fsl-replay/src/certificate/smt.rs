@@ -696,6 +696,7 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
 }
 
 /// The number of step rows of the refinement `request` names.
+#[implements("FR-492-AC-8", "FR-492-AC-9", "FR-492-AC-13")]
 fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
     request
         .package
