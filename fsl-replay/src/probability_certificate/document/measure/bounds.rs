@@ -232,6 +232,14 @@ pub(super) fn check(
     if document.objective != selected.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(
+        &document,
+        &selected,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )?;
     validate_ranges(&document, cancel, &mut meter)?;
     let named = document
         .values

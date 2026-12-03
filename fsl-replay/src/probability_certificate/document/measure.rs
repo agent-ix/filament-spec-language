@@ -1505,9 +1505,75 @@ fn decode_state(
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
     let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
-    independent::restore::preflight(objective, parts[5], parts[6], limits.bytes, &mut admission)
-        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    independent::restore::preflight(
+        objective,
+        None,
+        parts[5],
+        parts[6],
+        limits.bytes,
+        &mut admission,
+    )
+    .map_err(|error| restore_error(error, &mut admission, cancel))?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+}
+
+/// Check claim-relative controls after the objective join, before graph lookup.
+pub(super) fn preflight_document(
+    document: &MeasureProbabilityDocument,
+    plan: &Plan<'_>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<(), ProbabilityDocumentError> {
+    for key in document
+        .values
+        .iter()
+        .map(|row| &row.state)
+        .chain(document.ranking.iter().map(|row| &row.0))
+    {
+        poll(cancel)?;
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        let parsed =
+            quire_canonical::read_with_reservation(key.as_bytes(), limits.bytes, &mut admission)
+                .map_err(|error| match error {
+                    quire_canonical::ReadError::Allocation { requested } => {
+                        admission.refusal(ModelKeyError::Encoding(
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                        ))
+                    }
+                    quire_canonical::ReadError::ReservationDenied { .. } => {
+                        admission.refusal(ModelKeyError::Denied)
+                    }
+                    quire_canonical::ReadError::Limit(limit) => {
+                        exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+                    }
+                    _ => ProbabilityDocumentError::MalformedMember("values"),
+                })?;
+        let Node::Array(mut parts) = parsed.root().node() else {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        };
+        if parts.len() != 8 {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        let control = parts
+            .nth(5)
+            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        let accumulator = parts
+            .next()
+            .ok_or(ProbabilityDocumentError::MalformedMember("values"))?;
+        independent::restore::preflight(
+            &plan.objective,
+            Some(&plan.control),
+            control,
+            accumulator,
+            limits.bytes,
+            &mut admission,
+        )
+        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    }
+    Ok(())
 }
 
 #[ix_trace_rs::string_edge]
@@ -2241,6 +2307,7 @@ pub(super) fn check(
     if plan.objective != document.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(&document, &plan, limits, cancel, &mut meter, &mut storage)?;
     if document.conditional.is_none() && bound_side.is_none() {
         if let Err(error) = validate_ranges(&document, cancel, &mut meter) {
             return document_admission_error(error);
@@ -2777,6 +2844,7 @@ fn plan_for_part<'a>(
     if plan.objective != document.objective || document.conditional.is_some() {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(document, &plan, limits, cancel, meter, storage)?;
     Ok(plan)
 }
 
@@ -2953,6 +3021,14 @@ pub(in crate::probability_certificate) fn check_mean_refutation(
     if selected.objective != document.objective {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
+    preflight_document(
+        &document,
+        &selected,
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )?;
     validate_ranges(&document, cancel, &mut meter)?;
     let graph = enumerate(
         system,

@@ -9,11 +9,12 @@ use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget, ModelRestor
 use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 
-/// Validate the finite control before any supplied key reaches graph membership.
-/// The caller subsequently joins this objective to the checked claim.
+/// Validate canonical fields without a claim, or their full meaning after the
+/// caller joins the objective to the actual checked claim's control plan.
 #[implements("FR-196-AC-9")]
 pub(in crate::probability_certificate) fn preflight(
     objective: &super::super::MeasureObjective,
+    claim: Option<&MeasurePlan<'_>>,
     control: NodeRef<'_>,
     accumulator: NodeRef<'_>,
     max_bytes: u64,
@@ -24,11 +25,14 @@ pub(in crate::probability_certificate) fn preflight(
         if weighted != objective.reward.is_some() {
             return Err(Stop::Malformed("control"));
         }
-        let plan = MeasurePlan::Fraction {
-            window: objective.window,
-            weight: objective.reward.as_ref().map(|reward| &reward.name),
-        };
-        fraction_control(&plan, control, accumulator, max_bytes, budget)?;
+        match claim {
+            Some(plan) => {
+                fraction_control(plan, control, accumulator, max_bytes, budget)?;
+            }
+            None => {
+                fraction_fields(None, weighted, control, accumulator, max_bytes, budget)?;
+            }
+        }
         if let Some(reward) = &objective.reward {
             let [_, descriptor, unit, _, _] = parts::<5>(accumulator)?;
             super::key::validate_descriptor(reward, descriptor, unit, max_bytes, budget)?;
@@ -44,9 +48,20 @@ pub(in crate::probability_certificate) fn preflight(
     let [tag, remaining, phase] = parts::<3>(control)?;
     let remaining = count(remaining, budget)?;
     let phase = text(phase)?;
-    if text(tag)? != "measure" || remaining > objective.window {
+    if text(tag)? != "measure" {
         return Err(Stop::Malformed("control"));
     }
+    let threshold = match claim {
+        Some(MeasurePlan::Measure {
+            within,
+            threshold,
+            reward,
+        }) if reward.is_some() == objective.reward.is_some() && remaining <= *within => {
+            Some(threshold)
+        }
+        Some(_) => return Err(Stop::Malformed("control")),
+        None => None,
+    };
     let expected_activation = match phase {
         "inactive" if remaining > 0 => false,
         "unactivated" if remaining == 0 => false,
@@ -106,11 +121,7 @@ pub(in crate::probability_certificate) fn preflight(
     if !expected_activation && !amount.is_zero() {
         return Err(Stop::Malformed("accumulator"));
     }
-    if expected_activation {
-        let threshold = objective
-            .threshold
-            .as_ref()
-            .ok_or(Stop::Malformed("control"))?;
+    if let Some(threshold) = threshold.filter(|_| expected_activation) {
         if !completed(filament_exact::order_numbers(
             OrderingOperator::LessOrEqual,
             OrderedOperands::Rationals(&amount, threshold),
@@ -155,6 +166,25 @@ pub(in crate::probability_certificate) fn fraction_control(
     let MeasurePlan::Fraction { window, weight } = plan else {
         return Err(Stop::Malformed("control"));
     };
+    fraction_fields(
+        Some(*window),
+        weight.is_some(),
+        control,
+        accumulator,
+        max_bytes,
+        budget,
+    )
+}
+
+/// A missing window denotes raw canonical admission, not a fabricated claim.
+fn fraction_fields(
+    window: Option<u64>,
+    weighted: bool,
+    control: NodeRef<'_>,
+    accumulator: NodeRef<'_>,
+    max_bytes: u64,
+    budget: &mut dyn ModelRestoreBudget,
+) -> Result<(MonitorState, Accumulator), Stop> {
     budget
         .work(1)
         .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
@@ -166,19 +196,25 @@ pub(in crate::probability_certificate) fn fraction_control(
         return Err(Stop::Malformed("control"));
     }
     let remaining = count(remaining, budget)?;
-    let positions = window.checked_add(1).ok_or(Stop::Malformed("control"))?;
-    if remaining > positions
-        || text(phase)?
-            != if remaining == 0 {
-                "complete"
-            } else {
-                "collecting"
-            }
+    let positions = window
+        .map(|window| window.checked_add(1).ok_or(Stop::Malformed("control")))
+        .transpose()?;
+    let phase = text(phase)?;
+    if !matches!(phase, "complete" | "collecting")
+        || positions.is_some_and(|positions| {
+            remaining > positions
+                || phase
+                    != if remaining == 0 {
+                        "complete"
+                    } else {
+                        "collecting"
+                    }
+        })
     {
         return Err(Stop::Malformed("control"));
     }
-    let sums = match weight {
-        None => {
+    let sums = match weighted {
+        false => {
             let [tag, truths, count] = parts::<3>(accumulator)?;
             if text(tag)? != "count-fraction" {
                 return Err(Stop::Malformed("control"));
@@ -186,7 +222,9 @@ pub(in crate::probability_certificate) fn fraction_control(
             let true_count = self::count(truths, budget)?;
             let position_count = self::count(count, budget)?;
             if true_count > position_count
-                || position_count.checked_add(remaining) != Some(positions)
+                || positions.is_some_and(|positions| {
+                    position_count.checked_add(remaining) != Some(positions)
+                })
             {
                 return Err(Stop::Malformed("control"));
             }
@@ -195,7 +233,7 @@ pub(in crate::probability_certificate) fn fraction_control(
                 position_count,
             }
         }
-        Some(_) => {
+        true => {
             let [tag, _, _, truths, total] = parts::<5>(accumulator)?;
             if text(tag)? != "weighted-fraction" {
                 return Err(Stop::Malformed("control"));
@@ -212,7 +250,7 @@ pub(in crate::probability_certificate) fn fraction_control(
                     return Err(Stop::Malformed("control"));
                 }
             }
-            if remaining == positions && (!true_sum.is_zero() || !total_sum.is_zero())
+            if positions == Some(remaining) && (!true_sum.is_zero() || !total_sum.is_zero())
                 || remaining == 0 && total_sum.is_zero()
             {
                 return Err(Stop::Malformed("control"));
