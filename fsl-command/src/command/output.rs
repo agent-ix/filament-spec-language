@@ -203,6 +203,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-267-AC-35")]
 #[implements("FR-267-AC-36")]
 #[implements("FR-267-AC-37")]
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     let (stage, details) = match &error.cause {
@@ -553,11 +554,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     path: &failure.path,
                     span: failure.span,
                 },
-                None => match failure.refusal.unbounded_parameter_origin() {
-                    Some(Some(origin)) => types::Details::ImportedSpine {
-                        path: &origin.path,
-                        span: origin.span,
-                        source_identity: &origin.artifact,
+                None => match failure.refusal.imported_check_origin() {
+                    Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
+                        path,
+                        span,
+                        source_identity,
                     },
                     Some(None) => types::Details::Empty {},
                     None => types::Details::Spine {

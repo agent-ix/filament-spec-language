@@ -992,8 +992,23 @@ impl CompileRefusal {
         })
     }
 
+    /// The first check cause's imported path, source identity and coordinates.
+    /// An outer `Some` identifies an imported subject even without coordinates;
+    /// absence must not be replaced with the selecting program's region.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
+    pub fn imported_check_origin(
+        &self,
+    ) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
+        let refusals = match self {
+            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => refusals,
+            _ => return None,
+        };
+        refusals.first().and_then(checked_imported_origin)
+    }
+
     /// Project every retained cause as an outcome diagnostic in source or
     /// intake, assembly or checker order.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
     pub fn outcome_diagnostics(&self) -> Vec<crate::outcome::OutcomeDiagnostic> {
         use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
 
@@ -1043,7 +1058,11 @@ impl CompileRefusal {
                 .zip(regions)
                 .map(|(refusal, region)| checked_diagnostic(refusal, region.as_ref()))
                 .collect(),
-            Self::Check { refusals, region } if self.unbounded_parameter_origin().is_some() => {
+            Self::Check { refusals, region }
+                if refusals
+                    .iter()
+                    .any(|refusal| checked_imported_origin(refusal).is_some()) =>
+            {
                 refusals
                     .iter()
                     .enumerate()
@@ -1599,20 +1618,53 @@ fn check_message(refusals: &[SemanticCheckRefusal]) -> String {
         .join("\n")
 }
 
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
+fn checked_imported_origin(
+    refusal: &SemanticCheckRefusal,
+) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
+    use fsl_semantics::model::refusal::ModelRefusalCause;
+
+    match &*refusal.cause {
+        CheckCause::PlanUnboundedParameter { origin, .. } => Some(
+            origin
+                .as_ref()
+                .map(|origin| (origin.path.as_str(), origin.artifact.as_str(), origin.span)),
+        ),
+        CheckCause::ModelConformance(failure)
+            if matches!(
+                failure.cause,
+                ModelRefusalCause::SubsettingType { .. }
+                    | ModelRefusalCause::VarianceResult
+                    | ModelRefusalCause::MultiplicityNarrowing { .. }
+                    | ModelRefusalCause::TypeMismatch
+                    | ModelRefusalCause::VarianceParameter { .. }
+                    | ModelRefusalCause::EffectEscape { .. }
+            ) =>
+        {
+            Some(
+                failure
+                    .member_origin
+                    .as_ref()
+                    .and_then(fsl_semantics::check::imported_source_location),
+            )
+        }
+        _ => None,
+    }
+}
+
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 fn checked_diagnostic(
     refusal: &SemanticCheckRefusal,
     region: Option<&SourceRegion>,
 ) -> crate::outcome::OutcomeDiagnostic {
     use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
-    let locus = match &*refusal.cause {
-        CheckCause::PlanUnboundedParameter { origin, .. } => {
-            origin.as_ref().map(|origin| OutcomeLocus::ImportedLocated {
-                file: origin.path.clone(),
-                source_identity: origin.artifact.clone(),
-                span: origin.span,
-            })
-        }
-        _ => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+    let locus = match checked_imported_origin(refusal) {
+        Some(origin) => origin.map(|(path, identity, span)| OutcomeLocus::ImportedLocated {
+            file: path.to_owned(),
+            source_identity: identity.to_owned(),
+            span,
+        }),
+        None => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
     };
     OutcomeDiagnostic::new(
         refusal.cause.cause(),
