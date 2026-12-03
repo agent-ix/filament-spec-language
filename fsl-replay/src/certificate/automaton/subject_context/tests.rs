@@ -30,15 +30,65 @@ fn fixture(profile: &str, activation: &str, body: &str) -> crate::spine::Compose
          record Counter {{ level: Int[0, 9]; }}\n\
          temporal C using t over (c: Counter) clock \"events\" {activation} {{ {body} }}\n"
     );
-    crate::spine::compose(
-        SourceIdentity::new("checker-context", "vectors"),
-        "context-vectors.native",
-        source.as_bytes(),
-        &fsl_semantics::model::intake::PackageInput::new(),
-        &crate::spine::DependencyInput::default(),
-        crate::spine::SpineLimits::default(),
+    let identity = SourceIdentity::new("checker-context", "vectors");
+    let cancel = filament_exact::Cancel::new();
+    let limits = crate::spine::SpineLimits::default();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let dependencies = crate::spine::DependencyInput::default();
+    let parsed = crate::spine::parse(
+        &crate::spine::ParseRequest {
+            source: &identity,
+            path: "context-vectors.native",
+            bytes: source.as_bytes(),
+        },
+        limits.source,
+        &cancel,
     )
-    .expect("the actual source fixture checks and emits")
+    .expect("the real source parses")
+    .into_value();
+    let models = crate::spine::select(&parsed, &packages, limits.model, &cancel)
+        .expect("the source's model inputs are admitted")
+        .into_value();
+    let checked = crate::spine::check(
+        &parsed,
+        "fixture".to_owned(),
+        &models,
+        &dependencies,
+        limits,
+        &cancel,
+    )
+    .expect("the actual source declaration checks")
+    .into_value();
+    let selections = if profile == EVENT {
+        let [node] = checked.package().graph().temporal_clauses() else {
+            panic!("the fixture contains exactly one temporal declaration");
+        };
+        vec![fsl_package::TemporalClockSelection::new(
+            checked.source().reference().clone(),
+            node.clause().span(),
+            fsl_package::ClockConfiguration::EventPosition {
+                sequence_authority: "checker-context-events".into(),
+            },
+        )]
+    } else {
+        Vec::new()
+    };
+    let emitted_unit = crate::spine::package_with_temporal_selections(
+        &checked,
+        &selections,
+        limits.package,
+        &cancel,
+    )
+    .expect("the source emits with its genuine event-clock binding")
+    .into_value();
+    crate::spine::ComposedUnit {
+        package: std::sync::Arc::clone(checked.shared_package()),
+        emitted: emitted_unit.package().clone(),
+        emitted_unit,
+        source: checked.source().clone(),
+        checked,
+        models,
+    }
 }
 
 fn declaration(unit: &crate::spine::ComposedUnit) -> &TemporalClauseNode {
