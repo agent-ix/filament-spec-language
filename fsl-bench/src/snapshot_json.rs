@@ -10,9 +10,11 @@ use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision, DocumentRef,
     ObservationLimits, SelectedAnchor, SelectedObject,
 };
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
 /// Generate one JSON snapshot mutation from a fixed checked model.
+#[implements("FR-106-AC-3")]
 pub fn mutated_snapshot(
     data: &[u8],
 ) -> Result<
@@ -43,7 +45,8 @@ pub fn mutated_snapshot(
             .ok_or("missing seed snapshot")?,
     )
     .map_err(|error| error.to_string())?;
-    snapshot["identity"] = json!({"authority": label.authority, "identity": label.identity});
+    snapshot["identity"] =
+        json!({"authority": label.authority.clone(), "identity": label.identity.clone()});
     let object = snapshot["populations"][0]["objects"][0]
         .as_object_mut()
         .ok_or("missing seed object")?;
@@ -84,10 +87,10 @@ pub fn mutated_snapshot(
         );
     }
     let bytes = serialized.into_bytes();
-    let reference = fsl_semantics::model::observation::document_reference(&bytes)
-        .ok_or("snapshot reference unavailable")?;
     let mut provision = BTreeMap::new();
-    provision.insert(reference, bytes);
+    // Keep malformed JSON addressable by its known identity so the admission
+    // path can return the typed parse refusal for duplicate keys.
+    provision.insert(label, bytes);
     Ok((model.unit(), world.packages, provision))
 }
 
@@ -157,5 +160,23 @@ mod tests {
         assert_eq!(record.catalog.cause(), "invalid-value");
         assert_eq!(record.fields.get("field").map(String::as_str), Some("v"));
         assert_eq!(record.fields.get("object").map(String::as_str), Some("c0"));
+    }
+
+    #[trace("TC-465", "FR-106-AC-3")]
+    #[test]
+    fn a_duplicate_json_key_is_refused_typed() {
+        let report = super::run(&[9, 10]).expect("duplicate keys produce an admission report");
+        let fsl_replay::spine::ClauseDisposition::SnapshotAdmission {
+            failure: fsl_semantics::model::observation::AdmissionFailure::Refused(record),
+            ..
+        } = report.disposition
+        else {
+            panic!(
+                "expected typed snapshot admission refusal: {:?}",
+                report.disposition
+            );
+        };
+        assert_eq!(record.catalog.code(), "invalid_runtime_input");
+        assert_eq!(record.catalog.cause(), "invalid-value");
     }
 }
