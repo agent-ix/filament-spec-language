@@ -10,7 +10,8 @@ use fsl_foundation::SettingLimits;
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
-use quire_canonical::{FixedShape, Limits};
+use quire_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
+use serde::Serialize;
 
 use super::RoutedItems;
 
@@ -132,7 +133,7 @@ impl<'a> AnalyzeInputs<'a> {
         });
         let subject = self.subject.canonical_subject(max_bytes)?;
         let memory = self.subject.memory.iter().map(|selection| Memory {
-            parallel: selection.parallel.as_str(), model: selection.model.as_str(),
+            parallel: selection.parallel.as_str(), model: selection.model.label(),
         }).collect();
         let invocation = self.invocation.map(|invocation| vec![invocation.authority.as_str(),
             invocation.identity.as_str(), invocation.revision_namespace.as_str(), invocation.revision.as_str()]);
@@ -152,21 +153,20 @@ impl<'a> AnalyzeInputs<'a> {
     }
 }
 
-#[derive(FixedShape)]
+#[derive(Serialize, FixedShape)]
 struct Content<'a> { authority: &'a str, identity: &'a str, bytes: &'a [u8] }
 
-#[derive(FixedShape)]
+#[derive(Serialize, FixedShape)]
 struct Fingerprint { bits: u8, seed: String }
 
-#[derive(FixedShape)]
+#[derive(Serialize, FixedShape)]
 struct Memory<'a> { parallel: &'a str, model: &'a str }
 
-#[derive(FixedShape)]
+#[derive(Serialize, FixedShape)]
 struct DiagnosticMeaning {
     retained_bytes: u64, max_candidates: u64, scalar: BTreeMap<&'static str, u64>,
 }
 
-#[derive(FixedShape)]
 struct DeclaredMeaning<'a> {
     claim: Option<&'a str>, kind: Option<&'a str>, backend: Option<&'a str>,
     options: Option<&'a BTreeMap<String, String>>,
@@ -175,7 +175,6 @@ struct DeclaredMeaning<'a> {
     population: Option<&'a serde_json::Value>, assessment: Option<&'a str>,
 }
 
-#[derive(FixedShape)]
 struct Meaning<'a> {
     package: &'a [u8],
     dependencies: Vec<Content<'a>>,
@@ -211,7 +210,48 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
             fsl_semantics::model::observation::PostStateRange::Witness))),
     ]);
     for setting in fsl_analyze::analyze::ENGINE_SETTINGS {
-        if let Some(bound) = limits.engines.get(*setting) { settings.insert(setting.name(), bound); }
+        if let Some(bound) = limits.engines.get(setting) { settings.insert(setting.name(), bound); }
     }
     settings
+}
+
+impl Encode for DeclaredMeaning<'_> {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        macro_rules! field { ($($name:ident),+ $(,)?) => { $(
+            writer.name(stringify!($name))?;
+            writer.serialize(&self.$name)?;
+        )+ }; }
+        field!(claim, kind, backend, options, assessment);
+        for (name, value) in [
+            ("correspondence", self.correspondence), ("premises", self.premises),
+            ("assessed_root", self.assessed_root), ("effect_decisions", self.effect_decisions),
+            ("population", self.population),
+        ] {
+            writer.name(name)?;
+            match value { Some(value) => value.encode_into(writer)?, None => writer.null()? }
+        }
+        writer.end_object()
+    }
+}
+
+impl Encode for Meaning<'_> {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        writer.begin_object()?;
+        macro_rules! field { ($($name:ident),+ $(,)?) => { $(
+            writer.name(stringify!($name))?;
+            writer.serialize(&self.$name)?;
+        )+ }; }
+        field!(package, dependencies, sources, documents, settings, required,
+            require_certified, fingerprint, spill, subject, memory, invocation, diagnostics);
+        writer.name("requests")?;
+        writer.begin_array()?;
+        for request in self.requests { request.encode_into(writer)?; }
+        writer.end_array()?;
+        writer.name("declared")?;
+        writer.begin_array()?;
+        for selection in &self.declared { selection.encode_into(writer)?; }
+        writer.end_array()?;
+        writer.end_object()
+    }
 }
