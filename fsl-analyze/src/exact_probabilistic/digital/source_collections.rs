@@ -3,6 +3,7 @@
 //! vectors. Admission is always borrowed from the caller, never stored here.
 
 use super::*;
+use ix_trace_rs::implements;
 use std::cmp::Ordering;
 
 pub(super) enum SourceMap<K, V> {
@@ -151,6 +152,7 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     /// Remove through the caller's comparator and original shift/work stages.
+    #[implements("FR-204-AC-45")]
     pub(super) fn remove_by_with<C, E>(
         &mut self,
         key: &K,
@@ -177,6 +179,7 @@ impl<K: Ord, V> SourceMap<K, V> {
     }
 
     /// Visit moved entries in their native owned iterator order.
+    #[implements("FR-204-AC-45")]
     pub(super) fn try_for_each_entry_with<C, E>(
         self,
         context: &mut C,
