@@ -2,15 +2,12 @@
 //! Original-law cells for the producer's General elapsed region construction.
 //!
 //! Clock regions and difference-bound arithmetic stay in their existing owners.
-//! A cell's immutable Fire control records its original race law, including ties
+//! Native source Fire controls retain the original race law, including ties
 //! that a rounded corner does not preserve as literal endpoint ties.
 
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::{GuardedStep, ModelKeyError, TimedSystem};
-use fsl_replay::{
-    GeneralLongRunControl, ProbabilityDocumentError, ProbabilityDocumentLimit,
-    ProbabilityKeyAdmission,
-};
+use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityKeyAdmission};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 

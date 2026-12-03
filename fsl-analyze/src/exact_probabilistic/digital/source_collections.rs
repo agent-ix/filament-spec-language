@@ -142,20 +142,59 @@ impl<K: Ord, V> SourceMap<K, V> {
         admission: Option<&Rc<RefCell<ProbabilityKeyAdmission<'_>>>>,
         compare: &mut impl FnMut(&K, &K) -> Step<Ordering>,
     ) -> Step<Option<V>> {
+        self.remove_by_with(
+            key,
+            &mut (),
+            |_, units| Builder::source_collection_work(admission, units),
+            |_, left, right| compare(left, right),
+        )
+    }
+
+    /// Remove through the caller's comparator and original shift/work stages.
+    pub(super) fn remove_by_with<C, E>(
+        &mut self,
+        key: &K,
+        context: &mut C,
+        mut work: impl FnMut(&mut C, Option<usize>) -> Result<(), E>,
+        mut compare: impl FnMut(&mut C, &K, &K) -> Result<Ordering, E>,
+    ) -> Result<Option<V>, E> {
         match self {
             Self::Legacy(values) => Ok(values.remove(key)),
-            Self::Admitted(values) => match Self::locate(values, key, compare)? {
+            Self::Admitted(values) => match Self::locate(values, key, &mut |left, right| {
+                compare(context, left, right)
+            })? {
                 Ok(at) => {
-                    Builder::source_collection_work(
-                        admission,
+                    work(
+                        context,
                         (values.len() - at - 1).checked_mul(std::mem::size_of::<(K, V)>()),
                     )?;
-                    Builder::source_collection_work(admission, Some(1))?;
+                    work(context, Some(1))?;
                     Ok(Some(values.remove(at).1))
                 }
                 Err(_) => Ok(None),
             },
         }
+    }
+
+    /// Visit moved entries in their native owned iterator order.
+    pub(super) fn try_for_each_entry_with<C, E>(
+        self,
+        context: &mut C,
+        mut consume: impl FnMut(&mut C, K, V) -> Result<(), E>,
+    ) -> Result<(), E> {
+        match self {
+            Self::Legacy(values) => {
+                for (key, value) in values {
+                    consume(context, key, value)?;
+                }
+            }
+            Self::Admitted(values) => {
+                for (key, value) in values {
+                    consume(context, key, value)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     #[implements("FR-204-AC-45")]
@@ -628,6 +667,293 @@ mod tests {
                 "the located key and shifted entries are untouched after cancellation"
             );
             assert_eq!(map.get(&4), Some(&4), "the original matched value survives");
+        }
+    }
+
+    use super::super::elapsed_region::long_run::{reserve_source_capacity, source_collection_work};
+    use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+
+    fn direct_compare(
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        left: &u64,
+        right: &u64,
+    ) -> Result<Ordering, ProbabilityDocumentError> {
+        source_collection_work(admission, Some(1))?;
+        Ok(left.cmp(right))
+    }
+
+    fn direct_insert<V>(
+        map: &mut SourceMap<u64, V>,
+        key: u64,
+        value: V,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<Option<V>, ProbabilityDocumentError> {
+        map.insert_by_with(
+            key,
+            value,
+            admission,
+            source_collection_work,
+            reserve_source_capacity,
+            direct_compare,
+        )
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn direct_context_map_keeps_sorted_replacement_removal_and_payload_moves() {
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+        let mut paid = SourceMap::new(true);
+        let mut legacy = SourceMap::new(false);
+        let mut pointers = BTreeMap::new();
+        for key in [3_u64, 1, 2] {
+            let value = vec![u8::try_from(key).unwrap(); 7];
+            pointers.insert(key, value.as_ptr());
+            assert_eq!(
+                direct_insert(&mut paid, key, value, &mut admission).unwrap(),
+                None
+            );
+            let before = work.consumed_work();
+            direct_insert(
+                &mut legacy,
+                key,
+                vec![u8::try_from(key).unwrap(); 7],
+                &mut admission,
+            )
+            .unwrap();
+            assert_eq!(
+                work.consumed_work(),
+                before,
+                "legacy insertion stays unadmitted"
+            );
+        }
+        assert_eq!(paid.keys().copied().collect::<Vec<_>>(), vec![1, 2, 3]);
+        assert_eq!(paid, legacy);
+        let replacement = vec![9_u8; 11];
+        let replacement_ptr = replacement.as_ptr();
+        let old = direct_insert(&mut paid, 2, replacement, &mut admission)
+            .unwrap()
+            .unwrap();
+        assert_eq!(old.as_ptr(), pointers[&2]);
+        assert_eq!(old, vec![2_u8; 7]);
+        direct_insert(&mut legacy, 2, vec![9_u8; 11], &mut admission).unwrap();
+        pointers.insert(2, replacement_ptr);
+        assert_eq!(
+            paid.get_by(&2, &mut |left, right| direct_compare(
+                &mut admission,
+                left,
+                right
+            ))
+            .unwrap()
+            .unwrap()
+            .as_ptr(),
+            replacement_ptr
+        );
+        for key in [2_u64, 1, 3] {
+            let removed = paid
+                .remove_by_with(&key, &mut admission, source_collection_work, direct_compare)
+                .unwrap()
+                .unwrap();
+            assert_eq!(removed.as_ptr(), pointers[&key]);
+            let before = work.consumed_work();
+            let expected = legacy
+                .remove_by_with(&key, &mut admission, source_collection_work, direct_compare)
+                .unwrap()
+                .unwrap();
+            assert_eq!(removed, expected);
+            assert_eq!(
+                work.consumed_work(),
+                before,
+                "legacy removal ignores admitted callbacks"
+            );
+            assert_eq!(paid, legacy);
+        }
+        assert_eq!(
+            paid.remove_by_with(&99, &mut admission, source_collection_work, direct_compare)
+                .unwrap(),
+            None
+        );
+        assert!(paid.is_empty());
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn direct_context_map_exact_short_growth_and_storage_exhausted_removal_use_original_prefix() {
+        let slot = u64::try_from(std::mem::size_of::<(u64, Rational)>()).unwrap();
+        for short in [false, true] {
+            let work = WorkScope::new(crate::timed_world::METER);
+            let cancel = Cancel::new();
+            let mut meter = work.meter();
+            let mut storage = 23;
+            let bound = 23 + slot - u64::from(short);
+            let mut map = SourceMap::new(true);
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            let value = Rational::from_integer(Integer::from(3_u64));
+            match (short, direct_insert(&mut map, 3, value, &mut admission)) {
+                (false, Ok(None)) => {}
+                (
+                    true,
+                    Err(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes,
+                        bound: actual_bound,
+                        actual,
+                    }),
+                ) => {
+                    assert_eq!(actual_bound, bound);
+                    assert_eq!(actual, 23 + slot);
+                }
+                (_, other) => panic!("actual slot request changed: {other:?}"),
+            }
+            if !short {
+                let SourceMap::Admitted(values) = &map else {
+                    unreachable!()
+                };
+                let capacity = values.capacity();
+                assert_eq!(
+                    map.remove_by_with(&3, &mut admission, source_collection_work, direct_compare)
+                        .unwrap(),
+                    Some(Rational::from_integer(Integer::from(3_u64)))
+                );
+                let SourceMap::Admitted(values) = &map else {
+                    unreachable!()
+                };
+                assert_eq!(
+                    values.capacity(),
+                    capacity,
+                    "removal never shrinks or requests storage"
+                );
+            }
+            drop(admission);
+            assert!(map.is_empty());
+            assert_eq!(storage, if short { 23 } else { 23 + slot });
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn direct_context_remove_retains_first_work_shift_and_zero_shift_deadline_stops() {
+        for case in 0..3 {
+            let work = WorkScope::new(crate::timed_world::METER);
+            let cancel = Cancel::new();
+            let mut meter = work.meter();
+            let mut storage = 23;
+            let mut map = SourceMap::new(true);
+            {
+                let mut admission =
+                    ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+                for key in [1_u64, 2, 3] {
+                    direct_insert(&mut map, key, key, &mut admission).unwrap();
+                }
+            }
+            let before = map.keys().copied().collect::<Vec<_>>();
+            let SourceMap::Admitted(values) = &map else {
+                unreachable!()
+            };
+            let backing = (values.as_ptr(), values.capacity());
+            let spent = storage;
+            if case < 2 {
+                let remaining = crate::timed_world::METER.work_units - work.consumed_work();
+                work.meter()
+                    .charge(
+                        Charge::new(ChargePoint::GraphEdge)
+                            .work(Integer::from(remaining - u64::from(case == 1))),
+                    )
+                    .unwrap();
+            }
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+            let key = if case == 2 { 3 } else { 2 };
+            let result = map.remove_by_with(
+                &key,
+                &mut admission,
+                source_collection_work,
+                |admission, left, right| {
+                    let order = direct_compare(admission, left, right)?;
+                    if case == 2 && order.is_eq() {
+                        cancel.cancel(CancelCause::Deadline);
+                        cancel.cancel(CancelCause::Requested);
+                    }
+                    Ok(order)
+                },
+            );
+            match (case, result) {
+                (0 | 1, Err(ProbabilityDocumentError::Accounting(error))) => {
+                    assert_eq!(error.limit_kind, LimitKind::WorkUnits);
+                }
+                (2, Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))) => {}
+                (_, other) => panic!("original removal first stop changed: {other:?}"),
+            }
+            drop(admission);
+            assert_eq!(map.keys().copied().collect::<Vec<_>>(), before);
+            assert_eq!(map.get(&2), Some(&2));
+            let SourceMap::Admitted(values) = &map else {
+                unreachable!()
+            };
+            assert_eq!((values.as_ptr(), values.capacity()), backing);
+            assert_eq!(storage, spent);
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn owned_map_consumption_moves_sorted_payloads_and_stops_at_original_callback_error() {
+        for admitted in [false, true] {
+            for stop in [false, true] {
+                let work = WorkScope::new(crate::timed_world::METER);
+                let cancel = Cancel::new();
+                let mut meter = work.meter();
+                let mut storage = 23;
+                let mut admission =
+                    ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+                let mut map = SourceMap::new(admitted);
+                let mut pointers = BTreeMap::new();
+                for key in [3_u64, 1, 2] {
+                    let value = vec![u8::try_from(key).unwrap(); 7];
+                    pointers.insert(key, value.as_ptr());
+                    direct_insert(&mut map, key, value, &mut admission).unwrap();
+                }
+                let before = work.consumed_work();
+                let mut visited = Vec::new();
+                let result = map.try_for_each_entry_with(
+                    &mut admission,
+                    |admission, key, value| -> Result<(), ProbabilityDocumentError> {
+                        assert_eq!(value.as_ptr(), pointers[&key]);
+                        visited.push(key);
+                        if stop {
+                            cancel.cancel(CancelCause::Deadline);
+                            cancel.cancel(CancelCause::Requested);
+                        }
+                        source_collection_work(admission, Some(1))?;
+                        assert_eq!(value, vec![u8::try_from(key).unwrap(); 7]);
+                        Ok(())
+                    },
+                );
+                if stop {
+                    assert!(matches!(
+                        result,
+                        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+                    ));
+                    assert_eq!(
+                        visited,
+                        vec![1],
+                        "no callback follows its original first error"
+                    );
+                    assert_eq!(work.consumed_work(), before);
+                } else {
+                    result.unwrap();
+                    assert_eq!(visited, vec![1, 2, 3]);
+                    assert_eq!(
+                        work.consumed_work(),
+                        before + 3,
+                        "only the actual caller callback charges visits"
+                    );
+                }
+            }
         }
     }
 }
