@@ -1411,6 +1411,7 @@ fn symmetry() -> Refusal {
 /// for a refusal whose own FR-272 code is `unsupported_construct` or
 /// `unsupported_projection`, `failed` for every other one.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
+#[implements("FR-286-AC-43")]
 pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::AtomRefused(outcome @ ClauseOutcome::Allocation { .. }) => {
@@ -1420,6 +1421,7 @@ pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
     }
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
@@ -2064,6 +2066,7 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> 
 }
 
 /// Preserve the original physical native clause failure at an engine boundary.
+#[implements("FR-286-AC-43")]
 pub(super) fn native_evaluation(outcome: fsl_eval::simulation::model::ClauseOutcome) -> Refusal {
     match outcome {
         fsl_eval::simulation::model::ClauseOutcome::Allocation {

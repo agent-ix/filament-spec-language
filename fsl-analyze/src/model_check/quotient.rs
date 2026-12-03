@@ -34,6 +34,7 @@ use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, Vertex};
 use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
+use ix_trace_rs::implements;
 
 use super::graph::ProductStateId;
 
@@ -248,6 +249,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
             .map_err(|incomplete| QuotientStop::Meter(incomplete.limit_kind))
     }
 
+    #[implements("FR-259-AC-7")]
     fn apply(&mut self, identity: &I, permutation: &Permutation) -> Result<I, QuotientStop> {
         self.charge()?;
         (self.rename)(identity, permutation).map_err(QuotientStop::Rename)

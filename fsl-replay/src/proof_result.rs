@@ -2682,6 +2682,7 @@ impl TerminalRecord {
 
     /// FR-259 B6: an allocator stop, carrying its requested byte count and
     /// no configured setting or bound. This is not a semantic replay refusal.
+    #[implements("FR-286-AC-43")]
     pub fn allocation_failed(
         request_index: RequestIndex,
         backend: BackendId,
@@ -2691,6 +2692,7 @@ impl TerminalRecord {
     }
 
     /// Preserve a physical allocation failure's actual native point, when owned.
+    #[implements("FR-286-AC-43")]
     pub fn allocation_failed_with_location(
         request_index: RequestIndex,
         backend: BackendId,

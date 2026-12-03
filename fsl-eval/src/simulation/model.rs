@@ -1007,6 +1007,7 @@ struct Clauses {
 
 /// One boundary of the native relation's ordered, gated invocation walk.
 /// No expression meter is borrowed while the visitor is called.
+#[implements("FR-262-AC-14")]
 pub enum NativeCandidateEvent<'a> {
     /// Gate one logical operation/receiver/argument invocation before its
     /// preconditions or runtime post-state relation are evaluated.

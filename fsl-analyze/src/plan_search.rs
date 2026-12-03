@@ -1589,6 +1589,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+    #[implements("FR-262-AC-14")]
     fn expand(&mut self, parent: usize, next: &mut Vec<usize>) -> Result<(), Stop> {
         if self.rules.probabilistic() {
             return self.expand_probabilistic(parent, next);

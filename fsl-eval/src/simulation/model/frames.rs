@@ -546,6 +546,7 @@ struct ApplicationContext<'a, 'c> {
 
 /// Apply one typed argument vector through the same native relation used by
 /// every model caller. Enumeration and source-plan cursors share this path.
+#[implements("FR-262-AC-14")]
 fn apply_argument(
     walk: &Walk<'_, '_>,
     context: ApplicationContext<'_, '_>,
@@ -2680,6 +2681,7 @@ impl Run<'_, '_, '_> {
     /// pair's effective postcondition is true, its effect naming the
     /// collections `written`.
     #[implements("FSpec-FR-804-AC-7", "FSpec-FR-804-AC-8")]
+    #[implements("FR-262-AC-14")]
     fn complete(&self, context: CompletionContext<'_>) -> Result<(), ExpansionStop> {
         let CompletionContext {
             candidate: (candidate, written),

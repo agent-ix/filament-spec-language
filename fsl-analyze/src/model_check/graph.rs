@@ -629,6 +629,7 @@ where
 /// `state` canonicalised under `group` by `system`'s hook, with the
 /// permutation that maps it there: `state` and the identity under the
 /// trivial group.
+#[implements("FR-259-AC-7")]
 fn canonical<S: TransitionSystem>(
     system: &S,
     group: &SymmetryGroup,

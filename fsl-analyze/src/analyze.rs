@@ -4139,6 +4139,7 @@ fn claim_terminal(
 /// (`AnalyzeItem::new` takes the adapter's own `BackendId`); a future
 /// `Engine` trait must report the backend from the engine that ran, not from
 /// the item.
+#[implements("FR-286-AC-43")]
 fn settle(
     index: RequestIndex,
     kind: Capability,

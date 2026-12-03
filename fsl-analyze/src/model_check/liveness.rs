@@ -3326,6 +3326,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// subjects do not offer symmetry, so transition labels need no orbit
     /// closure; the complete enabled identities and retained edges still
     /// feed each fairness constraint.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn protocol_quotient_phase(
         &self,
         run: &Explored<'_, S>,
@@ -4712,6 +4713,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// The outcome of an analysis that stopped: the meter settles V-7
     /// naming it (FR-153 "Limits").
+    #[implements("FR-259-AC-7")]
     fn quotient_stop(&self, stop: QuotientStop) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match stop {
             QuotientStop::Meter(counter) => Ok(Second::Stopped(
@@ -4848,6 +4850,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     /// annotated quotient. The loop of the first fair component is CX-5's
     /// greedy walk when every constraint is weak and `whole` (EI-6), and
     /// AQ-7's otherwise.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn quotient_phase(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
@@ -4914,7 +4917,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     /// closed under the binding's group, which charges `meter`. An identity
     /// of the operation that no reachable state enables is disabled at every
     /// state, so it passes every test and leaves no verdict changed.
-    #[implements("FR-153-AC-1")]
+    #[implements("FR-153-AC-1", "FR-259-AC-6", "FR-259-AC-7")]
     fn quotient(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
