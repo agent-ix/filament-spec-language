@@ -1779,8 +1779,20 @@ impl<'a> ClauseState<'a> {
         meter: &mut Meter,
     ) -> Result<Vec<(usize, TapeEntry)>, filament_exact::Incomplete> {
         use filament_exact::{Integer, Rational};
+        // A stopped reading already names its first cause. Its values remain
+        // held; speculative cache work must not replace that cause.
+        if !matches!(report.disposition, ClauseDisposition::Temporal(_))
+            || report.refused_at.is_some()
+            || matches!(
+                report.disposition,
+                ClauseDisposition::Temporal(TemporalVerdict::Undefined { .. })
+            )
+            || report.category() == filament_semantic_value::catalog::Category::Incomplete
+        {
+            return Ok(Vec::new());
+        }
         if self.position_windows() {
-            return self.summarize_position_windows(report, meter);
+            return self.summarize_position_windows(meter);
         }
         let Some(assertion) = assertion else {
             return Ok(Vec::new());
@@ -1791,11 +1803,6 @@ impl<'a> ClauseState<'a> {
         let ProgressCompleteness::Complete { through } = assertion.completeness else {
             return Ok(Vec::new());
         };
-        if !matches!(report.disposition, ClauseDisposition::Temporal(_))
-            || report.refused_at.is_some()
-        {
-            return Ok(Vec::new());
-        }
         let mut reach: Option<Rational> = None;
         for aggregate in self.node.clause().aggregates().values() {
             let AggregateWindow::Duration(window) = &aggregate.window else {
@@ -1896,14 +1903,8 @@ impl<'a> ClauseState<'a> {
     )]
     fn summarize_position_windows(
         &self,
-        report: &ClauseRunReport,
         meter: &mut Meter,
     ) -> Result<Vec<(usize, TapeEntry)>, filament_exact::Incomplete> {
-        if !matches!(report.disposition, ClauseDisposition::Temporal(_))
-            || report.refused_at.is_some()
-        {
-            return Ok(Vec::new());
-        }
         let admission = self.admission.borrow();
         let Some(trace) = admission.trace_ref() else {
             return Ok(Vec::new());

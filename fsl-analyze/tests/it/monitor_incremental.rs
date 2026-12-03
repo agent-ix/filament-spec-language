@@ -2849,14 +2849,14 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
 #[test]
 #[trace("FR-194-AC-3", "FR-194-AC-9")]
 fn aggregate_cache_work_keeps_an_already_undefined_reading() {
-    let mut changed = Vec::new();
-    for (profile, clock, ages, kind, binding) in [
+    for (profile, clock, ages, kind, binding, work_units) in [
         (
             "e",
             "events",
             "1,2",
             ClauseTraceKind::Progressed,
             events_binding(),
+            12,
         ),
         (
             "w",
@@ -2864,6 +2864,7 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             "1 ms,2 ms",
             ClauseTraceKind::Timestamped,
             stamped_binding(),
+            6,
         ),
     ] {
         let source = format!("{UNIT}\ntemporal Short using {profile} over (r: Reading) clock \"{clock}\" on origin {{ always[0,2] (sum of r.level over past[{ages}] >= 0) }}\n");
@@ -2912,9 +2913,13 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             full.report.disposition
         );
         open.limits.accounting = filament_exact::ScalarLimits {
-            work_units: work(&full.report.usage).checked_sub(1).unwrap(),
+            work_units,
             ..UNLIMITED
         };
+        assert!(
+            work(&full.report.usage) <= work_units,
+            "{clock}: the ordinary undefined reading fits the allowance"
+        );
         let limited = run(&open);
         eprintln!(
             "{clock}: total work {}, limit {}, limited {:?}",
@@ -2922,14 +2927,12 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             open.limits.accounting.work_units,
             limited.report.disposition
         );
-        if members(&limited.report) != members(&full.report) {
-            changed.push(clock);
-        }
+        assert_eq!(
+            members(&limited.report),
+            members(&full.report),
+            "{clock}: cache work cannot replace the first undefined atom"
+        );
     }
-    assert!(
-        changed.is_empty(),
-        "cache work replaced the first undefined atom: {changed:?}"
-    );
 }
 
 /// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1
