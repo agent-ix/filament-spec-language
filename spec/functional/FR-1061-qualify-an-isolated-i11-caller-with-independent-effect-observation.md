@@ -55,9 +55,12 @@ caller limits and cancellation. FSL SHALL NOT implement a replacement grant
 predicate, request journal, transport, caller or execution engine.
 
 The explicit native-caller entry SHALL require a registered real caller. Its
-native preparation reads the original descriptor bytes without filesystem I/O
-or effects and enumerates every referenced input before the existing listed-input
-staging operation admits invocation. The caller receives the admitted input
+named manifest selects only routing, including the native owner's permitted
+terminal newline spelling. Exactly one original Input descriptor and no Call
+enter that route; the consumer does not require a receipt discriminator or
+decode the descriptor. Native preparation alone reads the original descriptor
+bytes without filesystem I/O or effects and enumerates every referenced input
+before the existing listed-input staging operation admits invocation. The caller receives the admitted input
 root and a separate fresh per-vector owned output root for durable history.
 Only the native owner implements persistence, reopening and transport in that
 output root; the consumer defines no replacement journal or permission policy.

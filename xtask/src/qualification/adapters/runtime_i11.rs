@@ -13,59 +13,26 @@ use super::{panic_to_tool, Execution, Failure, InputFile, InputKind, Inputs, Par
 
 #[implements("FR-1061-AC-6")]
 fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
-    // This literal selects only the named host route. The real caller validates
-    // the manifest and all policy facts; this grants no effect authority.
+    // This named manifest selects only the host route. Native preparation is
+    // the sole descriptor decoder and validates every policy fact afterward.
     if !inputs.files.iter().any(|(file, bytes)| {
-        file.kind == InputKind::Bytes && bytes.as_slice() == b"refund-fixture/1"
+        file.kind == InputKind::Bytes
+            && std::str::from_utf8(bytes)
+                .is_ok_and(|text| text.trim_end_matches('\n') == "refund-fixture/1")
     }) {
         return Ok(None);
     }
-    let mut selected = None;
-    let mut other = false;
-    let mut malformed = None;
-    for (file, bytes) in &inputs.files {
-        if file.kind != InputKind::Input {
-            continue;
-        }
-        let document = match unique_json::read(bytes) {
-            Ok(document) => document,
-            Err(message) => {
-                malformed = Some(Failure::decode(&file.path, message));
-                continue;
-            }
-        };
-        if document
-            .get("contract_version")
-            .and_then(serde_json::Value::as_str)
-            == Some("filament.effect-decision/v1")
-        {
-            if selected.replace((*file, bytes.as_slice())).is_some() {
-                return Err(Failure::decode(
-                    "/input/files",
-                    "multiple I11 input documents",
-                ));
-            }
-        } else {
-            other = true;
-        }
+    if inputs
+        .files
+        .iter()
+        .any(|(file, _)| file.kind == InputKind::Call)
+    {
+        return Err(Failure::decode(
+            "/input/files",
+            "I11 descriptor mixed with a call",
+        ));
     }
-    if selected.is_some() {
-        if let Some(failure) = malformed {
-            return Err(failure);
-        }
-        if other
-            || inputs
-                .files
-                .iter()
-                .any(|(file, _)| file.kind == InputKind::Call)
-        {
-            return Err(Failure::decode(
-                "/input/files",
-                "I11 input mixed with another request or call",
-            ));
-        }
-    }
-    Ok(selected)
+    inputs.one(InputKind::Input).map(Some)
 }
 
 #[implements("FR-1061-AC-6")]
@@ -187,4 +154,77 @@ fn serialize_observation(observation: &impl serde::Serialize) -> Result<Executio
         bytes: Some(bytes),
         partition: Partition::Result,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    fn select(files: &[(InputKind, &[u8])]) -> Result<Option<Vec<u8>>, Failure> {
+        let declarations: Vec<_> = files.iter().enumerate().map(|(index, (kind, _))| InputFile {
+            kind: *kind,
+            path: format!("inputs/{index}"),
+        }).collect();
+        let inputs = Inputs {
+            files: declarations.iter().zip(files).map(|(file, (_, bytes))| (file, bytes.to_vec())).collect(),
+            unreadable_bytes: Vec::new(),
+        };
+        request(&inputs).map(|request| request.map(|(_, bytes)| bytes.to_vec()))
+    }
+
+    #[test]
+    #[trace("FR-1061-AC-6")]
+    fn named_manifest_routes_original_opaque_descriptor_with_owner_terminal_newlines() {
+        let original = include_bytes!("../../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json");
+        for manifest in [b"refund-fixture/1".as_slice(), b"refund-fixture/1\n", b"refund-fixture/1\n\n"] {
+            let selected = select(&[(InputKind::Bytes, manifest), (InputKind::Input, original)])
+                .unwrap_or_else(|failure| panic!("{}", serde_json::to_string(&failure).unwrap()));
+            assert_eq!(selected.as_deref(), Some(original.as_slice()));
+        }
+        // A malformed or duplicate-member descriptor is still opaque here;
+        // only the native owner can decode/refuse it after this route decision.
+        for original in [b"not JSON".as_slice(), br#"{"steps":[],"steps":[],"producer":"p"}"#] {
+            let selected = select(&[(InputKind::Bytes, b"refund-fixture/1"), (InputKind::Input, original)])
+                .unwrap_or_else(|failure| panic!("{}", serde_json::to_string(&failure).unwrap()));
+            assert_eq!(selected.as_deref(), Some(original));
+        }
+    }
+
+    #[test]
+    #[trace("FR-1061-AC-6")]
+    fn named_manifest_rejects_missing_duplicate_input_and_mixed_call_ingress() {
+        let manifest = (InputKind::Bytes, b"refund-fixture/1".as_slice());
+        let input = (InputKind::Input, b"descriptor".as_slice());
+        for (files, message) in [
+            (vec![manifest], "missing Input input"),
+            (vec![manifest, input, input], "more than one Input input"),
+            (vec![manifest, input, (InputKind::Call, b"{}")], "I11 descriptor mixed with a call"),
+        ] {
+            let failure = match select(&files) {
+                Err(failure) => failure,
+                Ok(_) => panic!("ambiguous descriptor ingress must fail before native preparation"),
+            };
+            assert_eq!(failure.pointer, "/input/files");
+            assert_eq!(failure.cause, Some("corpus-decode"));
+            assert_eq!(failure.message, message);
+        }
+    }
+
+    #[test]
+    #[trace("FR-1061-AC-6")]
+    fn ordinary_native_authority_and_query_inputs_do_not_select_without_named_manifest() {
+        for original in [
+            br#"{"format":"native-run/1"}"#.as_slice(),
+            br#"{"fixture":"plan-authority"}"#,
+            br#"{"fixture":"closed-population-query"}"#,
+            br#"{"contract_version":"filament.effect-decision/v1"}"#,
+        ] {
+            for manifest in [b"different-fixture/1".as_slice(), b"refund-fixture/1 ", b"refund-fixture/1\r\n"] {
+                assert!(matches!(select(&[(InputKind::Input, original), (InputKind::Bytes, manifest)]), Ok(None)));
+            }
+            assert!(matches!(select(&[(InputKind::Input, original)]), Ok(None)));
+        }
+    }
 }

@@ -1,39 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The absence of an isolated caller cannot qualify an I11 receipt as execution.
+//! The absence of an isolated caller refuses an original I11 descriptor.
 
 use std::ffi::OsString;
 
 use ix_trace_rs::trace;
-use serde_json::{json, Value};
+use serde_json::json;
 
 use super::{qualify, Fixture};
 
 #[test]
 #[trace("FR-1061-AC-6")]
 fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
-    let object = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap();
-    let decision =
-        include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/initial/decision.json");
-    let grant = include_bytes!(
-        "../../../fsl-conformance/tests/fixtures/runtime_i11/initial/authority-grant.json"
-    );
-    let request = include_bytes!(
-        "../../../fsl-conformance/tests/fixtures/runtime_i11/initial/effect-request.json"
-    );
-    let receipt = include_bytes!(
-        "../../../fsl-conformance/tests/fixtures/runtime_i11/initial/transport-receipt.json"
-    );
-    let key = include_bytes!(
-        "../../../fsl-conformance/tests/fixtures/runtime_i11/initial/idempotency-key.json"
-    );
-    // The original RED assembled stale `receipt`; use the actual FR329 member.
-    // Individual independently transcribed T1 bytes remain unchanged. Earlier
-    // missing-call/parity RED established no execution or native receipt admission.
-    let input = json!({"contract_version":"filament.effect-decision/v1",
-        "decision":object(decision),"authority_grant":object(grant),
-        "idempotency_key":std::str::from_utf8(key).unwrap(),
-        "effect_request":object(request),"transport_receipt":object(receipt),
-        "lineage":{"retries":[],"duplicates":[],"supersessions":[],"refusals":[]}});
     // The expected value is unreachable: this test requires preflight refusal,
     // and supplies no invented native caller-result or semantic negative oracle.
     let mut fixture = Fixture::new(
@@ -51,21 +28,31 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
     fixture.value["coverage"]["primary"][0]["capability_id"] = json!("V1-RUN-020");
     fixture.file(
         "input",
-        "inputs/effect-decision.json",
-        &serde_json::to_vec(&input).unwrap(),
+        "inputs/descriptor.json",
+        include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/descriptor.json"),
     );
-    fixture.file(
-        "bytes",
-        "inputs/manifest-selection.txt",
-        include_bytes!(
-            "../../../fsl-conformance/tests/fixtures/runtime_i11/initial/manifest-selection.txt"
-        ),
-    );
-    fixture.file(
-        "bytes",
-        "inputs/now-ns.txt",
-        include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/initial/now-ns.txt"),
-    );
+    let files: &[(&str, &[u8])] = &[
+        ("producer.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/producer.json")),
+        ("initial/manifest-selection.txt", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/manifest-selection.txt")),
+        ("initial/decision.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/decision.json")),
+        ("initial/authority-grant.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/authority-grant.json")),
+        ("initial/idempotency-key.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/idempotency-key.json")),
+        ("initial/effect-request.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/effect-request.json")),
+        ("initial/transport-receipt.json", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/transport-receipt.json")),
+        ("initial/now-ns.txt", include_bytes!("../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/initial/now-ns.txt")),
+    ];
+    // These are the independent descriptor's complete listed raw references,
+    // not a receipt assembled into a substitute executable request.
+    let listed: Vec<String> = serde_json::from_slice(include_bytes!(
+        "../../../fsl-conformance/tests/fixtures/runtime_i11/native_descriptor/listed-inputs.json"
+    )).unwrap();
+    assert_eq!(files.len(), listed.len());
+    for (path, bytes) in files {
+        assert!(listed.iter().any(|reference| reference == path));
+        let path = format!("inputs/{path}");
+        std::fs::create_dir_all(fixture.corpus.join(&path).parent().unwrap()).unwrap();
+        fixture.file("bytes", &path, bytes);
+    }
     fixture.write();
     let result = qualify(
         &fixture.fspec,
