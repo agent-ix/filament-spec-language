@@ -197,39 +197,48 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
         proof["objective"]["timed"]["reading"] = json!("limsup");
     });
     assert_rejected(&changed, "malformed", Some("reading"));
-    let changed = mutate(request, |proof| {
-        // A real structural NodeKey is still not the declared time UnitId.
+    let malformed_unit = mutate(request, |proof| {
         proof["objective"]["timed"]["unit"] = proof["identity"]["node_id"].clone();
     });
-    assert!(matches!(
-        check(&changed, &Cancel::new()),
-        Err(ProbabilityDocumentError::ObjectiveMismatch)
-    ));
+    assert_rejected(&malformed_unit, "malformed", Some("objective"));
+    let changed = mutate(request, |proof| {
+        // Preserve the declared-unit descriptor while substituting a valid
+        // structural NodeKey that is not the original time declaration.
+        proof["objective"]["timed"]["unit"] = json!(["declared", proof["identity"]["node_id"]]);
+    });
+    let result = check(&changed, &Cancel::new());
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+        "a well-formed foreign unit changes the objective: {result:?}"
+    );
     let changed = mutate(request, |proof| {
         proof["objective"]["optimization"] = json!("maximum");
         proof["objective"]["timed"]["reading"] = json!("limsup");
     });
-    assert!(matches!(
-        check(&changed, &Cancel::new()),
-        Err(ProbabilityDocumentError::OptimizationMismatch)
-    ));
+    let result = check(&changed, &Cancel::new());
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::OptimizationMismatch)),
+        "the source comparison determines optimization: {result:?}"
+    );
     let changed = mutate(request, |proof| {
         proof["identity"]["ordinal"] = json!(1);
     });
-    assert!(matches!(
-        check(&changed, &Cancel::new()),
-        Err(ProbabilityDocumentError::IdentityMismatch)
-    ));
+    let result = check(&changed, &Cancel::new());
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::IdentityMismatch)),
+        "the certificate names the original obligation: {result:?}"
+    );
     let mut changed_profile = request.clone();
     changed_profile["source"]["content"] =
         json!(request["source"]["content"].as_str().unwrap().replace(
             "filament.temporal.timed/v1",
             "filament.temporal.infinite-trace/v1"
         ));
-    assert!(matches!(
-        check(&changed_profile, &Cancel::new()),
-        Err(ProbabilityDocumentError::IdentityMismatch)
-    ));
+    let result = check(&changed_profile, &Cancel::new());
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::IdentityMismatch)),
+        "the original profile is part of claim identity: {result:?}"
+    );
     let changed = mutate(request, |proof| {
         proof["objective"]["profile"] = json!("filament.probability-objective/reachability/v1");
     });
@@ -238,10 +247,13 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
         super::bounded::document_limits(request),
         &Cancel::new(),
     );
-    assert!(matches!(
-        error,
-        Err(ProbabilityDocumentError::MalformedMember("profile"))
-    ));
+    assert!(
+        matches!(
+            error,
+            Err(ProbabilityDocumentError::MalformedMember("profile"))
+        ),
+        "the closed codec rejects another objective profile: {error:?}"
+    );
 }
 
 #[trace("FR-921-AC-33")]
