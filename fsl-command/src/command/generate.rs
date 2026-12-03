@@ -210,6 +210,7 @@ impl GenerateSourceInputs {
     }
     /// Consume the original admitted parse or its owned typed failure once.
     /// This lets preparation retain non-Clone failures without reparsing.
+    #[implements("FR-280-AC-12")]
     pub fn take_parsed_program(&mut self) -> Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>> {
         self.parsed_program.take()
     }
@@ -2419,6 +2420,7 @@ pub struct GenerateLimits {
 }
 
 impl Default for GenerateLimits {
+    #[implements("FSpec-FR-834-AC-18")]
     fn default() -> Self {
         Self {
             work_units: DEFAULT_WORK_UNITS,
