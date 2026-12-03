@@ -31,6 +31,7 @@ pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::Model
 }
 
 /// Compare supplied reward/unit fields with the already selected native fields.
+#[implements("FR-196-AC-9")]
 pub(super) fn validate_descriptor(
     reward: &crate::probability_certificate::document::ProbabilityRewardObjective,
     descriptor: quire_canonical::NodeRef<'_>,

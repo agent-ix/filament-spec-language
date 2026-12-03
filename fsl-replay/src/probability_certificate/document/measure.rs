@@ -1444,6 +1444,7 @@ fn distribution_error(
     }
 }
 
+#[implements("FR-196-AC-9")]
 fn decode_state(
     text: &str,
     objective: &MeasureObjective,
@@ -1510,6 +1511,7 @@ fn decode_state(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-196-AC-9")]
 fn read_wire(
     wire: ReadBody,
     limits: ProbabilityDocumentLimits,

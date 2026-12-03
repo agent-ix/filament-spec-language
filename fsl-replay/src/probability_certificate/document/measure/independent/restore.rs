@@ -11,6 +11,7 @@ use quire_canonical::{Node, NodeRef};
 
 /// Validate the finite control before any supplied key reaches graph membership.
 /// The caller subsequently joins this objective to the checked claim.
+#[implements("FR-196-AC-9")]
 pub(in crate::probability_certificate) fn preflight(
     objective: &super::super::MeasureObjective,
     control: NodeRef<'_>,
@@ -121,6 +122,7 @@ pub(in crate::probability_certificate) fn preflight(
     Ok(())
 }
 
+#[implements("FR-196-AC-9")]
 fn count(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<u64, Stop> {
     let value = text(node)?;
     budget
@@ -130,6 +132,7 @@ fn count(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<u64, 
     value.parse().map_err(|_| Stop::Malformed("control"))
 }
 
+#[implements("FR-196-AC-9")]
 fn canonical_integer(value: &str) -> Result<(), Stop> {
     if value.is_empty()
         || value.len() > 1 && value.starts_with('0')
@@ -223,6 +226,7 @@ pub(in crate::probability_certificate) fn fraction_control(
     Ok((MonitorState::Fraction { remaining }, sums))
 }
 
+#[implements("FR-196-AC-9")]
 fn parts<const N: usize>(node: NodeRef<'_>) -> Result<[NodeRef<'_>; N], Stop> {
     let Node::Array(mut items) = node.node() else {
         return Err(Stop::Malformed("control"));
@@ -252,6 +256,7 @@ fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
     }
 }
 
+#[implements("FR-196-AC-9")]
 fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Integer, Stop> {
     let text = text(node)?;
     budget
@@ -271,6 +276,7 @@ fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Int
     Ok(value)
 }
 
+#[implements("FR-196-AC-9")]
 fn rational(
     node: NodeRef<'_>,
     max_bytes: u64,
