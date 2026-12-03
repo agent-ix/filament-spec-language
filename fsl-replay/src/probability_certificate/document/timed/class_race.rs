@@ -715,6 +715,7 @@ pub(super) fn enumerate_classes_accounted(
     clippy::too_many_arguments,
     reason = "The original rank loop borrows its caller's distinct vector and admission owners."
 )]
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-29", "FR-204-AC-45")]
 pub(super) fn enumerate_classes_with_buffers<C>(
     instants: &[bool],
     sets: &[Vec<u32>],
@@ -741,6 +742,7 @@ pub(super) fn enumerate_classes_with_buffers<C>(
     ) -> Result<(), ProbabilityDocumentError>,
     mut sort: impl FnMut(&mut C, &mut Vec<Vec<ClassDelta>>) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<(), ProbabilityDocumentError> {
+    #[implements("FR-921-AC-29", "FR-204-AC-45")]
     fn keep<C>(
         pending: &mut Vec<Vec<ClassDelta>>,
         completed: usize,
@@ -882,11 +884,13 @@ pub(super) fn enumerate_classes_with_buffers<C>(
 /// Heap-sort the native rows lexicographically without scratch allocation. Every
 /// comparison and row exchange admits work before reading or moving its data;
 /// a refusal returns immediately without running an infallible comparator.
+#[implements("FR-204-AC-11", "FR-921-AC-29", "FR-204-AC-45")]
 pub(super) fn sort_class_rows_with<C>(
     rows: &mut [Vec<ClassDelta>],
     context: &mut C,
     mut work: impl FnMut(&mut C, usize) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<(), ProbabilityDocumentError> {
+    #[implements("FR-921-AC-29", "FR-204-AC-45")]
     fn compare<C>(
         left: &[ClassDelta],
         right: &[ClassDelta],
@@ -903,6 +907,7 @@ pub(super) fn sort_class_rows_with<C>(
         }
         Ok(left.len().cmp(&right.len()))
     }
+    #[implements("FR-921-AC-29", "FR-204-AC-45")]
     fn sift<C>(
         rows: &mut [Vec<ClassDelta>],
         mut root: usize,
