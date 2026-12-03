@@ -338,6 +338,7 @@ pub fn check_hyper(
     check_hyper_inner(request, cancel, None)
 }
 
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_hyper_capturing_reductions(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
@@ -346,6 +347,7 @@ pub(crate) fn check_hyper_capturing_reductions(
     check_hyper_inner(request, cancel, Some(used))
 }
 
+#[implements("FR-126-AC-33", "FR-126-AC-35", "FR-621-AC-37")]
 fn check_hyper_inner(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
@@ -2044,6 +2046,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Explore `instance`'s product. `Err(outcome)` is a run that ended
     /// before it had a graph to examine.
+    #[implements("FR-621-AC-37")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
