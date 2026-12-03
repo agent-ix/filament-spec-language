@@ -153,6 +153,31 @@ their original field identities even when an inherited or redefining slot
 supplies their values; optional, empty and collection values keep their
 admitted meanings. All population arguments share the caller's one binding
 admission meter.
+### Native clause request inputs
+
+For a runtime `run` vector, one listed `kind: input` file MAY carry the
+existing `native-run/1` function-call or clause request instead of a corpus `CallInput`.
+This mode SHALL invoke the public command run route with the authored source
+identities and caller's effective limit overrides. The request and its source,
+model and observation references SHALL resolve only to listed input files;
+missing, unlisted, unsafe or ambiguous inputs SHALL fail before execution.
+A native request together with a `call` input, or multiple native requests,
+is ambiguous. Every runtime `kind: input` file SHALL be strictly decoded as
+JSON during native request selection; a malformed candidate SHALL fail rather
+than fall back to a legacy call or be ignored beside a valid native request.
+The supported subset selects exactly one source-backed function call or state clause and
+excludes package selections, analysis, requirements and other run families; an attempted excluded
+family is a corpus-decode tool failure before routing or negotiation. The
+product request reader retains ownership of request admission.
+
+In this mode, `expected.value` SHALL be the complete typed
+`filament-outcome/1` envelope returned by that route. Comparison SHALL retain
+all members, including `result`, every item and its axes, diagnostics, witnesses,
+provenance and artifacts. A null `result` alone never establishes a match.
+The existing `CallInput` function and value comparison of AC-8 is unchanged.
+This interpretation uses FSpec FR-336's consumer-owned `input` kind and typed
+`ValueDisposition`; it adds no shared schema field or product wire.
+
 ### The replay-request adapter
 
 The runner reads a `replay-request` file with its own decoder in `xtask`,
@@ -317,7 +342,7 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-5 | Two runs over the same fixture corpus with the same build and limits give equal per-vector outcomes. Two identical successful vectors, each requiring the full configured budget, both pass in either corpus order. The corpus and its named input bytes are unchanged after execution, including its recorded results and coverage. | Test |
 | FR-350-AC-6 | One test starts four child `cargo test` processes over the determinism sample of the published FSpec corpus. Two run with `RUST_TEST_THREADS=1`. Two run with `RUST_TEST_THREADS=2`, and in each of those a second test runs the runner over the same sample at the same time, both starting at one barrier. Each child writes its FR-352 JSON report, and the output bytes of each `passed` outcome, to its own output directory. The parent finds the four reports byte-equal, and for each vector `passed` in all four children, finds its four output byte strings byte-equal. | Test |
 | FR-350-AC-7 | The runner's source starts no thread, uses no thread pool or async executor, and calls each vector's entry point only after the previous vector has settled. | Inspection |
-| FR-350-AC-8 | For each in-scope `run` vector, FSL adapts the corpus input to the existing FR-100 `Call` and invokes the public runtime with the effective evaluation and supplied-value limits. Arguments retain their authored order and bind to the selected function's declared parameters; a value that cannot be adapted is refused under the corpus adapter or FR-100 admission, never silently dropped. | Test (TC-875) |
+| FR-350-AC-8 | For each in-scope `run` vector using `CallInput`, FSL adapts the corpus input to the existing FR-100 `Call` and invokes the public runtime with the effective evaluation and supplied-value limits. Arguments retain their authored order and bind to the selected function's declared parameters; a value that cannot be adapted is refused under the corpus adapter or FR-100 admission, never silently dropped. | Test (TC-875) |
 | FR-350-AC-9 | For an in-scope `run` vector with object context, FSL admits the selected model and object environment through FR-084/FR-089/FR-106 and resolves any population argument to the binding established by that admission before S6a. Native-run/1 does not gain a population argument wire from qualification. | Test (TC-875) |
 | FR-350-AC-10 | For each in-scope `replay` vector, FSL adapts the corpus input to the existing FR-071 `ReplayRequestWire`, supplies its bytes to FR-098, and settles the FR-072 typed result. Byte-path resolution follows FSpec FR-336-AC-8; malformed request data retains the owning refusal and an unreadable named file is a per-vector `tool-failure`. | Test (TC-875) |
 | FR-350-AC-11 | The `replay-request` adapter of the runner decodes a vector's `replay-request` file, a closed document of FSpec FR-336 `$defs.ReplayRequest`, into `ReplayRequestWire` member by member as FR-336's mapping states, and gives the result to `fsl_replay::replay`; a corpus whose replay vectors the runner could not decode before this adapter now executes them. | Test (TC-1325) |
@@ -335,6 +360,8 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-23 | The ticket-key registry of AC-22 holds, for each keyed case, the case id, one ticket key naming an open Linear issue and the pinned failure reason (the actual disposition and code, or the execution error). A case missing from the registry that does not match fails the run; a registry entry whose case id is in no fixture (stale), whose ticket key is empty, malformed or names a closed issue, or whose case matches the fixture, fails the run; a keyed case that fails with a reason other than the pinned one, or that errors where it pinned a mismatch, fails the run. The registry shrinks only by deleting entries whose cases now match, and the run reports each such entry as removable. A keyed case that still does not match passes the default run and is listed in its summary; only `FSPEC_FULL_QUALIFICATION` set fails the run while any key remains (FR-350-AC-21), so a keyed case is a tracked gap and never a qualified result. | Test |
 | FR-350-AC-24 | Every checked catalog operation identity and every FSpec FR-322 node form mapped from complete-V1 source by an FSpec source requirement is emitted by a checked-in native source case or is listed as unproduced with a Linear ticket key. The coverage set excludes forms classified as intentionally no producer and `state`/`snapshot` under FSpec FR-322-AC-567; these forms remain subject to package-reader conformance. Adding a source mapping makes the operation or node form coverage-required, and the listed set shrinks only by adding a covering case. | Test (TC-3218) |
 | FR-350-AC-25 | The unproduced list is checked as a whole over the required source-coverage set of AC-24: an operation identity or node form that is neither produced by a case nor listed fails the run; an entry whose operation or node form a case now produces fails the run as stale; an entry with an empty or malformed ticket key fails the run. A listed entry passes the default run and is listed in its summary; only `FSPEC_FULL_QUALIFICATION` set fails the run while any required source-coverage entry remains (FR-350-AC-21). Forms outside native source coverage under FSpec FR-322-AC-567 are not listed and do not block full qualification. | Test (TC-3218) |
+| FR-350-AC-26 | A runtime `run` vector carrying one listed `native-run/1` function-call or clause request invokes the public command route and matches an independently authored complete `filament-outcome/1` envelope. Mutating an expected item's truth or settlement, or any emitted witness or provenance member, fails even when top-level `result` is null. Missing, unlisted or unsafe source, model and snapshot references, multiple requests and a native request mixed with a `call` input fail before execution. Authored identities and effective caller limit overrides are preserved; legacy AC-8 function/value vectors retain their behavior. | Test |
+
 
 ## Dependencies
 
