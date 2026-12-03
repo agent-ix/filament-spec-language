@@ -4229,13 +4229,13 @@ pub(crate) fn environment_cause(failure: EnvironmentFailure) -> AssemblyCause {
     }
 }
 
-/// Gives the fields of the object type `declaration` that redefine `widened`,
-/// or a member `widened` itself redefines, the type and presence of
-/// `widened`, so the clause typer reads an environment the redefinition does
-/// not widen. A field is matched by the key of the member it redefines, so a
-/// sibling field that redefines something else is untouched. The
-/// staged admission keeps the declared types; the conformance stage judges
-/// them. Returns whether any field changed.
+/// Gives equivalent widening fields in descendants of `widened.owner` the
+/// type and presence of `widened`, so the clause typer reads an environment
+/// that admits them together. Fields with a different authored type or a
+/// different redefinition chain are untouched. Staged admission keeps the
+/// declared types; the conformance stage judges them. Returns whether any
+/// field changed.
+#[implements("NFR-141-AC-16")]
 fn relax_widening(
     object_types: &mut [ObjectTypeDeclaration],
     declaration: &str,
@@ -4267,30 +4267,57 @@ fn relax_widening(
     {
         chain.push(next);
     }
-    let mut changed = false;
-    let same_declaration_types: Vec<_> = object_types
+    let source_shapes: Vec<_> = object_types
         .iter()
         .filter(|ty| ty.name() == declaration)
         .flat_map(|ty| ty.attributes())
-        .filter(|field| {
-            field.redefines().is_some_and(|link| chain.contains(link))
-                && (field.value_type() != &value_type || field.presence() != presence)
-        })
+        .filter(|field| field.redefines().is_some_and(|link| chain.contains(link)))
+        .filter(|field| field.value_type() != &value_type || field.presence() != presence)
         .map(|field| (field.value_type().clone(), field.presence()))
         .collect();
+    if source_shapes.is_empty() {
+        return false;
+    }
+
+    let mut children_by_parent = BTreeMap::<EffectiveId, Vec<EffectiveId>>::new();
+    for object_type in object_types.iter() {
+        let child = object_type.key();
+        for parent in object_type.supertypes() {
+            children_by_parent
+                .entry(parent.clone())
+                .or_default()
+                .push(child.clone());
+        }
+    }
+    let mut descendants = BTreeSet::new();
+    let mut pending = vec![widened.owner.clone()];
+    while let Some(owner) = pending.pop() {
+        if descendants.insert(owner.clone()) {
+            pending.extend(
+                children_by_parent
+                    .get(&owner)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+        }
+    }
+
+    let mut changed = false;
     for object_type in object_types.iter_mut() {
-        let same_declaration = object_type.name() == declaration;
+        if !descendants.contains(&object_type.key()) {
+            continue;
+        }
         let attributes = object_type
             .attributes()
             .iter()
             .map(|field| {
-                let matches_failed_shape = same_declaration_types.iter().any(|(kind, required)| {
-                    field.value_type() == kind && field.presence() == *required
-                });
                 if let Some(link) = field.redefines().filter(|link| {
-                    (same_declaration && chain.contains(link)
-                        || (!same_declaration && **link == *widened && matches_failed_shape))
-                        && (field.value_type() != &value_type || field.presence() != presence)
+                    chain.contains(link)
+                        && source_shapes.iter().any(|(source_type, source_presence)| {
+                            field.value_type() == source_type
+                                && field.presence() == *source_presence
+                        })
                 }) {
                     changed = true;
                     FieldDeclaration::new(field.name(), value_type.clone(), presence)

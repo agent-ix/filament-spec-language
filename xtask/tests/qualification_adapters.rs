@@ -443,7 +443,7 @@ fn kernel_replay_fixture_source(source: &str) -> Fixture {
     .into_value();
     let models = spine::select(
         &parsed,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::default(),
         limits.spine.model,
         &cancel,
     )
@@ -1139,7 +1139,8 @@ fn use_witness(fixture: &mut Fixture) -> fsl_replay::ReplayResult {
     let result = fsl_replay::replay(request.clone(), fsl_replay::ReplayLimits::default()).unwrap();
     let path = fixture.corpus.join("inputs/request.json");
     let mut wire: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    wire["source"] = json!({"kind":"witness", "transcript":transcript});
+    let invocation = wire["source"]["invocation"].clone();
+    wire["source"] = json!({"kind":"witness", "invocation":invocation, "transcript":transcript});
     fs::write(path, serde_json::to_vec(&wire).unwrap()).unwrap();
     let row: Value = serde_json::from_str(&result.to_function_json().unwrap()).unwrap();
     fixture.value["vectors"][0]["expected"] =

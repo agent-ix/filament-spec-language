@@ -38,8 +38,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "parse_bytes"
+path = "fuzz_targets/parse_bytes.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "typed_expression"
 path = "fuzz_targets/typed_expression.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "format_idempotent"
+path = "fuzz_targets/format_idempotent.rs"
 test = false
 doc = false
 bench = false
@@ -52,8 +66,22 @@ doc = false
 bench = false
 
 [[bin]]
+name = "request_intake"
+path = "fuzz_targets/request_intake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "snapshot_json"
 path = "fuzz_targets/snapshot_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "certificate_check"
+path = "fuzz_targets/certificate_check.rs"
 test = false
 doc = false
 bench = false
@@ -64,3 +92,10 @@ missing_docs = "warn"
 
 [lints.clippy]
 all = "deny"
+
+[[bin]]
+name = "temporal_trace"
+path = "fuzz_targets/temporal_trace.rs"
+test = false
+doc = false
+bench = false

@@ -3808,9 +3808,9 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
             Err(ProtocolLoopProofFailure::EvaluationIncomplete)
         }
         FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
-            Err(ProtocolLoopProofFailure::FamilyIncomplete(
-                crate::semantic_incomplete::snapshot(cause.as_ref()),
-            ))
+            let outcome = ClauseOutcome::from_incomplete_cause(cause.as_ref());
+            Err(family_incomplete_failure(&outcome)
+                .expect("family incomplete outcome maps to a protocol proof failure"))
         }
         FamilyOutcome::Evaluated(Outcome::Refused(_))
         | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => {
@@ -3820,6 +3820,11 @@ fn loop_value_outcome(outcome: FamilyOutcome<Value>) -> Result<Value, ProtocolLo
         #[cfg(seam_probe_eval_downstream)]
         FamilyOutcome::__SeamProbe => unreachable!("never constructed outside the probe build"),
     }
+}
+
+#[implements("FR-090-AC-27")]
+fn family_incomplete_failure(outcome: &ClauseOutcome) -> Option<ProtocolLoopProofFailure> {
+    outcome.map_family_incomplete(|cause| ProtocolLoopProofFailure::FamilyIncomplete(cause.clone()))
 }
 
 /// Preserve value and typed non-value outcomes for both expression routes.
@@ -3840,9 +3845,9 @@ fn value_outcome(outcome: filament_eval::FamilyOutcome<Value>) -> Result<Value, 
             filament_eval::FamilyResult::Undefined(cause) => {
                 ClauseOutcome::FamilyUndefined(cause.undefined_record().reason)
             }
-            filament_eval::FamilyResult::Incomplete(cause) => ClauseOutcome::FamilyIncomplete(
-                crate::semantic_incomplete::snapshot(cause.as_ref()),
-            ),
+            filament_eval::FamilyResult::Incomplete(cause) => {
+                ClauseOutcome::from_incomplete_cause(cause.as_ref())
+            }
         }),
         // FR-063: a seam over `FamilyOutcome`, as above.
         #[cfg(seam_probe_eval_downstream)]
@@ -4223,6 +4228,16 @@ mod tests {
                 fields: None,
                 occurrence_index: Some(7),
             }
+        );
+
+        let value = value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
+            Box::new(filament_semantic_value::incomplete::UnavailableObservation::new(7)),
+        )))
+        .expect_err("the expression route preserves family incompleteness");
+        assert_eq!(
+            value,
+            ClauseOutcome::FamilyIncomplete(actual),
+            "the value route shares the same typed clause outcome"
         );
     }
 

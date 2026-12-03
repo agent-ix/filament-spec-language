@@ -10,6 +10,8 @@ use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_replay::ModelCheckLimit;
 use ix_trace_rs::implements;
 
+use crate::exact_probabilistic::{action_steps, rows};
+
 use super::super::{
     ExactProbLimits, MeasurePhase, MonitorState, MonitorVerdict, ProbProduct, ProductAction,
     ProductRefusal, ProductStop,
@@ -18,16 +20,19 @@ use super::{choices, components, fault, is_entry, mecs, one, project, zero, Anal
 
 /// Exact values and a finite quotient recipe, expressed in original indices.
 pub(crate) struct Solution {
+    /// Original product root whose strategy and activation reachability were selected.
+    pub(crate) initial: super::super::ProbStateId,
     cyclic_only: bool,
     pub(crate) values: Vec<Rational>,
     pub(crate) recipe: Vec<(usize, ProductAction)>,
     pub(crate) witness_states: BTreeSet<usize>,
     pub(crate) tight_activates: bool,
+    selected_actions: Vec<Option<usize>>,
 }
 
 impl Solution {
     /// All leaves of an acyclic selected strategy, including nonviolating draws.
-    #[implements("FR-877-AC-9", "FR-877-AC-10")]
+    #[implements("FR-877-AC-9", "FR-877-AC-10", "FR-877-AC-22")]
     pub(crate) fn finite_paths(
         &self,
         product: &ProbProduct,
@@ -107,6 +112,7 @@ impl Solution {
             .map(|(state, _)| state.index())
             .collect();
         let mut adjacency = vec![Vec::new(); product.states.len()];
+        let mut induced = BTreeMap::new();
         for state in &self.witness_states {
             if terminal.contains(state) {
                 continue;
@@ -114,14 +120,23 @@ impl Solution {
             let Some(action) = selected.get(state) else {
                 return Ok(None);
             };
-            adjacency[*state] = product
-                .outgoing(ProbStateId(*state))
-                .iter()
-                .filter(|edge| {
-                    !edge.probability.is_zero() && super::super::same_action(&edge.choice, action)
-                })
-                .map(|edge| edge.to.index())
-                .collect();
+            let outgoing = product.outgoing(ProbStateId(*state));
+            storage.items::<ProducedStep>(outgoing.len())?;
+            for edge in outgoing {
+                storage.reserve(step_storage(
+                    action,
+                    edge.draw.as_deref(),
+                    &edge.probability,
+                    &edge.elapsed,
+                    &edge.rewards,
+                ))?;
+                budget.step()?;
+            }
+            let Some(steps) = action_steps(product, ProbStateId(*state), action) else {
+                return Ok(None);
+            };
+            adjacency[*state] = steps.iter().map(|step| step.to.index()).collect();
+            induced.insert(*state, steps);
         }
         for component in components(&adjacency, &self.witness_states, &mut || budget.step())? {
             if component.len() > 1
@@ -132,12 +147,7 @@ impl Solution {
                 return Ok(None);
             }
         }
-        let start = product
-            .initial
-            .first()
-            .ok_or_else(|| fault("elapsed-witness-initial"))?
-            .2
-            .index();
+        let start = self.initial.index();
         type Frame = (usize, Vec<ProducedStep>, Rational);
         storage.items::<Frame>(1)?;
         storage.reserve(rational_bound_bytes(1))?;
@@ -163,20 +173,13 @@ impl Solution {
                 paths.push(ProducedPath { steps, probability });
                 continue;
             }
-            let action = selected
+            let outgoing = induced
                 .get(&state)
                 .ok_or_else(|| fault("elapsed-complete-path-choice"))?;
-            for (position, edge) in product
-                .outgoing(ProbStateId(state))
-                .iter()
-                .enumerate()
-                .filter(|(_, edge)| {
-                    !edge.probability.is_zero() && super::super::same_action(&edge.choice, action)
-                })
-            {
+            for edge in outgoing {
                 budget.step()?;
                 let mut bytes = step_storage(
-                    &edge.choice,
+                    &edge.action,
                     edge.draw.as_deref(),
                     &edge.probability,
                     &edge.elapsed,
@@ -217,21 +220,13 @@ impl Solution {
                     path.push(step.clone());
                 }
                 budget.copy(step_storage(
-                    &edge.choice,
+                    &edge.action,
                     edge.draw.as_deref(),
                     &edge.probability,
                     &edge.elapsed,
                     &edge.rewards,
                 ))?;
-                path.push(ProducedStep {
-                    action: edge.choice.clone(),
-                    draw: edge.draw.clone(),
-                    probability: edge.probability.clone(),
-                    elapsed: edge.elapsed.clone(),
-                    to: edge.to,
-                    edge: position,
-                    rewards: edge.rewards.clone(),
-                });
+                path.push(edge.clone());
                 queue
                     .try_reserve_exact(1)
                     .map_err(|_| allocation_refusal())?;
@@ -301,6 +296,21 @@ fn rational_bound_bytes(bits: u64) -> usize {
 
 #[implements("FR-877-AC-10")]
 fn action_storage(action: &ProductAction) -> Option<usize> {
+    if let ProductAction::FreeDelays(rows) = action {
+        let mut bytes = std::mem::size_of_val(rows.as_slice());
+        for row in rows {
+            bytes = bytes
+                .saturating_add(std::mem::size_of_val(row.given.as_slice()))
+                .saturating_add(std::mem::size_of_val(row.free.as_slice()));
+            for (identity, _) in &row.given {
+                bytes = bytes.saturating_add(identity_storage(identity));
+            }
+            for (identity, _) in &row.free {
+                bytes = bytes.saturating_add(identity_storage(identity));
+            }
+        }
+        return Some(bytes);
+    }
     let identity = match action {
         ProductAction::Identity(identity) | ProductAction::WorkloadResolve { identity, .. } => {
             identity
@@ -605,6 +615,7 @@ fn evaluate(
     "FR-877-AC-16",
     "FR-877-AC-18"
 )]
+#[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
 pub(crate) fn solve(
     product: &ProbProduct,
     q: &Rational,
@@ -613,6 +624,119 @@ pub(crate) fn solve(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     work: &WorkScope,
+) -> Result<Solution, ProductRefusal> {
+    let initial = product
+        .initial
+        .first()
+        .ok_or_else(|| fault("elapsed-initial-state"))?
+        .2;
+    solve_at(product, initial, q, maximum, analysis, limits, cancel, work)
+}
+
+/// Preserve all numeric values while selecting a strategy from this original root.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-877-AC-13", "FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+pub(crate) fn solve_at(
+    product: &ProbProduct,
+    initial: super::super::ProbStateId,
+    q: &Rational,
+    maximum: bool,
+    analysis: Option<&Analysis>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    work: &WorkScope,
+) -> Result<Solution, ProductRefusal> {
+    if !product
+        .initial
+        .iter()
+        .any(|(_, _, state)| *state == initial)
+    {
+        return Err(fault("elapsed-selected-root-is-initial"));
+    }
+    let evaluation =
+        rows::Evaluation::of(product).map_err(|_| fault("elapsed-objective-row-kernels"))?;
+    let mixed = analysis.is_some_and(|analysis| analysis.mixed)
+        || evaluation.product.states.len() != product.states.len();
+    let mut solution = solve_normalized(
+        &evaluation.product,
+        initial,
+        q,
+        maximum,
+        analysis,
+        limits,
+        cancel,
+        work,
+        mixed,
+    )?;
+    if !mixed {
+        return Ok(solution);
+    }
+    let graph = choices(&evaluation.product);
+    let mut recipe = Vec::new();
+    let mut reached = BTreeSet::new();
+    let mut pending = VecDeque::from([initial]);
+    let mut budget = Budget {
+        meter: work.meter(),
+        cancel,
+        bits: limits.max_rational_bits,
+        bytes: limits.document.storage_bytes,
+    };
+    while let Some(state) = pending.pop_front() {
+        budget.step()?;
+        if !reached.insert(state.index()) {
+            continue;
+        }
+        if terminal(
+            product,
+            state.index(),
+            q,
+            product
+                .decided
+                .iter()
+                .find_map(|(at, verdict)| (*at == state).then_some(*verdict)),
+        )
+        .is_some()
+        {
+            continue;
+        }
+        let Some(index) = solution.selected_actions[state.index()] else {
+            if activated(product, state.index()) || !solution.values[state.index()].is_zero() {
+                return Err(fault("elapsed-mixed-only-inactive-zero-stay"));
+            }
+            continue;
+        };
+        let choice = &graph[state.index()][index].action;
+        let action = if matches!(choice, ProductAction::FreeDelays(rows) if rows.is_empty()) {
+            rows::free_delays_choice(product, state, &solution.selected_actions)
+                .ok_or_else(|| fault("elapsed-mixed-complete-policy"))?
+        } else {
+            choice.clone()
+        };
+        let steps = action_steps(product, state, &action)
+            .ok_or_else(|| fault("elapsed-mixed-normalized-policy"))?;
+        pending.extend(steps.into_iter().map(|step| step.to));
+        recipe.push((state.index(), action));
+    }
+    recipe.sort_by_key(|(state, _)| *state);
+    solution.values = evaluation.restrict(solution.values);
+    solution.selected_actions = Vec::new();
+    solution.recipe = recipe;
+    solution.witness_states = reached;
+    Ok(solution)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
+fn solve_normalized(
+    product: &ProbProduct,
+    initial: super::super::ProbStateId,
+    q: &Rational,
+    maximum: bool,
+    analysis: Option<&Analysis>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    work: &WorkScope,
+    expand_policy: bool,
 ) -> Result<Solution, ProductRefusal> {
     let mut budget = Budget {
         meter: work.meter(),
@@ -786,12 +910,7 @@ pub(crate) fn solve(
             break;
         }
     }
-    let start = product
-        .initial
-        .first()
-        .ok_or_else(|| fault("elapsed-initial-state"))?
-        .2
-        .index();
+    let start = initial.index();
     let mut reached = BTreeSet::from([index[start]]);
     let mut queue = VecDeque::from([index[start]]);
     let mut parent: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
@@ -830,6 +949,11 @@ pub(crate) fn solve(
     let mut queue = VecDeque::from([index[start]]);
     let mut recipe = Vec::new();
     let mut witness_states = BTreeSet::new();
+    let mut selected_actions = if expand_policy {
+        vec![None; graph.len()]
+    } else {
+        Vec::new()
+    };
     while let Some(state) = queue.pop_front() {
         if !closure.insert(state) {
             continue;
@@ -841,6 +965,15 @@ pub(crate) fn solve(
         let option = &nodes[state].options[policy[state]];
         if let Some(origin) = &option.origin {
             recipe.push(origin.clone());
+            if expand_policy {
+                route_to_exit(
+                    &graph,
+                    &nodes[state].members,
+                    origin,
+                    &mut selected_actions,
+                    &mut budget,
+                )?;
+            }
         }
         queue.extend(
             option
@@ -851,6 +984,7 @@ pub(crate) fn solve(
         );
     }
     Ok(Solution {
+        initial,
         cyclic_only: analysis.is_some_and(|analysis| analysis.source.lattice),
         values: index
             .into_iter()
@@ -859,7 +993,53 @@ pub(crate) fn solve(
         recipe,
         witness_states,
         tight_activates,
+        selected_actions,
     })
+}
+
+#[implements("FR-877-AC-21", "FR-877-AC-22")]
+fn route_to_exit(
+    graph: &[Vec<Choice>],
+    members: &[usize],
+    origin: &(usize, ProductAction),
+    selected: &mut [Option<usize>],
+    budget: &mut Budget<'_>,
+) -> Result<(), ProductRefusal> {
+    let domain: BTreeSet<_> = members.iter().copied().collect();
+    let mut reverse = BTreeMap::<usize, Vec<(usize, usize)>>::new();
+    for state in members {
+        budget.step()?;
+        for (action, choice) in graph[*state].iter().enumerate() {
+            if choice.edges.iter().all(|(next, _)| domain.contains(next)) {
+                for (next, mass) in &choice.edges {
+                    if !mass.is_zero() {
+                        reverse.entry(*next).or_default().push((*state, action));
+                    }
+                }
+            }
+        }
+    }
+    selected[origin.0] = Some(
+        graph[origin.0]
+            .iter()
+            .position(|choice| super::super::same_action(&choice.action, &origin.1))
+            .ok_or_else(|| fault("elapsed-exit-action-present"))?,
+    );
+    let mut reached = BTreeSet::from([origin.0]);
+    let mut pending = VecDeque::from([origin.0]);
+    while let Some(state) = pending.pop_front() {
+        budget.step()?;
+        for (previous, action) in reverse.get(&state).into_iter().flatten() {
+            if reached.insert(*previous) {
+                selected[*previous] = Some(*action);
+                pending.push_back(*previous);
+            }
+        }
+    }
+    if reached != domain {
+        return Err(fault("elapsed-component-routes-to-selected-exit"));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

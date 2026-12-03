@@ -69,9 +69,7 @@ pub fn settle_product_refusal(
                 identity,
             })
         }
-        request @ (ProductRefusal::RegionTie { .. } | ProductRefusal::ZeroWeightWindow { .. }) => {
-            return Err(request)
-        }
+        request @ ProductRefusal::ZeroWeightWindow { .. } => return Err(request),
         request @ ProductRefusal::WorkloadFreeDelays(_) => return Err(request),
         ProductRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(&failure) {

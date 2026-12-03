@@ -9,6 +9,31 @@ use serde::{Deserialize, Serialize};
 use super::*;
 use crate::ExactProbLimits;
 
+#[cfg(feature = "test-support")]
+thread_local! {
+    static PRODUCT_KEY_MEMBERSHIP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Reset the test-only count of product-key membership checks on this thread.
+#[cfg(feature = "test-support")]
+pub fn reset_product_key_membership_checks() {
+    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
+}
+
+/// Return the test-only count of product-key membership checks on this thread.
+#[cfg(feature = "test-support")]
+pub fn product_key_membership_checks() -> usize {
+    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
+}
+
+#[cfg(feature = "test-support")]
+pub(super) fn observe_product_key_membership_check() {
+    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(count.get() + 1));
+}
+
+#[cfg(not(feature = "test-support"))]
+pub(super) fn observe_product_key_membership_check() {}
+
 pub(super) mod measure;
 pub use measure::{
     assemble_measure_probability_document, conditional_measure_probability_certificate,
@@ -1262,11 +1287,11 @@ fn decode_key_admitting(
     let quire_canonical::Node::Array(parts) = key.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    if parts.len() != 8 {
+    if parts.len() != 8 && parts.len() != 9 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let parts = parts.collect::<Vec<_>>();
-    if parts.len() != 8
+    if (parts.len() != 8 && parts.len() != 9)
         || !parts.first().is_some_and(|part| {
             matches!(
                 part.node(),
@@ -1821,9 +1846,11 @@ fn read_document_profile(
     }
     let mut values = Vec::new();
     let mut infinity_keys = Vec::new();
+    let mut value_keys = Vec::new();
     for row in wire.values {
         poll(cancel)?;
         let state = decode_key(&row.state, limits)?;
+        value_keys.push(state.clone());
         match row.value {
             WireExpectedValue::Rational(value) => values.push(ExactProbabilityValue {
                 state,
@@ -1855,12 +1882,6 @@ fn read_document_profile(
             }
         }
     }
-    let mut value_keys = values
-        .iter()
-        .map(|row| row.state.clone())
-        .chain(infinity_keys.iter().cloned())
-        .collect::<Vec<_>>();
-    value_keys.sort();
     ordered(value_keys.into_iter()).map_err(|error| {
         if cyclic_mdp {
             ProbabilityDocumentError::MalformedMember("values")
@@ -3358,7 +3379,11 @@ fn check_dtmc_expected_reward_exact(
             },
         ));
     }
-    check_threshold_at(&root, &values, bound, true, limits, cancel)
+    let mut check = check_threshold_at(&root, &values, bound, true, limits, cancel)?;
+    if let ExactProbabilityCertificateCheck::Accepted(accepted) = &mut check {
+        accepted.document = Some(bytes.into());
+    }
+    Ok(check)
 }
 
 fn check_document_equalities(

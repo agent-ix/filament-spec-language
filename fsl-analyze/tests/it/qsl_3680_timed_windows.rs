@@ -268,7 +268,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
             row,
             ProductAction::FreeDelays(vec![FreeDelayRow {
                 given: Vec::new(),
-                free: vec![(identity.clone(), 0)],
+                free: vec![(identity.clone(), fsl_replay::FreeDelay::Tick(0))],
             }]),
             zero_root,
         ),
@@ -276,7 +276,7 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
             row,
             ProductAction::FreeDelays(vec![FreeDelayRow {
                 given: Vec::new(),
-                free: vec![(identity, 1)],
+                free: vec![(identity, fsl_replay::FreeDelay::Tick(1))],
             }]),
             one_root,
         ),

@@ -597,6 +597,7 @@ pub use probability_certificate::{
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
     BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
+    product_key_membership_checks, reset_product_key_membership_checks,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
@@ -605,8 +606,8 @@ pub use probability_certificate_wire::{
     check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
 };
 pub use product_action::{
-    FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
-    ProductAction, ProductActionError, ProductActionRefusal, Schedule,
+    ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
+    NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
     read_backend_provider_envelope, read_first_party_solver_basis, read_plugin_assignments,
@@ -620,8 +621,7 @@ pub use proof_result::{
     MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
     ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound,
+    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
     ValueCheckUnsupported, ValueFault, WeakAccessFailure,

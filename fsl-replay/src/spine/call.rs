@@ -486,6 +486,10 @@ pub enum RunRefusal {
         /// The snapshot relationship JSON Pointer.
         member: String,
     },
+    /// A bytes-only package projection needs an identity or equality witness
+    /// that the selected package did not supply.
+    #[error("the package cannot project this call: {}", .0.reason().name())]
+    PackageProjection(fsl_package::UnsupportedView),
     /// The caller's [`Cancel`] stopped the run at one of its stages or at
     /// S6a (ADR-029 LC-3): category incomplete, exit 22, no call outcome.
     #[error("the run was cancelled: {0:?}")]
@@ -574,6 +578,7 @@ impl RunRefusal {
             | Self::ObjectEnvironment(_)
             | Self::Unsupported(_)
             | Self::PrepareLimit(_)
+            | Self::PackageProjection(_)
             | Self::SourceNotSupplied { .. }
             | Self::Fault(_) => "call",
             Self::RelationshipRequest { .. } => "request",
@@ -617,6 +622,7 @@ impl RunRefusal {
             | Self::PrepareLimit(_)
             | Self::SourceNotSupplied { .. }
             | Self::RelationshipRequest { .. }
+            | Self::PackageProjection(_)
             | Self::Fault(_) => None,
         }
     }
@@ -666,6 +672,7 @@ impl RunRefusal {
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(_) => Code::UnimplementedCapability,
+            Self::PackageProjection(_) => Code::UnknownRequiredFeature,
             Self::PrepareLimit(_) => Code::StageLimitExceeded,
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
@@ -726,6 +733,16 @@ impl RunRefusal {
                 object(fields)
             }
             Self::RelationshipRequest { member } => object(json!({"path": member})),
+            Self::PackageProjection(view) => {
+                let mut details = json!({
+                    "package": view.package(),
+                    "reason": view.reason().name(),
+                });
+                if let Some(key) = view.locus().key() {
+                    details["node"] = json!(key.to_string());
+                }
+                object(details)
+            }
             Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
                 object(json!({"function": function}))
             }

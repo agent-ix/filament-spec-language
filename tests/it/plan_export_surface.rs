@@ -1523,6 +1523,7 @@ fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
 const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile p = \"filament.temporal.infinite-trace/v1\";\n\
      hybrid Tank using p {\n\
+       initial { mode Fill when { h = 0 }; }\n\
        mode Fill invariant { h <= 10 } flow { h' = 1; }\n\
          transition to Drain when { h >= 8 } reset { h = h };\n\
        mode Drain invariant { h >= 0 } flow { h' = -2; }\n\
@@ -1531,11 +1532,10 @@ const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// The reference hybrid provider (FR-1019) to register beside
 /// `Engines::fsl()` through `run_with_providers` (FR-1021: the engine set is
-/// a library parameter, never a request member). Until FR-1019's
-/// `Engine::hybrid` reference descriptor exists this registers none, so the
-/// provider-backed assertions below fail as they should.
+/// a library parameter, never a request member).
 fn reference_hybrid_providers() -> Vec<fsl_analyze::analyze::Engine> {
-    Vec::new()
+    vec![fsl_analyze::analyze::Engine::hybrid_reference()
+        .expect("the reference hybrid provider is registered")]
 }
 
 /// Runs `unit` with the `synthesis` member through `run_with_providers`
@@ -1593,7 +1593,6 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1603,6 +1602,11 @@ fn a_hybrid_model_plans_through_its_provider() {
     );
     assert_eq!(value["synthesis"]["status"], "feasible", "{value}");
     assert!(value["synthesis"]["bound"].is_null(), "{value}");
+    assert_eq!(
+        value["synthesis"]["plan"]["states"],
+        json!([{"mode": "Fill"}, {"mode": "Drain"}]),
+        "the plan includes its actual initial and terminal hybrid modes: {value}"
+    );
     let (_, value) = run_with_providers(
         &tank_unit("Reach.final.h >= 12"),
         tank_member(grid()),
@@ -1628,6 +1632,88 @@ fn a_hybrid_model_plans_through_its_provider() {
     names(&value, "/synthesis/dwell_grid");
 }
 
+/// FR-1011-AC-1 and FR-1021-AC-1: hybrid search charges generated path
+/// states and candidate evaluations to the request's named limits.
+#[test]
+#[trace("FR-1011-AC-1", "FR-1021-AC-1")]
+fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
+    let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
+
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["limits"] = json!({"max_states": 1});
+    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["limit"], "max_states",
+        "{value}"
+    );
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "plan_search.max_states",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
+    assert_eq!(
+        value["synthesis"]["explored"]["work"], 2,
+        "path extension is metered: {value}"
+    );
+
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["limits"] = json!({"max_work": 1});
+    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "plan_search.max_work",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
+}
+
+/// FR-1021-AC-1: finite grid exhaustion has its own stop cause when neither
+/// candidate validation nor the independent infeasibility proof succeeds.
+#[test]
+#[trace("FR-1021-AC-1")]
+fn hybrid_plan_reports_grid_exhaustion_after_unproved_candidates() {
+    let member = tank_member(Some(rational("11", "1")));
+    let (_, value) = run_with_providers(
+        &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
+        member,
+        reference_hybrid_providers(),
+    );
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({
+            "type": "grid-exhausted",
+            "dwell_grid": rational("11", "1")
+        }),
+        "{value}"
+    );
+}
+
+/// FR-1010-AC-3: a deadline of zero is shared by search and provider work
+/// and is reported as a deadline cancellation before any state is explored.
+#[test]
+#[trace("FR-1010-AC-3")]
+fn hybrid_plan_observes_the_request_deadline_before_search() {
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["deadline_ms"] = json!(0);
+    let (_, value) = run_with_providers(
+        &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
+        member,
+        reference_hybrid_providers(),
+    );
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({"type": "cancelled", "source": "deadline"}),
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 0, "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 0, "{value}");
+}
+
 /// FR-1021-AC-2, FSpec FR-805-AC-8 and AC-6: `dwell_grid` is an exact
 /// rational in the run value form, `engines` is not a member, and the
 /// `unsupported` outcome carries every member with its no-plan members null.
@@ -1635,7 +1721,6 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [

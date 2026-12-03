@@ -336,7 +336,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "launched by release_check_builds_the_tagged_commit_without_running_examples"]
+    #[ignore = "launched by tests::release_check_builds_the_tagged_commit_without_running_examples"]
     #[trace("TC-1399", "NFR-018-AC-1")]
     fn release_check_runs_with_a_clean_home_child() {
         assert_clean_release_test_environment();
@@ -478,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1399", "NFR-018-AC-3")]
+    #[trace("TC-1399", "NFR-018-AC-3", "NFR-018-M-2")]
     fn failed_clean_clone_gate_does_not_create_a_release_tag() {
         let root = clean_clone::test_tempdir();
         let outside = root.path().join("outside");
@@ -562,7 +562,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "launched by production_tag_release_runs_full_gate_before_creating_annotated_tag"]
+    #[ignore = "launched by tests::production_tag_release_runs_full_gate_before_creating_annotated_tag"]
     #[trace("TC-1399", "NFR-018-AC-3")]
     fn tag_release_runs_with_a_clean_home_child() {
         assert_clean_release_test_environment();

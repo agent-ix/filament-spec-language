@@ -1215,7 +1215,7 @@ pub(super) fn advance<T: Clone>(
 
 /// The obligation clocks as region clocks after the model clocks: one clock
 /// per distinct place and cap, so that equal clocks move together.
-fn region_clocks<T>(
+pub(super) fn region_clocks<T>(
     formula: &Formula,
     model_caps: &[u64],
     model: &[ClockPlace],
@@ -1257,10 +1257,22 @@ pub(super) fn successor<T: Clone>(
 ) -> Option<(Vec<ClockPlace>, Residual<T>)> {
     let (region, clocks) = region_clocks(formula, model_caps, model, &residual)?;
     let after = region.successor().places();
+    Some(at_region(formula, model_caps, &after, residual, &clocks))
+}
+
+/// Move the monitor to a selected class of its joint clock region.
+#[implements("FR-204-AC-21")]
+pub(super) fn at_region<T: Clone>(
+    formula: &Formula,
+    model_caps: &[u64],
+    after: &[ClockPlace],
+    residual: Residual<T>,
+    clocks: &[(Place, u64)],
+) -> (Vec<ClockPlace>, Residual<T>) {
     // A model clock past its largest constant `cap - 1` is saturated whatever
     // its fraction (FR-920 "Keys"); the region's successor passes through the
     // open interval below the cap first.
-    let mut next_model: Vec<ClockPlace> = after[..model.len()]
+    let mut next_model: Vec<ClockPlace> = after[..model_caps.len()]
         .iter()
         .zip(model_caps)
         .map(|(place, cap)| match place {
@@ -1272,7 +1284,7 @@ pub(super) fn successor<T: Clone>(
         .collect();
     let moved: BTreeMap<(u64, u32, u64), Place> = clocks
         .iter()
-        .zip(&after[model.len()..])
+        .zip(&after[model_caps.len()..])
         .map(|((place, cap), next)| {
             let next = match *next {
                 ClockPlace::Integer(integer) => Place { integer, class: 0 },
@@ -1295,7 +1307,7 @@ pub(super) fn successor<T: Clone>(
             .copied()
             .unwrap_or(obligation.place)
     });
-    Some((next_model, residual))
+    (next_model, residual)
 }
 
 /// Whether a positive delay can stay inside the region: no unsaturated
@@ -2419,6 +2431,23 @@ impl<T, U> Fold for Retag<'_, T, U> {
 }
 
 impl ConcreteRun {
+    /// Exact obligation coordinates, in the class chain's canonical
+    /// traversal order, coalescing equal places with equal caps.
+    #[implements("FR-204-AC-10", "FR-202-AC-8")]
+    pub(crate) fn race_clocks(&self) -> Option<Vec<(Rational, u64)>> {
+        let mut found = Vec::new();
+        self.residual.obligations(&mut found);
+        let mut seen = Vec::new();
+        let mut clocks = Vec::new();
+        for obligation in found {
+            let cap = self.cap_of(obligation)?;
+            if !seen.contains(&(obligation.place, cap)) {
+                seen.push((obligation.place, cap));
+                clocks.push((obligation.tag.clone(), cap));
+            }
+        }
+        Some(clocks)
+    }
     /// The run at the initial key: every obligation of `member` started at
     /// position 0, so every obligation clock is 0.
     pub(super) fn start(formula: Formula, member: &Value, model_classes: &[u32]) -> Option<Self> {
