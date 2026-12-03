@@ -1659,6 +1659,7 @@ fn corpus_temporal() {
 }
 
 #[test]
+#[trace("FR-620-AC-17")]
 fn corpus_protocol() {
     run_area("protocol");
     families::assert_families("protocol", families::PROTOCOL_FAMILIES);

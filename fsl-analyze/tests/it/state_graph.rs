@@ -1379,12 +1379,12 @@ fn spilling_frontier_and_seen_set_preserves_state_graph_results() {
 
 /// FR-126-AC-34 (TC-3245): a run without a spill ceiling creates no scratch;
 /// a spilling run removes its private scratch before returning.
-#[trace("TC-3245", "FR-126-AC-34")]
+#[trace("TC-3245", "FR-126-AC-34", "NFR-139-AC-3")]
 #[test]
 fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let scratch_paths = || -> BTreeSet<PathBuf> {
-        let prefix = format!("fsl-model-check-{}-", std::process::id());
+        let prefix = "fsl-model-check-";
         std::fs::read_dir(std::env::temp_dir())
             .expect("read temp directory")
             .filter_map(Result::ok)
@@ -1392,7 +1392,7 @@ fn state_graph_spill_scratch_is_lazy_and_cleaned_up() {
             .filter(|path| {
                 path.file_name()
                     .and_then(|name| name.to_str())
-                    .is_some_and(|name| name.starts_with(&prefix))
+                    .is_some_and(|name| name.starts_with(prefix))
             })
             .collect()
     };
