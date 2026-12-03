@@ -1810,6 +1810,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
 /// and its temporal clause are read from the package-native execution views.
 /// This follows the same protocol transition engine as source replay without
 /// rebuilding a source `CheckedProtocol`.
+#[implements("FR-941-AC-4", "FR-850-AC-2")]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -1969,7 +1970,7 @@ pub fn replay_protocol_trace_from_package(
         None
     } else {
         let clause = input
-            .temporal_clause(
+            .temporal_run_clause(
                 envelope.occurrence_key(),
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )

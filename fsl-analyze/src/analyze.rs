@@ -93,7 +93,10 @@ use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
-pub(crate) use clause_item::{replay_protocol_over, ProtocolReplayInputs, ReplayShape};
+pub(crate) use clause_item::{
+    read_package, replay_protocol_over, request_and_envelope, ProtocolReplayInputs, ReplayShape,
+    WireParts,
+};
 pub use clause_item::{
     ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
 };
@@ -1818,8 +1821,11 @@ pub enum AnalyzeRefusal {
 /// Whether an admitted claim form can emit a function-target replay request.
 #[implements("FR-620-AC-17")]
 pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
-    item.kind == Capability::TemporalSatisfaction
-        && matches!(
+    item.kind == Capability::FiniteReplay
+        || matches!(
+            item.kind,
+            Capability::TemporalSatisfaction | Capability::GlobalConformance
+        ) && matches!(
             item.form.as_ref(),
             Some(request::ItemForm::Temporal(form))
                 if matches!(
