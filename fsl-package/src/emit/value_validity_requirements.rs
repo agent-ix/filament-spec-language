@@ -907,6 +907,7 @@ pub(super) fn rows(
     appended: &Appended,
     existing: &[RequirementItemRow],
     omitted: &Omitted,
+    renamed: &[(NodeKey, NodeKey)],
 ) -> Result<Vec<RequirementItemRow>, EmitRefusal> {
     let Appended {
         records,
@@ -959,7 +960,7 @@ pub(super) fn rows(
         if source.requirements().kind() == Capability::OperationContract
             && !operation_records.contains_key(claim)
         {
-            let claim_id = node_id(ids, claim.node());
+            let claim_id = node_id(ids, super::current_key(renamed, claim.node()));
             if !unwritten.iter().any(|omission| omission.node == claim_id) {
                 return Err(EmitRefusal::SourceMapInvariant);
             }

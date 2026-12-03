@@ -10055,6 +10055,7 @@ fn emit_package_nodes(
         &value_validity,
         &relation_rows,
         &omitted_causes,
+        &timed_substitutions,
     )?;
     value_validity_requirements::renumber_records(&requirement_rows, &mut nodes, &mut source_map)?;
     meter.charge(&requirement_rows)?;
