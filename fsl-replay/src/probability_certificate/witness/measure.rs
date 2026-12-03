@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native bounded-measure path sets and quantile two-mass replay (FR-202).
+use super::super::document::measure::independent;
 use super::super::document::measure::ordered;
 use super::super::document::measure::{measure_probability_product_key, replay_control};
 use super::*;
@@ -238,10 +239,9 @@ pub(super) fn replay(
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
     let root_truths = read(system, &selected.predicates, reference, initial, cancel)?;
-    let (root_control, root_sums) = selected
-        .control
-        .start(&root_truths, &mut meter)
-        .map_err(measure_error)?;
+    let (root_control, root_sums) =
+        independent::control::start(&selected.control, &root_truths, &mut meter)
+            .map_err(measure_error)?;
     let root_control = root_control.ok_or(ProbabilityWitnessError::Refused)?;
     let root_sums = root_sums.ok_or(ProbabilityWitnessError::Refused)?;
     let root = key(
@@ -292,7 +292,7 @@ pub(super) fn replay(
         let mut mass = rational(1);
         for offered in &path.steps {
             bounded::admit_state(&current, &mut seen, &mut storage, limits)?;
-            if control.is_decided() {
+            if independent::control::is_decided(control) {
                 return Ok(ProbabilityWitnessReplay::Parity);
             }
             if workload.is_none() && !matches!(offered.choice, ProductAction::TerminalStutter) {
@@ -332,22 +332,22 @@ pub(super) fn replay(
                 cancel,
                 refusal,
                 |post, rewards, meter, storage| {
-                    let post_truths = if selected.control.reads_post(Some(control)) {
-                        read(system, &selected.predicates, reference, post, cancel)?
-                    } else {
-                        Vec::new()
-                    };
-                    let (next, next_sums) = selected
-                        .control
-                        .step(
-                            Some(control),
-                            Some(&sums),
-                            &truths,
-                            &post_truths,
-                            rewards,
-                            meter,
-                        )
-                        .map_err(measure_error)?;
+                    let post_truths =
+                        if independent::control::reads_post(&selected.control, Some(control)) {
+                            read(system, &selected.predicates, reference, post, cancel)?
+                        } else {
+                            Vec::new()
+                        };
+                    let (next, next_sums) = independent::control::step(
+                        &selected.control,
+                        Some(control),
+                        Some(&sums),
+                        &truths,
+                        &post_truths,
+                        rewards,
+                        meter,
+                    )
+                    .map_err(measure_error)?;
                     let next = next.ok_or(ProbabilityWitnessError::Refused)?;
                     let next_sums = next_sums.ok_or(ProbabilityWitnessError::Refused)?;
                     let post_key = key(
@@ -397,9 +397,7 @@ pub(super) fn replay(
             current = post_key;
         }
         bounded::admit_state(&current, &mut seen, &mut storage, limits)?;
-        let terminal = selected
-            .payoff
-            .terminal(control, &sums, &mut meter)
+        let terminal = independent::payoff::terminal(&selected.payoff, control, &sums, &mut meter)
             .map_err(measure_error)?;
         let Some(value) = terminal else {
             return Ok(ProbabilityWitnessReplay::Parity);
@@ -645,9 +643,7 @@ pub(super) fn replay_undefined(
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
-    let (control, sums) = selected
-        .control
-        .initial_control(&mut meter)
+    let (control, sums) = independent::control::initial_control(&selected.control, &mut meter)
         .map_err(measure_error)?;
     let mut control = control.ok_or(ProbabilityWitnessError::Refused)?;
     let mut sums = sums.ok_or(ProbabilityWitnessError::Refused)?;
@@ -687,7 +683,7 @@ pub(super) fn replay_undefined(
     let mut edges = 0;
     for position in 0..=path.steps.len() {
         bounded::visit(&mut meter, cancel)?;
-        if position > 0 && control.is_decided() {
+        if position > 0 && independent::control::is_decided(control) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         let pre_key = key(
@@ -708,8 +704,9 @@ pub(super) fn replay_undefined(
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-        if position > 0 && !selected.control.reads_post(Some(control)) {
-            match selected.control.step(
+        if position > 0 && !independent::control::reads_post(&selected.control, Some(control)) {
+            match independent::control::step(
+                &selected.control,
                 Some(control),
                 Some(&sums),
                 &previous_truths,
@@ -799,9 +796,10 @@ pub(super) fn replay_undefined(
             }
         }
         let (next, next_sums) = if position == 0 {
-            selected.control.start(&truths, &mut meter)
+            independent::control::start(&selected.control, &truths, &mut meter)
         } else {
-            selected.control.step(
+            independent::control::step(
+                &selected.control,
                 Some(control),
                 Some(&sums),
                 &previous_truths,
@@ -830,7 +828,7 @@ pub(super) fn replay_undefined(
         } else {
             &path.steps[position - 1].post_key
         };
-        if offered != &current || control.is_decided() {
+        if offered != &current || independent::control::is_decided(control) {
             return Ok(ProbabilityWitnessReplay::Parity);
         }
         bounded::admit_state(&current, &mut seen, &mut storage, limits)?;
@@ -973,9 +971,7 @@ pub(super) fn replay_subsystem(
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
     let truths = read(system, &selected.predicates, reference, initial, cancel)?;
-    let (control, sums) = selected
-        .control
-        .start(&truths, &mut meter)
+    let (control, sums) = independent::control::start(&selected.control, &truths, &mut meter)
         .map_err(measure_error)?;
     let control = control.ok_or(ProbabilityWitnessError::Refused)?;
     let sums = sums.ok_or(ProbabilityWitnessError::Refused)?;

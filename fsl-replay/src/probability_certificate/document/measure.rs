@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 pub(super) const PROFILE: &str = "filament.probability-objective/finite-horizon-measure/v1";
 pub(in crate::probability_certificate) mod bounds;
+pub(in crate::probability_certificate) mod independent;
 mod wire;
 #[cfg(test)]
 mod wire_tests;
@@ -516,14 +517,16 @@ pub(in crate::probability_certificate) fn measure_probability_product_key(
                 budget: &scope,
                 max_bytes: identity.input_bytes,
             };
-            key.validate().map_err(ModelKeyError::Unsupported)?;
-            writer::encode_admitted(&key, identity.input_bytes, &mut Reserve(&scope))
-                .map(ProbabilityProductKey::from_canonical_bytes)
-                .map_err(|error| {
-                    ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(
-                        &error, identity,
-                    ))
-                })
+            independent::key::validate(&key).map_err(ModelKeyError::Unsupported)?;
+            writer::encode_admitted(
+                &independent::key::Encoding { source: &key },
+                identity.input_bytes,
+                &mut Reserve(&scope),
+            )
+            .map(ProbabilityProductKey::from_canonical_bytes)
+            .map_err(|error| {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::of(&error, identity))
+            })
         })()
     };
     result.map_err(|error| admission.refusal(error))
@@ -643,10 +646,9 @@ fn restore_named(
     let model = system
         .restore_state_key_with_budget(&raw, identity, &mut admission, cancel)
         .map_err(|error| restore_error(error, &mut admission, cancel))?;
-    let (control, accumulator) = plan
-        .control
-        .restore_fraction_control(parts[5], parts[6], &mut admission)
-        .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    let (control, accumulator) =
+        independent::restore::fraction_control(&plan.control, parts[5], parts[6], &mut admission)
+            .map_err(|error| restore_error(error, &mut admission, cancel))?;
     let pending = if matches!(parts[7].node(), Node::Null) {
         None
     } else {
@@ -676,7 +678,9 @@ fn restore_named(
         return Err(malformed());
     }
     let resolution = if let Some(pending) = pending {
-        if control.is_decided() || plan.objective.optimization == ProbabilityObjective::Workload {
+        if independent::control::is_decided(control)
+            || plan.objective.optimization == ProbabilityObjective::Workload
+        {
             return Err(malformed());
         }
         let mut admission =
@@ -890,9 +894,7 @@ fn enumerate(
     for (index, initial) in initial.iter().enumerate() {
         poll(cancel)?;
         let truths = read(initial)?;
-        let (control, accumulator) = plan
-            .control
-            .start(&truths, meter)
+        let (control, accumulator) = independent::control::start(&plan.control, &truths, meter)
             .map_err(ProbabilityDocumentError::from)?;
         let control = control.ok_or(ProbabilityDocumentError::Malformed)?;
         let accumulator = accumulator.ok_or(ProbabilityDocumentError::Malformed)?;
@@ -942,7 +944,7 @@ fn enumerate(
             }
             let (model, control, accumulator, resolution) =
                 restore_named(system, plan, binding, key, limits, cancel, meter, storage)?;
-            let truths = if control.is_decided() {
+            let truths = if independent::control::is_decided(control) {
                 Vec::new()
             } else {
                 read(&model)?
@@ -994,18 +996,20 @@ fn enumerate(
             );
             continue;
         }
-        let terminal = plan
-            .payoff
-            .terminal(control, &accumulator, meter)
+        let terminal = independent::payoff::terminal(&plan.payoff, control, &accumulator, meter)
             .map_err(ProbabilityDocumentError::from)?;
         let activation_terminal = if terminal.is_some()
             && matches!(
                 plan.payoff,
                 MeasurePayoff::Satisfied(_, _) | MeasurePayoff::Activated
             ) {
-            let value = MeasurePayoff::Activated
-                .terminal(control, &accumulator, meter)
-                .map_err(ProbabilityDocumentError::from)?;
+            let value = independent::payoff::terminal(
+                &MeasurePayoff::Activated,
+                control,
+                &accumulator,
+                meter,
+            )
+            .map_err(ProbabilityDocumentError::from)?;
             charge(
                 storage,
                 limits.storage_bytes,
@@ -1015,7 +1019,7 @@ fn enumerate(
         } else {
             None
         };
-        let rank = if control.is_decided() {
+        let rank = if independent::control::is_decided(control) {
             0
         } else {
             match control {
@@ -1320,22 +1324,22 @@ fn enumerate(
                             u64::try_from(edges).unwrap_or(u64::MAX),
                         ));
                     }
-                    let post_truths = if plan.control.reads_post(Some(control)) {
-                        read(post)?
-                    } else {
-                        Vec::new()
-                    };
-                    let (next, sums) = plan
-                        .control
-                        .step(
-                            Some(control),
-                            Some(&accumulator),
-                            &truths,
-                            &post_truths,
-                            rewards,
-                            meter,
-                        )
-                        .map_err(ProbabilityDocumentError::from)?;
+                    let post_truths =
+                        if independent::control::reads_post(&plan.control, Some(control)) {
+                            read(post)?
+                        } else {
+                            Vec::new()
+                        };
+                    let (next, sums) = independent::control::step(
+                        &plan.control,
+                        Some(control),
+                        Some(&accumulator),
+                        &truths,
+                        &post_truths,
+                        rewards,
+                        meter,
+                    )
+                    .map_err(ProbabilityDocumentError::from)?;
                     let next = next.ok_or(ProbabilityDocumentError::Malformed)?;
                     let sums = sums.ok_or(ProbabilityDocumentError::Malformed)?;
                     let cached_raw =
@@ -2823,9 +2827,7 @@ impl MeasurePayoffKind {
     ) -> Result<(Option<MonitorState>, Option<Accumulator>), ProbabilityDocumentError> {
         let selected = replay_control(system, claim, self, limits, cancel, meter, storage)?;
         if unread {
-            return selected
-                .control
-                .initial_control(meter)
+            return independent::control::initial_control(&selected.control, meter)
                 .map_err(ProbabilityDocumentError::from);
         }
         let binding = claim_binding(system, claim)?;
@@ -2858,9 +2860,7 @@ impl MeasurePayoffKind {
                 }
             })
             .collect::<Result<Vec<_>, _>>()?;
-        selected
-            .control
-            .start(&truths, meter)
+        independent::control::start(&selected.control, &truths, meter)
             .map_err(ProbabilityDocumentError::from)
     }
 }
