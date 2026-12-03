@@ -451,12 +451,19 @@ pub struct OutcomeHeader<'h> {
 
 /// Write `result` as a `filament.plan-outcome/v1` document, `plan` being
 /// its reported plan rendered (FSpec FR-805 "Members by status").
+///
+/// # Errors
+/// Returns the original native failure before writing a plan document.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-262-AC-14")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &PlanResult,
     plan: Option<&RenderedPlan>,
-) -> Value {
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+    if let Some(PlanStopCause::NativeFailure(original)) = &result.cause {
+        return Err(original.clone());
+    }
     let reported = result.plan.is_some();
     let objective_value = result
         .objective
@@ -540,9 +547,14 @@ pub fn plan_outcome(
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert(
         "cause".to_owned(),
-        result.cause.as_ref().map_or(Value::Null, cause_member),
+        result
+            .cause
+            .as_ref()
+            .map(cause_member)
+            .transpose()?
+            .unwrap_or(Value::Null),
     );
-    Value::Object(document)
+    Ok(Value::Object(document))
 }
 
 /// Write an `unsupported` plan outcome with the FR-193 `cause`, every
@@ -594,8 +606,10 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 }
 
 #[implements("FR-1010-AC-4", "FR-1021-AC-3")]
-fn cause_member(cause: &PlanStopCause) -> Value {
-    match cause {
+#[implements("FR-262-AC-14")]
+fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+    Ok(match cause {
+        PlanStopCause::NativeFailure(original) => return Err(original.clone()),
         PlanStopCause::LimitReached {
             limit,
             value,
@@ -632,7 +646,7 @@ fn cause_member(cause: &PlanStopCause) -> Value {
             value
         }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -641,6 +655,24 @@ mod tests {
     use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
+
+    /// The carrier boundary does not encode a native constructor failure as a plan limit.
+    #[test]
+    #[ix_trace_rs::trace("FR-262-AC-14")]
+    fn native_plan_stop_returns_the_original_failure_before_json() {
+        use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause, RuleStop};
+        let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
+        let original = PlanSearchError::Expansion(stop);
+        assert_eq!(
+            cause_member(&PlanStopCause::NativeFailure(original.clone())),
+            Err(original),
+        );
+        let original = PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop));
+        assert_eq!(
+            cause_member(&PlanStopCause::NativeFailure(original.clone())),
+            Err(original),
+        );
+    }
 
     fn refusal(member: Value) -> (String, &'static str) {
         let refusal = PlanRequest::read(&member, "/request/synthesis").unwrap_err();
@@ -767,7 +799,8 @@ mod tests {
                     occurrence_index: Some(2),
                 },
             ),
-        );
+        )
+        .unwrap();
         assert_eq!(
             value,
             json!({

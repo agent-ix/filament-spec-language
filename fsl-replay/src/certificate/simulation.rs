@@ -297,7 +297,10 @@ impl FailedStep {
             StepVerdict::ProtocolContractUndetermined { .. } => {
                 Self::Undetermined(UndeterminedStep::new(Undetermined::UndecidedSuccessor))
             }
-            StepVerdict::Passes { .. } | StepVerdict::Stopped(_) | StepVerdict::Fault(_) => {
+            StepVerdict::Passes { .. }
+            | StepVerdict::Stopped(_)
+            | StepVerdict::Fault(_)
+            | StepVerdict::NativeConstruction(_) => {
                 return None;
             }
         })
@@ -590,7 +593,15 @@ pub fn check_simulation_certificate(
     for system in [&concrete, &abstract_system] {
         check_model_bounds(system, BOUND_POSITIONS).map_err(ClosureRefusal::from_not_simulated)?;
     }
-    if concrete.initial_states().is_empty() {
+    if concrete
+        .initial_states()
+        .map_err(|stop| {
+            ClosureRefusal::from_not_simulated(
+                fsl_eval::simulation::NotSimulated::native_construction(stop),
+            )
+        })?
+        .is_empty()
+    {
         return Err(ClosureRefusal::NoInitialState.into());
     }
     let mut run = Run {
@@ -700,7 +711,13 @@ impl Run<'_, '_> {
                 None,
             ));
         }
-        if certificate.initial.len() != self.concrete.initial_states().len() {
+        if certificate.initial.len()
+            != self
+                .concrete
+                .initial_states()
+                .map_err(|stop| expansion_halt(&stop, self.budgets, Checker::Simulation))?
+                .len()
+        {
             return Err(Self::reject(
                 CertificateRule::Malformed,
                 widen(certificate.initial.len()),
@@ -760,7 +777,11 @@ impl Run<'_, '_> {
     /// `InitialMismatch`: each concrete initial state passes `check_initial`
     /// with the position the certificate lists for it.
     fn initial(&mut self) -> Step<()> {
-        let initial = self.concrete.initial_states().to_vec();
+        let initial = self
+            .concrete
+            .initial_states()
+            .map_err(|stop| expansion_halt(&stop, self.budgets, Checker::Simulation))?
+            .to_vec();
         for (index, state) in initial.iter().enumerate() {
             self.poll()?;
             let Some(&listed) = self.certificate.initial.get(index) else {
@@ -798,6 +819,9 @@ impl Run<'_, '_> {
     /// ran out ends the check as itself, any other verdict is `otherwise`.
     fn unsound(&self, verdict: &StepVerdict, otherwise: Halt) -> Halt {
         match verdict {
+            StepVerdict::NativeConstruction(stop) => {
+                expansion_halt(stop, self.budgets, Checker::Simulation)
+            }
             StepVerdict::Stopped(reached) => stopped(reached.limit, reached.value),
             StepVerdict::Fault(_) => Self::fault("refinement-step"),
             StepVerdict::Undetermined(undetermined) => Self::meter_counter(undetermined)
@@ -892,6 +916,9 @@ impl Run<'_, '_> {
             };
             let (post, taken) = match verdict {
                 StepVerdict::Passes { post, taken } => (post, taken),
+                StepVerdict::NativeConstruction(stop) => {
+                    return Err(expansion_halt(&stop, self.budgets, Checker::Simulation))
+                }
                 StepVerdict::Stopped(reached) => return Err(stopped(reached.limit, reached.value)),
                 StepVerdict::Fault(_) => return Err(Self::fault("refinement-step")),
                 failure => {

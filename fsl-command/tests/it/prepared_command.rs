@@ -672,7 +672,7 @@ fn observation_override_matches_the_in_request_limit() {
     assert_eq!(actual.exit_code, expected.exit_code);
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("TC-2982", "FR-312-AC-10")]
 fn extracted_clause_observation_override_conflict_refuses_before_observation_read() {

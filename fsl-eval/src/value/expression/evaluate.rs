@@ -17,8 +17,8 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::sync::Arc;
 
 use super::causes::{
-    ClockIdentityAllocation, ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal,
-    NamedPopulationIncomplete, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
+    ClockOriginUnavailable, HistoryUnresolved, ModelQueryRefusal, NamedPopulationIncomplete,
+    NativeAllocation, NavigationRefusal, ObjectFieldIllTyped, OnlyNotOneCause,
     ProtocolClauseSnapshot, UnsupportedConstruct,
 };
 use super::consequent::{
@@ -61,7 +61,7 @@ use filament_exact::{
 use filament_exact::{
     compare_keys, form, form_grouped, retain_composite, ClockPlaceReference, CollectionValue,
     CompositeValue, FieldValue, ObjectReference, OptionValue, Quantity, UnionValue, Value,
-    ValueType,
+    ValueArc, ValueType,
 };
 use filament_exact::{
     evaluate_boolean, evaluate_integer_arithmetic, evaluate_rational_arithmetic, order_numbers,
@@ -409,6 +409,23 @@ fn unavailable_clock_origin(origins: &ReferenceOrigins) -> Halt {
     })))
 }
 
+#[implements("FR-262-AC-14")]
+fn integer_copy_using(
+    integer: &Integer,
+    funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
+) -> Result<Integer, Halt> {
+    let (allocation, denied) = funding;
+    let bytes = integer.copy_footprint().bytes;
+    if bytes != 0 {
+        allocation.reserve(bytes).map_err(|_| denied())?;
+    }
+    integer.try_clone().map_err(|failure| match failure {
+        filament_exact::IntegerCopyError::Allocation { requested } => {
+            Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
+        }
+    })
+}
+
 fn clock_identity_halt(
     error: fsl_semantics::model::clock_reference::identity::IdentityError,
 ) -> Halt {
@@ -421,9 +438,9 @@ fn clock_identity_halt(
                 u128::from(limit.required),
             ))),
         ),
-        IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => Halt::Family(
-            FamilyResult::Refused(Box::new(ClockIdentityAllocation(requested))),
-        ),
+        IdentityError::Canonical(quire_canonical::Error::Allocation { requested }) => {
+            Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested))))
+        }
         IdentityError::Malformed | IdentityError::Canonical(_) | IdentityError::Read(_) => {
             invariant("checked-clock-place-identity-is-canonical")
         }
@@ -932,11 +949,19 @@ enum EvaluationFamily {
     Protocol,
 }
 
+/// The ordinary native construction capability; borrowing one does not
+/// introduce a quota, accounting counter, debit or cancellation observer.
+enum NativeFunding<'call> {
+    OrdinaryNoQuota(fsl_foundation::native_allocation::NoQuotaReservation),
+    BorrowedOrdinary(&'call mut dyn filament_exact::Reservation),
+}
+
 pub(crate) struct Machine<'a, 'm, N> {
     /// The package the body evaluates against: a checked package's scope
     /// and function table, or a bytes-only package's own world (FR-533).
     world: World<'a>,
     objects: &'a ObjectEnvironment,
+    native_funding: Option<NativeFunding<'m>>,
     /// Actual checked/admitted original declarations, never derived from values.
     clock_declarations:
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
@@ -1287,6 +1312,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Self {
             world,
             objects,
+            native_funding: Some(NativeFunding::OrdinaryNoQuota(
+                fsl_foundation::native_allocation::NoQuotaReservation,
+            )),
             clock_declarations: world
                 .graph()
                 .map(|graph| graph.clock_declaration_table().clone()),
@@ -1336,6 +1364,104 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
+    /// Lend the ordinary native allocator policy to the same task loop.
+    /// Callers supply the explicit no-quota capability; physical allocator
+    /// failures remain the original native errors.
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
+    pub(crate) fn with_ordinary_allocation(
+        mut self,
+        allocation: &'m mut dyn filament_exact::Reservation,
+    ) -> Self {
+        self.native_funding = Some(NativeFunding::BorrowedOrdinary(allocation));
+        self
+    }
+
+    #[implements("FR-262-AC-14")]
+    fn native_integer_copy(&mut self, integer: &Integer) -> Result<Integer, Halt> {
+        let mut funding = self
+            .native_funding
+            .take()
+            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
+        let result = match &mut funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => integer_copy_using(
+                integer,
+                (allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+            NativeFunding::BorrowedOrdinary(allocation) => integer_copy_using(
+                integer,
+                (*allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+        };
+        self.native_funding = Some(funding);
+        result
+    }
+
+    /// Project an observed integer through the selected native allocator.
+    /// Observation values are already admitted, but cloning a `LargeDigits`
+    /// integer still owns a native allocation. Keep that copy at the actual
+    /// Attribute read so its reservation and failure retain the read's source
+    /// location. `None` and non-integer projections retain shared behavior.
+    #[implements("FR-262-AC-14")]
+    fn project_with_native_integer_copy(
+        &mut self,
+        slot: &FieldValue,
+        optional: bool,
+        value_type: &ValueType,
+        witnessed: bool,
+    ) -> Result<Value, Halt> {
+        match (slot, optional, value_type) {
+            (
+                FieldValue::Present(Value::Integer(integer)),
+                false,
+                ValueType::Integer | ValueType::Int(_),
+            ) => self.native_integer_copy(integer).map(Value::Integer),
+            (
+                FieldValue::Present(value @ Value::Integer(integer)),
+                true,
+                ValueType::Option(payload),
+            ) if matches!(payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
+                if !witnessed {
+                    match self.world.types().admits(payload, value) {
+                        Ok(true) => {}
+                        Ok(false) => return Err(invariant("field-option-payload-rejected")),
+                        Err(
+                            filament_semantic_value::declaration::EnvironmentFailure::Allocation(_),
+                        ) => {
+                            return Err(invariant(
+                                "field-option-payload-admission-allocation-denied",
+                            ));
+                        }
+                        Err(
+                            filament_semantic_value::declaration::EnvironmentFailure::Capacity(_),
+                        ) => {
+                            return Err(invariant(
+                                "field-option-payload-admission-capacity-overflow",
+                            ));
+                        }
+                        Err(
+                            filament_semantic_value::declaration::EnvironmentFailure::Limit(_)
+                            | filament_semantic_value::declaration::EnvironmentFailure::Refused(_),
+                        ) => {
+                            return Err(invariant(
+                                "field-option-payload-admission-contract-broken",
+                            ));
+                        }
+                    }
+                }
+                let copied = self.native_integer_copy(integer)?;
+                Ok(OptionValue::from_admitted(
+                    (**payload).clone(),
+                    Some(Value::Integer(copied)),
+                ))
+            }
+            _ => Self::project(self.world.types(), slot, optional, value_type, witnessed),
+        }
+    }
+
     /// Attach the admitted package's atomic Clock declaration context.
     pub(crate) fn with_clock_declarations(
         mut self,
@@ -1346,14 +1472,56 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     }
 
     #[implements("FR-230-AC-71")]
+    #[implements("FR-1040-AC-13")]
     fn clock_place_reference(
-        &self,
+        &mut self,
         node: N,
         owner: &ObjectReference,
         origins: &ReferenceOrigins,
         place: &NodeKey,
         selectors: Vec<Value>,
     ) -> Result<ClockPlaceReference, Halt> {
+        let mut funding = self
+            .native_funding
+            .take()
+            .ok_or_else(|| invariant("a-native-constructor-has-its-selected-owner"))?;
+        let result = match &mut funding {
+            NativeFunding::OrdinaryNoQuota(allocation) => self.clock_place_reference_using(
+                node,
+                owner,
+                origins,
+                place,
+                selectors,
+                (allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+            NativeFunding::BorrowedOrdinary(allocation) => self.clock_place_reference_using(
+                node,
+                owner,
+                origins,
+                place,
+                selectors,
+                (*allocation, &|| {
+                    invariant("ordinary-no-quota-reservation-never-denies")
+                }),
+            ),
+        };
+        self.native_funding = Some(funding);
+        result
+    }
+
+    #[implements("FR-1040-AC-13")]
+    fn clock_place_reference_using(
+        &self,
+        node: N,
+        owner: &ObjectReference,
+        origins: &ReferenceOrigins,
+        place: &NodeKey,
+        selectors: Vec<Value>,
+        funding: (&mut dyn filament_exact::Reservation, &dyn Fn() -> Halt),
+    ) -> Result<ClockPlaceReference, Halt> {
+        let (allocation, denied) = funding;
         use fsl_semantics::model::clock_reference::identity::{
             Decimal, PathEntry, PlaceIdentity, SlotIndex,
         };
@@ -1380,10 +1548,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let source = declarations.source_declarations();
         let population = match source.declaration_scope_for_node(population_node) {
             Some(scope) => scope.clone(),
-            None => source
-                .catalog_scope(provenance.declaration())
-                .cloned()
-                .ok_or_else(unavailable)?,
+            None => match source.catalog_scope(provenance.declaration()) {
+                Some(scope) => scope.clone(),
+                None => source
+                    .scope(provenance.declaration())
+                    .map_err(Halt::Fault)?,
+            },
         };
         let positions = run
             .template
@@ -1431,8 +1601,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
             ))
             .map_err(clock_identity_halt)?;
-        ClockPlaceReference::new(owner.universe().clone(), &text)
-            .map_err(|_| invariant("checked-clock-place-identity-is-canonical"))
+        use filament_exact::{ClockPlaceReferenceError, ClockPlaceReferenceReserveError};
+        ClockPlaceReference::new(owner.universe().clone(), &text, allocation).map_err(|failure| {
+            match failure {
+                ClockPlaceReferenceError::Construction(_) => {
+                    invariant("checked-clock-place-identity-is-canonical")
+                }
+                ClockPlaceReferenceError::Reservation(
+                    ClockPlaceReferenceReserveError::Allocation { requested },
+                ) => Halt::Family(FamilyResult::Refused(Box::new(NativeAllocation(requested)))),
+                ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
+                    denied()
+                }
+            }
+        })
     }
 
     /// FR-1000: evaluate against the reference literals admitted with the
@@ -2085,9 +2267,10 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// collection with no stored location (computed by a call), the
     /// collection the expression at `node` builds inside the claim
     /// (FSpec FR-207).
-    fn provenance_of(&self, collection: &Arc<CollectionValue>, node: N) -> Option<Provenance> {
+    fn provenance_of(&self, collection: &ValueArc<CollectionValue>, node: N) -> Option<Provenance> {
         let trail = self.trail.as_ref()?;
-        if let Some(provenance) = trail.provenance(&Value::Collection(Arc::clone(collection))) {
+        if let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(collection)))
+        {
             return Some(provenance.clone());
         }
         let occurrence = self
@@ -2318,7 +2501,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         }
     }
 
-    fn pop_collection(&mut self) -> Result<Arc<CollectionValue>, Halt> {
+    fn pop_collection(&mut self) -> Result<ValueArc<CollectionValue>, Halt> {
         match self.pop()? {
             Value::Collection(collection) => Ok(collection),
             _ => Err(invariant("collection-value-expected")),
@@ -3017,6 +3200,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-1040-AC-10")]
     #[implements("FR-755-AC-2")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    #[implements("FR-262-AC-14")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
         if matches!(node.kind(), NodeKind::Case { .. }) {
             if let Some(observation) = self.consequent_observer() {
@@ -3104,7 +3288,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 return Ok(());
             }
             NodeKind::Literal(literal) => {
-                self.push_value(N::literal(literal).clone(), false);
+                let value = match N::literal(literal) {
+                    Value::Integer(integer) => Value::Integer(self.native_integer_copy(integer)?),
+                    other => other.clone(),
+                };
+                self.push_value(value, false);
                 return Ok(());
             }
             NodeKind::Local(slot) => return self.eval_local(*slot),
@@ -4035,8 +4223,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 } else {
                     self.witnessed_reads.remove(location);
                 }
-                let value = Self::project(
-                    self.world.types(),
+                let value = self.project_with_native_integer_copy(
                     slot,
                     *optional,
                     node.value_type(),
@@ -4131,7 +4318,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let payload = option
                     .payload()
-                    .cloned()
+                    .map(|payload| match payload {
+                        Value::Integer(integer) => {
+                            self.native_integer_copy(integer).map(Value::Integer)
+                        }
+                        other => Ok(other.clone()),
+                    })
+                    .transpose()?
                     .ok_or(Stop::Undefined(Undefined::NoneValue))?;
                 self.note_unwrapped(&option, &payload);
                 result_origins =
@@ -6135,7 +6328,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     fn note_element(
         &mut self,
         source: N,
-        domain: &Arc<CollectionValue>,
+        domain: &ValueArc<CollectionValue>,
         slot: Slot,
         position: usize,
     ) {
@@ -6158,7 +6351,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
         } else if Self::selected(source)
             && trail
-                .provenance(&Value::Collection(Arc::clone(domain)))
+                .provenance(&Value::Collection(ValueArc::clone(domain)))
                 .is_none()
         {
             // A collection read from an owner with no location has none.
@@ -6183,14 +6376,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// at that location's field of the same name (FSpec FR-207's field
     /// selection). A tuple position has no field spelling and is not
     /// located.
-    fn note_field(&mut self, composite: &Arc<CompositeValue>, index: usize, value: &Value) {
+    fn note_field(&mut self, composite: &ValueArc<CompositeValue>, index: usize, value: &Value) {
         if !locatable(value) || !self.on_claim_level() {
             return;
         }
         let Some(trail) = self.trail.as_mut() else {
             return;
         };
-        let Some(record) = trail.provenance(&Value::Composite(Arc::clone(composite))) else {
+        let Some(record) = trail.provenance(&Value::Composite(ValueArc::clone(composite))) else {
             return;
         };
         let Some(CompositeShape::Record(fields)) = self
@@ -6213,7 +6406,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-265: the payload of a present optional value with a stored
     /// location is stored at that location's option-value selection
     /// (FSpec FR-207).
-    fn note_unwrapped(&mut self, option: &Arc<OptionValue>, payload: &Value) {
+    fn note_unwrapped(&mut self, option: &ValueArc<OptionValue>, payload: &Value) {
         if !locatable(payload) || !self.on_claim_level() {
             return;
         }
@@ -6221,7 +6414,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             return;
         };
         let Some(provenance) = trail
-            .provenance(&Value::Option(Arc::clone(option)))
+            .provenance(&Value::Option(ValueArc::clone(option)))
             .and_then(Provenance::option_value)
         else {
             return;
@@ -6232,7 +6425,12 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// FR-265: a conversion of a collection with a recorded location keeps
     /// each element's stored position: `produced` lists the elements the
     /// conversion kept, in source order, and `value` is what it formed.
-    fn note_converted(&mut self, source: &Arc<CollectionValue>, produced: &[Value], value: &Value) {
+    fn note_converted(
+        &mut self,
+        source: &ValueArc<CollectionValue>,
+        produced: &[Value],
+        value: &Value,
+    ) {
         let Value::Collection(collection) = value else {
             return;
         };
@@ -6242,7 +6440,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         let Some(trail) = self.trail.as_mut() else {
             return;
         };
-        let Some(provenance) = trail.provenance(&Value::Collection(Arc::clone(source))) else {
+        let Some(provenance) = trail.provenance(&Value::Collection(ValueArc::clone(source))) else {
             return;
         };
         // Each kept element's position in the source, in source order.
@@ -6274,7 +6472,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// bound from the stored or built collection `source_value` is.
     fn note_computed(
         &mut self,
-        source_value: &Arc<CollectionValue>,
+        source_value: &ValueArc<CollectionValue>,
         source: N,
         sources: &[usize],
         results: &[Value],
@@ -6366,7 +6564,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
             state.accumulator = Some(zero);
         }
-        let source = Arc::clone(&state.source);
+        let source = ValueArc::clone(&state.source);
         let keep = self.on_claim_level();
         let finished = state.finish(&spec, keep, self.meter).map_err(lift)?;
         if let (
@@ -7920,5 +8118,115 @@ mod clock_reference_tests {
     #[test]
     fn a_clock_reference_has_no_size() {
         assert!(size_of(clock_reference()).is_err());
+    }
+
+    /// The actual authenticated Machine constructor retains physical
+    /// failure without charging its scalar or live-occurrence meters.
+    #[trace("FR-1040-AC-13")]
+    #[test]
+    fn ordinary_machine_clock_preserves_real_allocation_and_usage() {
+        use super::*;
+        use fsl_semantics::model::object_environment::ReferenceOccurrence;
+
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let system = crate::simulation::model::ModelSystem::new(
+            crate::test_native_clock_model::request(&package, &checked.packages, &snapshots),
+        )
+        .expect("the actual complete snapshot admits");
+        let initial = system
+            .generated_initial()
+            .next()
+            .transpose()
+            .expect("the original initial domain constructs")
+            .expect("one initial state");
+        let observation = system
+            .observe(initial.state())
+            .expect("the original observation");
+        let objects = observation.environment();
+        let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
+        let owner = objects
+            .population_members(&population)
+            .expect("actual population")
+            .first()
+            .expect("actual admitted owner")
+            .clone();
+        let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
+            path: Vec::new(),
+            population: objects
+                .population_node(&population)
+                .expect("original admitted population authority")
+                .clone(),
+        }]);
+        let graph = package.graph();
+        let mut nodes = vec![graph
+            .state_clause("Stored")
+            .expect("checked invariant")
+            .body()
+            .evaluator_node()];
+        let (node, place) = loop {
+            let node = nodes
+                .pop()
+                .expect("the checked invariant contains ref(self.x)");
+            if let NodeKind::PlaceReference { place, .. } = node.kind() {
+                break (node, place.clone());
+            }
+            nodes.extend(node.children());
+        };
+        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+        let mut machine = Machine::new(
+            graph.evaluator_scope(),
+            graph,
+            objects,
+            &mut meter,
+            graph.evaluator_dispatch_tables(),
+        );
+        let before = machine.meter.admitted_charges().to_vec();
+        let live = (machine.live_occurrences, machine.peak_live_occurrences);
+        let failed = machine.clock_place_reference_using(
+            node,
+            &owner,
+            &origins,
+            &place,
+            Vec::new(),
+            (&mut crate::test_native_clock::FailNativeAllocation, &|| {
+                invariant("ordinary-no-quota-reservation-never-denies")
+            }),
+        );
+        let requested =
+            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
+        let Err(Halt::Family(FamilyResult::Refused(cause))) = failed else {
+            panic!("the original native failure must reach the Machine's family exit");
+        };
+        assert_eq!(
+            cause.catalog_code(),
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(
+            cause
+                .catalog_fields()
+                .expect("original allocation metadata")
+                .get("requested"),
+            Some(&requested.to_string())
+        );
+        assert_eq!(machine.meter.admitted_charges(), before);
+        assert_eq!(
+            (machine.live_occurrences, machine.peak_live_occurrences),
+            live
+        );
+        let retry = match machine.clock_place_reference(node, &owner, &origins, &place, Vec::new())
+        {
+            Ok(value) => value,
+            Err(_) => panic!("disarmed retry uses the same authenticated place"),
+        };
+        let candidates = system
+            .clock_reference_identities()
+            .expect("actual model domain");
+        assert!(candidates
+            .iter()
+            .any(|candidate| candidate.object().as_str() == retry.text()
+                && candidate.universe() == retry.universe()));
+        assert_eq!(machine.meter.admitted_charges(), before);
     }
 }

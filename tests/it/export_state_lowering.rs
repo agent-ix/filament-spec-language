@@ -727,10 +727,10 @@ fn enum_names_and_name_map_preserve_distinct_declaration_owners() {
 }
 
 /// Population bounds (`bound`, FSpec FR-812-AC-6) are not lowered, so an
-/// export over a bounded population is the typed `unimplemented_capability` refusal naming the bound
-/// rather than a `preserved` record that drops it.
+/// The authored population bound remains in both targets.
 #[test]
-fn a_bounded_population_is_an_unimplemented_capability() {
+#[trace("FSpec-FR-812-AC-6", "FR-1035-AC-1")]
+fn a_bounded_population_is_lowered_in_both_targets() {
     for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
         let directory = tempfile::tempdir().unwrap();
         let path = counter_request(
@@ -744,18 +744,31 @@ fn a_bounded_population_is_an_unimplemented_capability() {
         )
         .unwrap();
         let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-            .expect("a refused export document");
-        assert_eq!(result.exit_code, 21, "{profile}");
+            .expect("a bounded export document");
         let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
-        let refusal = refusal_of(&value);
-        assert_eq!(refusal["construct"], "model/bound", "{value}");
-        assert!(
-            refusal["capability"]
-                .as_str()
-                .unwrap()
-                .ends_with("model/bound"),
+        assert_eq!(result.exit_code, 0, "{profile}: {value}");
+        assert_eq!(
+            value["export"]["records"][0]["disposition"], "preserved",
             "{value}"
         );
+        let text = text(&value);
+        if profile.contains("tla") {
+            assert!(
+                text.contains("b_B == Cardinality(DOMAIN v_Counter) <= 3"),
+                "{text}"
+            );
+        } else {
+            assert!(
+                text.contains("def b_B (s : State) : Prop :=\n  s.v_Counter.length <= 3"),
+                "{text}"
+            );
+            let wf = text
+                .split("\n\n")
+                .find(|part| part.contains("def WF "))
+                .expect("WF");
+            assert!(wf.contains("b_B s"), "{wf}");
+        }
+        assert!(text.contains("b_B"), "{text}");
     }
 }
 
@@ -926,12 +939,11 @@ fn writing_the_regions_charges_work_units() {
     );
 }
 
-/// An invariant over a type with a field this build does not lower is the
-/// typed `unimplemented_capability` refusal naming the construct and its
-/// node, exit 21, with no file and `last_stage` S4, under every floor and in
-/// both targets (FSpec FR-817-AC-16).
+/// Optional references to the same object type retain their key domain and
+/// absence value under every fidelity floor.
 #[test]
-fn an_unlowered_state_construct_is_an_unimplemented_capability() {
+#[trace("FSpec-FR-812-AC-1")]
+fn an_optional_self_reference_is_lowered_under_every_floor() {
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
          model Config = \"example/config-version\";\n\
@@ -954,28 +966,34 @@ fn an_unlowered_state_construct_is_an_unimplemented_capability() {
             let path = directory.path().join("request.json");
             std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
             let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
-                .expect("a refused export document");
-            assert_eq!(result.exit_code, 21, "{profile} {floor:?}");
+                .expect("an optional-reference export document");
             let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
-            let refusal = refusal_of(&value);
-            assert_eq!(refusal["construct"], "model/field", "{value}");
+            assert_eq!(result.exit_code, 0, "{profile} {floor:?}: {value}");
+            assert_eq!(value["export"]["status"], "assembled", "{value}");
             assert_eq!(
-                refusal["target"],
-                if profile.contains("tla") {
-                    "tla"
-                } else {
-                    "lean"
-                },
+                value["export"]["records"][0]["disposition"], "preserved",
                 "{value}"
             );
-            assert!(
-                refusal["node"].is_string() && refusal["locus"].is_object(),
-                "{value}"
+            let text = text(&value);
+            if profile.contains("tla") {
+                assert!(
+                    text.contains("fld_parent \\in DOMAIN v_ConfigVersion \\cup {\"NoParent\"}"),
+                    "{text}"
+                );
+            } else {
+                assert!(text.contains("fld_parent : Option (List Nat)"), "{text}");
+                assert!(
+                    text.contains("e.2.fld_parent = none \\/ exists parent"),
+                    "{text}"
+                );
+            }
+            assert_eq!(
+                std::fs::read_to_string(directory.path().join("m.out")).unwrap(),
+                text
             );
-            assert!(!directory.path().join("m.out").exists());
             let document = outcome_json(&result.outcome.expect("an outcome document"));
             assert_eq!(document["last_stage"], "S4", "{document}");
-            assert_eq!(document["category"], "unsupported", "{document}");
+            assert_eq!(document["category"], "success", "{document}");
         }
     }
 }

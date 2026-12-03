@@ -8,4 +8,5 @@ mod coverage;
 mod differential;
 mod lifecycle;
 mod parity;
+mod recursion;
 mod wide_integer_argument;

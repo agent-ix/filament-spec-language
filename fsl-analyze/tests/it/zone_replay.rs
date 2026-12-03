@@ -110,7 +110,10 @@ fn refusal(result: Result<ModelTraceSettlement, ReplayRefusal>) -> (ModelTraceRe
 pub(crate) fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let mut state: TimedState = timed.initial().remove(0);
+    let mut state: TimedState = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut steps = Vec::new();
     for (operation, delay) in moves {
         state = timed
@@ -564,7 +567,8 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |payload| replay_on(&world, payload, true, &Limits::default()).map(replayed),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
 }
@@ -669,6 +673,7 @@ fn settle(
         |_| Ok(check),
         |_| result.map(replayed),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-235-AC-1 (TC-690): each row of FR-235's map, from its input to its
@@ -788,7 +793,8 @@ fn each_timed_verdict_row_settles_as_stated() {
         &cancel,
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |_| Err(fault()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             record.value,
@@ -844,6 +850,7 @@ fn a_timed_refutation_settles_through_its_replay() {
             |_| Ok(ZoneCertificateVerdict::Accepted),
             |payload| replay(&three, payload).map(replayed),
         )
+        .expect("the fixture native construction succeeds")
     };
     let record = settle_with(&refuted);
     assert_eq!(record.value, TerminalValue::Refuted);
@@ -878,7 +885,8 @@ fn a_timed_refutation_settles_through_its_replay() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |payload| replay_on(&locked, payload, true, &Limits::default()).map(replayed),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.basis, SettlementBasis::ClosedScope);
     assert_eq!(
@@ -926,7 +934,8 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |_| Err(fault()),
-    );
+    )
+    .expect("the unsupported item settles without native construction failure");
     assert_eq!(record.label, ResultLabel::Unsupported);
     assert_eq!(
         record.value,
@@ -969,7 +978,8 @@ fn an_undefined_timed_evaluation_settles_refuted() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Accepted),
         |payload| replay(&world, payload).map(replayed),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(
         (record.basis, record.value.category()),
@@ -1121,7 +1131,10 @@ fn fairness_is_judged_on_the_recorded_successor() {
     );
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let successors: Vec<_> = timed
         .steps(&start)
         .expect("decided")
@@ -1289,7 +1302,13 @@ fn malformed_timed_counterexamples_are_refused() {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let delayed = timed
-        .delay(&timed.initial().remove(0), &whole(2))
+        .delay(
+            &timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0),
+            &whole(2),
+        )
         .expect("decided")
         .expect("A admits the delay");
     let go = timed

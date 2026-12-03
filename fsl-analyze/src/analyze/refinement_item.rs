@@ -164,7 +164,7 @@ fn run(
                 settle_refinement_refusal(&fault, &form.limits).record,
             ))
         }
-        Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+        Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
     };
     // The checker reads the concrete subject's model input from its package.
     let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
@@ -206,13 +206,16 @@ fn run(
         }
         Ok(settled)
     };
-    let settled = settle_refinement(
+    let settled = match settle_refinement(
         &outcome,
         &form.limits,
         &replay_request.subject,
         cancel,
         replay,
-    );
+    ) {
+        Ok(settled) => settled,
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
     match output {
         Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
         Err(cause) => EngineReport::Refused(cause),

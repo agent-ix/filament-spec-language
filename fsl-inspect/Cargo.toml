@@ -8,7 +8,7 @@ description = "Typed, bounded inspection views for FSL results"
 
 [features]
 default = []
-quire-extraction = ["fsl-replay/quire-extraction"]
+filament-extraction = ["fsl-replay/filament-extraction"]
 
 [dependencies]
 fsl-foundation = { path = "../fsl-foundation" }

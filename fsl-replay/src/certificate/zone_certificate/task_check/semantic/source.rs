@@ -45,7 +45,11 @@ impl TaskKernel<'_, '_, '_> {
     pub(in super::super) fn initial(&self) -> Checked<Vec<(TaskLocation, Vec<Rational>)>> {
         funding::spend(self.funding, 1)?;
         let mut result = Vec::new();
-        for state in self.source.initial() {
+        for state in self
+            .source
+            .initial()
+            .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?
+        {
             funding::spend(self.funding, 1)?;
             let (_, source_key) = self
                 .source

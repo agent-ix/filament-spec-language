@@ -89,7 +89,10 @@ fn r55_a_lockstep_tuple_forged_for_a_secure_vault_is_not_reproduced_verdicts() {
     );
     let mut forged = refuted(&super::leaky());
     let system = ModelSystem::new(secure.subject().simulation).expect("the subject admits");
-    let start = system.initial()[0].clone();
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (first, middle) = take(&secure, &start, 0);
     let (second, _) = take(&secure, &middle, 0);
     for trace in &mut forged.traces {

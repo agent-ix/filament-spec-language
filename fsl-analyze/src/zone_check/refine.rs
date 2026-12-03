@@ -618,7 +618,10 @@ impl Product<'_, '_> {
 
     fn search<S>(&mut self, run: &mut Run<'_, '_, '_>) -> Result<Ended<S>, Halt> {
         let concrete = run.timed.system();
-        let initial = run.timed.initial();
+        let initial = run
+            .timed
+            .initial()
+            .map_err(|stop| Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))?;
         let scale = run.scale.clone();
         let mut queue = VecDeque::new();
         // The positioned initial nodes, and each initial state's node in
@@ -2067,6 +2070,9 @@ impl Product<'_, '_> {
                     ),
                     stats: run.stats(),
                 })
+            }
+            StepVerdict::NativeConstruction(stop) => {
+                return Err(Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))
             }
             StepVerdict::Stopped(reached) => Judgement::Ends(TimedSafetyOutcome::Stopped {
                 cause: TimedRefinementStop::Step(reached),

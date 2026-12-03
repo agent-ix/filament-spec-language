@@ -324,12 +324,29 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
     pub fn start(&mut self) -> Result<(), ExpansionStop> {
         let (universal, existential) = self.joint.systems.split_at(self.universal);
-        let universal: Vec<Vec<ModelSimState>> =
-            universal.iter().map(|system| system.initial()).collect();
+        let universal: Vec<Vec<ModelSimState>> = universal
+            .iter()
+            .enumerate()
+            .map(|(component, system)| {
+                system
+                    .try_initial()
+                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+            })
+            .collect::<Result<_, _>>()?;
         let mut numbered: Vec<Vec<(u32, ModelSimState)>> = Vec::with_capacity(existential.len());
-        for system in existential {
+        for (component, system) in existential.iter().enumerate() {
             let mut states = Vec::new();
-            for (index, state) in system.initial().into_iter().enumerate() {
+            for (index, state) in system
+                .try_initial()
+                .map_err(|stop| {
+                    self.joint.record(Halt::Expansion {
+                        component: self.universal + component,
+                        stop,
+                    })
+                })?
+                .into_iter()
+                .enumerate()
+            {
                 let index = u32::try_from(index).map_err(|_| {
                     self.joint.record(Halt::Fault(InternalFault::new(
                         "witness-product",

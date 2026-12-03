@@ -1476,6 +1476,15 @@ impl<'wire> WireIndex<'wire> {
     }
 
     fn project_slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, BuildError> {
+        self.project_slot_operand(request, None)
+    }
+
+    #[implements("FR-531-AC-76")]
+    fn project_slot_operand(
+        &self,
+        request: &SlotRequest,
+        inline: Option<&CheckedTerm>,
+    ) -> Result<ReaderProtocolProjection, BuildError> {
         let root = *self
             .ids
             .get(&request.root)
@@ -1504,13 +1513,17 @@ impl<'wire> WireIndex<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
         };
-        builder.read_functions(root)?;
-        let root_index = builder.project_tree(NodeRequest {
-            owner: 0,
-            id: root.clone(),
-            context: Context::Root,
-            locals: std::rc::Rc::new(locals),
-        })?;
+        let root_index = if let Some(inline) = inline {
+            builder.project_inline_literal(root, inline)?
+        } else {
+            builder.read_functions(root)?;
+            builder.project_tree(NodeRequest {
+                owner: 0,
+                id: root.clone(),
+                context: Context::Root,
+                locals: std::rc::Rc::new(locals),
+            })?
+        };
         let mut projection = ReaderProtocolProjection {
             runtime_positions: Vec::new(),
             nodes: builder.nodes,
@@ -1976,8 +1989,18 @@ impl<'wire> BareWalker<'wire> {
     /// FR-390-AC-67's order: an equality-witness refusal anywhere in the
     /// walk (a `Package` locus) is reported before a `Node` refusal the walk
     /// reached first.
+    #[implements("FR-390-AC-67")]
     fn slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, WalkFailure> {
-        let failure = match self.index.project_slot(request) {
+        self.slot_operand(request, None)
+    }
+
+    #[implements("FR-390-AC-67", "FR-531-AC-76")]
+    fn slot_operand(
+        &self,
+        request: &SlotRequest,
+        inline: Option<&CheckedTerm>,
+    ) -> Result<ReaderProtocolProjection, WalkFailure> {
+        let failure = match self.index.project_slot_operand(request, inline) {
             Ok(projection) => return Ok(projection),
             Err(BuildError::Fault(fault)) => return Err(WalkFailure::Fault(fault)),
             Err(failure) => failure,
@@ -2114,6 +2137,24 @@ impl<'wire> BareWalker<'wire> {
             .locate_function_bodies(self.index.admitted)
             .map_err(WalkFailure::Fault)?;
         Ok(projection)
+    }
+
+    /// Read an admitted inline literal through the same operand projector.
+    #[implements("FR-531-AC-76")]
+    pub(crate) fn project_inline_literal(
+        &self,
+        parent: &CheckedNodeId,
+        term: &CheckedTerm,
+    ) -> Result<ReaderProtocolProjection, WalkFailure> {
+        self.slot_operand(
+            &SlotRequest {
+                root: self.index.key(parent).map_err(WalkFailure::Fault)?,
+                origin: String::new(),
+                binders: Vec::new(),
+                level_offset: 0,
+            },
+            Some(term),
+        )
     }
 
     /// The number of rows each type-declaration origin holds for each
@@ -4355,6 +4396,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
+    #[implements("FR-531-AC-77")]
     fn project_inline_literal(
         &mut self,
         parent: &CheckedNodeId,
@@ -4367,6 +4409,35 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         let literal = term
             .literal_read()
             .ok_or_else(|| fault("reader-inline-literal-is-typed"))?;
+        // Aggregate thresholds carry an exact rational literal over the scalar
+        // carrier. Its singleton domain is the source checker's literal domain.
+        if let filament_contract_model::CheckedLiteralValue::Rational {
+            numerator,
+            denominator,
+        } = &literal.value
+        {
+            if self
+                .index
+                .node(literal.type_id)
+                .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational))
+            {
+                let value = filament_exact::Rational::new(numerator.clone(), denominator.clone())
+                    .map_err(|_| unsupported())?;
+                let point = |value: &filament_exact::Integer| {
+                    filament_exact::IntegerInterval::new(value.clone(), value.clone())
+                        .map_err(|_| unsupported())
+                };
+                let domain = filament_exact::RationalDomain::new(
+                    point(value.numerator())?,
+                    point(value.denominator())?,
+                )
+                .map_err(|_| unsupported())?;
+                return Ok(self.push(ReaderProjectedNode::leaf(
+                    NodeKind::Literal(CheckedLiteral(Value::Rational(value))),
+                    ValueType::Rational(domain),
+                )));
+            }
+        }
         let value =
             literal_value(literal.value, literal.type_id, self.index).ok_or_else(unsupported)?;
         let value_type = match self

@@ -2282,6 +2282,7 @@ fn settle(outcome: &StatisticalOutcome) -> fsl_replay::statistical::StatisticalR
             meter: &meter,
         },
     )
+    .expect("the statistical fixture settles without a native construction failure")
 }
 
 fn measured(record: &fsl_replay::statistical::StatisticalRecord) -> &StatisticalVerdict {

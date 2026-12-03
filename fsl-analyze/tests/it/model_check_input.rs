@@ -154,11 +154,15 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
             package.clock_place_identity(0),
             "the package joins the same Armed clock-place identity"
         );
-        let source_initial_states = source.initial();
+        let source_initial_states = source
+            .initial()
+            .expect("the fixture native initial domain constructs");
         let [source_initial] = source_initial_states.as_slice() else {
             panic!("one source initial state")
         };
-        let package_initial_states = package.initial();
+        let package_initial_states = package
+            .initial()
+            .expect("the fixture native initial domain constructs");
         let [package_initial] = package_initial_states.as_slice() else {
             panic!("one package initial state")
         };
@@ -333,8 +337,12 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
         assert_eq!(source.object(), bytes.object());
         assert_eq!(source.clock(), bytes.clock());
     }
-    let source_initial = source.initial();
-    let bytes_initial = bytes.initial();
+    let source_initial = source
+        .initial()
+        .expect("the fixture native initial domain constructs");
+    let bytes_initial = bytes
+        .initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(source_initial.len(), 1);
     assert_eq!(source_initial[0].clocks().values().len(), 2);
     assert!(source_initial[0]
@@ -788,7 +796,8 @@ fn bare(handoff: &Handoff) -> BarePackage<'_> {
 /// The state keys of `system`'s initial states, in order.
 fn initial_keys(system: &ModelSystem<'_>) -> Vec<Vec<u8>> {
     system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| {
             system
@@ -895,7 +904,11 @@ fn package_operation_parameters_read_admitted_unit_names() {
 fn terminal_classes(
     system: &ModelSystem<'_>,
 ) -> Vec<(Vec<u8>, fsl_eval::simulation::model::TerminalClass)> {
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen: Vec<Vec<u8>> = Vec::new();
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
@@ -1042,7 +1055,11 @@ fn reachable(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, Vec<Vec<u8>>)> {
             .expect("a state key")
             .0
     };
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen = Vec::new();
     while let Some(state) = queue.pop_front() {
         let at = key(&state);
@@ -1339,6 +1356,28 @@ fn a_package_route_undefined_terminal_replays_as_the_source_undefined_terminal()
 /// The deadlock-freedom item over `world`, settled and replayed on both
 /// routes, which must agree; the source replay's settlement.
 fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
+    deadlock_parity_with_terminal_variant(world, settles, None)
+}
+
+/// FSpec TC-523's typed ModelTrace oracle: preserve the full counterexample,
+/// replay it against a model whose terminal predicate names value 3, and
+/// replay a truncated prefix that stops while `inc` remains enabled.
+#[trace("FSpec-TC-523", "FR-071-AC-34", "FR-128-AC-19")]
+#[test]
+fn typed_model_subject_replays_deadlock_and_detects_enabled_inc_parity() {
+    let base = counter_with(CONTRACT);
+    let terminal = counter_with(&format!(
+        "{CONTRACT}terminal Done using v on M when {{ self.value = 3 }};\n"
+    ));
+    let result = deadlock_parity_with_terminal_variant(&base, "Refuted", Some(&terminal));
+    assert!(result.contains("Reproduced"), "{result}");
+}
+
+fn deadlock_parity_with_terminal_variant(
+    world: &crate::model_world::World,
+    settles: &str,
+    terminal_variant: Option<&crate::model_world::World>,
+) -> String {
     use filament_exact::Cancel;
     use fsl_analyze::analyze::DeadlineSupply;
     use fsl_analyze::analyze::{
@@ -1414,10 +1453,11 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
         assert_eq!(settles, "Proved", "a violation is expected: {outcome:?}");
         return String::new();
     };
-    let source_replay = (source_item().replay)(&counterexample, &filament_exact::Cancel::new())
-        .expect("the source replays");
-    let package_replay = (package_item().replay)(&counterexample, &filament_exact::Cancel::new())
-        .expect("the bytes replay");
+    let replay_cancel = filament_exact::Cancel::new();
+    let source_replay =
+        (source_item().replay)(&counterexample, &replay_cancel).expect("the source replays");
+    let package_replay =
+        (package_item().replay)(&counterexample, &replay_cancel).expect("the bytes replay");
     assert_eq!(
         format!("{:?}", package_replay.settlement),
         format!("{:?}", source_replay.settlement)
@@ -1427,6 +1467,72 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
         source_replay.terminals.mismatch(&package_replay.terminals),
         None
     );
+    if let Some(terminal_world) = terminal_variant {
+        assert!(matches!(
+            source_replay.settlement,
+            fsl_replay::ModelTraceSettlement::Reproduced {
+                value: fsl_replay::ModelTraceValue::Truth(false),
+                ..
+            }
+        ));
+
+        let terminal_handoff = terminal_world.handoff();
+        let terminal_bare = terminal_handoff.bare();
+        let terminal_input = PackageModelInput::of(
+            &terminal_bare,
+            terminal_world.binding(&["c"]).packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the terminal variant is admissible");
+        let terminal_item = PackageDeadlockSubject::new(
+            &terminal_input,
+            &terminal_handoff.bytes,
+            terminal_handoff.supply(),
+            terminal_world.binding(&["c"]),
+            AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            derived.occurrence(),
+            &form,
+        )
+        .model_item();
+        let terminal_replay = (terminal_item.replay)(&counterexample, &replay_cancel)
+            .expect("the typed package route replays the same model trace");
+        let violated = fsl_replay::Verdict::from_category(
+            filament_semantic_value::catalog::Category::Violation,
+        );
+        let success =
+            fsl_replay::Verdict::from_category(filament_semantic_value::catalog::Category::Success);
+        assert!(matches!(
+            terminal_replay.settlement,
+            fsl_replay::ModelTraceSettlement::Inconclusive(
+                fsl_replay::DisagreementCause::Verdicts {
+                    proved,
+                    replayed,
+                }
+            ) if proved == violated && replayed == success
+        ));
+
+        let mut enabled_inc = counterexample.clone();
+        enabled_inc
+            .prefix
+            .pop()
+            .expect("the deadlock trace reaches terminal value 3 via inc");
+        for replay in [
+            (source_item().replay)(&enabled_inc, &replay_cancel)
+                .expect("the source prefix replays"),
+            (package_item().replay)(&enabled_inc, &replay_cancel)
+                .expect("the package prefix replays"),
+        ] {
+            assert!(matches!(
+                replay.settlement,
+                fsl_replay::ModelTraceSettlement::Inconclusive(
+                    fsl_replay::DisagreementCause::Verdicts {
+                        proved,
+                        replayed,
+                    }
+                ) if proved == violated && replayed == success
+            ));
+        }
+    }
     format!("{:?}", source_replay.settlement)
 }
 

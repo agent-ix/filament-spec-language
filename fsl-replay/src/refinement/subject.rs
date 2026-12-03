@@ -281,6 +281,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         let initial = systems
             .abstract_system
             .initial_states()
+            .map_err(SubjectRefusal::Stopped)?
             .iter()
             .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
             .collect::<Result<Vec<_>, ExpansionStop>>()
@@ -409,7 +410,11 @@ fn mapped_initial(
             + '_,
     > = match max_states {
         Some(limit) => Box::new(concrete.initial_for_check(limit)),
-        None => Box::new(concrete.generated_initial().map(Ok)),
+        None => Box::new(
+            concrete
+                .generated_initial()
+                .map(|state| state.map_err(InitialStateRefusal::Expansion)),
+        ),
     };
     for initial in initial_states {
         let initial = match initial {

@@ -20,13 +20,14 @@ use std::collections::BTreeSet;
 /// temporal clause as violated. Every mapping or replay failure is a
 /// non-reproducing observation.
 #[implements("FR-1022-AC-18")]
+#[implements("FR-262-AC-14")]
 pub(super) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,
     obligation: &str,
-) -> Result<(), &'static str> {
+) -> Result<Result<(), &'static str>, fsl_eval::simulation::ExpansionStop> {
     let Some(system) = assembled.replay.model_system() else {
-        return Err("the source export has no admitted initial observation");
+        return Ok(Err("the source export has no admitted initial observation"));
     };
     let checked = assembled.replay.checked.package();
     let Some(node) = checked
@@ -35,7 +36,9 @@ pub(super) fn reproduces(
         .iter()
         .find(|node| node.clause().name() == obligation)
     else {
-        return Err("the checked source package has no matching temporal clause");
+        return Ok(Err(
+            "the checked source package has no matching temporal clause",
+        ));
     };
     let name_map = assembled.export["name_map"]
         .as_array()
@@ -43,16 +46,22 @@ pub(super) fn reproduces(
     let mut keys = Vec::with_capacity(trace.states.len());
     for state in &trace.states {
         let Some(document) = trace_snapshot(&assembled.replay, &system, state, name_map) else {
-            return Err("a TLC state could not be decoded through the export name map");
+            return Ok(Err(
+                "a TLC state could not be decoded through the export name map",
+            ));
         };
         let Ok(bytes) = serde_json::to_vec(&document) else {
-            return Err("a decoded TLC state could not be encoded as a native snapshot");
+            return Ok(Err(
+                "a decoded TLC state could not be encoded as a native snapshot",
+            ));
         };
         let Ok(supplied) = fsl_replay::spine::SuppliedObservation::from_document(
             &format!("tlc-trace-state-{}", state.number),
             bytes,
         ) else {
-            return Err("a decoded TLC state was not admitted as a native snapshot");
+            return Ok(Err(
+                "a decoded TLC state was not admitted as a native snapshot",
+            ));
         };
         let snapshots = fsl_semantics::model::observation::DocumentProvision::from([(
             supplied.reference.clone(),
@@ -62,13 +71,15 @@ pub(super) fn reproduces(
             .replay
             .model_system_for(&supplied.reference, &snapshots)
         else {
-            return Err("a decoded TLC state could not bind to the checked model");
+            return Ok(Err(
+                "a decoded TLC state could not bind to the checked model",
+            ));
         };
-        let Some(Ok(state)) = trace_system.initial_iter().next() else {
-            return Err("a decoded TLC state has no native model state");
+        let Some(state) = trace_system.initial_iter().next().transpose()? else {
+            return Ok(Err("a decoded TLC state has no native model state"));
         };
         let Some(key) = state_key(&trace_system, &state) else {
-            return Err("a decoded TLC state has no canonical native state key");
+            return Ok(Err("a decoded TLC state has no canonical native state key"));
         };
         keys.push(key);
     }
@@ -76,7 +87,7 @@ pub(super) fn reproduces(
     let mut initial_index = None;
     let mut current = None;
     for (index, candidate) in system.initial_iter().enumerate() {
-        let Ok(candidate) = candidate;
+        let candidate = candidate?;
         if state_key(&system, &candidate).as_ref() == keys.first() {
             initial_index = Some(index);
             current = Some(candidate);
@@ -84,22 +95,22 @@ pub(super) fn reproduces(
         }
     }
     let (Some(initial_state), Some(mut current)) = (initial_index, current) else {
-        return Err("the first TLC state does not match an admitted native initial state");
+        return Ok(Err(
+            "the first TLC state does not match an admitted native initial state",
+        ));
     };
     let mut steps = Vec::with_capacity(keys.len().saturating_sub(1));
     for expected in keys.iter().skip(1) {
-        let Ok(expansion) = TransitionSystem::successors(&system, &current) else {
-            return Err("native successor expansion was refused");
-        };
+        let expansion = TransitionSystem::successors(&system, &current)?;
         let next = expansion
             .successors
             .into_iter()
             .find(|(_, post)| state_key(&system, post).as_ref() == Some(expected));
         let Some((transition, post_state)) = next else {
-            return Err("a TLC state pair is not a native transition");
+            return Ok(Err("a TLC state pair is not a native transition"));
         };
         let Some((_, post_key)) = state_key_pair(&system, &post_state) else {
-            return Err("a native successor has no state key");
+            return Ok(Err("a native successor has no state key"));
         };
         steps.push(ModelStep {
             transition,
@@ -119,14 +130,18 @@ pub(super) fn reproduces(
             terminal_stutter_delay: None,
         });
     let Some(subject) = assembled.replay.checked_subject() else {
-        return Err("the export retains its original checked replay subject");
+        return Ok(Err(
+            "the export retains its original checked replay subject",
+        ));
     };
     let (_, over_type) = node.clause().over();
     let ValueType::Reference(effective) = over_type else {
-        return Err("the temporal clause does not bind a model reference");
+        return Ok(Err("the temporal clause does not bind a model reference"));
     };
     let Some(type_key) = system.reference_model().type_key(effective.clone()) else {
-        return Err("the temporal clause model type is absent from the checked model");
+        return Ok(Err(
+            "the temporal clause model type is absent from the checked model",
+        ));
     };
     let final_state = &current;
     let candidates = system
@@ -151,7 +166,7 @@ pub(super) fn reproduces(
         .flatten()
         .collect::<Vec<_>>();
     if candidates.is_empty() {
-        return Err("the final TLC state has no candidate model binding");
+        return Ok(Err("the final TLC state has no candidate model binding"));
     }
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
         node.identity(),
@@ -160,15 +175,19 @@ pub(super) fn reproduces(
     let Ok(obligation_identity) =
         fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence)
     else {
-        return Err("the temporal clause has no replay obligation identity");
+        return Ok(Err("the temporal clause has no replay obligation identity"));
     };
     let Ok(identifier) = fsl_replay::Identifier::new(node.clause().name().to_owned()) else {
-        return Err("the temporal clause name is not a replay identifier");
+        return Ok(Err("the temporal clause name is not a replay identifier"));
     };
     let Ok(name) = fsl_replay::QualifiedName::new(vec![identifier]) else {
-        return Err("the temporal clause qualified name is invalid");
+        return Ok(Err("the temporal clause qualified name is invalid"));
     };
     let target = ReplayTarget::state_clause(name);
+    let replay_target = match fsl_replay::ReplayTargetMembers::try_from(target) {
+        Ok(target) => target,
+        Err(_) => return Ok(Err("the selected replay target is internal")),
+    };
     let run_limits = fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS);
     for over_binding in candidates {
         let payload = TemporalCounterexample {
@@ -187,7 +206,7 @@ pub(super) fn reproduces(
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
             clause_node: Some(node.identity()),
-            replay_target: target.clone().into(),
+            replay_target: replay_target.clone(),
             profile_selections: Some(Vec::new()),
             run_limits: Some(run_limits),
             declared_domains: Some(Vec::<DeclaredDomain>::new()),
@@ -219,10 +238,10 @@ pub(super) fn reproduces(
                 ..
             })
         ) {
-            return Ok(());
+            return Ok(Ok(()));
         }
     }
-    Err("native replay did not reproduce the TLC violation")
+    Ok(Err("native replay did not reproduce the TLC violation"))
 }
 
 fn state_key(

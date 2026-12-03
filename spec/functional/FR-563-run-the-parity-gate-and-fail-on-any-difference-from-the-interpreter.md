@@ -77,6 +77,21 @@ consumer type or operation (`compile`, `format`, `replay`), or whose entry is
 a clause, is no parity case and is counted in the report as not selected,
 and is never a finding. The case's id is the vector id.
 
+Native `native-run/1` input files follow FR-350-AC-26's request-mode
+selection. A native clause selection SHALL be counted as not selected before
+reading any legacy `CallInput`. A native function selection SHALL be built as
+a parity case, not exempted: its named arguments are ordered by the existing
+checked signature and admitted by the existing parity input/domain rules.
+Canonical Boolean and Integer arguments map into the corresponding existing
+corpus value adapters; other canonical argument forms that have no parity
+adapter SHALL be reported as unbuildable, never counted as not selected.
+Source, model, library, extension and snapshot references SHALL resolve only
+to listed files. Native function selections carrying compilation laws,
+libraries, extensions, clocks, package selections or per-request execution
+settings not represented by this adapter SHALL be unbuildable rather than
+compiled under substituted defaults. Parity retains its own published limits.
+Malformed or ambiguous native requests SHALL be unbuildable.
+
 A call that supplies fewer arguments than the function declares is a prefix
 call (FSpec FR-336): it is a parity case whose tuple holds the supplied
 prefix, and the runner compares both sides' results for it, a `CallFailure`
@@ -110,7 +125,7 @@ context and population files and then their admission; the called function;
 and each argument in position order. `DuplicateFile` replaces the cause of a
 later step as its row states.
 
-A `runtime`/`run` vector is left unselected for a clause entry only when its
+A legacy `CallInput` `runtime`/`run` vector is left unselected for a clause entry only when its
 call file is read and names a clause; one whose entry cannot be read is
 unbuildable. An unbuildable vector is not counted as not selected.
 Cancellation while a case is built stops the run with no report and makes no
@@ -121,9 +136,15 @@ excused. It is excused only when it expects a refusal and its cause is one
 that FR-350 settles by an FSL typed refusal, a cause marked Yes. A cause
 marked No is a defect of the vector's input or of its decoding, or an internal
 fault, which FR-350 never passes; it is a finding whatever the vector
-expects. A vector expects a refusal when its `expected.disposition`, the
+expects. A legacy vector expects a refusal when its `expected.disposition`, the
 expected disposition FR-350 compares against, in FSpec FR-336's closed
-vocabulary of `value` and `refusal`, is `refusal`. Neither the vector's
+vocabulary of `value` and `refusal`, is `refusal`. For a recognized native
+request mode, `expected.disposition: value` with the complete typed envelope
+whose `format` is `filament-outcome/1` and `category` is `refusal` SHALL supply
+the same expected-refusal indication. This does not extend the excusable-cause
+set. FR-350 still compares the complete actual envelope; a mismatching oracle
+never passes the corpus part. A legacy function's ordinary record value is
+not reinterpreted as an outcome envelope. Neither the vector's
 `class` nor the refusal's `code` or `cause` decides this. A vector that
 expects a refusal and does build is a parity case like any other.
 
@@ -269,6 +290,10 @@ the unbuildable vectors, each with its id and cause, with their count; or
 | FR-563-AC-14 | Under `test-support`, with two delegating backends over a corpus of two `run` vectors, a reference whose `prepare` returns `PrepareFailure::Limit` for the first vector's unit alone gives each backend one `reference-prepare-limit` finding naming that vector, its entry and the limit's setting, compares the second vector, and exits 1 without refusing; the same limit for one generated unit of two or more entries gives each backend one such finding per entry; each such finding carries its entry's first argument tuple and no result; a reference whose `prepare` returns `Fault` for the first vector's unit alone gives each backend one `reference-fault` finding for its entry and compares the second. | Test (TC-1387) |
 | FR-563-AC-15 | A `runtime`/`run` vector that expects a value and whose call supplies one argument for a function of two parameters is not listed unbuildable: each side is called with the one-value tuple; a delegating backend returns the reference's `CallFailure::Input` arity refusal (declared 2, supplied 1), the call is counted compared and there is no finding; a backend returning a completed value for it fails with one `difference` naming `Ok` against `Err` and carrying the one-value tuple. | Test (TC-1387) |
 | FR-563-AC-16 | Over a corpus whose one vector's source does not compile, with generated-unit count 0 and a `Cancel::observing` handle that is cancelled at its first charge, which falls while that vector is built, `run_parity` returns the cancellation refusal and no report, and calls no backend's `prepare`. | Test (TC-1387) |
+| FR-563-AC-17 | A listed native-run/1 state-clause request is counted not selected before any CallInput is read. A native pure-function request with canonical Boolean/Integer named arguments is compared in declared parameter order under the existing domain checks; mutating the backend result produces a difference for that vector. A canonical argument without a parity adapter, a malformed or ambiguous request, or an unlisted dependency is unbuildable rather than unselected. Existing CallInput cases retain their selection, prefix-call and admission behavior. | Test |
+
+| FR-563-AC-18 | A native function request with an independently authored, matching complete filament-outcome/1 refusal-envelope oracle passes the corpus part and uses the existing expected-refusal exception for an excusable parity cause. Changing any meaningful oracle member still fails corpus comparison. A wrong envelope format/category, the same record-shaped value in legacy CallInput mode, or a non-excusable unlisted dependency does not gain that exception. | Test |
+
 
 ## Dependencies
 

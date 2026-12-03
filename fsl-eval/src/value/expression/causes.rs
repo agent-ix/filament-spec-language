@@ -135,11 +135,11 @@ impl CatalogCoded for ClockOriginUnavailable {
     }
 }
 
-/// The byte reservation refused by canonical clock-identity construction.
+/// An original native constructor or copy physically failed its allocation.
 #[derive(Debug)]
-pub(crate) struct ClockIdentityAllocation(pub(crate) usize);
+pub(crate) struct NativeAllocation(pub(crate) usize);
 
-impl CatalogCoded for ClockIdentityAllocation {
+impl CatalogCoded for NativeAllocation {
     fn catalog_code(&self) -> CatalogCode {
         CatalogCode::new("resource_exhausted", "allocation-failed")
     }
@@ -462,8 +462,8 @@ impl CatalogCoded for ModelQueryRefusal {
 #[cfg(test)]
 mod tests {
     use super::{
-        ClockIdentityAllocation, ClockOriginUnavailable, ExpressionLocation, ExpressionOwner,
-        ModelQueryRefusal, OnlyNotOneCause, ProtocolClauseSnapshot,
+        ClockOriginUnavailable, ExpressionLocation, ExpressionOwner, ModelQueryRefusal,
+        NativeAllocation, OnlyNotOneCause, ProtocolClauseSnapshot,
     };
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, UndefinedCoded};
     use fsl_foundation::diagnostic::{category_of, Code};
@@ -553,7 +553,7 @@ mod tests {
                 "clock-owner-population-authority".to_owned(),
             )]))
         );
-        let allocation = ClockIdentityAllocation(12345);
+        let allocation = NativeAllocation(12345);
         assert_eq!(allocation.0, 12345);
         assert_eq!(
             allocation.catalog_code(),

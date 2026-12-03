@@ -447,7 +447,10 @@ impl Fixture {
 
     /// The initial state.
     pub(crate) fn start(&self) -> ModelSimState {
-        self.system().initial()[0].clone()
+        self.system()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone()
     }
 
     /// Clause `index`.
@@ -538,7 +541,10 @@ impl Fixture {
     /// re-executing its steps from its initial state.
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
         let system = self.system();
-        let mut current = system.initial()[counterexample.initial_state].clone();
+        let mut current = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+            .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
             let expansion = system.successors(&current).expect("the state expands");

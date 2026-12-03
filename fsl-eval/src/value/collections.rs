@@ -11,17 +11,15 @@
 //! calls [`Iteration::absorb`] with the previous body result and
 //! [`Iteration::next`] for the next element, and binds the element itself.
 
-use std::cmp::Ordering;
-use std::sync::Arc;
-
 use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
     form, form_grouped, member_equal, Charge, ChargePoint, CollectionKind, CollectionType,
     CollectionValue, Decimal, DecimalOperation, Integer, IntegerArithmetic, IntegerInterval,
-    LimitKind, Meter, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueType,
+    LimitKind, Meter, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueArc, ValueType,
 };
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use std::cmp::Ordering;
 
 /// Why a collection operation did not produce a value.
 #[derive(Debug)]
@@ -335,7 +333,7 @@ impl<'t> Spec<'t> {
 #[derive(Debug)]
 pub struct Iteration {
     /// The collection iterated.
-    pub source: Arc<CollectionValue>,
+    pub source: ValueArc<CollectionValue>,
     /// The position of the next element.
     pub next: usize,
     /// Whether an element's body result is awaited.
@@ -402,7 +400,7 @@ impl Iteration {
     /// denial.
     pub fn start(
         spec: &Spec<'_>,
-        source: Arc<CollectionValue>,
+        source: ValueArc<CollectionValue>,
         identity: Option<Value>,
         reduce: bool,
         meter: &mut Meter,

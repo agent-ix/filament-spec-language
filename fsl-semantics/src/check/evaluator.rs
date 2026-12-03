@@ -620,7 +620,7 @@ pub fn probabilistic_claim(
         },
     };
     let activation = match &claim.activation {
-        crate::check::ClaimActivation::Origin => construct::claim_activation(None, None, None, 0),
+        crate::check::ClaimActivation::Origin => construct::claim_activation(None, None, None),
         crate::check::ClaimActivation::Each {
             binder,
             value_type,
@@ -630,8 +630,13 @@ pub fn probabilistic_claim(
         } => construct::claim_activation(
             Some(binder.clone()),
             Some(value_type.clone()),
-            guard.as_ref().map(|guard| guard.evaluator_view().clone()),
-            *guard_slots,
+            guard.as_ref().map(|guard| {
+                construct::checked_probabilistic_predicate(
+                    Some(guard.evaluator_view().clone()),
+                    None,
+                    *guard_slots,
+                )
+            }),
         ),
     };
     let scheduler = match &claim.scheduler {

@@ -362,12 +362,12 @@ fn the_ledger_refuses_a_contradiction_and_a_foreign_binding_settles_nothing() {
 
     // And under a foreign package (another source identity).
     let mut foreign_package = window_over(&[0, 1, 2], 60, Some(60));
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     let ClauseRunSource::Program { identity, .. } = &mut foreign_package.source
     else {
         panic!("a program source");
     };
-    #[cfg(not(feature = "quire-extraction"))]
+    #[cfg(not(feature = "filament-extraction"))]
     let ClauseRunSource::Program { identity, .. } = &mut foreign_package.source;
     *identity = fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-foreign-package");
     let foreign = report(with_ledger(foreign_package, &retained));

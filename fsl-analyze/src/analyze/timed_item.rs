@@ -237,6 +237,14 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
 /// checker rule out (a missing timed model, a broken extent check) stay an
 /// engine fault.
 pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
+    if let TimedSubjectRefusal::NotSimulated(refusal) = refusal {
+        if let Some(requested) = refusal.allocation_requested() {
+            return Refusal::Allocation {
+                requested,
+                location: None,
+            };
+        }
+    }
     match refusal {
         TimedSubjectRefusal::NotSimulated(NotSimulated::RequiresBound(_)) => Refusal::RequiresBound,
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),

@@ -611,7 +611,7 @@ impl Run<'_, '_, '_> {
             .ok_or(ZoneCheckRefusal::Fault("undefined-entry"))?;
         let mut clocks = self
             .timed
-            .initial()
+            .initial()?
             .get(lasso.initial_state)
             .ok_or(ZoneCheckRefusal::Fault("initial-state"))?
             .clocks()
@@ -919,7 +919,7 @@ impl Run<'_, '_, '_> {
     /// continuation.
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
-        for (index, initial) in self.timed.initial().iter().enumerate() {
+        for (index, initial) in self.timed.initial()?.iter().enumerate() {
             let state = initial.discrete().clone();
             let zero = Dbm::zero(live.dim);
             let taken = match self.take(live, live.start, &None, &state, true)? {

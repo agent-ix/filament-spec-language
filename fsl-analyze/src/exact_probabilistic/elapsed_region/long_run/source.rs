@@ -1283,7 +1283,7 @@ where
         known: BTreeMap::new(),
         pending: VecDeque::new(),
     };
-    for (ordinal, initial) in timed.initial().into_iter().enumerate() {
+    for (ordinal, initial) in timed.initial()?.into_iter().enumerate() {
         builder.work(1)?;
         let live = timed
             .places()
@@ -1413,7 +1413,11 @@ mod tests {
             .into_instances()
             .pop()
             .expect("one original bound object");
-        let initial = timed.initial().pop().expect("one initial state");
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .pop()
+            .expect("one initial state");
         let original_raw = system
             .state_key(initial.discrete(), IdentityLimits::default())
             .unwrap()

@@ -100,6 +100,47 @@ pub enum LettersPreparationError {
     Policy(#[from] crate::automaton::PolicyStateError),
 }
 
+/// Immutable checked bindings shared by separate source-policy reads.
+/// Each reader owns its observations and failures for only that read scope.
+pub struct PreparedClauseLetters<'s, 'a> {
+    identity: IdentityLimits,
+    system: &'s ModelSystem<'a>,
+    node: ClauseSource<'s>,
+    /// Base package bindings extended with literals from this separately
+    /// checked temporal clause.
+    reference_bindings: std::borrow::Cow<'s, super::reference_bindings::ReferenceBindings>,
+    first_capture_read: Option<usize>,
+    parameter: &'s EffectiveId,
+    /// The declaration key of the parameter's object type.
+    type_key: &'s DeclarationKey,
+    overlapping: Vec<&'s DeclarationKey>,
+}
+
+enum Preparation<'s, 'a> {
+    Owned(PreparedClauseLetters<'s, 'a>),
+    Borrowed(&'s PreparedClauseLetters<'s, 'a>),
+}
+
+impl<'s, 'a> std::ops::Deref for Preparation<'s, 'a> {
+    type Target = PreparedClauseLetters<'s, 'a>;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Owned(prepared) => prepared,
+            Self::Borrowed(prepared) => prepared,
+        }
+    }
+}
+
+impl<'a> PreparedClauseLetters<'_, 'a> {
+    /// Read with fresh transient state, borrowing only this checked preparation.
+    #[must_use]
+    #[implements("FSpec-FR-803-AC-3")]
+    pub fn reader(&self) -> ClauseLetters<'_, 'a> {
+        ClauseLetters::from_preparation(Preparation::Borrowed(self))
+    }
+}
+
 /// The `holds` atoms of one checked temporal clause, read at the states of a
 /// [`ModelSystem`].
 ///
@@ -113,17 +154,7 @@ pub enum LettersPreparationError {
 /// reads that follow. The observation is not charged to the engine's meter,
 /// as `state_predicates` does not charge it; charging it needs a ruling.
 pub struct ClauseLetters<'s, 'a> {
-    identity: IdentityLimits,
-    system: &'s ModelSystem<'a>,
-    node: ClauseSource<'s>,
-    /// Base package bindings extended with literals from this separately
-    /// checked temporal clause.
-    reference_bindings: std::borrow::Cow<'s, super::reference_bindings::ReferenceBindings>,
-    first_capture_read: Option<usize>,
-    parameter: &'s EffectiveId,
-    /// The declaration key of the parameter's object type.
-    type_key: &'s DeclarationKey,
-    overlapping: Vec<&'s DeclarationKey>,
+    preparation: Preparation<'s, 'a>,
     /// The last state observed, by its canonical key.
     observed: RefCell<Option<(StateKey, Rc<Observed>)>>,
     /// How many states have been observed (not read from `observed`).
@@ -210,11 +241,26 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// Existing clause admission, accounting, cancellation or storage refusal.
+    #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     pub fn clause_letters_with_meter<'s>(
         &'s self,
         node: &'s TemporalClauseNode,
         meter: &mut filament_exact::Meter,
     ) -> Result<ClauseLetters<'s, 'a>, LettersPreparationError> {
+        self.prepare_clause_letters_with_meter(node, meter)
+            .map(|prepared| ClauseLetters::from_preparation(Preparation::Owned(prepared)))
+    }
+
+    /// Retain immutable source bindings on the caller's original meter.
+    ///
+    /// # Errors
+    /// The original clause admission, accounting, cancellation or storage refusal.
+    #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
+    pub fn prepare_clause_letters_with_meter<'s>(
+        &'s self,
+        node: &'s TemporalClauseNode,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<PreparedClauseLetters<'s, 'a>, LettersPreparationError> {
         let budget = crate::policy_budget::Budget {
             meter: RefCell::new(meter),
             stopped: RefCell::new(None),
@@ -261,7 +307,7 @@ impl<'a> ModelSystem<'a> {
                 overlapping.push(&population.key);
             }
         }
-        Ok(ClauseLetters {
+        Ok(PreparedClauseLetters {
             identity: IdentityLimits::default(),
             system: self,
             node: ClauseSource::Source(node),
@@ -270,10 +316,6 @@ impl<'a> ModelSystem<'a> {
             parameter,
             type_key,
             overlapping,
-            observed: RefCell::new(None),
-            observations: Cell::new(0),
-            call_failure: RefCell::new(None),
-            use_failure: RefCell::new(None),
         })
     }
 
@@ -397,25 +439,23 @@ impl<'a> ModelSystem<'a> {
                 .package_captured_read(&clause.evaluator_view(), key)?,
             ClauseSource::Package { .. } => None,
         };
-        Ok(ClauseLetters {
-            identity,
-            system: self,
-            node,
-            first_capture_read,
-            reference_bindings: std::borrow::Cow::Owned(reference_bindings),
-            parameter,
-            type_key,
-            overlapping: self
-                .populations
-                .iter()
-                .filter(|population| self.overlaps(population, parameter.clone()))
-                .map(|population| &population.key)
-                .collect(),
-            observed: RefCell::new(None),
-            observations: Cell::new(0),
-            call_failure: RefCell::new(None),
-            use_failure: RefCell::new(None),
-        })
+        Ok(ClauseLetters::from_preparation(Preparation::Owned(
+            PreparedClauseLetters {
+                identity,
+                system: self,
+                node,
+                first_capture_read,
+                reference_bindings: std::borrow::Cow::Owned(reference_bindings),
+                parameter,
+                type_key,
+                overlapping: self
+                    .populations
+                    .iter()
+                    .filter(|population| self.overlaps(population, parameter.clone()))
+                    .map(|population| &population.key)
+                    .collect(),
+            },
+        )))
     }
 }
 
@@ -432,6 +472,19 @@ impl StatePredicate for Condition<'_> {
 
     fn slots(&self) -> usize {
         self.slots
+    }
+}
+
+impl<'s, 'a> ClauseLetters<'s, 'a> {
+    #[implements("FSpec-FR-803-AC-3")]
+    fn from_preparation(preparation: Preparation<'s, 'a>) -> Self {
+        Self {
+            preparation,
+            observed: RefCell::new(None),
+            observations: Cell::new(0),
+            call_failure: RefCell::new(None),
+            use_failure: RefCell::new(None),
+        }
     }
 }
 
@@ -478,7 +531,7 @@ impl ClauseLetters<'_, '_> {
         captures: &[Value],
         meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let node = match self.node {
+        let node = match self.preparation.node {
             ClauseSource::Source(node) => node,
             ClauseSource::Package { key, use_claim, .. } => {
                 let observed = self.observe(state)?;
@@ -490,6 +543,7 @@ impl ClauseLetters<'_, '_> {
                 };
                 let evaluation = if let Some(claim) = use_claim {
                     let (shared, _) = self
+                        .preparation
                         .system
                         .input()
                         .reference_budget()
@@ -497,7 +551,8 @@ impl ClauseLetters<'_, '_> {
                     let mut budget = shared
                         .lock()
                         .map_err(|_| fault("native-join-budget-lock"))?;
-                    self.system
+                    self.preparation
+                        .system
                         .evaluator()
                         .evaluate_model_holds_for_use(
                             &crate::value::HoldsAtom {
@@ -508,14 +563,15 @@ impl ClauseLetters<'_, '_> {
                             absent,
                             captures,
                             &observed.observation.environment,
-                            &self.reference_bindings,
+                            &self.preparation.reference_bindings,
                             meter,
                             claim,
                             &mut budget,
                         )
                         .map_err(|failure| self.use_stop(failure))?
                 } else {
-                    self.system
+                    self.preparation
+                        .system
                         .evaluator()
                         .evaluate_model_holds(
                             &crate::value::HoldsAtom {
@@ -526,12 +582,12 @@ impl ClauseLetters<'_, '_> {
                             absent,
                             captures,
                             &observed.observation.environment,
-                            &self.reference_bindings,
+                            &self.preparation.reference_bindings,
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome);
+                return reading(&evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = fsl_semantics::source::temporal_condition(node, atom.index())
@@ -544,7 +600,7 @@ impl ClauseLetters<'_, '_> {
             further.push(Value::Reference(self.key_reference(instance)?));
         }
         further.extend(captures.iter().cloned());
-        let evaluation = if let Some(package) = self.system.source_package() {
+        let evaluation = if let Some(package) = self.preparation.system.source_package() {
             match self.bound(&observed.rows, instance) {
                 Some(bound) => evaluate_state_predicate_with_reference_bindings(
                     package,
@@ -552,7 +608,7 @@ impl ClauseLetters<'_, '_> {
                     &observed.observation.environment,
                     Some(bound),
                     further,
-                    Some(&self.reference_bindings),
+                    Some(&self.preparation.reference_bindings),
                     meter,
                 ),
                 None => evaluate_state_predicate_at_absent_key_with_reference_bindings(
@@ -561,21 +617,26 @@ impl ClauseLetters<'_, '_> {
                     &observed.observation.environment,
                     self.key_reference(instance)?,
                     instance.population.node.clone(),
-                    Some(&self.reference_bindings),
+                    Some(&self.preparation.reference_bindings),
                     meter,
                 ),
             }
         } else {
             match self.bound(&observed.rows, instance) {
-                Some(bound) => self.system.evaluator().evaluate_state_predicate(
-                    &condition,
-                    self.system.input().types,
-                    &observed.observation.environment,
-                    Some(bound),
-                    further,
-                    meter,
-                ),
+                Some(bound) => self
+                    .preparation
+                    .system
+                    .evaluator()
+                    .evaluate_state_predicate(
+                        &condition,
+                        self.preparation.system.input().types,
+                        &observed.observation.environment,
+                        Some(bound),
+                        further,
+                        meter,
+                    ),
                 None => self
+                    .preparation
                     .system
                     .evaluator()
                     .evaluate_state_predicate_at_absent_key(
@@ -588,7 +649,7 @@ impl ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Evaluate a clause's captures at an activation and return their typed
@@ -600,7 +661,7 @@ impl ClauseLetters<'_, '_> {
         state: &ModelSimState,
         meter: &mut Meter,
     ) -> Result<(CaptureReading, Vec<Value>), AtomStop> {
-        let clause = self.node.clause();
+        let clause = self.preparation.node.clause();
         if clause.captures().next().is_none() {
             return Ok((CaptureReading::Fixed, Vec::new()));
         }
@@ -613,9 +674,9 @@ impl ClauseLetters<'_, '_> {
         };
         let mut values: Vec<Value> = Vec::new();
         for (index, (name, _)) in clause.captures().enumerate() {
-            let evaluation = match self.node {
+            let evaluation = match self.preparation.node {
                 ClauseSource::Package { key, use_claim, .. } => {
-                    let shared = self.system.input().reference_budget();
+                    let shared = self.preparation.system.input().reference_budget();
                     let mut budget = if use_claim.is_some() {
                         Some(
                             shared
@@ -627,7 +688,8 @@ impl ClauseLetters<'_, '_> {
                     } else {
                         None
                     };
-                    self.system
+                    self.preparation
+                        .system
                         .evaluator()
                         .evaluate_model_capture(
                             key,
@@ -636,7 +698,7 @@ impl ClauseLetters<'_, '_> {
                             bound.is_none().then_some(instance.population.node.as_str()),
                             &values,
                             &observed.observation.environment,
-                            &self.reference_bindings,
+                            &self.preparation.reference_bindings,
                             meter,
                             use_claim.zip(budget.as_deref_mut()),
                         )
@@ -652,18 +714,18 @@ impl ClauseLetters<'_, '_> {
                     let absent = bound
                         .is_none()
                         .then(|| ((0..binders).collect(), instance.population.node.clone()));
-                    if let Some(package) = self.system.source_package() {
+                    if let Some(package) = self.preparation.system.source_package() {
                         crate::value::evaluate_capture_with_reference_bindings(
                             package,
                             &capture,
                             &observed.observation.environment,
                             arguments,
                             absent,
-                            Some(&self.reference_bindings),
+                            Some(&self.preparation.reference_bindings),
                             meter,
                         )
                     } else {
-                        self.system.evaluator().evaluate_capture(
+                        self.preparation.system.evaluator().evaluate_capture(
                             &capture,
                             &observed.observation.environment,
                             arguments,
@@ -678,7 +740,7 @@ impl ClauseLetters<'_, '_> {
                 values.push(value.clone());
                 continue;
             }
-            let reading = match verdict(&evaluation.outcome) {
+            let reading = match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
                 Verdict::Undecided(outcome) => {
                     if let Some(cause) = outcome.undefined_cause() {
                         CaptureReading::Undefined {
@@ -710,12 +772,13 @@ impl ClauseLetters<'_, '_> {
             .find(|row| {
                 row.key == instance.key
                     && self
+                        .preparation
                         .overlapping
                         .iter()
                         .any(|population| **population == row.population)
-                    && self.system.types.conforms(
+                    && self.preparation.system.types.conforms(
                         row.reference.object_type().clone(),
-                        (*self.parameter).clone(),
+                        (*self.preparation.parameter).clone(),
                     )
             })
             .map(|row| row.reference.clone())
@@ -729,13 +792,14 @@ impl ClauseLetters<'_, '_> {
         root: CheckedNode<'_>,
         reads: &mut BTreeSet<SymbolicLocation>,
     ) {
-        let Some(package) = self.system.source_package() else {
+        let Some(package) = self.preparation.system.source_package() else {
             return;
         };
         let mut literals = BTreeSet::new();
         super::reference_bindings::collect_literals(package.graph(), root, &mut literals);
         for literal in literals {
             if let Some(ReferenceBinding::CreatedObject { populations, .. }) = self
+                .preparation
                 .reference_bindings
                 .get(&literal.object_type, &literal.identity)
             {
@@ -760,9 +824,10 @@ impl ClauseLetters<'_, '_> {
     /// key), which the subject's admission refuses before it forms an
     /// instance.
     fn key_reference(&self, instance: &ModelInstance) -> Result<ObjectReference, AtomStop> {
-        self.system
+        self.preparation
+            .system
             .model
-            .object_reference(self.type_key, &instance.key)
+            .object_reference(self.preparation.type_key, &instance.key)
             .map_err(|_| fault("instance-key-names-a-reference"))
     }
 
@@ -771,8 +836,9 @@ impl ClauseLetters<'_, '_> {
     /// `None` when the model refuses a reference under the key.
     #[implements("FR-125-AC-9")]
     pub fn instance_reference(&self, instance: &ModelInstance) -> Option<ObjectReference> {
-        self.system
-            .written_reference(self.parameter.clone(), instance)
+        self.preparation
+            .system
+            .written_reference(self.preparation.parameter.clone(), instance)
             .ok()
     }
 
@@ -809,8 +875,9 @@ impl ClauseLetters<'_, '_> {
     /// `state`, observed once however many reads follow.
     fn observe(&self, state: &ModelSimState) -> Result<Rc<Observed>, AtomStop> {
         let key = self
+            .preparation
             .system
-            .canonical_state_key_ref_with_identity(state, self.identity)
+            .canonical_state_key_ref_with_identity(state, self.preparation.identity)
             .map_err(AtomStop::Encoding)?;
         let known = self
             .observed
@@ -822,11 +889,13 @@ impl ClauseLetters<'_, '_> {
             Some(observed) => Ok(observed),
             None => {
                 let observation = self
+                    .preparation
                     .system
                     .model
                     .observation(state.state(), state_document())
                     .map_err(|_| AtomStop::Unobservable(stop(BROKEN)))?;
-                let rows = rows_of(self.system, state.state()).map_err(AtomStop::Unobservable)?;
+                let rows = rows_of(self.preparation.system, state.state())
+                    .map_err(AtomStop::Unobservable)?;
                 let observed = Rc::new(Observed { observation, rows });
                 self.observations
                     .set(self.observations.get().saturating_add(1));
@@ -844,8 +913,11 @@ fn fault(invariant: &'static str) -> AtomStop {
 
 /// The reading of a condition's clause `outcome`.
 #[implements("FR-090-AC-27")]
-fn reading(outcome: &FamilyOutcome<Value>) -> Result<AtomReading, AtomStop> {
-    match verdict(outcome) {
+fn reading(
+    outcome: &FamilyOutcome<Value>,
+    location: Option<&filament_semantic_value::location::ExpressionLocation>,
+) -> Result<AtomReading, AtomStop> {
+    match verdict(outcome, location) {
         Verdict::True => Ok(AtomReading::True),
         Verdict::False => Ok(AtomReading::False),
         Verdict::Undecided(outcome) => {
@@ -897,7 +969,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         state: &ModelSimState,
         meter: &mut Meter,
     ) -> Result<AtomReading, AtomStop> {
-        let node = match self.node {
+        let node = match self.preparation.node {
             ClauseSource::Source(node) => node,
             ClauseSource::Package { key, use_claim, .. } => {
                 let observed = self.observe(state)?;
@@ -909,6 +981,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 };
                 let evaluation = if let Some(claim) = use_claim {
                     let (shared, _) = self
+                        .preparation
                         .system
                         .input()
                         .reference_budget()
@@ -916,33 +989,35 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     let mut budget = shared
                         .lock()
                         .map_err(|_| fault("native-join-budget-lock"))?;
-                    self.system
+                    self.preparation
+                        .system
                         .evaluator()
                         .evaluate_model_guard_for_use(
                             key,
                             Value::Reference(over),
                             absent,
                             &observed.observation.environment,
-                            &self.reference_bindings,
+                            &self.preparation.reference_bindings,
                             meter,
                             claim,
                             &mut budget,
                         )
                         .map_err(|failure| self.use_stop(failure))?
                 } else {
-                    self.system
+                    self.preparation
+                        .system
                         .evaluator()
                         .evaluate_model_guard(
                             key,
                             Value::Reference(over),
                             absent,
                             &observed.observation.environment,
-                            &self.reference_bindings,
+                            &self.preparation.reference_bindings,
                             meter,
                         )
                         .map_err(|failure| self.call_stop(failure))?
                 };
-                return reading(&evaluation.outcome);
+                return reading(&evaluation.outcome, evaluation.location.as_ref());
             }
         };
         let (body, slots) = node
@@ -952,38 +1027,42 @@ impl ModelLetters for ClauseLetters<'_, '_> {
         let condition = Condition { body, slots };
         let evaluation = match self.bound(&observed.rows, instance) {
             Some(bound) => {
-                if let Some(package) = self.system.source_package() {
+                if let Some(package) = self.preparation.system.source_package() {
                     crate::value::evaluate_activation_guard_with_reference_bindings(
                         package,
                         &condition,
                         &observed.observation.environment,
                         bound,
-                        Some(&self.reference_bindings),
+                        Some(&self.preparation.reference_bindings),
                         meter,
                     )
                 } else {
-                    self.system.evaluator().evaluate_activation_guard(
-                        &condition,
-                        &observed.observation.environment,
-                        bound,
-                        meter,
-                    )
+                    self.preparation
+                        .system
+                        .evaluator()
+                        .evaluate_activation_guard(
+                            &condition,
+                            &observed.observation.environment,
+                            bound,
+                            meter,
+                        )
                 }
             }
             None => {
                 let key = self.key_reference(instance)?;
-                if let Some(package) = self.system.source_package() {
+                if let Some(package) = self.preparation.system.source_package() {
                     crate::value::evaluate_activation_guard_at_absent_key_with_reference_bindings(
                         package,
                         &condition,
                         &observed.observation.environment,
                         key,
                         instance.population.node.clone(),
-                        Some(&self.reference_bindings),
+                        Some(&self.preparation.reference_bindings),
                         meter,
                     )
                 } else {
-                    self.system
+                    self.preparation
+                        .system
                         .evaluator()
                         .evaluate_activation_guard_at_absent_key(
                             &condition,
@@ -996,7 +1075,7 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             }
         }
         .map_err(AtomStop::Fault)?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-337 "Capture observation": the captures in source order, each
@@ -1021,20 +1100,20 @@ impl ModelLetters for ClauseLetters<'_, '_> {
 
     #[implements("FR-337-AC-12")]
     fn captured_read(&self) -> Option<usize> {
-        match self.node {
+        match self.preparation.node {
             ClauseSource::Source(node) => node.captured_read(),
-            ClauseSource::Package { .. } => self.first_capture_read,
+            ClauseSource::Package { .. } => self.preparation.first_capture_read,
         }
     }
 
     #[implements("FR-337-AC-14")]
     fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        let node = match self.node {
+        let node = match self.preparation.node {
             ClauseSource::Source(node) => node,
             ClauseSource::Package { clause, key, .. } => {
-                let mut reads = self.system.activation_guard_reads(key)?;
+                let mut reads = self.preparation.system.activation_guard_reads(key)?;
                 for index in 0..clause.captures().len() {
-                    reads.extend(self.system.capture_reads(key, index)?);
+                    reads.extend(self.preparation.system.capture_reads(key, index)?);
                 }
                 return Ok(reads);
             }
@@ -1048,14 +1127,14 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                 .map(|(name, value_type)| (name.to_owned(), value_type.clone())),
         );
         if let Some((guard, _)) = node.guard() {
-            reads.extend(self.system.guard_reads(guard, &binders)?);
+            reads.extend(self.preparation.system.guard_reads(guard, &binders)?);
             self.add_reference_literal_reads(guard, &mut reads);
         }
         for (index, (name, declared)) in clause.captures().enumerate() {
             let (initializer, _) = node
                 .capture(index)
                 .ok_or(FootprintRefusal::Unresolved { what: "capture" })?;
-            reads.extend(self.system.guard_reads(initializer, &binders)?);
+            reads.extend(self.preparation.system.guard_reads(initializer, &binders)?);
             self.add_reference_literal_reads(initializer, &mut reads);
             binders.push((name.to_owned(), declared.clone()));
         }
@@ -1063,15 +1142,18 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     }
 
     fn reads(&self, atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        let node = match self.node {
+        let node = match self.preparation.node {
             ClauseSource::Source(node) => node,
             ClauseSource::Package { key, .. } => {
-                return self.system.holds_reads(key, atom.index());
+                return self.preparation.system.holds_reads(key, atom.index());
             }
         };
         let (condition, _) = fsl_semantics::source::temporal_condition(node, atom.index())
             .ok_or(FootprintRefusal::Unresolved { what: "holds atom" })?;
-        let mut reads = self.system.atom_reads(node.clause().over(), condition)?;
+        let mut reads = self
+            .preparation
+            .system
+            .atom_reads(node.clause().over(), condition)?;
         self.add_reference_literal_reads(condition, &mut reads);
         Ok(reads)
     }
@@ -1108,7 +1190,7 @@ mod family_incomplete_atom_tests {
         let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
             UnavailableObservation::new(2),
         )));
-        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome) else {
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome, None) else {
             panic!("a semantic incomplete remains distinct at the atom boundary")
         };
 
@@ -1132,9 +1214,12 @@ mod family_incomplete_atom_tests {
             next_charge: filament_exact::Integer::from(1_u64),
             charge_point: ChargePoint::FunctionCall,
         }));
-        assert!(matches!(reading(&meter), Err(AtomStop::Incomplete(_))));
+        assert!(matches!(
+            reading(&meter, None),
+            Err(AtomStop::Incomplete(_))
+        ));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
-        assert!(matches!(reading(&refused), Err(AtomStop::Refused(_))));
+        assert!(matches!(reading(&refused, None), Err(AtomStop::Refused(_))));
     }
 }

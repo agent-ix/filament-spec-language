@@ -61,7 +61,10 @@ fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
 /// `(operation, value reached)` move, and the key of the state they end at.
 fn walk(fixture: &Fixture, moves: &[(&str, i64)]) -> (Vec<ModelStep>, StateKey) {
     let system = system(fixture);
-    let mut current = system.initial()[0].clone();
+    let mut current = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut steps = Vec::new();
     for (operation, reached) in moves {
         let text = system
@@ -523,7 +526,8 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         &request,
         &Cancel::new(),
         |found| replay_entry(&partial, found.clone(), true),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             &settled.value,

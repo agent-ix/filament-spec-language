@@ -223,7 +223,8 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
         &certified(&world, b),
         &Cancel::new(),
         |_| panic!("a stopped run has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -390,7 +391,8 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         &certified(&world, b),
         &Cancel::new(),
         |payload| replay_refinement_trace(&replay_request, payload),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {

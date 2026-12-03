@@ -99,6 +99,7 @@ use crate::model_check::limits::ReachedLimit;
 use crate::model_check::race_replay::reproduces;
 use crate::request::{ReplayRequest, ReplayRequestWire};
 use crate::result::{DisagreementCause, Verdict};
+use crate::target::{ModelSubjectTarget, ReplayTarget};
 use crate::witness::WitnessEnvelope;
 
 /// The subject members FR-128's request names beside FR-098's: the initial
@@ -1326,8 +1327,57 @@ mod host_allocation_admission_tests {
     "FR-128-AC-13"
 )]
 #[implements("FR-128-AC-19")]
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_from_package(
     wire: ReplayRequestWire,
+    supply: HandoffSupply<'_>,
+    subject: &ModelTraceSubject,
+    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_model_trace_from_package_with_target(
+        wire,
+        None,
+        supply,
+        subject,
+        envelope,
+        reference_budget,
+        replay_limits,
+        cancel,
+    )
+}
+
+/// Replay an admitted model-derived item through its original typed selector.
+#[implements("FR-071-AC-34", "FR-128-AC-19")]
+pub fn replay_model_subject_from_package(
+    wire: ReplayRequestWire,
+    target: ModelSubjectTarget,
+    supply: HandoffSupply<'_>,
+    subject: &ModelTraceSubject,
+    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    poll_cancel(cancel)?;
+    validate_model_subject_target(&target, envelope)?;
+    replay_model_trace_from_package_with_target(
+        wire,
+        Some(target),
+        supply,
+        subject,
+        envelope,
+        reference_budget,
+        replay_limits,
+        cancel,
+    )
+}
+
+fn replay_model_trace_from_package_with_target(
+    wire: ReplayRequestWire,
+    model_subject_target: Option<ModelSubjectTarget>,
     supply: HandoffSupply<'_>,
     subject: &ModelTraceSubject,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
@@ -1338,7 +1388,10 @@ pub fn replay_model_trace_from_package(
     poll_cancel(cancel)?;
     let result = (|| {
         let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("FR-850", cause));
-        let request = ReplayRequest::decode_package_route(wire, replay_limits)?;
+        let request = match model_subject_target {
+            Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, true)?,
+            None => ReplayRequest::decode_package_route(wire, replay_limits)?,
+        };
         let limits = request_limits(
             request.stage_limits(),
             request.accounting_limits(),
@@ -1388,6 +1441,23 @@ pub fn replay_model_trace_from_package(
                     .map_err(fsl_package::DependencyJoinRefusal::from)
             })
             .map_err(|refusal| handoff_join_refusal(refusal, &budget))?;
+        if let Some(target) = request.model_subject_target() {
+            let selections = fsl_package::AnalysisView::model_selections(&bare);
+            let selected = selections
+                .iter()
+                .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
+                .any(|root| root == *target.model_root());
+            if !selected {
+                return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
+                    clause_node: target.model_root().clone(),
+                }));
+            }
+            let read = fsl_eval::simulation::model::selected_model_identities(
+                &selections,
+                &subject.universes,
+            );
+            validate_model_subject_selection(target, &read)?;
+        }
         refuse_model_alphabet_for_a_task_item(names_package_task_product_item(
             &bare,
             envelope.occurrence_key(),
@@ -1518,12 +1588,7 @@ pub fn replay_model_trace_from_package(
                 expected_key: Box::new(expected),
             }));
         }
-        if payload.fairness != clause.fairness() {
-            return Err(refused(ModelTraceRefusal::FairnessSet {
-                payload: payload.fairness.clone(),
-                recompiled: clause.fairness().to_vec(),
-            }));
-        }
+        admit_replay_fairness(&payload.fairness, clause.fairness())?;
         let letters = own_clause_letters(&system, &native_clause, envelope.occurrence_key())?;
         let original = settle(
             &system,
@@ -1569,6 +1634,7 @@ pub fn replay_model_trace_from_package(
     "FR-128-AC-13"
 )]
 #[implements("FR-128-AC-19")]
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1578,11 +1644,61 @@ pub fn replay_model_trace_with_temporal_selections(
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_model_trace_with_target(
+        wire,
+        None,
+        subject,
+        envelope,
+        reference_budget,
+        temporal_selections,
+        replay_limits,
+        cancel,
+    )
+}
+
+/// Replay a source model-derived item through its original typed selector.
+#[implements("FR-071-AC-34", "FR-128-AC-19")]
+pub fn replay_model_subject(
+    wire: ReplayRequestWire,
+    target: ModelSubjectTarget,
+    subject: &ModelTraceSubject,
+    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    reference_budget: Option<ReferenceBudget>,
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    replay_model_trace_with_target(
+        wire,
+        Some(target),
+        subject,
+        envelope,
+        reference_budget,
+        &[],
+        replay_limits,
+        cancel,
+    )
+}
+
+fn replay_model_trace_with_target(
+    wire: ReplayRequestWire,
+    model_target: Option<ModelSubjectTarget>,
+    subject: &ModelTraceSubject,
+    envelope: &WitnessEnvelope<TemporalCounterexample>,
+    reference_budget: Option<ReferenceBudget>,
+    temporal_selections: &[fsl_package::TemporalClockSelection],
+    replay_limits: ReplayLimits,
+    cancel: &Cancel,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_cancel(cancel)?;
+    if let Some(target) = &model_target {
+        validate_model_subject_target(target, envelope)?;
+    }
     let result = (|| {
         replay_on(
             wire,
             reference_budget,
+            model_target,
+            Some(subject),
             temporal_selections,
             replay_limits,
             |package, simulation, meter| {
@@ -1604,13 +1720,7 @@ pub fn replay_model_trace_with_temporal_selections(
                 }
                 let clause = resolve_item(envelope, package.0, DerivedAnchors::Model, |clause| {
                     let payload = envelope.family_payload();
-                    if payload.fairness == clause.fairness() {
-                        return Ok(());
-                    }
-                    Err(refused(ModelTraceRefusal::FairnessSet {
-                        payload: payload.fairness.clone(),
-                        recompiled: clause.fairness().to_vec(),
-                    }))
+                    admit_replay_fairness(&payload.fairness, clause.fairness())
                 })?;
                 let system = if resolved_deadlock(envelope.family_payload(), clause.is_none()) {
                     ModelSystem::new_over_read_identities(simulation(subject))
@@ -1675,6 +1785,111 @@ pub fn replay_model_trace_with_temporal_selections(
     }
 }
 
+fn validate_model_subject_target(
+    target: &ModelSubjectTarget,
+    envelope: &WitnessEnvelope<TemporalCounterexample>,
+) -> Result<(), ReplayRefusal> {
+    let root = target.model_root();
+    let occurrence = envelope.occurrence_key();
+    let identity = envelope.obligation_identity();
+    let expected_key = OccurrenceKey::new(
+        root.clone(),
+        filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
+    );
+    let expected_model = fsl_package::ModelIdentity::new(root.package().to_owned());
+    if envelope.clause_node() == root
+        && occurrence == &expected_key
+        && identity.node() == root
+        && identity.model() == Some(&expected_model)
+        && identity.ordinal() == 0
+        && envelope.model_subject_target() == Some(target)
+        && matches!(envelope.replay_target(), ReplayTarget::ModelSubject(actual) if actual == target)
+        && matches!(envelope.source(), crate::EnvelopeSource::ModelTrace)
+    {
+        return Ok(());
+    }
+    Err(refused(ModelTraceRefusal::ItemIdentity {
+        clause_node: envelope.clause_node().clone(),
+        occurrence_key: Box::new(occurrence.clone()),
+        expected_node: root.clone(),
+        expected_key: Box::new(expected_key),
+    }))
+}
+
+/// Ensure the admitted model simulation reads exactly the model named by
+/// the typed target. `selected_model_identities` is the same shared selector
+/// used by `ModelSystem::new_over_read_identities`.
+#[implements("FR-071-AC-34")]
+fn validate_model_subject_selection(
+    target: &ModelSubjectTarget,
+    selected: &[filament_checked::model::domain_package::DomainPackageRef],
+) -> Result<(), ReplayRefusal> {
+    if selected.len() == 1 && selected[0].identity == target.model_root().package() {
+        return Ok(());
+    }
+    Err(refused(ModelTraceRefusal::UnknownTemporalClause {
+        clause_node: target.model_root().clone(),
+    }))
+}
+
+#[cfg(test)]
+mod model_subject_selection_tests {
+    use super::{validate_model_subject_selection, ModelTraceSubject};
+    use crate::ModelSubjectTarget;
+    use filament_checked::{key::DeclarationKey, model::domain_package::DomainPackageRef};
+    use filament_exact::{NodeKey, Origin, PathSegment, Role};
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_eval::simulation::model::{
+        selected_model_identities, ExpansionLimits, PopulationUniverse,
+    };
+    use ix_trace_rs::trace;
+
+    fn universe(identity: &str) -> PopulationUniverse {
+        PopulationUniverse {
+            population: DeclarationKey {
+                package: identity.to_owned(),
+                node: format!("ix://{identity}/population"),
+            },
+            keys: Vec::new(),
+        }
+    }
+
+    fn subject(universes: Vec<PopulationUniverse>) -> ModelTraceSubject {
+        ModelTraceSubject {
+            initial: Vec::new(),
+            universes,
+            expansion: ExpansionLimits { max_candidates: 1 },
+            timed: None,
+            stutter_closure: false,
+        }
+    }
+
+    #[trace("FR-071-AC-34")]
+    #[test]
+    fn model_target_requires_the_effective_selection_to_name_its_model() {
+        let root = NodeKey::new("model-a", vec![PathSegment::Text("model_root".into())], 0)
+            .expect("model root");
+        let occurrence = OccurrenceKey::new(root, Origin::new(Role::new("generated"), 0));
+        let target = ModelSubjectTarget::from_occurrence(&occurrence).expect("model target");
+        let selections = [
+            DomainPackageRef {
+                identity: "model-a".to_owned(),
+            },
+            DomainPackageRef {
+                identity: "model-b".to_owned(),
+            },
+        ];
+
+        let both = subject(vec![universe("model-a"), universe("model-b")]);
+        let selected = selected_model_identities(&selections, &both.universes);
+        assert!(validate_model_subject_selection(&target, &selected).is_err());
+
+        let one = subject(vec![universe("model-a")]);
+        let selected = selected_model_identities(&selections, &one.universes);
+        assert!(validate_model_subject_selection(&target, &selected).is_ok());
+    }
+}
+
 /// Replay a counterexample against an already checked source package whose
 /// temporal clause contains a pending reference literal, or whose available
 /// declaration identity is retained by source analysis under FR-621.
@@ -1691,6 +1906,7 @@ pub fn replay_model_trace_with_temporal_selections(
 ///
 /// [`ReplayRefusal`] when the envelope names another clause, its fairness
 /// differs, or witness re-execution refuses.
+#[implements("FR-1051-AC-20")]
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
 #[implements("FR-128-AC-19")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -1741,12 +1957,7 @@ pub fn replay_checked_source_model_trace(
         let clause = node.clause();
         let evaluator_clause = clause.evaluator_view();
         let payload = envelope.family_payload();
-        if payload.fairness != clause.fairness() {
-            return Err(refused(ModelTraceRefusal::FairnessSet {
-                payload: payload.fairness.clone(),
-                recompiled: clause.fairness().to_vec(),
-            }));
-        }
+        admit_replay_fairness(&payload.fairness, clause.fairness())?;
         let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&subject.proof_bounds)
@@ -1926,6 +2137,7 @@ pub fn replay_protocol_trace(
     "FR-217-AC-3",
     "FR-217-AC-10"
 )]
+#[implements("FR-1051-AC-20")]
 pub fn replay_protocol_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
@@ -1937,6 +2149,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
     replay_on(
         wire,
         reference_budget,
+        None,
+        None,
         temporal_selections,
         replay_limits,
         |package, simulation, meter| {
@@ -1990,7 +2204,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                 subject.max_store_buffer,
                 subject.max_messages,
             ) {
-                SubjectMemory::Sc => replayed.settle(
+                SubjectMemory::Sc => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2000,7 +2215,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .map_err(built)?
                     .with_max_live_instances(live_instances),
                 )?,
-                SubjectMemory::Tso(tso) => replayed.settle(
+                SubjectMemory::Tso(tso) => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2010,7 +2226,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .map_err(built)?
                     .with_max_live_instances(live_instances),
                 )?,
-                SubjectMemory::Ra(ra) => replayed.settle(
+                SubjectMemory::Ra(ra) => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2039,6 +2256,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
     "FR-217-AC-3",
     "FR-217-AC-10"
 )]
+#[implements("FR-1051-AC-20")]
+#[implements("FR-941-AC-4", "FR-850-AC-2")]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -2201,7 +2420,7 @@ pub fn replay_protocol_trace_from_package(
         None
     } else {
         let (native_clause, clause) = input
-            .temporal_clause_with_source(
+            .temporal_run_clause_with_source(
                 envelope.occurrence_key(),
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
@@ -2252,7 +2471,8 @@ pub fn replay_protocol_trace_from_package(
         subject.max_store_buffer,
         subject.max_messages,
     ) {
-        SubjectMemory::Sc => replayed.settle(
+        SubjectMemory::Sc => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2262,7 +2482,8 @@ pub fn replay_protocol_trace_from_package(
             .map_err(built)?
             .with_max_live_instances(live_instances),
         )?,
-        SubjectMemory::Tso(tso) => replayed.settle(
+        SubjectMemory::Tso(tso) => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2272,7 +2493,8 @@ pub fn replay_protocol_trace_from_package(
             .map_err(built)?
             .with_max_live_instances(live_instances),
         )?,
-        SubjectMemory::Ra(ra) => replayed.settle(
+        SubjectMemory::Ra(ra) => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2287,6 +2509,21 @@ pub fn replay_protocol_trace_from_package(
 }
 
 /// What a protocol replay settles over its rebuilt system.
+/// The same authored fairness set must be authenticated on either route.
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+fn admit_replay_fairness(
+    payload: &[FairnessConstraint],
+    declared: &[FairnessConstraint],
+) -> Result<(), ReplayRefusal> {
+    if payload != declared {
+        return Err(refused(ModelTraceRefusal::FairnessSet {
+            payload: payload.to_vec(),
+            recompiled: declared.to_vec(),
+        }));
+    }
+    Ok(())
+}
+
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     clause: Option<&'r fsl_semantics::check::CheckedTemporalClause>,
@@ -2494,6 +2731,8 @@ type PackageWithLibrary<'p> = (&'p CheckedPackage, LibraryName);
 fn replay_on(
     wire: ReplayRequestWire,
     reference_budget: Option<ReferenceBudget>,
+    model_subject_target: Option<ModelSubjectTarget>,
+    model_subject: Option<&ModelTraceSubject>,
     temporal_selections: &[fsl_package::TemporalClockSelection],
     replay_limits: ReplayLimits,
     replay: impl for<'p> FnOnce(
@@ -2502,13 +2741,35 @@ fn replay_on(
         ScalarLimits,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-    let request = ReplayRequest::decode(wire, replay_limits)?;
+    let request = match model_subject_target {
+        Some(target) => ReplayRequest::decode_model_subject(wire, target, replay_limits, false)?,
+        None => ReplayRequest::decode(wire, replay_limits)?,
+    };
     let limits = request_limits(
         request.stage_limits(),
         request.accounting_limits(),
         replay_limits,
     )?;
     let compiled = recompile_with_temporal_selections(&request, &limits, temporal_selections)?;
+    if let Some(target) = request.model_subject_target() {
+        let selections = compiled.checked.package().graph().model_selections();
+        let selected = selections
+            .iter()
+            .filter_map(|selection| fsl_semantics::check::model_root_key(selection).ok())
+            .any(|root| root == *target.model_root());
+        if !selected {
+            return Err(refused(ModelTraceRefusal::UnknownTemporalClause {
+                clause_node: target.model_root().clone(),
+            }));
+        }
+        if let Some(subject) = model_subject {
+            let read = fsl_eval::simulation::model::selected_model_identities(
+                selections,
+                &subject.universes,
+            );
+            validate_model_subject_selection(target, &read)?;
+        }
+    }
     let documents = request.byte_provision().snapshots();
     let meter = request.accounting_limits();
     let package = compiled.checked.package();
@@ -2549,6 +2810,13 @@ pub(crate) fn poll_cancel(cancel: &Cancel) -> Result<(), ReplayRefusal> {
 
 pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
     ReplayRefusal::ModelTrace(Box::new(refusal))
+}
+
+/// Preserve the native constructor's original typed resource failure.
+pub(super) fn native_construction(stop: ExpansionStop) -> ReplayRefusal {
+    refused(ModelTraceRefusal::NotSimulated(Box::new(
+        NotSimulated::native_construction(stop),
+    )))
 }
 
 /// FR-128: resolve the envelope's item by its `clause_node` and
@@ -2623,6 +2891,7 @@ fn refuse_model_alphabet_for_a_task_item(task_item: bool) -> Result<(), ReplayRe
 /// its protocol names and satisfies every `requires` bound, whether the
 /// protocol was read from source or from package bytes.
 #[implements("FR-217-AC-10")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 fn admit_protocol_capacities(
     model: &ModelSystem<'_>,
     simulation: &ModelSimulationRequest<'_>,
@@ -2875,12 +3144,7 @@ fn invariant(
     {
         return Err(refused(ModelTraceRefusal::InvariantShape));
     }
-    if !payload.fairness.is_empty() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: Vec::new(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, &[])?;
     let Some((positions, _)) = replay_prefix(system, payload, &MODEL_STEPS)? else {
         return Ok(no_value());
     };
@@ -3613,6 +3877,9 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(TemporalOutcome::Holds) => (disagrees(Category::Success), Vec::new()),
         Ok(_) => (no_value(), Vec::new()),
+        Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+        }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => {
             return Err(fault("temporal-evaluation"))
         }
@@ -3840,6 +4107,9 @@ fn undefined_letter<S: SubjectSystem>(
                 locus,
                 cause: undefined.cause,
             })))
+        }
+        Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(

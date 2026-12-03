@@ -634,6 +634,7 @@ pub(crate) fn bind_model_relation_transitions(
     Ok(arguments)
 }
 
+#[implements("FR-1040-AC-13", "FR-262-AC-14")]
 pub(crate) fn settle_model_relation_evaluation(
     evaluation: Evaluation,
 ) -> Result<ModelRelationEvaluation, InternalFault> {
@@ -669,7 +670,10 @@ pub(crate) fn settle_model_relation_evaluation(
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) => {
             Ok(ModelRelationEvaluation::Undetermined(
-                crate::simulation::model::ClauseOutcome::FamilyRefused(cause.catalog_code()),
+                crate::simulation::model::ClauseOutcome::family_refusal(
+                    cause.as_ref(),
+                    evaluation.location.as_ref(),
+                ),
             ))
         }
         FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Incomplete(cause)) => {
@@ -1947,6 +1951,25 @@ pub fn expression_locus(
 /// input (a package read, the command line, a wire document) must check the
 /// bounds at its own admission before it calls.
 pub trait CheckedPackageEvaluation: family::sealed::Sealed {
+    /// Evaluate one exact aggregate consuming component in the original frame.
+    /// An absent optional filter is `None`.
+    ///
+    /// # Errors
+    /// The original expression call, exact-use or native allowance refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, TemporalUseFailure>;
     /// Call the named function: `function.call`, then its body. Refused
     /// `InputRefusal::UnknownFunction` for a name `function` finds
     /// but whose `callable_by_name` is `false` -- the same refusal an
@@ -3204,7 +3227,144 @@ fn evaluate_hyper_holds_inner(
         .map_err(CallFailure::Fault)
 }
 
+/// Original source clause admission, S6a dispatch and raw result adapter,
+/// with the explicitly lent ordinary native allocation capability.
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
+pub(super) fn evaluate_source_clause_with_observation_using_allocation(
+    package: &CheckedPackage,
+    clause: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    meter: &mut Meter,
+    limits: Option<ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<ClauseEvaluation, CallFailure> {
+    let mut setup = ClauseSetup::of(package, clause, observations)?;
+    setup.trail.consequents = limits.map(ConsequentObservation::new);
+    let identity = setup.declaration.identity();
+    // FR-380-AC-7: an observation listing more objects of a bounded
+    // population the clause ranges over than its maximum refuses before
+    // any charge, whether or not a `reaches` of the body is evaluated.
+    for bound in setup.declaration.population_bounds() {
+        for instant in [&observations.current, &observations.pre, &observations.post]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(refusal) = evaluate::authored_bound_refusal(&instant.environment, bound)
+                .map_err(CallFailure::Fault)?
+            {
+                return Ok(ClauseEvaluation::new(
+                    evaluate::refused_evaluation(refusal),
+                    setup.trail,
+                    setup.receiver_path,
+                ));
+            }
+        }
+    }
+    let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
+        package.graph(),
+        Some(setup.declaration),
+        setup.current,
+        setup.pre,
+        setup.bindings,
+        setup.trail,
+    )
+    .with_reference_origins(setup.reference_origins)
+    .with_ordinary_allocation(allocation);
+    let evaluation = evaluate_declaration(
+        S6aFamilyKind::ProtocolClause,
+        &identity,
+        EvaluationTarget::ProtocolClause(&mut env),
+        meter,
+    )
+    .map_err(CallFailure::Fault)?;
+    let trail = env.trail.take().ok_or_else(|| {
+        CallFailure::Fault(InternalFault::new(
+            "S6a",
+            "clause-evaluation-environment-carries-a-trail",
+        ))
+    })?;
+    Ok(ClauseEvaluation::new(
+        evaluation,
+        trail,
+        setup.receiver_path,
+    ))
+}
+
 impl CheckedPackageEvaluation for CheckedPackage {
+    #[implements("FR-531-AC-76")]
+    fn evaluate_aggregate_component(
+        &self,
+        key: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, TemporalUseFailure> {
+        let clause = match context {
+            Some((claim, _)) => source_clause_for_use(self.graph(), key, claim)?,
+            None => source_clause(self.graph(), key)?,
+        };
+        use fsl_package::CheckedUseLocationSlot as Slot;
+        let ordinal = match slot {
+            Slot::AggregateThreshold { formula_ordinal }
+            | Slot::AggregateValue { formula_ordinal }
+            | Slot::AggregateFilter { formula_ordinal }
+            | Slot::AggregatePredicate { formula_ordinal } => *formula_ordinal,
+            _ => {
+                return Err(CallFailure::Fault(InternalFault::new(
+                    "FR-940",
+                    "aggregate-component-selected",
+                ))
+                .into())
+            }
+        };
+        let position = usize::try_from(ordinal).map_err(|_| {
+            CallFailure::Fault(InternalFault::new("FR-940", "aggregate-position-fits"))
+        })?;
+        let expressions = clause
+            .aggregate_conditions(fsl_semantics::source::FormulaNodeId::from_arena_index(
+                position,
+            ))
+            .ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new(
+                    "FR-940",
+                    "aggregate-conditions-retained",
+                ))
+            })?;
+        let expression = match slot {
+            Slot::AggregateThreshold { .. } => Some(expressions.threshold),
+            Slot::AggregateValue { .. } => expressions.value,
+            Slot::AggregateFilter { .. } => expressions.filter,
+            Slot::AggregatePredicate { .. } => expressions.predicate,
+            _ => None,
+        };
+        let Some(expression) = expression else {
+            if matches!(slot, Slot::AggregateFilter { .. }) {
+                return Ok(None);
+            }
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "aggregate-expression-present",
+            ))
+            .into());
+        };
+        evaluate_checked_state_predicate(
+            self,
+            Some(expression.0),
+            expression.1,
+            objects,
+            holds_bindings(clause, over, captures),
+            None,
+            meter,
+        )
+        .map(Some)
+        .map_err(|fault| CallFailure::Fault(fault).into())
+    }
     fn call(
         &self,
         function: &QualifiedName,
@@ -3898,6 +4058,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,
@@ -3905,55 +4066,14 @@ impl CheckedPackageEvaluation for CheckedPackage {
         meter: &mut Meter,
         limits: Option<ConsequentObservationLimits>,
     ) -> Result<ClauseEvaluation, CallFailure> {
-        let mut setup = ClauseSetup::of(self, clause, observations)?;
-        setup.trail.consequents = limits.map(ConsequentObservation::new);
-        let identity = setup.declaration.identity();
-        // FR-380-AC-7: an observation listing more objects of a bounded
-        // population the clause ranges over than its maximum refuses before
-        // any charge, whether or not a `reaches` of the body is evaluated.
-        for bound in setup.declaration.population_bounds() {
-            for instant in [&observations.current, &observations.pre, &observations.post]
-                .into_iter()
-                .flatten()
-            {
-                if let Some(refusal) = evaluate::authored_bound_refusal(&instant.environment, bound)
-                    .map_err(CallFailure::Fault)?
-                {
-                    return Ok(ClauseEvaluation::new(
-                        evaluate::refused_evaluation(refusal),
-                        setup.trail,
-                        setup.receiver_path,
-                    ));
-                }
-            }
-        }
-        let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
-            self.graph(),
-            Some(setup.declaration),
-            setup.current,
-            setup.pre,
-            setup.bindings,
-            setup.trail,
-        )
-        .with_reference_origins(setup.reference_origins);
-        let evaluation = evaluate_declaration(
-            S6aFamilyKind::ProtocolClause,
-            &identity,
-            EvaluationTarget::ProtocolClause(&mut env),
+        evaluate_source_clause_with_observation_using_allocation(
+            self,
+            clause,
+            observations,
             meter,
+            limits,
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
         )
-        .map_err(CallFailure::Fault)?;
-        let trail = env.trail.take().ok_or_else(|| {
-            CallFailure::Fault(InternalFault::new(
-                "S6a",
-                "clause-evaluation-environment-carries-a-trail",
-            ))
-        })?;
-        Ok(ClauseEvaluation::new(
-            evaluation,
-            trail,
-            setup.receiver_path,
-        ))
     }
 
     fn evaluate_clause_set(
@@ -4120,6 +4240,9 @@ pub(crate) fn source_post_targets(
         },
     )
 }
+
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
+mod native_allocation_tests;
 
 #[cfg(test)]
 mod union_admission;

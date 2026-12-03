@@ -105,7 +105,6 @@ pub use long_run::{
 };
 pub use refutation::SubsystemBoundKind;
 mod timed;
-pub(crate) use crate::timed::clock_constraints;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
 pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
@@ -561,6 +560,12 @@ pub enum ProbabilityDocumentError {
     /// Reference conversion retained the original typed catalog/resource cause.
     #[error(transparent)]
     ReferenceOutput(Box<crate::ReferenceOutputError>),
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+    }
 }
 
 impl ProbabilityDocumentError {

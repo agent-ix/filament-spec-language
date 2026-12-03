@@ -136,7 +136,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
     let mut transition_count = 0;
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

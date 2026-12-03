@@ -1177,7 +1177,10 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
         },
     )
     .expect("the subject admits");
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let entry = fsl_eval::simulation::StateKey::from_canonical_bytes(
         system
             .state_key(

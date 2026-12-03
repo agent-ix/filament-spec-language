@@ -64,9 +64,9 @@ smallvec = "1.16.0"
 test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
+# Isolate scratch-lifecycle observations from concurrent test processes.
+tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
-# QSL-3928: re-enable the Codegen differential checks at the aligned Y revision.
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea" }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"

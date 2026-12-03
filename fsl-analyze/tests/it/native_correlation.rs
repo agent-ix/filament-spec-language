@@ -245,9 +245,16 @@ impl Fixture {
                 Sc,
             )
             .expect("native correlation");
+            let protocol_por = fsl_eval::simulation::OfferedReductions {
+                symmetry: false,
+                partial_order: true,
+                constraint: false,
+            };
+            assert_eq!(source.offered_reductions(), protocol_por);
             assert_eq!(
                 native.offered_reductions(),
-                fsl_eval::simulation::OfferedReductions::NONE
+                protocol_por,
+                "the native package route advertises its delivered protocol POR hook"
             );
             let workers = std::num::NonZeroUsize::new(1).expect("one worker");
             let source = fill::reachable_with_workers(&source, workers).0;

@@ -892,7 +892,7 @@ fn canonical_initials(
 ) -> Result<Vec<ModelSimState>, ProbabilityDocumentError> {
     let mut ordered = BTreeMap::new();
     let mut storage = 0_u64;
-    for state in system.initial() {
+    for state in system.try_initial()? {
         poll(cancel)?;
         let (key, _) = system
             .state_key(
@@ -937,7 +937,7 @@ impl Instances {
                 .collect(),
         };
         Ok(Self {
-            initials: system.initial(),
+            initials: system.try_initial()?,
             overs,
             each: instances_of(system, value_type)?,
         })
@@ -2908,7 +2908,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         }
         _ => return Ok(ProbabilityWitnessReplay::Parity),
     };
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let Some(start) = initial.iter().find(|state| {
         system
             .state_key(
@@ -3214,7 +3214,7 @@ fn replay_on_each_window_subsystem(
     }
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let initials = timed.initial();
+    let initials = timed.initial()?;
     let Some(initial) = initials.get(root.initial_index as usize) else {
         return Ok(Replay::Parity);
     };
@@ -5323,7 +5323,7 @@ fn check_timed_windows_mode(
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
-    let starts = timed.initial();
+    let starts = timed.initial()?;
     let instances = Instances::of(system, claim)?;
     if starts.len() != instances.initials.len() {
         return Err(ProbabilityDocumentError::Malformed);

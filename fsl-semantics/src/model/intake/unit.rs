@@ -279,6 +279,7 @@ impl SelectedModels {
 
     /// Each selected model parsed by `parse` (see
     /// [`SelectedModel::with_parsed_operation_clauses`]); the meter is kept.
+    #[implements("FR-103-AC-7", "FR-103-AC-8")]
     pub fn with_parsed_operation_clauses<E>(
         self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,
@@ -505,7 +506,7 @@ impl SelectedModel {
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
     /// of its authored language, compared here to pick the `filament` clauses.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-103-AC-7", "FR-103-AC-13")]
+    #[implements("FR-103-AC-7", "FR-103-AC-8", "FR-103-AC-13")]
     pub fn with_parsed_operation_clauses<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,

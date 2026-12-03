@@ -279,22 +279,23 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     /// Derive this part of the operation-contract result.
     #[implements("FSpec-FR-485-AC-2")]
-    pub fn initial_cases(&self) -> Vec<ContractCase> {
+    pub fn initial_cases(&self) -> Result<Vec<ContractCase>, ExpansionStop> {
         let reads = match &self.claim.target {
             Target::Invariant { .. } => true,
             Target::Simulation { row, .. } => row.is_none(),
             _ => false,
         };
         if !reads {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.concrete
-            .initial_states()
+        Ok(self
+            .concrete
+            .initial_states()?
             .iter()
             .cloned()
             .enumerate()
             .map(|(index, state)| ContractCase::Initial(index, state))
-            .collect()
+            .collect())
     }
 
     /// Derive this part of the operation-contract result.
@@ -323,6 +324,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     pub fn evaluate(&self, case: &ContractCase) -> Result<CaseVerdict, InternalFault> {
         let evaluated = match self.violations(case) {
             Ok(evaluated) => evaluated,
+            Err(Stop::Expansion(stop)) if stop.allocation_requested.is_some() => {
+                return Ok(CaseVerdict::Stopped(stop))
+            }
             Err(Stop::Expansion(stop)) if stop.is_internal_failure() => {
                 return Err(fault("contract-evaluation-invariant"));
             }
@@ -957,8 +961,10 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             StepVerdict::ProtocolContractUndetermined { .. } => {
                 evaluated.undecided = true;
             }
+            StepVerdict::NativeConstruction(stop) => return Err(Stop::Expansion(stop)),
             StepVerdict::Stopped(_) => {
                 return Err(Stop::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: filament_semantic_value::catalog::CatalogCode::new(
                         "resource_exhausted",
                         "insufficient-next-charge",

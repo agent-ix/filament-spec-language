@@ -7,35 +7,41 @@ use ix_trace_rs::implements;
 use crate::refinement::report::Verdict;
 
 /// A stable cause for an FR-353 qualification refusal.
-#[implements("FR-353-AC-5")]
+#[implements("FR-353-AC-5", "FR-353-AC-6")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QualificationCause {
     /// The default qualification scope resolved to no capabilities.
     EmptyScope,
+    /// Native analysis was selected without its production Driver host.
+    MissingAnalysisHost,
 }
 
 impl fmt::Display for QualificationCause {
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::EmptyScope => f.write_str("empty-scope"),
+            Self::MissingAnalysisHost => f.write_str("missing-analysis-host"),
         }
     }
 }
 
 /// The resolved input location associated with an FR-353 qualification refusal.
-#[implements("FR-353-AC-5")]
+#[implements("FR-353-AC-5", "FR-353-AC-6")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum QualificationLocus {
     /// The capability set selected by the qualification scope resolver.
     ResolvedScope,
+    /// The production native-analysis operation required by the selected run.
+    AnalysisHost,
 }
 
 impl fmt::Display for QualificationLocus {
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6")]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ResolvedScope => f.write_str("resolved-scope"),
+            Self::AnalysisHost => f.write_str("analysis-host"),
         }
     }
 }
@@ -533,6 +539,14 @@ pub enum Error {
         /// The resolved input location to which the refusal applies.
         locus: QualificationLocus,
     },
+    /// FR-353-AC-6: a selected native analysis operation has no Driver host.
+    #[error("qualify: {cause} at {locus}")]
+    QualificationHostRefusal {
+        /// The stable reason qualification cannot execute.
+        cause: QualificationCause,
+        /// The missing production operation.
+        locus: QualificationLocus,
+    },
 }
 
 impl Error {
@@ -545,7 +559,7 @@ impl Error {
     }
 
     /// This error's stable failure category, independent of its message text.
-    #[implements("FR-353-AC-5")]
+    #[implements("FR-353-AC-5", "FR-353-AC-6")]
     pub fn code(&self) -> Code {
         match self {
             Self::Usage(_) => Code::Usage,
@@ -591,9 +605,9 @@ impl Error {
             | Self::RefinementCorpus { .. }
             | Self::RefinementRegistryBuild { .. }
             | Self::LayeringUnexpectedRun { .. } => Code::Refinement,
-            Self::QualificationRefusal(_) | Self::QualificationScopeRefusal { .. } => {
-                Code::Qualification
-            }
+            Self::QualificationRefusal(_)
+            | Self::QualificationScopeRefusal { .. }
+            | Self::QualificationHostRefusal { .. } => Code::Qualification,
             Self::ExamplesCheckUnset { .. } | Self::ExamplesCheckMissing { .. } => {
                 Code::ExamplesCheckInput
             }
@@ -609,6 +623,7 @@ impl Error {
     ///
     /// A failed `cargo` exits with its own status, so a failing test run is
     /// not mistaken for a finding.
+    #[implements("FR-353-AC-6")]
     pub fn exit_code(&self) -> u8 {
         if let Self::TestSuitesCargoFailed {
             status: Some(status),

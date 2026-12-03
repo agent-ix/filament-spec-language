@@ -234,7 +234,7 @@ pub(super) fn replay(
             value: limits.max_witness_paths,
         });
     }
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -639,7 +639,7 @@ pub(super) fn replay_undefined(
     }
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -966,7 +966,7 @@ pub(super) fn replay_subsystem(
         &mut storage,
     )
     .map_err(bounded::document_error)?;
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

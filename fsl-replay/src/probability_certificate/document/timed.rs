@@ -2082,7 +2082,7 @@ fn enumerate_region_mean_time(
             }
         }
     }
-    let mut initial = timed.initial();
+    let mut initial = timed.initial()?;
     if initial.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -4226,7 +4226,10 @@ fn enumerate_digital_deadline(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let caps = place_caps(timed, key_scale)?;
-    let mut initial = starts.map_or_else(|| timed.initial(), |states| states.to_vec());
+    let mut initial = match starts {
+        Some(states) => states.to_vec(),
+        None => timed.initial()?,
+    };
     if initial.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }
@@ -5315,7 +5318,7 @@ fn enumerate_region_deadline(
 ) -> Result<CheckerGraph, ProbabilityDocumentError> {
     let (base_scale, subdivisions) = region_scale_parts(timed, claim, scale)?;
     let caps = place_caps(timed, key_scale)?;
-    let mut initial = timed.initial();
+    let mut initial = timed.initial()?;
     if initial.len() != 1 {
         return Err(ProbabilityDocumentError::Unsupported);
     }

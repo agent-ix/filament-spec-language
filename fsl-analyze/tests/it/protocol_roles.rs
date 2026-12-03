@@ -241,6 +241,7 @@ impl World {
             &Cancel::new(),
             |payload| self.replay(payload.clone(), max_live_instances),
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// EN-1's deadlock-freedom outcome over protocol `R`.
@@ -332,6 +333,7 @@ impl World {
                 )
             },
         )
+        .expect("the fixture native construction succeeds")
     }
 
     /// FR-217's replay of `payload`, a counterexample to the claim.

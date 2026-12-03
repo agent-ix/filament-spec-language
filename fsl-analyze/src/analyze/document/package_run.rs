@@ -576,7 +576,7 @@ pub fn with_admitted_package_prove<R>(
     )
 }
 
-#[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-17", "FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
@@ -629,6 +629,7 @@ fn with_package_settlement<R>(
             named,
             Named::Deadlock { .. } | Named::ProtocolFreedom { .. }
         )
+            || matches!(named, Named::SuppliedProtocol { selection, .. } if selection.kind.as_deref() == Some("finite-replay"))
     });
     if needs_invocation
         && invocation
@@ -1244,6 +1245,9 @@ fn with_package_settlement<R>(
                     model, &binding, &limits, item, cancel,
                 ) {
                     Ok(written) => simulated.push(written),
+                    Err(super::super::simulation_item::SimulationFault::NativeConstruction(
+                        outcome,
+                    )) => return Err(AnalyzeDocumentError::NativeConstruction(outcome).into()),
                     Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
                         return Err(AnalyzeDocumentError::Refused(
                             super::super::AnalyzeRefusal::Binding(failure),
@@ -2340,18 +2344,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         }
         let mut form = temporal_settings(&temporal);
         let clause_subject = PackageClauseSubject::new_with_invocation(
-            input,
-            self.package_bytes,
-            self.supply,
-            self.binding.clone(),
-            self.limits,
+            PackageItemInputs {
+                input,
+                package_bytes: self.package_bytes,
+                supply: self.supply,
+                binding: self.binding.clone(),
+                limits: self.limits,
+                invocation: self.invocation.cloned(),
+            },
             claim,
             ClauseLimits {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
-            self.invocation.cloned(),
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
@@ -2763,7 +2769,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ) {
             return Ok(Resolution::Settled(refused));
         }
-        if !(kind == Capability::GlobalConformance && selection.recording.is_none())
+        if kind == Capability::GlobalConformance
+            && selection.recording.is_some()
             && !crate::protocol_analysis::recording::package_recording_supported(
                 &input.input(),
                 name,
@@ -4213,9 +4220,14 @@ impl<'a> WorkInputs<'_, 'a> {
                     );
                 crate::protocol_analysis::finite_replay::package_finite_replay_item(
                     item.request_index,
-                    self.input.input(),
-                    self.binding.clone(),
-                    self.limits,
+                    crate::protocol_analysis::finite_replay::PackageFiniteReplay {
+                        package: self.input,
+                        binding: self.binding.clone(),
+                        limits: self.limits,
+                        bytes: self.package_bytes,
+                        supply: self.supply,
+                        invocation: self.invocation.cloned(),
+                    },
                     protocol,
                     trace,
                 )
@@ -4311,14 +4323,16 @@ impl<'a> WorkInputs<'_, 'a> {
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
                 PackageDeadlockSubject::new_with_invocation(
-                    self.input,
-                    self.package_bytes,
-                    self.supply,
-                    self.binding.clone(),
-                    self.limits,
+                    PackageItemInputs {
+                        input: self.input,
+                        package_bytes: self.package_bytes,
+                        supply: self.supply,
+                        binding: self.binding.clone(),
+                        limits: self.limits,
+                        invocation: self.invocation.cloned(),
+                    },
                     &item.claim,
                     form,
-                    self.invocation.cloned(),
                 )
                 .item(item.request_index)
             }
@@ -4382,6 +4396,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         supply: self.supply,
                         binding: self.binding.clone(),
                         limits: self.limits,
+                        invocation: self.invocation.cloned(),
                     },
                     &item.claim,
                     &form,

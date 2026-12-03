@@ -498,7 +498,9 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
                         .expect("the model admits");
                 let (bytes, _) = system
                     .state_key(
-                        &system.initial_states()[0],
+                        &system
+                            .initial_states()
+                            .expect("the fixture native initial domain constructs")[0],
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
                     )
                     .expect("encodes");
@@ -531,7 +533,8 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
             };
             Ok(result)
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(settled.value, TerminalValue::Refuted);
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.

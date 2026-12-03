@@ -6,6 +6,7 @@ use super::{BaseRow, Classes, ExceptionRow, Extent, NamedFrom, Policy, Rule, Sub
 
 mod entries;
 mod lists;
+mod rules;
 
 const CLASSES: Classes = Classes {
     by_file: "fsl-replay",
@@ -212,7 +213,7 @@ const CLASSES: Classes = Classes {
         "spine/protocol_proof.rs",
         "spine/protocol_structure.rs",
         "spine/query_proof.rs",
-        "spine/quire_fences.rs",
+        "spine/filament_fences.rs",
         "spine/refinement.rs",
         "spine/refusal_owned.rs",
         "spine/relationships.rs",
@@ -615,6 +616,7 @@ pub(crate) const FSL: Policy = Policy {
         "FiniteQuantifier",
     ],
     check_entries: lists::CHECK_ENTRIES,
+    route_rules: rules::RULES,
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],
     entries: entries::ENTRIES,

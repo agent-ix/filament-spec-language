@@ -28,6 +28,7 @@ pub struct StepPolicy {
 }
 
 const EVENTUAL_MONITOR_V1: &[u8] = b"fsl-eventual-monitor/v1";
+const SAFETY_MONITOR_V1: &[u8] = b"fsl-safety-monitor/v1";
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
@@ -367,9 +368,9 @@ impl StepPolicy {
 
     /// Whether the source adapter can represent this policy as one state tag
     /// per already ordered instance.
-    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
     pub const fn uses_compact_source_monitor(&self) -> bool {
-        matches!(self.kind, Kind::Eventually)
+        matches!(self.kind, Kind::Safety | Kind::Eventually)
     }
 
     /// Encode this policy's ordered instance states in its compact source
@@ -377,16 +378,21 @@ impl StepPolicy {
     /// admitted instance order for the lifetime of a plan search.
     ///
     /// # Errors
-    /// A non-eventuality policy, incompatible state, or the original
+    /// A bounded policy, incompatible state, or the original
     /// accounting, cancellation or allocation refusal.
-    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
     pub fn encode_source_monitor(
         &self,
         instance_count: usize,
         states: &[PolicyState],
         meter: &mut Meter,
     ) -> Result<Vec<u8>, PolicyStateError> {
-        if !matches!(self.kind, Kind::Eventually) || states.len() != instance_count {
+        let version = match self.kind {
+            Kind::Safety => SAFETY_MONITOR_V1,
+            Kind::Eventually => EVENTUAL_MONITOR_V1,
+            Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
+        };
+        if states.len() != instance_count {
             return Err(PolicyStateError::Invalid);
         }
         let budget = Budget {
@@ -395,7 +401,7 @@ impl StepPolicy {
         };
         budget.work(1)?;
         let mut output = Vec::new();
-        budget.copy(&mut output, EVENTUAL_MONITOR_V1)?;
+        budget.copy(&mut output, version)?;
         budget.copy(
             &mut output,
             &u64::try_from(states.len())
@@ -404,12 +410,12 @@ impl StepPolicy {
         )?;
         for state in states {
             budget.work(1)?;
-            let tag = match state {
-                PolicyState::Eventually(false) => 0,
-                PolicyState::Eventually(true) => 1,
-                PolicyState::Safety(_) | PolicyState::Bounded(_) => {
-                    return Err(PolicyStateError::Invalid)
-                }
+            let tag = match (self.kind, *state) {
+                (Kind::Safety, PolicyState::Safety(SafetyState::Carried))
+                | (Kind::Eventually, PolicyState::Eventually(false)) => 0,
+                (Kind::Safety, PolicyState::Safety(SafetyState::Rejected))
+                | (Kind::Eventually, PolicyState::Eventually(true)) => 1,
+                _ => return Err(PolicyStateError::Invalid),
             };
             budget.copy(&mut output, &[tag])?;
         }
@@ -421,23 +427,25 @@ impl StepPolicy {
     /// checked source context that fixes those positions.
     ///
     /// # Errors
-    /// A non-eventuality policy, malformed framing or tag, or the original
+    /// A bounded policy, malformed framing or tag, or the original
     /// accounting, cancellation or allocation refusal.
-    #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    #[implements("FR-1011-AC-2", "FR-1012-AC-1", "FR-1012-AC-8")]
     pub fn admit_source_monitor(
         &self,
         instance_count: usize,
         bytes: &[u8],
         meter: &mut Meter,
     ) -> Result<Vec<PolicyState>, PolicyStateError> {
-        if !matches!(self.kind, Kind::Eventually) {
-            return Err(PolicyStateError::Invalid);
-        }
+        let version = match self.kind {
+            Kind::Safety => SAFETY_MONITOR_V1,
+            Kind::Eventually => EVENTUAL_MONITOR_V1,
+            Kind::Bounded { .. } => return Err(PolicyStateError::Invalid),
+        };
         let budget = Budget {
             meter: RefCell::new(meter),
             stopped: RefCell::new(None),
         };
-        let expected_len = EVENTUAL_MONITOR_V1
+        let expected_len = version
             .len()
             .checked_add(8)
             .and_then(|length| length.checked_add(instance_count))
@@ -447,7 +455,7 @@ impl StepPolicy {
             return Err(PolicyStateError::Invalid);
         }
         let mut offset = 0;
-        for expected in EVENTUAL_MONITOR_V1 {
+        for expected in version {
             let actual = bytes.get(offset).ok_or(PolicyStateError::Invalid)?;
             budget.work(1)?;
             if actual != expected {
@@ -470,9 +478,11 @@ impl StepPolicy {
         budget.growth(&mut states, instance_count)?;
         for byte in bytes.get(offset..).ok_or(PolicyStateError::Invalid)? {
             budget.work(1)?;
-            let state = match byte {
-                0 => PolicyState::Eventually(false),
-                1 => PolicyState::Eventually(true),
+            let state = match (self.kind, *byte) {
+                (Kind::Safety, 0) => PolicyState::Safety(SafetyState::Carried),
+                (Kind::Safety, 1) => PolicyState::Safety(SafetyState::Rejected),
+                (Kind::Eventually, 0) => PolicyState::Eventually(false),
+                (Kind::Eventually, 1) => PolicyState::Eventually(true),
                 _ => return Err(PolicyStateError::Invalid),
             };
             states.push(state);

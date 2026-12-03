@@ -165,6 +165,30 @@ fn a_plan_goal_reads_the_typed_plan_value() {
     );
 }
 
+#[trace("FR-1036-AC-2", "FSpec-FR-322-AC-467")]
+#[test]
+fn a_deterministic_plan_declares_only_its_four_record_fields() {
+    use filament_semantic_value::declaration::CompositeShape;
+
+    let checked =
+        check("Int[0, 3]", "", "Reach.length >= 1").expect("the deterministic plan goal checks");
+    let plan = checked.plan().expect("a checked plan value");
+    assert!(plan.shape().probability.is_none());
+    let CompositeShape::Record(fields) = plan
+        .scope()
+        .types()
+        .composite(plan.shape().plan.clone())
+        .expect("the generated plan declaration")
+        .shape()
+    else {
+        panic!("the plan value has a record declaration");
+    };
+    assert_eq!(
+        fields.iter().map(|field| field.name()).collect::<Vec<_>>(),
+        ["length", "final", "initial", "steps"]
+    );
+}
+
 #[trace("FSpec-FR-802")]
 #[test]
 fn a_plan_objective_is_typed_without_an_expected_domain_type() {
@@ -607,4 +631,76 @@ fn a_synthesis_goal_is_typed_under_the_callers_node_limit() {
         refused.contains("stage: Typing, kind: Nodes, limit: 4, actual: 5"),
         "{refused}"
     );
+}
+
+/// A float occurring only in a synthesis objective activates the same literal
+/// policy as other authored expressions, without a declared float type.
+#[trace("FR-397-AC-10")]
+#[test]
+fn a_synthesis_objective_alone_admits_its_ieee_literal() {
+    let checked = check(
+        "Int[0, 3]",
+        "minimize float64(bits:0x3ff0000000000000)",
+        "true",
+    )
+    .expect("the objective's own IEEE literal is admitted");
+    let root = checked.objective().expect("the authored objective").root();
+    let ValueType::Float(float) = root.value_type() else {
+        panic!(
+            "the objective keeps its float type: {:?}",
+            root.value_type()
+        );
+    };
+    assert_eq!(float.width(), filament_exact::IeeeWidth::Binary64);
+    assert_eq!(float.rounding(), filament_exact::RoundingMode::Exact);
+    let filament_checked::node::NodeKind::Literal(literal) = root.kind() else {
+        panic!("the authored IEEE literal");
+    };
+    let filament_exact::Value::Float(value) = &literal.0 else {
+        panic!("the original literal carries an IEEE value");
+    };
+    assert_eq!(value.width(), filament_exact::IeeeWidth::Binary64);
+    assert_eq!(value.bits(), 0x3ff0000000000000);
+}
+
+/// A float occurring only in `satisfies` selects the original IEEE policy too;
+/// the otherwise integer-only plan objective supplies no float trigger.
+#[trace("FR-397-AC-10", "FR-397-AC-12")]
+#[test]
+fn a_synthesis_predicate_alone_admits_its_ieee_literals() {
+    let checked = check(
+        "Int[0, 3]",
+        "minimize Reach.length",
+        "float64(bits:0x0000000000000000) = float64(bits:0x8000000000000000)",
+    )
+    .expect("the predicate's own IEEE literals are admitted");
+    assert_eq!(
+        checked
+            .objective()
+            .expect("the integer objective")
+            .root()
+            .value_type(),
+        &ValueType::Integer
+    );
+    let root = checked.satisfies().root();
+    assert_eq!(root.value_type(), &ValueType::Boolean);
+    let filament_checked::node::NodeKind::IeeeNumericEquality(left, right) = root.kind() else {
+        panic!("IEEE numeric equality: {:?}", root.kind());
+    };
+    for (child, bits) in [(*left, 0x0000000000000000), (*right, 0x8000000000000000)] {
+        let operand = root.at(child);
+        let ValueType::Float(float) = operand.value_type() else {
+            panic!("the operand retains its float type");
+        };
+        assert_eq!(float.width(), filament_exact::IeeeWidth::Binary64);
+        assert_eq!(float.rounding(), filament_exact::RoundingMode::Exact);
+        let filament_checked::node::NodeKind::Literal(literal) = operand.kind() else {
+            panic!("the original IEEE literal");
+        };
+        let filament_exact::Value::Float(value) = &literal.0 else {
+            panic!("the original operand carries an IEEE value");
+        };
+        assert_eq!(value.width(), filament_exact::IeeeWidth::Binary64);
+        assert_eq!(value.bits(), bits);
+    }
 }

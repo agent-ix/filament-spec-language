@@ -152,6 +152,7 @@ fn a_history_row_leaves_the_concrete_model_as_it_was() {
         let initial = world.concrete_state(&[("value", int(0))]);
         let keys: Vec<_> = system
             .initial_states()
+            .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| system.state_key_of(state.state()).expect("a key").0)
             .collect();
@@ -457,7 +458,10 @@ fn start(world: &World<'_>) -> RefinementPosition {
         &system,
         &world.abstract_system(UNLIMITED),
         0,
-        system.initial_states()[0].state(),
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .state(),
     ) else {
         panic!("the initial state passes");
     };

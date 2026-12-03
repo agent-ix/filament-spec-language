@@ -70,6 +70,14 @@ operation `pre`/`post` text is shape-checked and not kept (QSL-726).
 
 ## Behavior
 
+- Normalization SHALL apply FR-366's closed clause-language admission to
+  caller-constructed operation `pre` and `post` clauses as well as type clause
+  records. An invalid language SHALL refuse
+  `invalid_model_binding`/`malformed-declaration` at
+  `Operation.pre[k].language` or `Operation.post[k].language`, retaining the
+  operation identity and the clause's available artifact and span. This check
+  follows the existing operation owner, signature, frame and redefinition checks
+  and precedes its duplicate-key check, without adding normalization charges.
 - Intake SHALL resolve each `modifies` entry to a field declaration or a
   navigation relationship of the package, and each `creates` and `deletes` entry to an object type or process
   declaration, under FSpec `model-complete.md`'s Frames row, checking the
@@ -233,6 +241,12 @@ evaluates it; it is not discarded and it is not shape-checked only.
 
 ## Acceptance Criteria
 
+For AC-12, equal checked facts do not imply equal authored byte ranges. Source
+regions in `source_map`, declaration regions and the `region` member of each
+`checked_term_data.use_locations` row SHALL select the actual expression in
+each input. All other checked-term members, including each consuming-use
+root, slot, application, visit and relative location, remain equal.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-103-AC-1 | The ConfigVersion domain package (TC-458 fixture: object type `ConfigVersion` with `versionNumber: VersionNumber` bound to `Int[0, 1000]` and optional `parent: ConfigVersion`, population `config_history` over `ConfigVersion` with extent `closed`, and operation `attemptUpdate` with no parameters, result `Boolean` and frame `modifies [ConfigVersion/versionNumber]`) admits. The assembled `Config::ConfigVersion` has fields `versionNumber: Int[0, 1000]` and `parent: Option<Reference<Config::ConfigVersion>>`, and operation `attemptUpdate` with no parameters, result `Boolean` and an effect whose `modifies` is exactly the `versionNumber` field key. FR-056's `value-type/v1` scalar reader is verified end to end through `admit_unit`/`PackageDeclarations::assemble` by a dedicated bound-scalar fixture (`fsl-semantics/tests/it/model_operations.rs::bound_integer_value_type_admits_and_assembles`), and the shared `ConfigVersion` fixture this row's own tests use declares `versionNumber` as that same bound `VersionNumber` scalar. | Test |
@@ -248,6 +262,7 @@ evaluates it; it is not discarded and it is not shape-checked only.
 | FR-103-AC-11 | A package declaring interface `Flow`, object types `Sys` and `Pump`, part `SysPump` (owner `Sys`, declared type `Pump`, multiplicity `[1, 1]`), port `PumpOut` (owner `SysPump`, interface type `Flow`, direction `out`, multiplicity `[1, 1]`) and allocation `PumpAlloc` (source `PumpOut`, target `SysPump`) admits and assembles with no `UnsupportedModelMember` refusal and no type-environment declaration for the three records. Intake reads `SysPump` as a Part record with that owner, type and multiplicity, `PumpOut` as a Port record with that owning part, interface type, direction and multiplicity, and `PumpAlloc` as an Allocation record with that source and target. A unit `model N` over it whose protocol declares `role r on N::PumpOut` checks, and the role's model member is `PumpOut`'s declaration key with `N`'s package selection. | Test (TC-3013) |
 | FR-103-AC-12 | Over FSpec TC-2054's `test/refunds` unit, `pre NoteBy using v on R::Order::note { present(secondApprover) }` checks; `present(secondApprover) implies deref(value(secondApprover)).badge > 0` checks; an unguarded `value(secondApprover) = firstApprover` refuses `undefined_expression`/`unproved-presence`; `deref(secondApprover).badge > 0` refuses `ill_typed`/`type-mismatch` at `deref(secondApprover)`. A `Desk` invariant calling `deref(self.order).note(self.staff)` checks and lowers to the same `semantic_graph` nodes and `checked_term_data` as `deref(self.order).note(self.staff, absent)`, its `dispatch_call` carrying the `none` literal as the third operand; `deref(self.order).note(self.staff, Some(self.staff))` checks; `deref(self.order).note()` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 0; the bare argument in `deref(self.order).note(self.staff, self.staff)` refuses `ill_typed`/`type-mismatch` at the second argument; and `deref(self.order).note(self.staff, absent, self.staff)` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 2 (FSpec FR-151-AC-20, FR-322-AC-476). | Test (TC-3040) |
 | FR-103-AC-13 | For K2's `OrderLifecycle/place`, intake resolves each `pre` and `post` id in `OrderLifecycle.clauses[]`, retaining the referenced clause's `language`, exact `text` and source origin in the corresponding `requires` or `ensures` record and preserving list order and position. The resolved language is copied from the declaration named by the id. A `pre` or `post` id absent from that same `clauses[]` refuses `missing_declaration`/`missing-name` at the exact indexed operation entry (`Operation.pre[i]` or `Operation.post[i]`) and admits no operation record, even when an ancestor or another type declares the same id. An operation with no references keeps empty lists. | Test (TC-993) |
+| FR-103-AC-14 | Public normalization of caller-constructed operation `pre` and `post` lists refuses every invalid language in FR-366-AC-12, both alone and beside a valid `filament` clause, as `invalid_model_binding`/`malformed-declaration` at `Operation.pre[k].language` or `Operation.post[k].language`, retaining the operation identity and the clause's available artifact/span. The admitted foreign languages remain unchanged and are not parsed as Filament. Existing operation checks retain their order and declaration-record charges precede refusal. | Test |
 
 ## Dependencies
 

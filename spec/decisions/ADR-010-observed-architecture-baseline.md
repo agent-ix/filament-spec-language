@@ -218,7 +218,7 @@ CLI commands: `parse`, `format`, `run`, `compile`, `lower [--target]`
 `FSL:command.rs:227-232`). `NativePackage::read_verified` recompiles from source
 and does not trust a stored package (`FSL:package.rs:233-246`).
 
-Side lane A′ (feature `quire-extraction`): `mapped::compile` `FSL:mapped.rs:138`
+Side lane A′ (feature `filament-extraction`): `mapped::compile` `FSL:mapped.rs:138`
 → `MappedPackage` :110; `quire_source::compile` `FSL:quire_source.rs:312`.
 Reached through `RunSelection::Extracted` (`FSL:command/compilation.rs:26,36`).
 
@@ -317,7 +317,7 @@ Fan-in and fan-out count distinct top-level modules at the other end of those
 edges.
 
 Top-level modules (`FSL:lib.rs:13-44`; `quire_source` is behind feature
-`quire-extraction`). Lines count every `.rs` line in the module's file and
+`filament-extraction`). Lines count every `.rs` line in the module's file and
 directory, including in-file tests. Public items count lines matching
 `^\s*pub (async )?(fn|struct|enum|trait|type|const|static|mod|use) `.
 
@@ -441,7 +441,7 @@ repositories with an edge in each direction.
 | From | To | Kind | Evidence |
 |---|---|---|---|
 | FSL | IR model (package filament-contract-model, alias `filament_contract_ir`) | normal | `FSL:Cargo.toml:36` |
-| FSL | quire-rs | optional (feature quire-extraction) | `FSL:Cargo.toml:26` (feature `:17`) |
+| FSL | quire-rs | optional (feature filament-extraction) | `FSL:Cargo.toml:26` (feature `:17`) |
 | FSL | CG | dev | `FSL:Cargo.toml:43` |
 | FSL | IR root historical (`filament-contract-ir-historical`) | dev | `FSL:Cargo.toml:44` |
 | FSL tests | RT | test-time: fixture crate built by a test, and the IT-010 generated crates | `FSL:tests/fixtures/native-lowering/Cargo.toml:14` · `FSL:tests/native_backend.rs:281` · `FSL:tests/configversion_backends.rs:820-821` · `CG:src/oracle.rs:17` |
@@ -512,7 +512,7 @@ graph LR
   FSpec -.->|native-v1| FSL
   FSpec -.->|complete-value| FSL
   FSL -->|normal dep| IRCM
-  FSL -->|feature quire-extraction| QRS
+  FSL -->|feature filament-extraction| QRS
   FSL -.->|dev dep IT-010| IRH
   FSL -.->|dev dep IT-010| CG
   FSL -.->|test-time| RT

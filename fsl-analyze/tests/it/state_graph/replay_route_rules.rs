@@ -6,6 +6,7 @@
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{PopulationUniverse, DEFAULT_MAX_CLOCKS};
+use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{
     GraphEvidence, GraphEvidenceEnvelope, GraphReplaySettlement, ModelPath, ModelTraceSubject,
     ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, SubjectIdentity,
@@ -33,7 +34,7 @@ fn guarded(guard: &str) -> timed_world::World {
          pre Send using v on M::Call::send {{ self.phase = 0 and {guard} }}\n\
          post Sent using v on M::Call::send {{ self.phase = 2 and self.x = 0 ms }}\n\
          {CLAIMS}",
-        timed_world::DENSE
+        DIRECT_DENSE
     );
     timed_world::world(
         &timed_world::document(&["x"], &[("send", &["phase", "x"])]),
@@ -64,6 +65,10 @@ enum Evidence {
     IdleWitness,
     /// `Never` has an empty trap stem.
     NeverTrap,
+    /// A syntactically valid forged undefined item over `Idle`.
+    Undefined,
+    /// A syntactically valid forged path-pair item over `Idle`.
+    PathPair,
 }
 
 /// The wire request and subject, read with `timing`.
@@ -92,7 +97,7 @@ fn request_proved_over(
     kind: fn(OccurrenceKey) -> ObligationKind,
 ) -> (ReplayRequestWire, ModelTraceSubject) {
     let name = match evidence {
-        Evidence::IdleWitness => "Idle",
+        Evidence::IdleWitness | Evidence::Undefined | Evidence::PathPair => "Idle",
         Evidence::NeverTrap => "Never",
     };
     let claim = world
@@ -118,6 +123,41 @@ fn request_proved_over(
                 steps: Vec::new(),
             },
             closure: TrapClosure::StateGraph,
+            over: Vec::new(),
+        },
+        Evidence::Undefined => {
+            let system = world.system();
+            let initial = system.try_initial().expect("initial expansion");
+            let (_, state_key) = system
+                .state_key(
+                    initial.first().expect("one initial"),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .expect("state key");
+            GraphEvidence::Undefined {
+                stem: ModelPath {
+                    initial: 0,
+                    steps: Vec::new(),
+                },
+                undefined: fsl_replay::GraphUndefined {
+                    predicate: Some(fsl_semantics::check::PredicateRole::Target),
+                    transition: None,
+                    state_key,
+                    locus: None,
+                    cause: fsl_eval::temporal::UndefinedCause::Kernel(
+                        filament_exact::Undefined::DivisionByZero,
+                    ),
+                },
+                over: Vec::new(),
+            }
+        }
+        Evidence::PathPair => GraphEvidence::PathPair {
+            stem: ModelPath {
+                initial: 0,
+                steps: Vec::new(),
+            },
+            first: Vec::new(),
+            second: Vec::new(),
             over: Vec::new(),
         },
     };
@@ -152,6 +192,8 @@ fn request_proved_over(
         &world.unit,
     );
     wire.replay_target = fsl_replay::RequestTargetWire::default();
+    wire.invocation = None;
+    wire.source_invocation = None;
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
     wire.accounting_limits = simulation.meter;
@@ -214,7 +256,14 @@ fn from_package(
     evidence: &Evidence,
     timing: Option<TimedReplay>,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let (mut wire, subject) = request(world, evidence, timing);
+    let (mut wire, mut subject) = request(world, evidence, timing);
+    // This fixture declares M as the test/timed package; package input uses
+    // that declaration's identity instead of the source-local alias.
+    if let Some(reading) = subject.timed.as_mut() {
+        if reading.model == "M" {
+            reading.model = timed_world::PACKAGE.to_owned();
+        }
+    }
     let (identities, equality) = handoff(world);
     wire.byte_provision.clear();
     fsl_replay::replay_model_graph_from_package(
@@ -251,25 +300,66 @@ fn a_timed_graph_replay_needs_its_clocks_and_certificate_on_both_routes() {
     }
 }
 
-/// FR-170-AC-10: the integer-clock reading is replayed only over a closed
-/// subject. The package route reads no digital-clock reading at all, and no
-/// subject with a clock guard.
+/// FR-170-AC-10: both routes admit the closed subject's hand-true witness
+/// and hand-false trap, and refuse strict guards before reading any evidence.
 #[trace("TC-595", "FR-170-AC-10")]
+#[trace("FR-1051-AC-20", "FR-1051-AC-21", "FR-1051-AC-22")]
 #[test]
 fn a_digital_replay_of_a_strict_subject_is_refused() {
     let closed = guarded("self.x >= 1 ms");
-    let Ok(ReplayResult::ModelGraph(replayed)) =
-        from_source(&closed, &Evidence::NeverTrap, timing(true))
-    else {
-        panic!("the closed subject replays on the integer grid");
-    };
-    assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+    for evidence in [Evidence::IdleWitness, Evidence::NeverTrap] {
+        for result in [
+            from_source(&closed, &evidence, timing(true)),
+            from_package(&closed, &evidence, timing(true)),
+        ] {
+            let Ok(ReplayResult::ModelGraph(replayed)) = result else {
+                panic!("the closed subject replays on either integer grid: {result:?}");
+            };
+            assert_eq!(replayed.settlement, GraphReplaySettlement::Reproduced);
+        }
+    }
+    for guard in ["self.x > 1 ms", "self.x < 1 ms"] {
+        let strict = guarded(guard);
+        for evidence in [
+            Evidence::IdleWitness,
+            Evidence::NeverTrap,
+            Evidence::Undefined,
+            Evidence::PathPair,
+        ] {
+            assert_eq!(
+                mismatch(from_source(&strict, &evidence, timing(true))),
+                "digital_subject",
+                "source: {guard}"
+            );
+            assert_eq!(
+                mismatch(from_package(&strict, &evidence, timing(true))),
+                "digital_subject",
+                "package: {guard}"
+            );
+        }
+    }
+}
 
-    let strict = guarded("self.x > 1 ms");
-    let source = from_source(&strict, &Evidence::NeverTrap, timing(true));
-    assert_eq!(mismatch(source), "digital_subject");
-    let package = from_package(&unguarded(), &Evidence::NeverTrap, timing(true));
-    assert_eq!(mismatch(package), "timing");
+#[trace("FR-1051-AC-20", "FR-1051-AC-21", "FR-170-AC-9")]
+#[test]
+fn an_unknown_timed_model_has_the_same_typed_refusal_on_both_routes() {
+    let world = guarded("self.x >= 1 ms");
+    let mut reading = timing(true).expect("timed reading");
+    reading.model = "unknown".to_owned();
+    for result in [
+        from_source(&world, &Evidence::IdleWitness, Some(reading.clone())),
+        from_package(&world, &Evidence::IdleWitness, Some(reading.clone())),
+    ] {
+        let Err(ReplayRefusal::ModelTrace(refusal)) = result else {
+            panic!("expected the shared typed timed-model refusal: {result:?}");
+        };
+        assert!(matches!(
+            *refusal,
+            fsl_replay::ModelTraceRefusal::TimedSubject(
+                fsl_eval::simulation::model::TimedSubjectRefusal::NoTimedModel { .. }
+            )
+        ));
+    }
 }
 
 /// FR-255-AC-1: a state-graph replay reads its package under the request's

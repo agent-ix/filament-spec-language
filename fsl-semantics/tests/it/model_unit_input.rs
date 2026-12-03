@@ -150,6 +150,7 @@ fn a_model_unit_for_another_identity_is_refused_wrong_model_selection() {
 
 #[trace("FR-710-AC-6", "TC-2998")]
 #[trace("FR-710-AC-1", "TC-1942")]
+#[trace("FSpec-FR-154-AC-54")]
 #[test]
 fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -255,6 +256,7 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
     assert_eq!(clause("Paid")["language"], "filament");
     assert_eq!(clause("Paid")["text"], "self.total = pre(self.total) - 1");
     assert_eq!(clause("Nonnegative")["text"], "self.total >= 0");
+    assert_eq!(clause("Nonnegative")["language"], "filament");
     let populations = document["populations"].as_array().unwrap();
     assert_eq!(populations.len(), 1);
     assert_eq!(populations[0]["identity"], "ix://example/shop/orders");

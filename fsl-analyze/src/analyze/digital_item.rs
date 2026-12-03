@@ -165,6 +165,12 @@ pub(super) fn digital_clause_item<'a>(
                         )
                     },
                 );
+                let record = match record {
+                    Ok(record) => record,
+                    Err(stop) => {
+                        return EngineReport::Refused(super::items::native_construction(stop))
+                    }
+                };
                 let over = record
                     .counterexample
                     .as_ref()

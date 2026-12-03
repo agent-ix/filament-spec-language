@@ -108,6 +108,7 @@ impl ModelSystem<'_> {
     ///
     /// As [`Self::state_predicates`]; a claim with no occurrence, or no
     /// written predicate of the role, is `runtime_invariant`.
+    #[implements("FR-940-AC-11")]
     pub fn state_graph_predicates(
         &self,
         state: &ModelSimState,
@@ -116,6 +117,39 @@ impl ModelSystem<'_> {
             PredicateRole,
             Option<&ObjectReference>,
         )],
+    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+        self.state_graph_predicates_impl(state, predicates, None)
+    }
+
+    /// [`Self::state_graph_predicates`] with the caller's cancellation handle
+    /// installed on each predicate evaluation meter.
+    ///
+    /// # Errors
+    /// As [`Self::state_graph_predicates`], including cancellation.
+    #[implements("FR-940-AC-11")]
+    pub fn state_graph_predicates_with_cancel(
+        &self,
+        state: &ModelSimState,
+        predicates: &[(
+            &CheckedStateGraphClaim,
+            PredicateRole,
+            Option<&ObjectReference>,
+        )],
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+        self.state_graph_predicates_impl(state, predicates, Some(cancel))
+    }
+
+    #[implements("FR-940-AC-11")]
+    fn state_graph_predicates_impl(
+        &self,
+        state: &ModelSimState,
+        predicates: &[(
+            &CheckedStateGraphClaim,
+            PredicateRole,
+            Option<&ObjectReference>,
+        )],
+        cancel: Option<&filament_exact::Cancel>,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
         let mut walk = walk_of(self, state, None)?;
         walk.observation
@@ -143,6 +177,9 @@ impl ModelSystem<'_> {
                 }
             };
             let mut meter = self.evaluation_meter();
+            if let Some(cancel) = cancel {
+                meter = meter.with_cancel(cancel.clone());
+            }
             let evaluation = match (self.source_package(), claim.occurrence()) {
                 (Some(package), _) => {
                     let (from, target) = claim.node_predicates();
@@ -296,22 +333,27 @@ impl ModelSystem<'_> {
 ///
 /// `resource_exhausted` naming the evaluation meter when it was exhausted.
 fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
-    Ok(match verdict(&evaluation.outcome) {
-        Verdict::True => PredicateReading::True,
-        Verdict::False => PredicateReading::False,
-        Verdict::Undecided(outcome) => {
-            if let Some(cause) = outcome.undefined_cause() {
-                PredicateReading::Undefined {
-                    cause,
-                    location: evaluation.location,
+    Ok(
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+            Verdict::True => PredicateReading::True,
+            Verdict::False => PredicateReading::False,
+            Verdict::Undecided(outcome) => {
+                if let Some(stop) = outcome.allocation_stop() {
+                    return Err(stop);
                 }
-            } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    incomplete.limit_kind,
-                )));
-            } else {
-                PredicateReading::Refused(outcome)
+                if let Some(cause) = outcome.undefined_cause() {
+                    PredicateReading::Undefined {
+                        cause,
+                        location: evaluation.location,
+                    }
+                } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
+                    return Err(exhausted(ExpansionLimit::EvaluationMeter(
+                        incomplete.limit_kind,
+                    )));
+                } else {
+                    PredicateReading::Refused(outcome)
+                }
             }
-        }
-    })
+        },
+    )
 }

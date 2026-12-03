@@ -27,6 +27,7 @@ pub fn settle_product_refusal(
                 &ExactProbBuildIssue::NotMarkov(cause),
                 subject,
             )
+            .map_err(ProductRefusal::PredicateRefused)?
             .with_backend_transition(output));
         }
         request @ ProductRefusal::ReferenceOutput(_) => return Err(request),
@@ -96,6 +97,9 @@ pub fn settle_product_refusal(
         ProductRefusal::Translation(_) | ProductRefusal::Internal(_) => {
             ExactProbBuildIssue::BrokenInvariant
         }
+        ProductRefusal::Stopped(ProductStop::NativeConstruction(stop)) => {
+            ExactProbBuildIssue::Expansion(stop)
+        }
         ProductRefusal::Stopped(ProductStop::Limit { limit, value }) => {
             ExactProbBuildIssue::Limit { limit, value }
         }
@@ -103,7 +107,7 @@ pub fn settle_product_refusal(
             ExactProbBuildIssue::Cancelled(source)
         }
     };
-    Ok(settle_exact_prob_build_issue(&issue, subject))
+    settle_exact_prob_build_issue(&issue, subject).map_err(ProductRefusal::PredicateRefused)
 }
 
 #[cfg(test)]
@@ -153,6 +157,7 @@ mod tests {
 
         let expansion = settle_product_refusal(
             ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
             }),

@@ -66,6 +66,7 @@ fn fixture() -> Fixture {
     )
 }
 
+#[cfg(test)]
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
     let packages = package_input([domain.as_slice()]).expect("domain package admitted");

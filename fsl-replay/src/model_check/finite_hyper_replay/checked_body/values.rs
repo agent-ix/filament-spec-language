@@ -13,6 +13,7 @@ use super::ordering::Application;
 use super::stop::{fault as invariant, Halt};
 use super::{collections, composite, maps, ordering, text, union};
 use filament_checked::node::{IndexedKind, NodeKind, OrderedKind};
+use filament_exact::ValueArc;
 use filament_exact::{
     admit_quantity_result, compare_ieee, compare_text, convert_ieee_width, evaluate_boolean,
     exact_to_ieee, form, ieee_to_exact, order_numbers, retain_composite, BooleanConnective,
@@ -29,7 +30,6 @@ use filament_semantic_value::quantity::{
     compare_quantity, convert_quantity, ConvertedValue, QuantityTarget, UnitScope,
 };
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
-use std::sync::Arc;
 
 pub(super) struct Values<'a, 'run> {
     pub(super) scope: World<'a>,
@@ -705,7 +705,7 @@ impl<'a> Values<'a, '_> {
         };
         Ok(v)
     }
-    fn pop_collection(&mut self) -> Result<Arc<CollectionValue>, Halt> {
+    fn pop_collection(&mut self) -> Result<ValueArc<CollectionValue>, Halt> {
         let Value::Collection(v) = self.pop()? else {
             return Err(invariant("collection-value-expected"));
         };

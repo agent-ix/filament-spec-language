@@ -684,7 +684,9 @@ fn reexecute(
     if !trace.results.is_empty() && trace.results.len() != trace.steps.len() {
         return Err(shape_error("has one result slot per transition"));
     }
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let count = initial.len();
     let index = usize::try_from(trace.initial).unwrap_or(usize::MAX);
     let state = initial
@@ -923,6 +925,14 @@ fn universal_lasso(
     for joint in 1..=steps {
         match matched(replay, counterexample, joint)? {
             Some(MatchReading::Holds) => {}
+            Some(MatchReading::Refused {
+                outcome: fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                ..
+            }) => {
+                return Err(crate::model_check::replay::native_construction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                ))
+            }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
@@ -977,7 +987,12 @@ fn lockstep(
         &mut letters,
         &mut meter,
     )
-    .map_err(|_| fault("the-evaluator-reads-the-lasso"))?;
+    .map_err(|refusal| match refusal {
+        refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
+            ReplayRefusal::ObservedTemporalRefusal(refusal)
+        }
+        _ => fault("the-evaluator-reads-the-lasso"),
+    })?;
     Ok(match outcome {
         TemporalOutcome::Violated { at } => ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Truth(false),
@@ -1281,6 +1296,15 @@ fn undefined(
                         joint: u64::try_from(joint).unwrap_or(u64::MAX),
                     }));
                 }
+                Some(MatchReading::Refused {
+                    outcome:
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                    ..
+                }) => {
+                    return Err(crate::model_check::replay::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ))
+                }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
             }
@@ -1302,6 +1326,15 @@ fn undefined(
                     return Ok(ModelTraceSettlement::Inconclusive(disagreement(
                         Category::Success,
                     )));
+                }
+                Some(MatchReading::Refused {
+                    outcome:
+                        fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                    ..
+                }) => {
+                    return Err(crate::model_check::replay::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ))
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
@@ -1526,12 +1559,18 @@ enum ClosedFirst {
 /// [`ReplayRefusal`] when the evaluation faults or a state's expansion fails
 /// internally.
 #[implements("FR-173-AC-7")]
+#[implements("FR-262-AC-14")]
 fn first_closed_undefined(
     inputs: &ClosedInputs<'_>,
     systems: &[&ModelSystem<'_>],
     executions: &[&ClosedExecution],
 ) -> Result<Option<ClosedFirst>, ReplayRefusal> {
     let judged = match judge_closed_tuple(inputs, executions) {
+        ClosedVerdict::NativeConstruction(original) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::NativeConstruction(original),
+            ));
+        }
         ClosedVerdict::Undefined(found) => Some(ClosedFound {
             // The state keys and variables are read once the components'
             // states are known.
@@ -1746,6 +1785,14 @@ fn projected(
         };
         match reading {
             Some(MatchReading::Holds) => {}
+            Some(MatchReading::Refused {
+                outcome: fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+                ..
+            }) => {
+                return Err(crate::model_check::replay::native_construction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                ))
+            }
             Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
             Some(_) => {
                 return Err(refused(ModelTraceRefusal::HyperUnmatched {
@@ -1779,7 +1826,12 @@ fn projected(
             &mut letters,
             &mut meter,
         )
-        .map_err(|_| fault("the-evaluator-reads-the-projected-prefix"))
+        .map_err(|refusal| match refusal {
+            refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) => {
+                ReplayRefusal::ObservedTemporalRefusal(refusal)
+            }
+            _ => fault("the-evaluator-reads-the-projected-prefix"),
+        })
     };
     let longest = projected + 1;
     // FR-183 and ADR-023 PA-7 differ on the kind of an inconclusive projected
@@ -1899,6 +1951,7 @@ impl TupleLetters for ProjectedLetters<'_> {
 /// engine runs. HP-2 reproduces when the body is false on the matched tuple;
 /// HP-3 when no closed execution tuple of the existential variables is
 /// matched with the body holding.
+#[implements("FR-262-AC-14")]
 fn closed(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
@@ -2022,6 +2075,11 @@ fn closed(
     if !exists {
         let tuple: Vec<&ClosedExecution> = executions.iter().collect();
         return Ok(match judge_closed_tuple(&inputs, &tuple) {
+            ClosedVerdict::NativeConstruction(original) => {
+                return Err(ReplayRefusal::ObservedTemporalRefusal(
+                    fsl_eval::temporal::TemporalRefusal::NativeConstruction(original),
+                ));
+            }
             ClosedVerdict::Violated { at } => reproduced(at),
             ClosedVerdict::Holds => {
                 ModelTraceSettlement::Inconclusive(disagreement(Category::Success))

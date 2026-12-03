@@ -148,7 +148,12 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
             ..
         }
     ));
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activated = product
         .source_steps(&initial)
         .expect("exact task choices")
@@ -207,7 +212,12 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
             });
         assert!(replayed.deadline_missed());
     }
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activated = product
         .source_steps(&initial)
         .expect("exact task choices")
@@ -332,7 +342,12 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activated = product
         .source_steps(&initial)
         .expect("exact task choices")
@@ -417,7 +432,12 @@ fn one_source_step_can_activate_multiple_bound_tasks() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("task activations are concrete")
@@ -669,7 +689,12 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         );
     }
 
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let source_step = product
         .source_steps(&initial)
         .expect("enabled source transitions")
@@ -722,7 +747,12 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("source release is checked")
@@ -800,7 +830,12 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("task releases are concrete")
@@ -938,7 +973,12 @@ fn budget_changes_keep_task_order_when_release_declarations_reverse() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("task releases are concrete")
@@ -993,7 +1033,12 @@ fn hi_activation_on_mode_entry_starts_in_hi_phase() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("the checked mode transition is admitted")
@@ -1033,7 +1078,12 @@ fn no_mode_declaration_never_emits_budget_changes() {
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
     assert!(product.plan().mode_switches.is_empty());
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("task releases are concrete")
@@ -1098,7 +1148,12 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let at_four = product
         .delay(&initial, &crate::zone_support::exact(4, 1))
         .expect("source admits time outside its active invariant")
@@ -1196,7 +1251,12 @@ fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activation = product
         .source_steps(&initial)
         .expect("bounded demand endpoint is admitted")
@@ -1476,7 +1536,11 @@ fn tampered_task_steps_refuse_at_their_member() {
         member(&|found| {
             found.prefix[0].post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(
                 product
-                    .state_key(&product.initial()[0])
+                    .state_key(
+                        &product
+                            .initial()
+                            .expect("the fixture native initial domain constructs")[0],
+                    )
                     .expect("initial key"),
             );
         })
@@ -1502,7 +1566,11 @@ fn tampered_task_steps_refuse_at_their_member() {
     );
     // The move written as its source `tick` step is not the activation.
     let tick = product
-        .source_steps(&product.initial()[0])
+        .source_steps(
+            &product
+                .initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("source steps")
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -1538,7 +1606,12 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let source_step = product
         .source_steps(&initial)
         .expect("enabled source transitions")
@@ -1622,7 +1695,12 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let source_step = product
         .source_steps(&initial)
         .expect("enabled source transitions")

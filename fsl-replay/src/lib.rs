@@ -430,7 +430,8 @@ pub use model_check::refinement_settle::{
 #[doc(hidden)]
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
-    replay_checked_source_model_trace, replay_model_trace, replay_model_trace_from_package,
+    replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
+    replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_protocol_trace,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     replay_task_product_counterexample, BehaviourValuationEnd, BehaviourValuations, ClosureRule,
@@ -510,7 +511,7 @@ pub use instance_records::{
     combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceVerdict, Step,
     UnfinishedFold,
 };
-pub use not_digitisable::{NotDigitisable, NotDigitisableRule};
+pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
 pub use outcome::undefined_reason;
 pub use outcome::StateGraphInstance;
 pub use outcome::{
@@ -714,8 +715,9 @@ pub use result::{
 pub use supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
 // FSpec FR-323: the replay target a packet, envelope and request each carry.
 pub use target::{
-    NamedKind, ReplayEntry, ReplayOverBinding, ReplayTarget, ReplayTargetMembers,
-    RequestTargetWire, TargetMember, TargetSelectionRefusal,
+    ModelSubjectTarget, NamedKind, ReplayEntry, ReplayOverBinding, ReplayTarget,
+    ReplayTargetConversionRefusal, ReplayTargetMembers, RequestTargetWire, TargetMember,
+    TargetSelectionRefusal,
 };
 // FR-265 and FR-268: the separation-check step and the FSpec FR-207 value
 // path a separating witness record carries, re-exported so CG names them

@@ -54,7 +54,7 @@ nix = { version = "0.31.3", default-features = false, features = ["resource"] }
 counters = ["fsl-replay/bench-counters"]
 engine-probe = ["fsl-analyze/engine-probe"]
 property-generators = ["dep:proptest", "dep:fsl-proptest-policy"]
-grammar-generator = ["fsl-cst/test-support"]
+grammar-generator = ["fsl-cst/grammar-generator"]
 
 [dev-dependencies]
 # Grammar derivations are consumed only by the property-generator acceptance

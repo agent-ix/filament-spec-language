@@ -459,7 +459,7 @@ impl Frontier {
 
 impl Scratch {
     /// Create private scratch lazily, only after a run needs to spill.
-    #[implements("FR-126-AC-34", "FR-126-AC-35")]
+    #[implements("FR-126-AC-34", "FR-126-AC-35", "NFR-139-AC-1")]
     pub(crate) fn create(store: &'static str) -> Result<Self, SpillStorageError> {
         inject(store, "create", None)?;
         let base = std::env::temp_dir();
@@ -468,10 +468,7 @@ impl Scratch {
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |duration| duration.as_nanos());
             let id = NEXT_SCRATCH_ID.fetch_add(1, Ordering::Relaxed);
-            let path = base.join(format!(
-                "fsl-model-check-{}-{nonce:x}-{id:x}",
-                std::process::id()
-            ));
+            let path = base.join(format!("fsl-model-check-{nonce:x}-{id:x}"));
             match fs::create_dir(&path) {
                 Ok(()) => {
                     #[cfg(unix)]

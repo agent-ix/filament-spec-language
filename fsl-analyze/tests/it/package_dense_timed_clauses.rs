@@ -184,8 +184,12 @@ fn dense_timed_clause_atoms_preserve_complete_ordered_charges() {
         "the genuine model instance identities"
     );
     assert_eq!(instances.len(), 1);
-    let source_states = source.initial();
-    let package_states = package.initial();
+    let source_states = source
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
+    let package_states = package
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(source_states.len(), 1);
     assert_eq!(package_states.len(), 1);
     assert_eq!(

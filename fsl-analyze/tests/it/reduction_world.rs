@@ -589,7 +589,10 @@ impl World {
     /// state key it records.
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
         let system = self.system();
-        let mut current = system.initial()[counterexample.initial_state].clone();
+        let mut current = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+            .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
             let expansion = system.successors(&current).expect("the state expands");
@@ -838,7 +841,8 @@ impl World {
                     &Cancel::new(),
                 )
             },
-        );
+        )
+        .expect("the fixture native construction succeeds");
         (record, replay_count.get())
     }
 

@@ -120,7 +120,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{
     protocol_constraints, visible as protocol_visible, AnchorName, ClaimReads, FairnessOrigin,
-    MemoryModel, ProtocolFairness, ProtocolState, ProtocolSystem, ProtocolTransition,
+    MemoryModel, ProtocolFairness, ProtocolFootprintError, ProtocolState, ProtocolSystem,
+    ProtocolTransition,
 };
 use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
@@ -363,7 +364,7 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     clippy::too_many_arguments,
     reason = "protocol liveness inputs plus the explicit clock selection table"
 )]
-#[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-337-AC-5")]
 pub(super) fn check_protocol<M>(
     subject: &ProtocolSubject<'_>,
     system: &ProtocolSystem<'_, M>,
@@ -390,16 +391,24 @@ where
     };
     let model = system.model();
     let simulation = &subject.model.simulation;
-    let package = simulation
-        .source_package()
-        .ok_or_else(|| fault("liveness-reads-source-forms"))?;
-    let root_cancelled = match ClauseIdentity::resolve_for_run(
-        simulation,
-        package,
-        clause,
-        temporal_clock_selections,
-        cancel,
-    ) {
+    // Resolve the clause identity from its source emission or the admitted
+    // package bytes, matching the model liveness route (FR-337-AC-5). The
+    // package-only protocol route has no source unit to consult.
+    let identity = match (simulation.source_package(), simulation.admitted_package()) {
+        (Some(package), _) => ClauseIdentity::resolve_for_run(
+            simulation,
+            package,
+            clause,
+            temporal_clock_selections,
+            cancel,
+        ),
+        (None, Some(admitted)) => ClauseIdentity::of_admitted(
+            &fsl_package::BarePackage::new(admitted),
+            &clause.evaluator_view(),
+        ),
+        (None, None) => return Err(fault("liveness-reads-a-package")),
+    };
+    let root_cancelled = match identity {
         Ok(_) => None,
         Err(ClauseRootRefusal::Cancelled(cause)) => Some(cause),
         Err(refusal) => return Err(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(refusal))),
@@ -2023,6 +2032,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
             *slot = Some(halt);
         }
         ExpansionStop {
+            allocation_requested: None,
             cause: STOPPED,
             limit: None,
         }
@@ -2939,12 +2949,19 @@ where
                 self.product
                     .system
                     .por_footprint(transition)
-                    .map_err(|_| ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
+                    .map_err(|original| match original {
+                        ProtocolFootprintError::Expansion(stop) => stop,
+                        ProtocolFootprintError::Model(_)
+                        | ProtocolFootprintError::PackageExpression(_)
+                        | ProtocolFootprintError::Refused(_)
+                        | ProtocolFootprintError::UnknownStep => ExpansionStop {
+                            allocation_requested: None,
+                            cause: CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            ),
+                            limit: None,
+                        },
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -4013,6 +4030,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 widen(self.request.limits.limits.max_states),
             ),
             Halt::Refusal(refusal) => return Err(refusal),
+            Halt::Expansion(ExpansionStop {
+                allocation_requested: Some(requested),
+                ..
+            }) => {
+                return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+            }
             Halt::Expansion(stop) => match stop.limit {
                 Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                     ModelCheckLimit::EvaluationMeter { counter },
@@ -4835,6 +4858,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     /// annotated quotient. The loop of the first fair component is CX-5's
     /// greedy walk when every constraint is weak and `whole` (EI-6), and
     /// AQ-7's otherwise.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn quotient_phase(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
@@ -4901,7 +4925,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
     /// closed under the binding's group, which charges `meter`. An identity
     /// of the operation that no reachable state enables is disabled at every
     /// state, so it passes every test and leaves no verdict changed.
-    #[implements("FR-153-AC-1")]
+    #[implements("FR-153-AC-1", "FR-259-AC-6", "FR-259-AC-7")]
     fn quotient(
         &self,
         run: &Explored<'_, ModelSystem<'a>>,
@@ -4988,7 +5012,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                         run.product.identity,
                     ) {
                         Ok(image) => image,
-                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
+                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),
                     };
                     if identities.insert(image.clone()) {
                         queue.push_back(image);

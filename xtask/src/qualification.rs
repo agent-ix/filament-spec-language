@@ -65,30 +65,61 @@ enum InputKind {
     Bytes,
 }
 
+/// The corpus's declared consumer scope, shared with its operation-owner host.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum ConsumerType {
+pub enum ConsumerType {
+    /// Language conformance.
     Language,
+    /// Runtime conformance.
     Runtime,
+    /// Tool conformance.
     Tool,
+    /// Monitor conformance.
     Monitor,
+    /// Analyzer or backend conformance.
     #[serde(rename = "analyzer/backend")]
     AnalyzerBackend,
+    /// Consuming-system conformance.
     #[serde(rename = "consuming-system")]
     ConsumingSystem,
 }
 
+/// The corpus's existing operation selection, including unrecognized names.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Operation {
+pub enum Operation {
+    /// Compile a source unit.
     Compile,
+    /// Execute a runtime request.
     Run,
+    /// Analyze a native request.
+    Analyze,
+    /// Replay retained evidence.
     Replay,
+    /// Format a source unit.
     Format,
+    /// An operation outside the runner's recognized dispatch set.
     Other(String),
+}
+
+impl Operation {
+    /// The original corpus spelling used by serialization and owner lookup.
+    #[implements("FR-350-AC-27")]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Compile => "compile",
+            Self::Run => "run",
+            Self::Analyze => "analyze",
+            Self::Replay => "replay",
+            Self::Format => "format",
+            Self::Other(operation) => operation,
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Operation {
     /// Decode the corpus's open operation name once; dispatch uses Operation.
+    #[implements("FR-350-AC-27")]
     #[ix_trace_rs::string_edge]
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -96,6 +127,7 @@ impl<'de> Deserialize<'de> for Operation {
         Ok(match String::deserialize(deserializer)?.as_str() {
             "compile" => Self::Compile,
             "run" => Self::Run,
+            "analyze" => Self::Analyze,
             "replay" => Self::Replay,
             "format" => Self::Format,
             operation => Self::Other(operation.to_owned()),
@@ -104,17 +136,12 @@ impl<'de> Deserialize<'de> for Operation {
 }
 
 impl Serialize for Operation {
+    #[implements("FR-350-AC-27")]
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(match self {
-            Self::Compile => "compile",
-            Self::Run => "run",
-            Self::Replay => "replay",
-            Self::Format => "format",
-            Self::Other(operation) => operation,
-        })
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -182,7 +209,6 @@ struct CapabilityApplicability {
 struct Vector {
     id: String,
     capability_id: String,
-    #[allow(dead_code)]
     class: String,
     mutation_of: Option<String>,
     subject: Subject,
@@ -191,11 +217,26 @@ struct Vector {
     expected: Expected,
 }
 
+/// The admitted corpus subject borrowed by its operation-owner classifier.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Subject {
+pub struct Subject {
     consumer_type: ConsumerType,
     operation: Operation,
+}
+
+impl Subject {
+    /// The consumer scope retained from the corpus subject.
+    #[implements("FR-350-AC-27")]
+    pub fn consumer_type(&self) -> ConsumerType {
+        self.consumer_type
+    }
+
+    /// The operation retained from the corpus subject.
+    #[implements("FR-350-AC-27")]
+    pub fn operation(&self) -> &Operation {
+        &self.operation
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -217,15 +258,23 @@ struct InputFile {
     path: String,
 }
 
+/// The corpus's existing independently authored value or refusal disposition.
+/// Classification borrows this representation without a host-specific wire.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "disposition", rename_all = "snake_case")]
-enum Expected {
+pub enum Expected {
+    /// The complete value returned by the selected operation.
     Value {
+        /// The authored JSON value retained without projection.
         value: Deep,
     },
+    /// A catalog refusal and its operation-defined comparison details.
     Refusal {
+        /// The exact operation-owner catalog code.
         code: String,
+        /// The exact operation-owner cause.
         cause: String,
+        /// The authored operation-defined detail selectors.
         details: Deep,
     },
 }
@@ -342,6 +391,70 @@ struct CapabilityReport {
     deciding_vector_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     vectors: Vec<VectorReport>,
+    vector_counts: BTreeMap<String, ClassVectorCounts>,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct ClassVectorCounts {
+    selected: usize,
+    executed: usize,
+    unexecuted: usize,
+    outcomes: VectorOutcomeCounts,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct VectorOutcomeCounts {
+    passed: usize,
+    failed: usize,
+    unsupported: usize,
+    incomplete: usize,
+    #[serde(rename = "tool-failure")]
+    tool_failure: usize,
+}
+
+impl ClassVectorCounts {
+    #[implements("FR-352-AC-4", "FR-352-AC-6")]
+    fn record(&mut self, outcome: VectorOutcome) {
+        self.selected += 1;
+        match outcome {
+            VectorOutcome::Passed => {
+                self.executed += 1;
+                self.outcomes.passed += 1;
+            }
+            VectorOutcome::Failed => {
+                self.executed += 1;
+                self.outcomes.failed += 1;
+            }
+            VectorOutcome::Unsupported => {
+                self.executed += 1;
+                self.outcomes.unsupported += 1;
+            }
+            VectorOutcome::Incomplete => {
+                self.unexecuted += 1;
+                self.outcomes.incomplete += 1;
+            }
+            VectorOutcome::ToolFailure => {
+                self.unexecuted += 1;
+                self.outcomes.tool_failure += 1;
+            }
+        }
+    }
+}
+
+#[implements("FR-352-AC-4", "FR-352-AC-5")]
+fn empty_vector_counts() -> BTreeMap<String, ClassVectorCounts> {
+    [
+        "positive",
+        "lower-boundary",
+        "upper-boundary",
+        "just-outside",
+        "refusal",
+        "incomplete",
+        "metamorphic",
+    ]
+    .into_iter()
+    .map(|class| (class.to_owned(), ClassVectorCounts::default()))
+    .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -568,11 +681,30 @@ pub(crate) type ParityRunner<'a> = &'a dyn Fn(&Path) -> Result<crate::qualify::P
 
 /// Execute with an optional test-only parity runner. Production callers pass
 /// `None`; test-support substitution does not enter the command-line parser.
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
 pub(crate) fn execute_with_parts_and_parity(
     fspec: &Path,
     operands: &[OsString],
     matrix: Option<&[fsl_conformance::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
+) -> Result<Execution> {
+    execute_with_host(fspec, operands, matrix, parity_runner, None)
+}
+
+#[implements(
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-353-AC-6",
+    "FR-352-AC-4",
+    "FR-352-AC-5",
+    "FR-352-AC-6"
+)]
+pub(crate) fn execute_with_host(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
     let PreparedCorpus {
         args,
@@ -583,6 +715,22 @@ pub(crate) fn execute_with_parts_and_parity(
         scope_ids,
         default_scope,
     } = prepare(fspec, operands)?;
+    if analysis.is_none()
+        && corpus.vectors.iter().any(|vector| {
+            scope_ids.contains(&vector.capability_id)
+                && vector
+                    .applicability
+                    .consumer_types
+                    .contains(&vector.subject.consumer_type)
+                && vector.subject.consumer_type == ConsumerType::Runtime
+                && vector.subject.operation == Operation::Analyze
+        })
+    {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingAnalysisHost,
+            locus: crate::error::QualificationLocus::AnalysisHost,
+        });
+    }
     let scope = corpus
         .coverage
         .primary
@@ -591,6 +739,7 @@ pub(crate) fn execute_with_parts_and_parity(
         .collect::<Vec<_>>();
     let mut vector_reports = BTreeMap::<String, Vec<VectorReport>>::new();
     let mut vector_outcomes = BTreeMap::<String, Vec<(String, VectorOutcome)>>::new();
+    let mut vector_counts = BTreeMap::<String, BTreeMap<String, ClassVectorCounts>>::new();
     let mut outputs = BTreeMap::new();
     for vector in &corpus.vectors {
         if !scope_ids.iter().any(|id| id == &vector.capability_id)
@@ -602,8 +751,20 @@ pub(crate) fn execute_with_parts_and_parity(
         {
             continue;
         }
-        let (report, bytes) =
-            execute_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
+        let (report, bytes) = execute_vector_with_analysis(
+            vector,
+            &corpus_root,
+            &limits,
+            &args.limits,
+            &adapters,
+            analysis,
+        );
+        vector_counts
+            .entry(vector.capability_id.clone())
+            .or_insert_with(empty_vector_counts)
+            .get_mut(&vector.class)
+            .expect("preflight validates the closed FR-336 vector class")
+            .record(report.outcome);
         if report.outcome == VectorOutcome::Passed {
             if let Some(bytes) = bytes {
                 outputs.insert(vector.id.clone(), bytes);
@@ -644,6 +805,9 @@ pub(crate) fn execute_with_parts_and_parity(
             outcome,
             deciding_vector_ids,
             vectors: details,
+            vector_counts: vector_counts
+                .remove(&cap.capability_id)
+                .unwrap_or_else(empty_vector_counts),
         });
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
@@ -880,25 +1044,39 @@ fn fsl_consumer(value: ConsumerType) -> bool {
         ConsumerType::Language | ConsumerType::Runtime | ConsumerType::Tool
     )
 }
+#[implements("FR-350-AC-27")]
 fn is_fsl_subject(subject: &Subject) -> bool {
     matches!(
         (subject.consumer_type, &subject.operation),
         (ConsumerType::Language, Operation::Compile)
-            | (ConsumerType::Runtime, Operation::Run | Operation::Replay)
+            | (
+                ConsumerType::Runtime,
+                Operation::Run | Operation::Replay | Operation::Analyze
+            )
             | (ConsumerType::Tool, Operation::Format)
     )
 }
 
-fn execute_vector(
+#[implements("FR-350-AC-27", "FR-567-AC-12")]
+fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schemas: &adapters::Schemas,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> (VectorReport, Option<Vec<u8>>) {
     let parser_context = fsl_cst::ParserContext::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapters::execute(vector, root, limits, overrides, schemas, &parser_context)
+        adapters::execute(
+            vector,
+            root,
+            limits,
+            overrides,
+            schemas,
+            &parser_context,
+            analysis,
+        )
     }))
     .unwrap_or_else(|payload| Err(adapters::Failure::panic(payload)));
     match result {
@@ -1055,6 +1233,7 @@ fn count_outcomes(capabilities: &[CapabilityReport]) -> Counts {
     counts
 }
 
+#[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
 fn render_text(report: &Report) -> String {
     let label = if report.default_scope {
         "complete-v1"
@@ -1091,6 +1270,19 @@ fn render_text(report: &Report) -> String {
             capability.outcome,
             capability.deciding_vector_ids.join(", ")
         ));
+        for (class, counts) in &capability.vector_counts {
+            output.push_str(&format!(
+                "  class {class}: selected={} executed={} unexecuted={} passed={} failed={} unsupported={} incomplete={} tool-failure={}\n",
+                counts.selected,
+                counts.executed,
+                counts.unexecuted,
+                counts.outcomes.passed,
+                counts.outcomes.failed,
+                counts.outcomes.unsupported,
+                counts.outcomes.incomplete,
+                counts.outcomes.tool_failure,
+            ));
+        }
     }
     output
 }
@@ -1120,6 +1312,10 @@ fn json_equal(left: &Value, right: &Value) -> bool {
     true
 }
 
+/// Test-harness assertions using the normal production analysis port.
+#[cfg(feature = "test-support")]
+pub mod native_analysis_controls;
+
 #[cfg(test)]
 mod tests {
     use super::json_equal;
@@ -1144,8 +1340,8 @@ mod tests {
         let corpus_path = corpus_root.path().join("complete-v1.json");
         let mut corpus: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&corpus_path).unwrap()).unwrap();
-        // This fixture intentionally models only the original monitor vector.
-        // Additional published language vectors belong to the full corpus.
+        // This synthetic monitor fixture retains no published language or
+        // protocol coverage facts from the complete corpus.
         corpus["coverage"]["primary"]
             .as_array_mut()
             .expect("primary coverage rows")
@@ -1156,6 +1352,9 @@ mod tests {
             .truncate(1);
         // The synthetic monitor subject has no recorded language runs.
         corpus["results"] = serde_json::json!([]);
+        // The complete corpus can include criteria that name capabilities
+        // omitted from this monitor-only view.
+        corpus["coverage"]["criteria_rollups"] = serde_json::json!([]);
         corpus["coverage"]["primary"][0]["capability_id"] = serde_json::json!("CAP-F");
         corpus["coverage"]["primary"][0]["applicability"]["consumer_types"] =
             serde_json::json!(["monitor"]);
@@ -1282,7 +1481,10 @@ mod tests {
                     .as_f64()
                     .expect("a supplied JSON float")
                     .is_sign_negative());
-                assert_eq!(leaf["exponent"], serde_json::json!(100.0));
+                assert_eq!(
+                    leaf["exponent"],
+                    serde_json::from_str::<serde_json::Value>("1e2").unwrap()
+                );
 
                 let mut duplicate = b"[".repeat(depth);
                 duplicate.extend_from_slice(br#"{"a":1,"\u0061":2}"#);

@@ -754,6 +754,9 @@ pub enum CheckerFault {
 /// certificate, is at fault. A refusal is never an acceptance.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ZoneCertificateRefusal<O> {
+    /// An original native constructor physically failed before a value or
+    /// certificate verdict existed; its allocation metadata is unchanged.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The certificate proves another item than `item`, or than the
     /// recompiled item: `stale_dependency`/`content-mismatch`, naming both.
     ObligationMismatch {
@@ -805,6 +808,13 @@ impl<O> ZoneCertificateRefusal<O> {
     /// The refusal's catalog code.
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeConstruction(stop) => {
+                if stop.allocation_requested.is_some() {
+                    Code::ResourceExhausted
+                } else {
+                    Code::RuntimeInvariant
+                }
+            }
             Self::ObligationMismatch { .. }
             | Self::IdentityMismatch { .. }
             | Self::RefinementMismatch { .. } => Code::StaleDependency,
@@ -821,10 +831,22 @@ impl<O> ZoneCertificateRefusal<O> {
     }
 }
 
+impl<O> From<fsl_eval::simulation::ExpansionStop> for ZoneCertificateRefusal<O> {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::NativeConstruction(stop)
+    }
+}
+
 /// How a check ends early.
 enum Halt<O> {
     Verdict(ZoneCertificateVerdict),
     Refusal(ZoneCertificateRefusal<O>),
+}
+
+impl<O> From<fsl_eval::simulation::ExpansionStop> for Halt<O> {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Refusal(stop.into())
+    }
 }
 
 impl<O> From<ZoneError> for Halt<O> {
@@ -1351,7 +1373,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
                 return Err(ZoneCertificateRefusal::UnsupportedItem);
             }
             let over = concrete.claim_instances(&clause.over().1);
-            let instances = claim_start(timed.initial().len(), over)
+            let instances = claim_start(timed.initial()?.len(), over)
                 .map_err(|_| ZoneCertificateRefusal::Unbounded)?
                 .map_err(ZoneCertificateRefusal::Vacuous)?
                 .as_slice()
@@ -2457,7 +2479,7 @@ impl<O> Checker<'_, '_, O> {
             return self.refined_initial();
         }
         let certificate = self.certificate;
-        for start in self.timed.initial() {
+        for start in self.timed.initial()? {
             self.poll()?;
             let state = start.discrete().clone();
             let state_key = self.state_key(&state)?;
@@ -2509,7 +2531,7 @@ impl<O> Checker<'_, '_, O> {
         let reserved = part.positions.len();
         self.known = vec![None; reserved];
         let mut listed = certificate.initials.iter();
-        for (index, start) in self.timed.initial().iter().enumerate() {
+        for (index, start) in self.timed.initial()?.iter().enumerate() {
             self.poll()?;
             let state = start.discrete().clone();
             let state_key = self.state_key(&state)?;
@@ -3514,6 +3536,9 @@ impl<O> Checker<'_, '_, O> {
             )))
         };
         match verdict {
+            StepVerdict::NativeConstruction(stop) => Err(Halt::Refusal(
+                ZoneCertificateRefusal::NativeConstruction(*stop),
+            )),
             StepVerdict::Stopped(reached) => stop(reached.limit, reached.value),
             StepVerdict::Fault(_) => Err(fault(CheckerFault::RefinementStep)),
             StepVerdict::Undetermined(undetermined) => {
@@ -3534,7 +3559,7 @@ impl<O> Checker<'_, '_, O> {
     /// node of its discrete state, automaton state, mark and cell.
     fn live_initial_nodes(&mut self) -> Step<(), O> {
         let certificate = self.certificate;
-        for start in self.timed.initial() {
+        for start in self.timed.initial()? {
             self.poll()?;
             let state = start.discrete().clone();
             let state_key = self.state_key(&state)?;
@@ -4406,7 +4431,7 @@ impl<O> Checker<'_, '_, O> {
     /// The exact zone of an initial state the initial node `node` holds.
     fn initial_zone(&self, node: usize) -> Step<Option<Zone>, O> {
         let listed = &self.certificate.nodes[node];
-        for start in self.timed.initial() {
+        for start in self.timed.initial()? {
             let state = start.discrete();
             if self.state_key(state)? != listed.state_key {
                 continue;

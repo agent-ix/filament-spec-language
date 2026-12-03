@@ -158,7 +158,8 @@ impl Fixture {
             ModelSystem::for_alias(subjects[0].simulation.clone(), &self.relation.aliases()[0])
                 .expect("model admits");
         let mut keys: Vec<_> = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| {
                 system
@@ -850,7 +851,10 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     let subjects = fixture.subjects();
     let system =
         ModelSystem::for_alias(subjects[0].simulation.clone(), "V").expect("result-bearing system");
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let ordinary = system.successors(&state).expect("ordinary successors");
     let all = system
         .relation_successors(&state, &Cancel::new())
@@ -912,6 +916,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
         matches!(
             denied.relation_successors(&state, &Cancel::new()),
             Err(fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
                 ..
             })

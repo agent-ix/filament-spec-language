@@ -52,3 +52,6 @@ pub use parity::{
 };
 #[cfg(feature = "test-support")]
 pub use parity::{run_parity_with_reference, ParityClauseCase};
+
+/// Shared native request subset used by corpus execution and parity.
+pub mod native_run_input;

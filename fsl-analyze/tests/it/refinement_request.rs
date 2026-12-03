@@ -326,6 +326,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         &Cancel::new(),
         |payload| replay_refinement_trace(&replay_request, payload),
     )
+    .expect("the fixture native construction succeeds")
     .value
 }
 

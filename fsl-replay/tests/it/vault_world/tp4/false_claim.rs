@@ -73,7 +73,8 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
         },
         &CertificateCheckLimits::default(),
         &Cancel::new(),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         settled,
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {

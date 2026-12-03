@@ -89,6 +89,55 @@ pub(crate) fn replay_with(
     )
 }
 
+fn replay_package_with(
+    fixture: &Fixture,
+    payload: TemporalCounterexample,
+) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let cancel = filament_exact::Cancel::new();
+    let emission = fsl_package::emit_checked(&fixture.package, fsl_package::EmitLimits::fixture())
+        .expect("the package emits");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &fixture.documents.packages,
+        fsl_package::V2ReadLimits::fixture(),
+    )
+    .expect("the strict reader admits the bytes");
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = emission
+        .identity_rows(&admitted, &mut budget)
+        .expect("identity rows")
+        .to_bytes(&admitted)
+        .expect("identities.json");
+    let equality = emission
+        .equality_witness(&admitted, &mut budget)
+        .expect("equality rows")
+        .to_bytes(&admitted)
+        .expect("equality.json");
+    let mut wire = request(
+        &fixture.package,
+        &fixture.temporal_clock_selections,
+        &fixture.documents.document,
+        fixture.documents.snapshot_bytes(),
+        &fixture.unit,
+    );
+    wire.byte_provision.clear();
+    let (node, occurrence) = clause_identity(fixture);
+    fsl_replay::replay_model_trace_from_package(
+        wire,
+        fsl_replay::HandoffSupply {
+            dependencies: &[],
+            identities: &identities,
+            equality: Some(&equality),
+            definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        },
+        &subject_of(fixture),
+        &envelope_at(payload, node, occurrence),
+        None,
+        ReplayLimits::default(),
+        &cancel,
+    )
+}
+
 /// The counterexample EN-1 finds for the fixture's clause.
 pub(crate) fn found(fixture: &Fixture, atom: fn(i64) -> Option<bool>) -> TemporalCounterexample {
     match fixture.decide(atom).expect("checked") {
@@ -437,6 +486,39 @@ fn an_unfair_lasso_refuses_naming_the_constraint() {
     assert_eq!(error.cause(), Some("invalid-value"));
 }
 
+/// Both routes accept the hand-false lasso under its declared empty fairness
+/// set and reject that same payload under a declared weak constraint.
+#[trace("TC-523", "FR-1051-AC-20", "FR-1051-AC-21")]
+#[test]
+fn fairness_admission_is_shared_by_source_and_package_replay() {
+    let free = counter(document_with_ranged_parameter(), "", FORMULA);
+    let fair = counter(
+        document_with_ranged_parameter(),
+        "fair weak M::Counter::inc;",
+        FORMULA,
+    );
+    let payload = found(&free, is_three);
+    assert!(payload.fairness.is_empty());
+    for result in [
+        replay_with(&free, payload.clone()),
+        replay_package_with(&free, payload.clone()),
+    ] {
+        assert_eq!(reproduced(result), Some(0));
+    }
+    for result in [
+        replay_with(&fair, payload.clone()),
+        replay_package_with(&fair, payload.clone()),
+    ] {
+        let (cause, code, tag) = refusal(result);
+        assert!(matches!(
+            cause,
+            ModelTraceRefusal::FairnessSet { payload, recompiled }
+                if payload.is_empty() && recompiled.len() == 1
+        ));
+        assert_eq!((code, tag), (Code::StaleDependency, "content-mismatch"));
+    }
+}
+
 /// Verifies part of FR-128-AC-4: a `clause_node` that names no clause of the
 /// recompiled package refuses `stale_dependency`/`content-mismatch`, and so
 /// does the clause's own node under another occurrence.
@@ -535,7 +617,8 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 &filament_exact::Cancel::new(),
             )
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.label, ResultLabel::Refuted);
     assert!(record.counterexample.is_some());
@@ -582,7 +665,8 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 &filament_exact::Cancel::new(),
             )
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             stale.value,

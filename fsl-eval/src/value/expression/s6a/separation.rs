@@ -18,7 +18,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, Value, ValueArc};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
 pub use fsl_foundation::witness::{
@@ -449,9 +449,11 @@ impl Trail {
             .iter()
             .rev()
             .find(|(recorded, _)| match (recorded, value) {
-                (Value::Collection(left), Value::Collection(right)) => Arc::ptr_eq(left, right),
-                (Value::Composite(left), Value::Composite(right)) => Arc::ptr_eq(left, right),
-                (Value::Option(left), Value::Option(right)) => Arc::ptr_eq(left, right),
+                (Value::Collection(left), Value::Collection(right)) => {
+                    ValueArc::ptr_eq(left, right)
+                }
+                (Value::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
+                (Value::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
                 _ => false,
             })
             .map(|(_, provenance)| provenance)

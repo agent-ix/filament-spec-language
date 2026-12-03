@@ -124,16 +124,8 @@ pub fn probability_proof_document(
     cancel: &Cancel,
     work: Option<&WorkScope>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    probability_proof_document_with_infinite_values(
-        system,
-        claim,
-        item,
-        certificate,
-        &[],
-        limits,
-        cancel,
-        work,
-    )
+    let mut cx = Cx::new(limits, cancel, work);
+    probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
 }
 
 /// Build a proof document while recording positive-infinite reward states
@@ -144,18 +136,15 @@ pub(super) fn probability_proof_document_with_infinite_values(
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&WorkScope>,
+    cx: &mut Cx<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    let mut cx = Cx::new(limits, cancel, work);
     proof_base(
         system,
         claim,
         item,
         certificate,
         positive_infinity_values,
-        &mut cx,
+        cx,
     )
     .map(Base::assemble)
 }

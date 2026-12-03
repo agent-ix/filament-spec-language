@@ -32,6 +32,8 @@ pub struct ContractReplayRequest<'p> {
 /// Why an operation-contract item settles without a check.
 #[derive(Debug)]
 pub enum ContractRefusal {
+    /// Preserve the original native construction stop before evidence exists.
+    Expansion(fsl_eval::simulation::ExpansionStop),
     /// The form or an element it reads lies outside the supported reading.
     Unsupported(ContractForm, ContractCheckUnsupported),
     /// The item reads populations another model's state record cannot carry.
@@ -120,7 +122,7 @@ impl ContractSimulationInput for Simulation<'_> {
 #[implements("FR-1051-AC-4")]
 fn with_target<R>(
     request: &ContractReplayRequest<'_>,
-    read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, InternalFault>,
+    read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     match request.subject.package {
         SubjectPackage::Source { package, .. } => {
@@ -174,7 +176,7 @@ fn with_target<R>(
                         reason,
                     )
                 })?;
-            read(&target).map_err(ContractRefusal::Fault)
+            read(&target).map_err(ContractRefusal::from)
         }
         SubjectPackage::Package(owner) => with_package(request, owner, read),
     }
@@ -185,7 +187,7 @@ fn with_target<R>(
 fn with_package<R>(
     request: &ContractReplayRequest<'_>,
     owner: &PackageModelInput<'_>,
-    read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, InternalFault>,
+    read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let package = owner.package();
     if fsl_package::occurrence_role(request.claim.origin().role().as_str())
@@ -251,7 +253,7 @@ fn with_simulation<R>(
     claim: ContractClaim,
     package: Option<&CheckedPackage>,
     simulation: &Simulation<'_>,
-    read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, InternalFault>,
+    read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, super::ContractCheckError>,
 ) -> Result<R, ContractRefusal> {
     let systems = crate::refinement::open_systems(
         simulation.refinement,
@@ -270,5 +272,19 @@ fn with_simulation<R>(
         concrete: &systems.concrete,
         abstract_system: Some(&systems.abstract_system),
     };
-    read(&target).map_err(ContractRefusal::Fault)
+    read(&target).map_err(ContractRefusal::from)
+}
+
+impl From<super::ContractCheckError> for ContractRefusal {
+    fn from(error: super::ContractCheckError) -> Self {
+        match error {
+            super::ContractCheckError::Expansion(stop) => Self::Expansion(stop),
+            super::ContractCheckError::Fault(fault) => Self::Fault(fault),
+        }
+    }
+}
+impl From<fsl_eval::simulation::ExpansionStop> for ContractRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Expansion(stop)
+    }
 }

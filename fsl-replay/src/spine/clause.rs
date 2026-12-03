@@ -276,7 +276,7 @@ impl std::fmt::Display for OperationName {
 /// FR-109 Inputs' unit: the program source, or an I3 extracted source.
 ///
 /// `#[non_exhaustive]`: the `Extracted` variant exists only under the
-/// `quire-extraction` feature, and Cargo unifies features across a build,
+/// `filament-extraction` feature, and Cargo unifies features across a build,
 /// so a downstream match must not rely on which variants it sees.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -295,7 +295,7 @@ pub enum ClauseRunSource {
     /// identity and path, is the unit `compile` reads. Its declared fence language
     /// must be `ix:native`, or the run reports
     /// [`ClauseDisposition::UnknownLanguage`] at stage `compile`.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     Extracted(fsl_source::ExtractedSource),
 }
 
@@ -322,7 +322,7 @@ impl ClauseRunSource {
                 bytes,
                 language: None,
             },
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::Extracted(extracted) => {
                 let map = extracted.map();
                 let body = map.body();
@@ -904,6 +904,27 @@ impl ClauseDisposition {
         }
     }
 
+    /// Move a native construction failure out before discarding this disposition.
+    /// The hollow replacement is destroyed only; it is never a semantic output.
+    #[implements("FR-356-AC-14", "FR-643-AC-12")]
+    pub(crate) fn take_native_construction(
+        &mut self,
+    ) -> Option<fsl_eval::simulation::model::ClauseOutcome> {
+        let mut current = self;
+        while let Self::ConsumingSlot { original, .. } = current {
+            current = original.as_mut();
+        }
+        match current {
+            Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
+                Some(core::mem::replace(
+                    outcome,
+                    fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// Move an admission failure out before this disposition is discarded or
     /// replaced. The hollow fault is never an emitted result.
     #[implements("FR-356-AC-14")]
@@ -1381,6 +1402,9 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// The original physical allocation failure, with its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// Canonical identity encoding preserved the selected caller allowance.
     #[error(transparent)]
     Encoding(fsl_eval::simulation::EncodingRefusal),
@@ -1456,6 +1480,7 @@ impl TemporalTraceRefusal {
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
+            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::SameStampOrderUnavailable { .. }

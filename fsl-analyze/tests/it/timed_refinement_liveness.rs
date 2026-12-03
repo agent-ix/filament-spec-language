@@ -983,7 +983,8 @@ fn the_item_keeps_the_safety_record_unless_safety_is_proved() {
         &Cancel::new(),
         |_| Ok(ZoneCertificateVerdict::Rejected(rejection.clone())),
         no_replay,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {

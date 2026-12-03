@@ -71,11 +71,11 @@ pub(super) fn replay(
     }
     let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
-    let initial = timed.initial();
+    let initial = timed.initial()?;
     let [current] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
-    let model_initials = system.initial();
+    let model_initials = system.try_initial()?;
     let [model_initial] = model_initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

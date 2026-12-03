@@ -39,7 +39,12 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         ),
         "analysis finds no miss"
     );
-    let initial = product.initial().into_iter().next().expect("initial state");
+    let initial = product
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let activated = product
         .source_steps(&initial)
         .expect("task choices")

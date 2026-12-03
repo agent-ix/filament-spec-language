@@ -112,8 +112,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         filament_eval::FamilyOutcome::Evaluated(
                             filament_exact::Outcome::Completed(value),
                         ) => Decided::Value(value),
-                        outcome => match crate::simulation::model::verdict(&outcome) {
+                        outcome => match crate::simulation::model::verdict(
+                            &outcome,
+                            evaluation.location.as_ref(),
+                        ) {
                             Verdict::Undecided(outcome) => {
+                                if let Some(stop) = outcome.allocation_stop() {
+                                    return Err(stop.into());
+                                }
                                 Decided::Undecided(Box::new(undetermined(&owner, outcome)))
                             }
                             Verdict::True | Verdict::False => return Err(super::broken().into()),
@@ -312,10 +318,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
+                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
                 match crate::simulation::model::verdict(
-                    &self
-                        .evaluate_expression(predicate, frame, &state.model)?
-                        .outcome,
+                    &evaluation.outcome,
+                    evaluation.location.as_ref(),
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,
@@ -418,10 +424,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for record in records {
             if let Some(guard) = &activation.guard {
                 let frame = vec![Some(record.clone()), Some(state.over.clone())];
+                let evaluation = self.evaluate_expression(guard, frame, &state.model)?;
                 match crate::simulation::model::verdict(
-                    &self
-                        .evaluate_expression(guard, frame, &state.model)?
-                        .outcome,
+                    &evaluation.outcome,
+                    evaluation.location.as_ref(),
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,

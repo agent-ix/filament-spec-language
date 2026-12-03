@@ -218,7 +218,10 @@ impl<'a> ModelSystem<'a> {
                 }
             }
         }
-        for state in self.initial_states() {
+        for state in self
+            .initial_states()
+            .map_err(SmtEncodingRefusal::native_construction)?
+        {
             let mismatch = rows
                 .iter()
                 .find(|(population, key, type_key)| {
@@ -277,7 +280,9 @@ impl<'a> ModelSystem<'a> {
                 .iter()
                 .enumerate()
                 .map(|(declared, field)| {
-                    let domain = self.domain_with_clocks(&field.value_type, &references);
+                    let domain = self
+                        .domain_with_clocks(&field.value_type, &references)
+                        .map_err(SmtEncodingRefusal::native_construction)?;
                     let domain_len = domain.as_ref().map(Domain::len);
                     let values = domain
                         .filter(|domain| domain.len() <= MAX_FIELD_VALUES)
@@ -287,7 +292,7 @@ impl<'a> ModelSystem<'a> {
                                 .collect()
                         })
                         .unwrap_or_default();
-                    SymbolicField {
+                    Ok::<_, SmtEncodingRefusal>(SymbolicField {
                         key: field.key.clone(),
                         name: field.name.clone(),
                         value_type: field.value_type.clone(),
@@ -295,9 +300,9 @@ impl<'a> ModelSystem<'a> {
                         declared,
                         domain_len,
                         values,
-                    }
+                    })
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             fields.sort_by(|left, right| left.name.cmp(&right.name));
             let operations = self.symbolic_operations(type_id.clone(), &references)?;
             objects.push(SymbolicObject {
@@ -320,6 +325,7 @@ impl<'a> ModelSystem<'a> {
 
         let initial = self
             .initial_states()
+            .map_err(SmtEncodingRefusal::native_construction)?
             .iter()
             .map(|state| {
                 objects
@@ -401,9 +407,15 @@ impl<'a> ModelSystem<'a> {
                         position,
                     ) {
                         Some(support) => ParameterValues::Values(support.values()),
-                        None => match self.domain_with_clocks(value_type, references) {
+                        None => match self
+                            .domain_with_clocks(value_type, references)
+                            .map_err(SmtEncodingRefusal::native_construction)?
+                        {
                             Some(domain) => ordered(domain, false)?,
-                            None => match self.map_size_with_clocks(value_type, references) {
+                            None => match self
+                                .map_size_with_clocks(value_type, references)
+                                .map_err(SmtEncodingRefusal::native_construction)?
+                            {
                                 Some(size) if size > MAX_DOMAIN => ParameterValues::TooMany(size),
                                 _ => ParameterValues::Unbounded,
                             },
@@ -413,15 +425,21 @@ impl<'a> ModelSystem<'a> {
             }
             let result = match application.declaration.result() {
                 None => ResultValues::None,
-                Some(result_type) => {
-                    ResultValues::Declared(match self.domain_with_clocks(result_type, references) {
+                Some(result_type) => ResultValues::Declared(
+                    match self
+                        .domain_with_clocks(result_type, references)
+                        .map_err(SmtEncodingRefusal::native_construction)?
+                    {
                         Some(domain) => ordered(domain, true)?,
-                        None => match self.map_size_with_clocks(result_type, references) {
+                        None => match self
+                            .map_size_with_clocks(result_type, references)
+                            .map_err(SmtEncodingRefusal::native_construction)?
+                        {
                             Some(size) if size > MAX_DOMAIN => ParameterValues::TooMany(size),
                             _ => ParameterValues::Unbounded,
                         },
-                    })
-                }
+                    },
+                ),
             };
             let applicable =
                 |group: &[ClauseInfo]| -> Result<Vec<&'a CheckedStateClause>, SmtEncodingRefusal> {

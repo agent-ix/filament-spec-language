@@ -20,7 +20,9 @@ pub(crate) fn reachable_states(
 ) -> Vec<fsl_eval::simulation::model::ModelSimState> {
     let mut seen = std::collections::BTreeSet::new();
     let mut states = Vec::new();
-    let mut queue = system.initial();
+    let mut queue = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     while let Some(state) = queue.pop() {
         let key = system
             .state_key(

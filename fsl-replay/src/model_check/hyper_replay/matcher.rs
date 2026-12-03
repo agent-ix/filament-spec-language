@@ -134,7 +134,10 @@ impl<'r, 'p> MatchReader<'r, 'p> {
                     )))
                 }
             };
-            match verdict(&evaluation.outcome) {
+            match verdict(
+                &evaluation.outcome,
+                Some(predicate.condition().0.root().location()),
+            ) {
                 Verdict::True => {}
                 Verdict::False => return Ok(MatchReading::Fails),
                 Verdict::Undecided(outcome) => {

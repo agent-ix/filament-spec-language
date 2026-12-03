@@ -666,7 +666,10 @@ fn optional_abstract_field_rows_preserve_absence_and_unwrap_present_values() {
     let world = RingWorld::with(variant, &ring_is_queue(&rows));
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
-    let expected_empty = abstracted.initial_states()[0].state();
+    let expected_empty = abstracted
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .state();
 
     let empty = ring_state(&concrete, 1, 0, [0, 0]);
     let mapped_empty = map_state(
@@ -721,7 +724,10 @@ fn explicit_option_abstract_field_rows_preserve_none_and_some_values() {
     let world = RingWorld::with(variant, &ring_is_queue(&rows));
     let concrete = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
-    let expected_empty = abstracted.initial_states()[0].state();
+    let expected_empty = abstracted
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .state();
 
     let empty = ring_state(&concrete, 0, 0, [0, 0]);
     let mapped_empty = map_state(
@@ -780,7 +786,10 @@ fn required_option_fields_admit_present_snapshot_values() {
     };
     let world = RingWorld::with(variant, &ring_is_queue(ITEMS_ROW));
     let abstracted = world.abstract_system(UNLIMITED);
-    let initial = abstracted.initial_states()[0].state();
+    let initial = abstracted
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .state();
     let queue = &initial.populations[&key(QUEUE, "queues")]["r"];
     let Some(Value::Option(head)) = queue.fields.get(&key(QUEUE, "Queue/head")) else {
         panic!("the required option field is admitted under its field identity");
@@ -1134,7 +1143,11 @@ fn an_inherited_operation_row_lifts_its_receiver_against_its_target_subtype() {
 
         let concrete = world.concrete_system(UNLIMITED);
         let abstracted = world.abstract_system(UNLIMITED);
-        let pre = concrete.initial_states()[0].state().clone();
+        let pre = concrete
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .state()
+            .clone();
         let mapped = |state: &ModelState| {
             map_state(
                 &refinement,

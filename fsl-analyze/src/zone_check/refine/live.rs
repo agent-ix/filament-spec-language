@@ -403,7 +403,7 @@ impl Product<'_, '_> {
     ) -> Result<Option<Decided>, Halt> {
         let concrete = run.timed.system();
         let mut queue = VecDeque::new();
-        for (index, initial) in run.timed.initial().iter().enumerate() {
+        for (index, initial) in run.timed.initial()?.iter().enumerate() {
             run.poll()?;
             let state = initial.discrete().clone();
             let verdict = crate::model_check::refinement_kernel::check_initial(

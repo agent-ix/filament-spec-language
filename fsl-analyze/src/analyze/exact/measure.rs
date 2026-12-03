@@ -1114,7 +1114,12 @@ fn refute_mean(
         }
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
-    let initials = system.initial();
+    let initials = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let [first] = initials.as_slice() else {
         return not_yet();
     };

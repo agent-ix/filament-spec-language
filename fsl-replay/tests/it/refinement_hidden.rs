@@ -115,7 +115,10 @@ fn initial(world: &World<'_>) -> RefinementPosition {
         &system,
         &world.abstract_system(UNLIMITED),
         0,
-        system.initial_states()[0].state(),
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .state(),
     ));
     assert_eq!(taken, Taken::Stutter);
     position
@@ -214,9 +217,16 @@ fn three_initial_states_and_a_toss_judge_the_hidden_side_both_ways() {
     let world = unit.world(&coin_refines(""));
     let system = world.concrete_system(UNLIMITED);
     let abstracted = world.abstract_system(UNLIMITED);
-    assert_eq!(system.initial_states().len(), 3);
+    assert_eq!(
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .len(),
+        3
+    );
     let verdicts: Vec<StepVerdict> = system
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .enumerate()
         .map(|(index, state)| {

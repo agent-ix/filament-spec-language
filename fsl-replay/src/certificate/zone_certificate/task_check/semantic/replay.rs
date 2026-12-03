@@ -225,6 +225,9 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
         let source = self
             .source
             .initial()
+            .map_err(|stop| {
+                ReplayStop::Product(TaskProductReplayRefusal::TimedSource(stop.into()))
+            })?
             .into_iter()
             .nth(index)
             .ok_or(ReplayStop::Product(TaskProductReplayRefusal::InitialState))?;

@@ -956,6 +956,73 @@ fn the_protocol_is_checked_before_the_refinement_whatever_the_source_order() {
     assert!(found.iter().all(|f| f.refinement_or_none().is_none()));
 }
 
+/// FR-136-AC-11 (TC-541): when an earlier declaration stops S3 before the
+/// protocol clauses, model-only refusals from an abstract-protocol
+/// refinement still follow the unit refusal.
+#[trace("TC-541", "FR-136-AC-11")]
+#[test]
+fn an_abstract_protocol_refinement_keeps_its_refusals_after_the_function_gate() {
+    let refinement = with_refinement_rows(
+        cas_twice(),
+        "\npopulation Spec::counters from Impl::counters;\n",
+    );
+    let body = format!("function Broken using v(x: Integer): Boolean pure {{ x }}\n{refinement}");
+
+    let found = refused(&body, None, RefinementSupport::BUILD);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(
+        found[0].code_and_cause(),
+        (Code::IllTyped, Some("type-mismatch")),
+        "the function refusal stays first: {found:?}"
+    );
+    assert_eq!(found[1].code_and_cause(), CONFLICTING, "{found:?}");
+    assert!(matches!(
+        found[1].refinement(),
+        RefinementCause::Conflicting { .. }
+    ));
+}
+
+/// FR-136-AC-11 (TC-541): a concrete-protocol refinement's model-only
+/// refusals survive the same pre-clause gate.
+#[trace("TC-541", "FR-136-AC-11")]
+#[test]
+fn a_concrete_protocol_refinement_keeps_its_refusals_after_the_function_gate() {
+    let refinement = mutated(
+        &cas_refines_counter(),
+        "step Impl::Counter::beginA -> stutter;",
+        "step Impl::Local::E -> stutter;",
+    );
+    let refinement = with_refinement_rows(
+        refinement,
+        "\npopulation Spec::counters from Impl::counters;\n",
+    );
+    let body = format!(
+        "function Broken using v(x: Integer): Boolean pure {{ x }}\n{}{refinement}",
+        impl_protocol(),
+    );
+
+    let found = refused(&body, None, RefinementSupport::BUILD);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(
+        found[0].code_and_cause(),
+        (Code::IllTyped, Some("type-mismatch")),
+        "the function refusal stays first: {found:?}"
+    );
+    assert_eq!(found[1].code_and_cause(), CONFLICTING, "{found:?}");
+    assert!(matches!(
+        found[1].refinement(),
+        RefinementCause::Conflicting { .. }
+    ));
+}
+
+fn with_refinement_rows(mut body: String, rows: &str) -> String {
+    let closing = body
+        .rfind('}')
+        .expect("a refinement body ends with a brace");
+    body.insert_str(closing, rows);
+    body
+}
+
 impl Found {
     fn refinement_or_none(&self) -> Option<&RefinementCause> {
         match self.refusal.cause.as_ref() {

@@ -721,7 +721,8 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
     use fsl_eval::hyper::StepLabel;
     use fsl_eval::simulation::TransitionSystem;
     let mut states = vec![system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("an initial state")];
@@ -1476,7 +1477,8 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
     let seams = world.seams();
     let system = seams.per_trace()[0];
     let initial = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("an initial state");

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned collection operations and iteration over native storage.
 
+use filament_exact::ValueArc;
 use fsl_eval::value::collections::{
     Absorbed, Finished, Flow, Halt, Iteration, Sequence, Shape, Spec,
 };
 use std::cmp::Ordering;
-use std::sync::Arc;
 
 use filament_checked::node::Visit;
 use filament_exact::{
@@ -259,7 +259,7 @@ pub(super) fn iteration_accumulator(state: &Iteration) -> Option<&Value> {
 
 pub(super) fn iteration_start(
     spec: &Spec<'_>,
-    source: Arc<CollectionValue>,
+    source: ValueArc<CollectionValue>,
     identity: Option<Value>,
     reduce: bool,
     meter: &mut Meter,

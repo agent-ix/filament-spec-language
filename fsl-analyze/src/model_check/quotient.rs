@@ -34,6 +34,7 @@ use filament_semantic_value::fairness::FairnessGranularity;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Strength, Vertex};
 use fsl_eval::simulation::model::ModelKeyExpansionError;
 use fsl_eval::simulation::Permutation;
+use ix_trace_rs::implements;
 
 use super::graph::ProductStateId;
 
@@ -248,6 +249,7 @@ impl<'q, I: Clone + Ord> Analyzer<'q, I> {
             .map_err(|incomplete| QuotientStop::Meter(incomplete.limit_kind))
     }
 
+    #[implements("FR-259-AC-7")]
     fn apply(&mut self, identity: &I, permutation: &Permutation) -> Result<I, QuotientStop> {
         self.charge()?;
         (self.rename)(identity, permutation).map_err(QuotientStop::Rename)
@@ -1565,6 +1567,32 @@ mod tests {
         let analyses = analyzer.analyze(&all).expect("the analysis completes");
         let fair = Analysis::first_fair_in(&analyses).expect("a fair component");
         assert!(fair.states.contains(&ProductStateId(0)));
+    }
+
+    #[trace("FR-259-AC-7")]
+    #[test]
+    fn identity_byte_refusal_survives_quotient_renaming() {
+        let (_, quotient) = configs();
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits(1 << 30));
+        let rename = |_: &String, _: &Permutation| {
+            Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+                EncodingRefusal::Limit(LimitExceeded::new(Setting::IdentityInputBytes, 7, 11)),
+            )))
+        };
+        let mut analyzer = Analyzer::new(&quotient, &[], &rename, &mut meter, &cancel)
+            .expect("the quotient is well formed");
+        let identity = "upd(a)".to_owned();
+        let permutation = swap("a", "b");
+        match analyzer.apply(&identity, &permutation) {
+            Err(QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+                EncodingRefusal::Limit(limit),
+            )))) => assert_eq!(
+                limit,
+                LimitExceeded::new(Setting::IdentityInputBytes, 7, 11)
+            ),
+            other => panic!("expected the original identity byte refusal, got {other:?}"),
+        }
     }
 
     /// FR-153 "Limits": a meter too small for the spanning tree stops the

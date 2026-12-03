@@ -694,6 +694,7 @@ impl ModelSystem<'_> {
     ) -> Result<Value, ExpansionStop> {
         self.reward_read_with_cancel(reward, arguments, cancel)
             .map_err(|failure| match failure {
+                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => stop,
                 super::ProbabilityAdmissionFailure::Evaluation(incomplete) => {
                     exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
                 }
@@ -728,7 +729,12 @@ impl ModelSystem<'_> {
         {
             return Ok(value.clone());
         }
-        match verdict(&evaluation.outcome) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+            Verdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
+                Err(super::ProbabilityAdmissionFailure::NativeConstruction(
+                    ExpansionStop::allocation(requested),
+                ))
+            }
             Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
                 Err(super::ProbabilityAdmissionFailure::Evaluation(incomplete))
             }
@@ -811,6 +817,12 @@ impl ModelSystem<'_> {
     ) -> Result<(), AdmissionFailure> {
         self.check_rewards_metered(cancel)
             .map_err(|failure| match failure {
+                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+                    match stop.allocation_record() {
+                        Some(record) => AdmissionFailure::Incomplete(Box::new(record)),
+                        None => super::fault("ordinary-native-construction-fault"),
+                    }
+                }
                 super::ProbabilityAdmissionFailure::Admission(failure) => failure,
                 super::ProbabilityAdmissionFailure::Evaluation(_) => {
                     AdmissionFailure::Incomplete(Box::new(super::record(

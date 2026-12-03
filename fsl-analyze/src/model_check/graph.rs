@@ -629,6 +629,7 @@ where
 /// `state` canonicalised under `group` by `system`'s hook, with the
 /// permutation that maps it there: `state` and the identity under the
 /// trivial group.
+#[implements("FR-259-AC-7")]
 fn canonical<S: TransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
@@ -641,6 +642,7 @@ fn canonical<S: TransitionSystem>(
     match system.canonical_with_identity(&state, group, identity) {
         Some(result) => result,
         None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
+            allocation_requested: None,
             cause: NOT_OFFERED,
             limit: None,
         })),
