@@ -1405,7 +1405,6 @@ impl Emitter<'_, '_, '_> {
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
-    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn evaluation_continuation(
         &mut self,
         node: CheckedNode<'_>,
@@ -1431,6 +1430,7 @@ impl Emitter<'_, '_, '_> {
         signature.params.extend([
             AbiParam::new(pointer),
             AbiParam::new(types::I64),
+            AbiParam::new(pointer),
             AbiParam::new(pointer),
         ]);
         signature.returns.push(AbiParam::new(types::I64));

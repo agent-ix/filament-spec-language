@@ -237,11 +237,21 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     });
     let cancel_for_thread = cancel.clone();
     let observed_for_thread = observed_charges.clone();
+    let finished = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let finished_for_thread = finished.clone();
     let canceller = std::thread::spawn(move || {
-        while observed_for_thread.load(std::sync::atomic::Ordering::Relaxed) < 100 {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while observed_for_thread.load(std::sync::atomic::Ordering::Relaxed) < 100
+            && !finished_for_thread.load(std::sync::atomic::Ordering::Relaxed)
+            && std::time::Instant::now() < deadline
+        {
             std::thread::yield_now();
         }
-        cancel_for_thread.cancel(CancelCause::Requested);
+        if !finished_for_thread.load(std::sync::atomic::Ordering::Relaxed)
+            && observed_for_thread.load(std::sync::atomic::Ordering::Relaxed) >= 100
+        {
+            cancel_for_thread.cancel(CancelCause::Requested);
+        }
     });
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
     let stopped = prepared.call(
@@ -255,6 +265,7 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
         &mut run,
         &cancel,
     );
+    finished.store(true, std::sync::atomic::Ordering::Relaxed);
     canceller
         .join()
         .expect("the cancellation request completes");
