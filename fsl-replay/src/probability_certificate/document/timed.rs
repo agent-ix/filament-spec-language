@@ -6911,6 +6911,7 @@ fn admit_workload(
 
 /// Borrow the original declaration's support through the caller's native
 /// operation matcher. No conditioning or selected Given vector participates.
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
 pub(super) fn discrete_delay_ref_with<'a, C, E>(
     system: &'a ModelSystem<'_>,
     operation: &str,
@@ -6933,6 +6934,7 @@ pub(super) fn discrete_delay_ref_with<'a, C, E>(
     Ok(None)
 }
 
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
 fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rational, Rational)>> {
     let result = discrete_delay_ref_with(
         system,

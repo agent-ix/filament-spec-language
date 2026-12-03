@@ -646,6 +646,7 @@ pub(super) fn class_row_successors(
     clippy::too_many_arguments,
     reason = "Original native source and admission callbacks stay with their caller."
 )]
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
 pub(super) fn class_timer_cap_with<C, E>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,

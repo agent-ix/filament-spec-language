@@ -508,6 +508,14 @@ pub(super) fn laws_at_fire(
 /// Prove the complete offered policy, one original public Given vector at a
 /// time. Law alternatives establish existence and carry no probability mass.
 /// The caller separately authenticates the actual Tick/Class action role.
+#[implements(
+    "FR-202-AC-8",
+    "FR-196-AC-31",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 pub(super) fn admit_policy_at_point(
     ready: &Frame,
     actual: &TimedState,
@@ -637,6 +645,14 @@ pub(super) fn admit_policy_at_point(
 
 /// Apply one supplied row before its minimum is labelled. The caller supplies
 /// the same complete original cell/windows and authenticates the actual Ready.
+#[implements(
+    "FR-202-AC-8",
+    "FR-204-AC-9",
+    "FR-204-AC-11",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 pub(super) fn restrict_policy_row(
     cell: &mut law_cell::LawCell,
     ages: &[law_cell::Age],
@@ -687,6 +703,7 @@ pub(super) fn restrict_policy_row(
     )
 }
 
+#[implements("FR-202-AC-8", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
 fn policy_row_coverage(
     inventory: &[PhysicalChoice],
     row: &crate::FreeDelayActionRow,
@@ -734,6 +751,7 @@ fn policy_row_coverage(
     Ok(true)
 }
 
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-33")]
 fn policy_timer_cap(
     ready: &Frame,
     source: &super::SourceContext<'_, '_, '_>,
@@ -791,6 +809,7 @@ fn policy_timer_cap(
     )
 }
 
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-33")]
 fn policy_class_chain(
     ready: &Frame,
     maximum: u32,
@@ -851,6 +870,7 @@ fn policy_class_chain(
     Ok((timer, chain))
 }
 
+#[implements("FR-204-AC-9", "FR-204-AC-11", "FR-921-AC-33")]
 fn policy_classes_valid(
     row: &crate::FreeDelayActionRow,
     chain: &[super::CheckerRegion],
@@ -927,6 +947,14 @@ fn policy_classes_valid(
     Ok(false)
 }
 
+#[implements(
+    "FR-202-AC-8",
+    "FR-204-AC-9",
+    "FR-204-AC-11",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
 fn restrict_policy_row_with(
     cell: &mut law_cell::LawCell,
     ages: &[law_cell::Age],

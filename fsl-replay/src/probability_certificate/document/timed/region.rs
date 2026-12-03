@@ -487,6 +487,7 @@ impl CheckerRegion {
 
     /// The same native race-clock append with original caller admission before
     /// either enlarged vector is allocated.
+    #[implements("FR-204-AC-9", "FR-204-AC-45")]
     pub(super) fn with_race_clock_with_budget(
         &self,
         cap: u64,
@@ -521,6 +522,7 @@ impl CheckerRegion {
         Ok(Some(Self { caps, cells }.append_race_clock(cap)))
     }
 
+    #[implements("FR-204-AC-9")]
     fn append_race_clock(mut self, cap: u64) -> Self {
         self.caps.push(cap);
         self.cells.push(Cell {
