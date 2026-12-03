@@ -21,7 +21,7 @@ fn fixture(body: &str) -> (ComposedUnit, fsl_semantics::model::intake::PackageIn
          profile v = \"filament.model.complete/v1\";\n\
          profile inf = \"filament.temporal.infinite-trace/v1\";\n\
          model Config = \"example/config-version\";\n\
-         function read using v(x: Config::ConfigVersion): Int[0,1000] pure {{ let held = x in held.versionNumber }}\n\
+         function read using v(x: Config::ConfigVersion): Integer pure {{ let held = x in convert<Integer>(held.versionNumber) }}\n\
          hyper Reads using inf over behaviours (v: Config::ConfigVersion) \
          forall trace a of Config forall trace b of Config {{ always holds({body}) }}\n"
     );
