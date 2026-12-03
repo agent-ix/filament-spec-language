@@ -1350,7 +1350,10 @@ dependencies = [
 name = "fsl-hybrid-reference"
 version = "0.1.0"
 dependencies = [
+ "filament-checked",
  "filament-exact",
+ "filament-semantic-value",
+ "filament-walk",
  "fsl-foundation",
  "fsl-replay",
  "fsl-semantics",

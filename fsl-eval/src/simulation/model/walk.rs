@@ -221,9 +221,13 @@ impl CandidateCount {
 
 /// One object of the expanded state.
 pub struct Row {
+    /// The declared population supplying this object row.
     pub population: DeclarationKey,
+    /// The object's declared key.
     pub key: String,
+    /// Its admitted native model reference.
     pub reference: ObjectReference,
+    /// The object's most-specific type declaration.
     pub type_key: DeclarationKey,
 }
 

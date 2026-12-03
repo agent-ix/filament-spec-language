@@ -1644,6 +1644,66 @@ pub fn probe() { Body::probe_flowpipe(); }",
     ]);
 }
 
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
+fn native_hyper_data_does_not_admit_product_or_key_derivation() {
+    const HYPER_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::hyper::product::HyperState",
+            "fsl_eval::hyper::product::HyperKey",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod hyper { pub mod product {
+pub struct HyperState; impl HyperState { pub fn new() {} }
+pub struct HyperKey; impl HyperKey { pub fn of() {} pub fn encode_into() {} }
+pub struct HyperProduct; impl HyperProduct { pub fn new() {} }
+} }",
+    );
+    fixture.checker(
+        "use fsl_eval::hyper::product::{HyperState, HyperKey};
+pub fn probe() {
+    HyperState::new();
+    HyperKey::of();
+    HyperKey::encode_into();
+    fsl_eval::hyper::product::HyperProduct::new();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: HYPER_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::hyper::product::HyperKey::encode_into outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::hyper::product::HyperKey::of outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::hyper::product::HyperProduct::new outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::hyper::product::HyperState::new outside the trusted base: fsl-replay/src/certificate.rs:3",
+    ]);
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_changed_native_hyper_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_eval::hyper::product::HyperState`",
+        "- `fsl_eval::hyper::product::HyperProduct`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_eval::hyper::product::HyperProduct, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_eval::hyper::product::HyperState, FR-1051 does not"));
+}
+
 #[trace("FR-1051-AC-9")]
 #[test]
 fn a_changed_table_is_named() {

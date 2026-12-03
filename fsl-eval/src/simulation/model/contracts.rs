@@ -17,8 +17,11 @@ use crate::value::ClauseSetOutcome;
 
 /// How one clause evaluation decided.
 pub enum Verdict {
+    /// The evaluated clause returned Boolean true.
     True,
+    /// The evaluated clause returned Boolean false.
     False,
+    /// The original non-Boolean, partial or incomplete outcome.
     Undecided(ClauseOutcome),
 }
 

@@ -102,9 +102,13 @@ pub struct WireBox(pub Vec<(String, ExactInterval)>);
 pub struct WireStep {
     /// The mode's position in the model.
     pub mode: usize,
+    /// The step's original time interval.
     pub time: ExactInterval,
+    /// Its end-state enclosure in declared variable order.
     pub bx: WireBox,
+    /// Its supplied a-priori enclosure for the Picard rule.
     pub apriori: WireBox,
+    /// The exact integration step size.
     pub step: Rational,
     /// `{dwell, transition}` of a flowpipe jump step.
     pub from: Option<(usize, usize)>,
@@ -115,7 +119,9 @@ pub struct WireStep {
 pub enum Body {
     /// One box per mode, in the model's mode order.
     Inductive(Vec<WireBox>),
+    /// The supplied flowpipe steps, including jump provenance.
     Flowpipe(Vec<WireStep>),
+    /// The supplied witness traces and their step order.
     Witness(Vec<Vec<WireStep>>),
 }
 

@@ -34,7 +34,9 @@ pub enum ReferenceBinding {
     /// The key belongs to the subject's universe, but no initial state holds
     /// it. Read it against each evaluated state.
     CreatedObject {
+        /// The literal's admitted effective object type.
         object_type: EffectiveId,
+        /// Its declared object key within that type's universe.
         identity: String,
         /// The stable absent-key locus, selected from universe occurrences.
         population: filament_checked::key::DeclarationKey,
@@ -102,6 +104,7 @@ impl ReferenceBindings {
             .collect()
     }
 
+    /// The stored resolution for this admitted type and literal identity.
     pub fn get(&self, object_type: &EffectiveId, identity: &[u8]) -> Option<&ReferenceBinding> {
         self.additional
             .iter()
