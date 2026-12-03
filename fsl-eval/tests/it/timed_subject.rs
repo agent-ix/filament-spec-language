@@ -1789,7 +1789,10 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
     .unwrap_or_else(|refusals| panic!("the timed unit checks: {refusals:?}"));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed model");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the original timed initial states complete")
+        .remove(0);
     let expansion = timed
         .guarded_expansion(initial.discrete())
         .expect("the state expands");
