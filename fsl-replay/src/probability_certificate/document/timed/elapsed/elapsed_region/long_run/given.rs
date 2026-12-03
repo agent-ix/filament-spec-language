@@ -225,7 +225,7 @@ fn conditioned_racers_with(
                     .iter()
                     .map(|slot| caps.get(*slot).copied().ok_or_else(unavailable))
                     .collect::<Result<Vec<_>, _>>()?;
-                let (mut cell, ages) = LawCell::new(
+                let (mut cell, ages) = LawCell::new_for_actual_ready(
                     &ready.region,
                     &ready.live_slots,
                     &live_caps,
@@ -869,15 +869,8 @@ pub(super) fn remaining_choices(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(Vec<PhysicalChoice>, Vec<Schedule>), Error> {
-    if original.windows(2).any(|pair| pair[0] >= pair[1])
-        || remaining.windows(2).any(|pair| pair[0] >= pair[1])
-        || remaining
-            .iter()
-            .any(|schedule| original.binary_search(schedule).is_err())
-    {
-        return Err(unavailable());
-    }
-    let mut choices = match actual {
+    validate_remaining(original, remaining)?;
+    let choices = match actual {
         None => physical_choices(frame, source.timed, source.scale, budget)?,
         Some(point) => {
             if super::discrete_key(source.timed, &frame.state, budget)?
@@ -889,6 +882,17 @@ pub(super) fn remaining_choices(
             super::physical_choices_at_point(point, &templates, source.timed, budget)?
         }
     };
+    remaining_from_qualified(choices, original, remaining, workload, budget)
+}
+
+fn remaining_from_qualified(
+    mut choices: Vec<PhysicalChoice>,
+    original: &[Schedule],
+    remaining: &[Schedule],
+    workload: bool,
+    budget: &mut Budget<'_>,
+) -> Result<(Vec<PhysicalChoice>, Vec<Schedule>), Error> {
+    validate_remaining(original, remaining)?;
     choices.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
     let mut disabled = budget.vector(remaining.len())?;
     if !workload || choices.is_empty() {
@@ -899,6 +903,18 @@ pub(super) fn remaining_choices(
         }
     }
     Ok((choices, disabled))
+}
+
+fn validate_remaining(original: &[Schedule], remaining: &[Schedule]) -> Result<(), Error> {
+    if original.windows(2).any(|pair| pair[0] >= pair[1])
+        || remaining.windows(2).any(|pair| pair[0] >= pair[1])
+        || remaining
+            .iter()
+            .any(|schedule| original.binary_search(schedule).is_err())
+    {
+        return Err(unavailable());
+    }
+    Ok(())
 }
 
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -936,6 +952,7 @@ pub(super) fn ordered_tree(
         cell.fork(budget)?,
         prefire,
         None,
+        None,
         ages,
         original,
         Some(initial_choices),
@@ -968,9 +985,41 @@ pub(super) fn ordered_trees_at_point(
         cell,
         frame,
         Some(point),
+        None,
         ages,
         original,
         Some(choices),
+        source,
+        budget,
+    )
+}
+
+/// Complete an already policy-restricted original law at the actual Ready
+/// fiber, leaving winner and proposals existential throughout the same stack.
+pub(super) fn ordered_trees_at_ready(
+    cell: LawCell,
+    ready: &Frame,
+    actual_ready: &TimedState,
+    ages: &[law_cell::Age],
+    due: &[Schedule],
+    inventory: &[PhysicalChoice],
+    scheduler: &fsl_semantics::check::ProbScheduler,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<LawCell>, Error> {
+    super::plans::authenticate_ready(ready, actual_ready, source, budget)?;
+    if due.is_empty() {
+        return Err(unavailable());
+    }
+    validate_remaining(due, due)?;
+    ordered_trees_with(
+        cell,
+        ready,
+        None,
+        Some((actual_ready, inventory, scheduler)),
+        ages,
+        due,
+        None,
         source,
         budget,
     )
@@ -1032,6 +1081,11 @@ fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,
     actual: Option<&TimedState>,
+    symbolic: Option<(
+        &TimedState,
+        &[PhysicalChoice],
+        &fsl_semantics::check::ProbScheduler,
+    )>,
     before: &[law_cell::Age],
     remaining: &[Schedule],
     initial_choices: Option<&[super::PhysicalChoice]>,
@@ -1061,11 +1115,34 @@ fn ordered_trees_with(
     let mut complete = Vec::new();
     while let Some((cell, mut pending)) = candidates.pop() {
         let Some((frame, actual, before, remaining, initial)) = pending.pop() else {
+            if let Some((ready, _, _)) = symbolic {
+                if !cell.contains_ready(ready.clocks(), scale, budget)? {
+                    continue;
+                }
+            }
             budget.reserve_vector(&mut complete, 1)?;
             complete.push(cell);
             continue;
         };
         budget.work(1)?;
+        if let Some((ready, inventory, scheduler)) = symbolic {
+            if !cell.contains_ready(ready.clocks(), scale, budget)? {
+                continue;
+            }
+            for branch in symbolic_node(
+                cell, &frame, &before, &remaining, initial, pending, inventory, scheduler, source,
+                budget,
+            )?
+            .into_iter()
+            .rev()
+            {
+                if branch.0.contains_ready(ready.clocks(), scale, budget)? {
+                    budget.reserve_vector(&mut candidates, 1)?;
+                    candidates.push(branch);
+                }
+            }
+            continue;
+        }
         let representative;
         let point = match actual.as_ref() {
             Some(point) => point,
@@ -1222,4 +1299,321 @@ fn ordered_trees_with(
         }
     }
     Ok(complete)
+}
+
+fn fork_choices(
+    choices: &[PhysicalChoice],
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    let mut result = budget.vector(choices.len())?;
+    for choice in choices {
+        result.push(choice.fork(timed, budget)?);
+    }
+    Ok(result)
+}
+
+/// Disjoint truth cases for one native conjunction, preserving a false
+/// prefix without constraining unread atoms after its first false atom.
+fn split_conjunction(
+    cell: LawCell,
+    ages: &[law_cell::Age],
+    atoms: &[fsl_eval::simulation::model::PlaceConstraint],
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(bool, LawCell)>, Error> {
+    let mut cases = budget.vector(1)?;
+    cases.push((true, cell));
+    for atom in atoms {
+        let mut next = Vec::new();
+        for (holds, cell) in cases {
+            if holds {
+                for branch in cell.split_atom(None, ages, atom, scale, budget)? {
+                    budget.reserve_vector(&mut next, 1)?;
+                    next.push(branch);
+                }
+            } else {
+                budget.reserve_vector(&mut next, 1)?;
+                next.push((false, cell));
+            }
+        }
+        cases = next;
+    }
+    Ok(cases)
+}
+
+/// The native post condition is its guard disjunction followed by the
+/// invariants on its simultaneous carry/reset image.
+fn split_post(
+    cell: LawCell,
+    before: &[law_cell::Age],
+    pre_live: &[bool],
+    post: &fsl_eval::simulation::model::GuardedStep,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(bool, LawCell)>, Error> {
+    let mut cases = budget.vector(1)?;
+    cases.push((false, cell));
+    for part in post.parts() {
+        let mut next = Vec::new();
+        for (holds, cell) in cases {
+            if holds {
+                budget.reserve_vector(&mut next, 1)?;
+                next.push((true, cell));
+            } else {
+                for branch in split_conjunction(cell, before, part, source.scale, budget)? {
+                    budget.reserve_vector(&mut next, 1)?;
+                    next.push(branch);
+                }
+            }
+        }
+        cases = next;
+    }
+    let mut result = Vec::new();
+    for (holds, cell) in cases {
+        if holds {
+            let after =
+                law_cell::post_ages(source.timed, pre_live, before, post, source.scale, budget)?;
+            let invariants = budget.invariants(source.timed, post.post())?;
+            for branch in split_conjunction(cell, &after, &invariants, source.scale, budget)? {
+                budget.reserve_vector(&mut result, 1)?;
+                result.push(branch);
+            }
+        } else {
+            budget.reserve_vector(&mut result, 1)?;
+            result.push((false, cell));
+        }
+    }
+    Ok(result)
+}
+
+/// Partition before deciding enabledness, so no conditional positive draw
+/// or PM2 identity disappears through an existential post selection.
+fn symbolic_choices(
+    cell: LawCell,
+    frame: &Frame,
+    ages: &[law_cell::Age],
+    remaining: &[Schedule],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(LawCell, Vec<PhysicalChoice>)>, Error> {
+    let mut templates = super::physical_templates(frame, source.timed, budget)?;
+    templates.retain(|choice| remaining.binary_search(&choice.schedule).is_ok());
+    let mut empty = fork_choices(&templates, source.timed, budget)?;
+    for choice in &mut empty {
+        for draw in &mut choice.draws {
+            draw.posts.clear();
+        }
+    }
+    let pre_live = budget.live_places(source.timed, &frame.state)?;
+    let mut cases = budget.vector(1)?;
+    cases.push((cell, empty));
+    for (choice_at, choice) in templates.iter().enumerate() {
+        for (draw_at, draw) in choice.draws.iter().enumerate() {
+            if draw.probability.is_zero() {
+                continue;
+            }
+            for post in &draw.posts {
+                let mut next = Vec::new();
+                for (cell, choices) in cases {
+                    for (holds, cell) in split_post(cell, ages, &pre_live, post, source, budget)? {
+                        let mut selected = fork_choices(&choices, source.timed, budget)?;
+                        if holds {
+                            let posts = &mut selected
+                                .get_mut(choice_at)
+                                .ok_or_else(unavailable)?
+                                .draws
+                                .get_mut(draw_at)
+                                .ok_or_else(unavailable)?
+                                .posts;
+                            budget.reserve_vector(posts, 1)?;
+                            posts.push(budget.step_copy(source.timed, post)?);
+                        }
+                        budget.reserve_vector(&mut next, 1)?;
+                        next.push((cell, selected));
+                    }
+                }
+                cases = next;
+            }
+        }
+    }
+    for (_, choices) in &mut cases {
+        choices.retain(|choice| {
+            choice
+                .draws
+                .iter()
+                .all(|draw| draw.probability.is_zero() || !draw.posts.is_empty())
+        });
+    }
+    Ok(cases)
+}
+
+/// Expand one pending node of the original causal stack. This mode reads
+/// native data and symbolic clock images, never the Frame geometry as time.
+fn symbolic_node(
+    cell: LawCell,
+    frame: &Frame,
+    before: &[law_cell::Age],
+    remaining: &[Schedule],
+    initial: bool,
+    pending: Vec<PendingTree>,
+    inventory: &[PhysicalChoice],
+    scheduler: &fsl_semantics::check::ProbScheduler,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(LawCell, Vec<PendingTree>)>, Error> {
+    use fsl_semantics::check::ProbScheduler;
+    let workload = match scheduler {
+        ProbScheduler::Every => None,
+        ProbScheduler::Workload(name) => Some(name.as_str()),
+    };
+    let mut result = Vec::new();
+    let pre_live = budget.live_places(source.timed, &frame.state)?;
+    for (cell, choices) in symbolic_choices(cell, frame, before, remaining, source, budget)? {
+        if initial
+            && remaining
+                .iter()
+                .any(|schedule| !choices.iter().any(|choice| &choice.schedule == schedule))
+        {
+            continue;
+        }
+        let (choices, disabled) =
+            remaining_from_qualified(choices, remaining, remaining, workload.is_some(), budget)?;
+        let mut branches = budget.vector(1)?;
+        branches.push((cell, fork_pending(&pending, source.timed, budget)?));
+        // Every owns an existential identity/neutral selection. Workload owns
+        // every positive PM2 outcome, all with the immutable Ready denominator.
+        if workload.is_none() || choices.is_empty() {
+            for schedule in &disabled {
+                for (cell, pending) in &branches {
+                    let next = queue_symbolic_post(
+                        frame, None, before, remaining, schedule, pending, source, budget,
+                    )?;
+                    budget.reserve_vector(&mut result, 1)?;
+                    result.push((cell.fork(budget)?, next));
+                }
+                if workload.is_some() {
+                    break;
+                }
+            }
+        }
+        let probabilities = workload
+            .map(|name| {
+                super::workload::selection_probabilities(
+                    inventory, remaining, &choices, name, source, budget,
+                )
+            })
+            .transpose()?;
+        for (at, choice) in choices.iter().enumerate() {
+            if let Some(values) = &probabilities {
+                if values.get(at).ok_or_else(unavailable)?.is_zero() {
+                    continue;
+                }
+            }
+            let mut selected = Vec::new();
+            for (cell, pending) in &branches {
+                let cells = match workload {
+                    Some(_) => super::workload::qualify_post_effects_in_cell(
+                        cell.fork(budget)?,
+                        frame,
+                        before,
+                        choice,
+                        source,
+                        budget,
+                    )?,
+                    None => {
+                        let mut cells = budget.vector(1)?;
+                        cells.push(cell.fork(budget)?);
+                        cells
+                    }
+                };
+                for cell in cells {
+                    budget.reserve_vector(&mut selected, 1)?;
+                    selected.push((cell, fork_pending(pending, source.timed, budget)?));
+                }
+            }
+            for draw in &choice.draws {
+                if draw.probability.is_zero() {
+                    continue;
+                }
+                let mut alternatives = Vec::new();
+                for (cell, pending) in selected {
+                    for post in &draw.posts {
+                        let after = law_cell::post_ages(
+                            source.timed,
+                            &pre_live,
+                            before,
+                            post,
+                            source.scale,
+                            budget,
+                        )?;
+                        let next = queue_symbolic_post(
+                            frame,
+                            Some(post),
+                            &after,
+                            remaining,
+                            &choice.schedule,
+                            &pending,
+                            source,
+                            budget,
+                        )?;
+                        budget.reserve_vector(&mut alternatives, 1)?;
+                        alternatives.push((cell.fork(budget)?, next));
+                    }
+                }
+                selected = alternatives;
+            }
+            if workload.is_some() {
+                branches = selected;
+            } else {
+                for branch in selected {
+                    budget.reserve_vector(&mut result, 1)?;
+                    result.push(branch);
+                }
+            }
+        }
+        if workload.is_some() && !choices.is_empty() {
+            for branch in branches {
+                budget.reserve_vector(&mut result, 1)?;
+                result.push(branch);
+            }
+        } else if remaining.is_empty() {
+            for branch in branches {
+                budget.reserve_vector(&mut result, 1)?;
+                result.push(branch);
+            }
+        }
+    }
+    Ok(result)
+}
+
+fn queue_symbolic_post(
+    frame: &Frame,
+    post: Option<&fsl_eval::simulation::model::GuardedStep>,
+    ages: &[law_cell::Age],
+    remaining: &[Schedule],
+    selected: &Schedule,
+    pending: &[PendingTree],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PendingTree>, Error> {
+    let mut rest = budget.vector(remaining.len())?;
+    for schedule in remaining {
+        if schedule != selected {
+            rest.push(super::SourceAction::fork_schedule(schedule, budget)?);
+        }
+    }
+    if rest.len() >= remaining.len() {
+        return Err(unavailable());
+    }
+    let mut next = fork_pending(pending, source.timed, budget)?;
+    if !rest.is_empty() {
+        let mut frame = frame.fork(source.timed, budget)?;
+        if let Some(post) = post {
+            frame.state = budget.state_copy(source.timed, post.post())?;
+        }
+        budget.reserve_vector(&mut next, 1)?;
+        next.push((frame, None, LawCell::fork_ages(ages, budget)?, rest, false));
+    }
+    Ok(next)
 }

@@ -178,6 +178,31 @@ impl Zone<Integer> {
         budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        Self::universe_domains_with_budget(dim, 0, budget, cancel)
+    }
+
+    /// The same admitted universe, with only source origins `1..source_end`
+    /// permitted to be signed. Proposals and the winner remain nonnegative.
+    pub(crate) fn universe_with_signed_origins_with_budget(
+        dim: usize,
+        source_end: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        if source_end > dim {
+            return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "source origin domain",
+            ));
+        }
+        Self::universe_domains_with_budget(dim, source_end, budget, cancel)
+    }
+
+    fn universe_domains_with_budget(
+        dim: usize,
+        source_end: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
         use fsl_eval::simulation::model::ModelKeyError;
         let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
         let scope = crate::probability_certificate::ModelKeyScope::new(
@@ -191,7 +216,7 @@ impl Zone<Integer> {
         }
         let mut cells = scope.vector(count)?;
         cells.resize(count, None);
-        Ok(Self::universe_in(dim, cells))
+        Ok(Self::universe_in(dim, cells, source_end))
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -647,15 +672,17 @@ impl<W: Exact> Zone<W> {
     /// The zone of every valuation with every clock non-negative.
     #[implements("FSpec-FR-725-AC-16")]
     pub fn universe(dim: usize) -> Self {
-        Self::universe_in(dim, vec![None; dim * dim])
+        Self::universe_in(dim, vec![None; dim * dim], 0)
     }
 
     #[implements("FSpec-FR-725-AC-16")]
-    fn universe_in(dim: usize, cells: Vec<Cell<W>>) -> Self {
+    fn universe_in(dim: usize, cells: Vec<Cell<W>>, source_end: usize) -> Self {
         let mut zone = Self { dim, cells };
         for k in 0..dim {
             zone.cells[k * dim + k] = zero_le();
-            zone.cells[k] = zero_le();
+            if k == 0 || k >= source_end {
+                zone.cells[k] = zero_le();
+            }
         }
         zone
     }
@@ -2034,6 +2061,105 @@ mod proofs;
 mod funded_bound_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn signed_source_universe_preserves_ordinary_matrix_prefix_and_stop_order() {
+        use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+        use fsl_eval::simulation::model::ModelKeyError;
+        let cancel = filament_exact::Cancel::new();
+        let build = |signed: Option<usize>, ceiling| {
+            let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+                .with_cancel(cancel.clone());
+            let mut storage = 41;
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, ceiling, &cancel);
+            let result = match signed {
+                Some(end) => {
+                    Zone::universe_with_signed_origins_with_budget(4, end, &mut admission, &cancel)
+                }
+                None => Zone::universe_with_budget(4, &mut admission, &cancel),
+            }
+            .map_err(|error| admission.refusal(error));
+            drop(admission);
+            (result, storage)
+        };
+        let (ordinary, spent) = build(None, 8_000_000);
+        let ordinary = ordinary.unwrap();
+        for end in [0, 1] {
+            let (same, used) = build(Some(end), 8_000_000);
+            assert_eq!(
+                same.unwrap(),
+                ordinary,
+                "no signed origins preserves every original matrix cell"
+            );
+            assert_eq!(
+                used, spent,
+                "the original admitted allocation schedule remains identical"
+            );
+        }
+        let (signed, used) = build(Some(3), spent);
+        let mut signed = signed.unwrap();
+        assert_eq!(used, spent);
+        assert_eq!(signed.bound(0, 1).unwrap(), None);
+        assert_eq!(signed.bound(0, 2).unwrap(), None);
+        assert_eq!(
+            signed.bound(0, 3).unwrap(),
+            Some((Integer::from(0_u64), false))
+        );
+        signed
+            .constrain(1, 0, &Integer::from(-1000_i64), false)
+            .unwrap();
+        assert!(
+            !signed.is_empty(),
+            "source origins may be negative without making proposals negative"
+        );
+        let mut ordinary = ordinary;
+        ordinary
+            .constrain(1, 0, &Integer::from(-1000_i64), false)
+            .unwrap();
+        assert!(
+            ordinary.is_empty(),
+            "the original universe still requires nonnegative clocks"
+        );
+        let (denied, retained) = build(Some(3), spent - 1);
+        assert!(matches!(
+            denied,
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        assert_eq!(
+            retained, 41,
+            "one original matrix reservation is refused before growth"
+        );
+        assert!(
+            build(Some(5), 8_000_000).0.is_err(),
+            "the signed domain cannot reach outside the native matrix"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let (stopped, retained) = build(Some(3), 41);
+        assert!(matches!(
+            stopped,
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+        assert_eq!(retained, 41);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+            .with_cancel(cancel.clone());
+        let mut retained = 41;
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(&mut meter, &mut retained, 41, &cancel);
+        assert!(matches!(
+            Zone::universe_with_signed_origins_with_budget(4, 3, &mut admission, &cancel),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+    }
 
     #[trace("FR-204-AC-45")]
     #[test]

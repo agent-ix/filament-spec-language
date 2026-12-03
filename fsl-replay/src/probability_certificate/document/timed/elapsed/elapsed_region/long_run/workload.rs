@@ -86,6 +86,26 @@ pub(super) fn note_choices(
     Ok(())
 }
 
+fn same_data_effect(
+    left: &GuardedStep,
+    right: &GuardedStep,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<bool, Error> {
+    Ok(
+        discrete_key(timed, left.post(), budget)? == discrete_key(timed, right.post(), budget)?
+            && left.task_releases() == right.task_releases(),
+    )
+}
+
+fn carried_slot(step: &GuardedStep, slot: usize) -> usize {
+    step.carries()
+        .iter()
+        .rev()
+        .find(|(to, _)| *to == slot)
+        .map_or(slot, |(_, from)| *from)
+}
+
 /// Physical post equivalence is over the whole actual source region, including
 /// exact point equalities. Saturated values and closure corners prove no equality.
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
@@ -98,9 +118,7 @@ fn same_effect(
     scale: u64,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
-    if discrete_key(timed, left.post(), budget)? != discrete_key(timed, right.post(), budget)?
-        || left.task_releases() != right.task_releases()
-    {
+    if !same_data_effect(left, right, timed, budget)? {
         return Ok(false);
     }
     for (slot, place) in timed.places().iter().enumerate() {
@@ -120,13 +138,7 @@ fn same_effect(
             .rev()
             .find(|(to, _)| *to == slot)
             .map(|(_, value)| value);
-        let source = |step: &GuardedStep| {
-            step.carries()
-                .iter()
-                .rev()
-                .find(|(to, _)| *to == slot)
-                .map_or(slot, |(_, from)| *from)
-        };
+        let source = |step: &GuardedStep| carried_slot(step, slot);
         let coordinate = |from: usize| {
             frame
                 .live_slots
@@ -217,6 +229,100 @@ pub(super) fn qualify_post_effects(
         }
     }
     Ok(())
+}
+
+/// Qualify the complete enabled post set without selecting a physical time.
+/// Equality cells are feasibility alternatives, never probability mass.
+/// Actual cells preserve saturated source origins; a legacy forgotten Above
+/// value remains an unavailable boundary rather than an equality witness.
+pub(super) fn qualify_post_effects_in_cell(
+    cell: law_cell::LawCell,
+    frame: &Frame,
+    ages: &[law_cell::Age],
+    choice: &PhysicalChoice,
+    source: &SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<law_cell::LawCell>, Error> {
+    let mut cells = budget.vector(1)?;
+    cells.push(cell);
+    for draw in &choice.draws {
+        if draw.probability.is_zero() {
+            continue;
+        }
+        let Some(first) = draw.posts.first() else {
+            return Err(unavailable());
+        };
+        if !first.task_releases().is_empty() {
+            return Ok(Vec::new());
+        }
+        for post in draw.posts.iter().skip(1) {
+            let mut next = Vec::new();
+            for cell in cells {
+                for cell in same_effect_in_cell(cell, frame, ages, first, post, source, budget)? {
+                    budget.reserve_vector(&mut next, 1)?;
+                    next.push(cell);
+                }
+            }
+            cells = next;
+            if cells.is_empty() {
+                return Ok(cells);
+            }
+        }
+    }
+    Ok(cells)
+}
+
+/// The same native data/reset/carry effect comparison with an original law
+/// relation instead of a sampled firing time.
+fn same_effect_in_cell(
+    cell: law_cell::LawCell,
+    frame: &Frame,
+    ages: &[law_cell::Age],
+    left: &GuardedStep,
+    right: &GuardedStep,
+    source: &SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<law_cell::LawCell>, Error> {
+    if !same_data_effect(left, right, source.timed, budget)? {
+        return Ok(Vec::new());
+    }
+    let pre_live = budget.live_places(source.timed, &frame.state)?;
+    let l = law_cell::post_ages(source.timed, &pre_live, ages, left, source.scale, budget)?;
+    let r = law_cell::post_ages(source.timed, &pre_live, ages, right, source.scale, budget)?;
+    let mut cells = budget.vector(1)?;
+    cells.push(cell);
+    for (slot, place) in source.timed.places().iter().enumerate() {
+        budget.work(1)?;
+        if !budget.live(source.timed, place, left.post())? {
+            continue;
+        }
+        let origin = |step: &GuardedStep| {
+            if step.resets().iter().any(|(to, _)| *to == slot) {
+                None
+            } else {
+                Some(carried_slot(step, slot))
+            }
+        };
+        if origin(left).is_some() && origin(left) == origin(right) {
+            continue;
+        }
+        let l = l.get(slot).ok_or_else(unavailable)?;
+        let r = r.get(slot).ok_or_else(unavailable)?;
+        let mut equal = Vec::new();
+        for cell in cells {
+            for (holds, branch) in cell.split_age_equality(l, r, budget)? {
+                if holds {
+                    budget.reserve_vector(&mut equal, 1)?;
+                    equal.push(branch);
+                }
+            }
+        }
+        cells = equal;
+        if cells.is_empty() {
+            break;
+        }
+    }
+    Ok(cells)
 }
 
 /// PM2 probabilities aligned with the enabled remaining original choices.
@@ -1387,6 +1493,86 @@ pub(in crate::probability_certificate) mod tests {
         qualify_post_effects(&frame, Some(&point), &choices, &source, &mut budget).unwrap();
         // Each admitted operation has one post. The negative assertion
         // above exercises their original shared physical-effect comparator.
+    }
+    #[trace("FR-204-AC-20", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn symbolic_workload_effect_comparator_keeps_native_reset_distinctions() {
+        let document = crate::timed_world::document(&["x"], &[("a", &["x"]), ("b", &["x"])]);
+        let body = format!(
+            "{}\
+                pre A using v on M::Call::a {{ self.x >= 0 ms }}\n\
+                post APost using v on M::Call::a {{ self.x = 0 ms }}\n\
+                pre B using v on M::Call::b {{ self.x >= 0 ms }}\n\
+                post BPost using v on M::Call::b {{ self.x = 1 ms }}\n\
+                workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+                probabilistic Law using inf on M under W on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let caps = [2];
+        let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
+        let source = SourceContext::new(&timed, &caps, 1);
+        let point = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+        let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        let choices = physical_choices_at_point(&point, &templates, &timed, &mut budget).unwrap();
+        assert_eq!(choices.len(), 2);
+        let left = &choices
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/a"))
+            .unwrap()
+            .draws[0]
+            .posts[0];
+        let right = &choices
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/b"))
+            .unwrap()
+            .draws[0]
+            .posts[0];
+        let (mut cell, ages) = law_cell::LawCell::new_for_actual_ready(
+            &frame.region,
+            &frame.live_slots,
+            &caps,
+            caps.len(),
+            2,
+            &mut budget,
+        )
+        .unwrap();
+        cell.minimum(&[0, 1], &mut budget).unwrap();
+        let equal = same_effect_in_cell(
+            cell.fork(&mut budget).unwrap(),
+            &frame,
+            &ages,
+            left,
+            left,
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(!equal.is_empty());
+        assert!(equal.iter().any(|cell| cell
+            .contains_ready_fire(initial.clocks(), &fraction(1, 2), 1, &mut budget)
+            .unwrap()));
+        assert!(same_effect_in_cell(cell, &frame, &ages, left, right, &source, &mut budget).unwrap().is_empty(),
+            "two real admitted native reset effects with equal data cannot be certified as one PM3 effect");
+        assert!(!same_effect(&frame, Some(&point), left, right, &timed, 1, &mut budget).unwrap());
+        // These posts belong to two admitted operations; this is a scoped
+        // comparator control, not a nondeterministic-reset model claim.
     }
 
     pub(in crate::probability_certificate) fn terminal_mass(

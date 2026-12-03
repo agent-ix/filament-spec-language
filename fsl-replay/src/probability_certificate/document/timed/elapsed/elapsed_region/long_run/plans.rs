@@ -24,6 +24,7 @@ pub(super) struct Plan {
     pub(super) inventory: Vec<PhysicalChoice>,
     pub(super) remaining: Vec<Schedule>,
     pub(super) elapsed: Option<Rational>,
+    pub(super) current_ages: Vec<law_cell::Age>,
 }
 
 /// Authenticate the native live order and region using the actual clock tuple.
@@ -237,7 +238,12 @@ fn eligible_racers_with(
             }
             continue;
         }
-        let (test, ages) = law_cell::LawCell::new(
+        let constructor = if actual.is_some() {
+            law_cell::LawCell::new_for_actual_ready
+        } else {
+            law_cell::LawCell::new
+        };
+        let (test, ages) = constructor(
             &ready.region,
             &ready.live_slots,
             &live_caps,
@@ -292,13 +298,43 @@ fn complete_cells(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
+    complete_cells_with(ready, given, eligible, false, source, budget)
+}
+
+/// The same original windows, retaining signed saturated source origins for
+/// the exact authenticated Ready fiber instead of forgetting their identity.
+pub(super) fn complete_cells_at_ready(
+    ready: &Frame,
+    actual: &TimedState,
+    given: &[(Schedule, u64)],
+    eligible: &[PhysicalChoice],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
+    authenticate_ready(ready, actual, source, budget)?;
+    complete_cells_with(ready, given, eligible, true, source, budget)
+}
+
+fn complete_cells_with(
+    ready: &Frame,
+    given: &[(Schedule, u64)],
+    eligible: &[PhysicalChoice],
+    actual: bool,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<(Vec<law_cell::LawCell>, Vec<law_cell::Age>, Vec<u64>), Error> {
     let caps = source.caps;
     let live_caps = ready
         .live_slots
         .iter()
         .map(|slot| caps.get(*slot).copied().ok_or_else(unavailable))
         .collect::<Result<Vec<_>, _>>()?;
-    let (base, ages) = law_cell::LawCell::new(
+    let constructor = if actual {
+        law_cell::LawCell::new_for_actual_ready
+    } else {
+        law_cell::LawCell::new
+    };
+    let (base, ages) = constructor(
         &ready.region,
         &ready.live_slots,
         &live_caps,
@@ -403,7 +439,8 @@ pub(super) fn laws_at_fire(
     {
         return Ok(Vec::new());
     }
-    let (cells, ages, _) = complete_cells(ready, given, &eligible, source, budget)?;
+    let (cells, ages, _) =
+        complete_cells_at_ready(ready, actual_ready, given, &eligible, source, budget)?;
     let mut alternatives = Vec::new();
     for mut cell in cells {
         cell.minimum(&tied, budget)?;
@@ -460,6 +497,7 @@ pub(super) fn laws_at_fire(
         inventory: eligible,
         remaining,
         elapsed: Some(budget.rational_copy(source.timed, elapsed)?),
+        current_ages: ages,
     });
     Ok(result)
 }
@@ -808,6 +846,424 @@ mod tests {
             }
         }
     }
+
+    #[trace(
+        "FR-196-AC-31",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
+    #[test]
+    fn symbolic_ready_completion_checks_each_given_row_without_observed_fire() {
+        let document = crate::timed_world::document(&["x"], &[("a", &[])]);
+        let body = format!(
+            "{}\
+            pre A using v on M::Call::a {{ self.x < 2 ms }}\n\
+            post Same using v on M::Call::a {{ true }}\n\
+            delay M::Call::a ~ discrete {{ 0 ms: 1, 1 ms: 3 }};\n\
+            probabilistic Law using inf on M under every scheduler on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 17;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let actual = timed.delay(&initial, &fraction(1, 4)).unwrap().unwrap();
+        let caps = [3];
+        let frame = Frame::at_point(&timed, &actual, &caps, 1, &mut budget).unwrap();
+        let source = super::super::SourceContext::new(&timed, &caps, 1);
+        let racers =
+            given::conditioned_racers_at_point(&frame, &actual, &source, &mut budget).unwrap();
+        assert_eq!(racers.len(), 1);
+        assert_eq!(
+            racers[0].support,
+            vec![(0, fraction(1, 4)), (1, fraction(3, 4))]
+        );
+        let mut checked = Vec::new();
+        given::public_vectors(&racers, &mut budget, |vector, mass, budget| {
+            let inventory = eligible_racers_at_point(&frame, &actual, &vector, &source, budget)?;
+            let (cells, ages, _) =
+                complete_cells_at_ready(&frame, &actual, &vector, &inventory, &source, budget)?;
+            let due = vec![inventory[0].schedule.clone()];
+            let mut completions = Vec::new();
+            for mut cell in cells {
+                cell.minimum(&[0], budget)?;
+                // A supplied policy can also be inconsistent on a positive
+                // row that the observed prefix never selected.
+                let mut forged = cell.fork(budget)?;
+                forged.given(0, 1 - vector[0].1, budget)?;
+                assert!(given::ordered_trees_at_ready(
+                    forged,
+                    &frame,
+                    &actual,
+                    &ages,
+                    &due,
+                    &inventory,
+                    &claim.scheduler,
+                    &source,
+                    budget
+                )?
+                .is_empty());
+                completions.extend(given::ordered_trees_at_ready(
+                    cell,
+                    &frame,
+                    &actual,
+                    &ages,
+                    &due,
+                    &inventory,
+                    &claim.scheduler,
+                    &source,
+                    budget,
+                )?);
+            }
+            assert!(
+                !completions.is_empty(),
+                "every positive G row has a causal completion at the same actual Ready"
+            );
+            let delay = fraction(vector[0].1, 1);
+            for cell in completions {
+                assert!(cell.contains_ready(actual.clocks(), 1, budget)?);
+                assert!(cell.contains_ready_fire(actual.clocks(), &delay, 1, budget)?);
+                assert!(!cell.contains_ready_fire(actual.clocks(), &fraction(2, 1), 1, budget)?);
+            }
+            checked.push((vector[0].1, mass));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(checked, vec![(0, fraction(1, 4)), (1, fraction(3, 4))]);
+        assert_eq!(actual.clocks().get(0), Some(&fraction(1, 4)));
+        assert_eq!(
+            frame.corner,
+            vec![0],
+            "the closure corner is not the actual clock tuple"
+        );
+    }
+
+    #[trace(
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20",
+        "FR-204-AC-20"
+    )]
+    #[test]
+    fn symbolic_ready_completion_conjoins_draws_and_keeps_native_post_choices_existential() {
+        for (reset, unique) in [(false, true), (true, false), (true, true)] {
+            let modified: &[&str] = if reset {
+                &["phase", "retried", "x"]
+            } else {
+                &["phase"]
+            };
+            let mut document: serde_json::Value = serde_json::from_slice(
+                &crate::timed_world::document(&["x"], &[("choose", modified)]),
+            )
+            .unwrap();
+            document["types"][1]["operations"][0]["params"] =
+                serde_json::json!([crate::timed_world::boolean_parameter("choose", "hit")]);
+            let reset_post = if reset { " and self.x = 0 ms" } else { "" };
+            let unique_post = if reset && unique {
+                " and self.retried = true"
+            } else {
+                ""
+            };
+            let body = format!("{}\
+                pre Ready using v on M::Call::choose {{ self.x >= 0 ms }}\n\
+                post Chosen using v on M::Call::choose {{ (if hit then self.phase = 1 else self.phase = 2){reset_post}{unique_post} }}\n\
+                time invariant First when {{ self.phase = 1 }} {{ self.x <= 1 ms }}\n\
+                time invariant Second when {{ self.phase = 2 }} {{ self.x <= 0 ms }}\n\
+                random M::Call::choose(hit) ~ {{ true: 1, false: 1 }};\n\
+                workload W on M {{ weight Call::choose = 1; }}\n\
+                probabilistic Law using inf on M under every scheduler on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE);
+            let world = crate::timed_world::world(
+                &serde_json::to_vec(&document).unwrap(),
+                crate::timed_hand_models::PROFILES,
+                &body,
+            );
+            let system = world.system();
+            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 31;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let initial = budget.initial_states(&timed).unwrap().remove(0);
+            let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
+            let frame = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+            let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
+            let inventory = physical_templates(&frame, &timed, &mut budget).unwrap();
+            assert_eq!(inventory.len(), 1);
+            assert_eq!(inventory[0].draws.len(), 2);
+            let due = vec![inventory[0].schedule.clone()];
+            let (mut cell, ages) = law_cell::LawCell::new_for_actual_ready(
+                &frame.region,
+                &frame.live_slots,
+                &grid.caps,
+                grid.caps.len(),
+                1,
+                &mut budget,
+            )
+            .unwrap();
+            cell.minimum(&[0], &mut budget).unwrap();
+            cell.given(0, grid.scale, &mut budget).unwrap();
+            // Raw native source relation intentionally leaves post legality
+            // to this owner, so it must inspect both positive current draws.
+            let every = given::ordered_trees_at_ready(
+                cell.fork(&mut budget).unwrap(),
+                &frame,
+                &initial,
+                &ages,
+                &due,
+                &inventory,
+                &claim.scheduler,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(!every.is_empty(), reset,
+                "one favourable draw at fixed proposal1 is insufficient; admitted reset0 makes every draw legal");
+            let workload = given::ordered_trees_at_ready(
+                cell.fork(&mut budget).unwrap(),
+                &frame,
+                &initial,
+                &ages,
+                &due,
+                &inventory,
+                &fsl_semantics::check::ProbScheduler::Workload("W".into()),
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert_eq!(!workload.is_empty(), reset && unique,
+                "Every may select native data posts, while PM3 must inspect the whole enabled post set per draw");
+            if reset && !unique {
+                assert!(
+                    every.len() > 1,
+                    "genuine data post alternatives remain existential causal laws"
+                );
+                let point = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+                let actual = super::super::physical_choices_at_point(
+                    &point,
+                    &inventory,
+                    &timed,
+                    &mut budget,
+                )
+                .unwrap();
+                for draw in &actual[0].draws {
+                    let keys = draw
+                        .posts
+                        .iter()
+                        .map(|post| {
+                            super::super::discrete_key(&timed, post.post(), &mut budget).unwrap()
+                        })
+                        .collect::<std::collections::BTreeSet<_>>();
+                    assert!(keys.len() > 1);
+                }
+            }
+            let spent = *budget.storage;
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            budget.limits.storage_bytes = spent;
+            assert!(matches!(
+                given::ordered_trees_at_ready(
+                    cell,
+                    &frame,
+                    &initial,
+                    &ages,
+                    &due,
+                    &inventory,
+                    &claim.scheduler,
+                    &source,
+                    &mut budget
+                ),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            assert_eq!(*budget.storage, spent);
+        }
+    }
+    #[trace(
+        "FR-204-AC-19",
+        "FR-204-AC-20",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20"
+    )]
+    #[test]
+    fn symbolic_workload_completion_keeps_original_inventory_across_due_posts() {
+        let world = crate::timed_world::general_original_share_world(
+            false,
+            ">= rational(1,10)",
+            "<= rational(1,4)",
+        );
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+        let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
+        let racers =
+            given::conditioned_racers_at_point(&ready, &initial, &source, &mut budget).unwrap();
+        let vector = racers
+            .iter()
+            .map(|racer| (racer.schedule.clone(), grid.scale))
+            .collect::<Vec<_>>();
+        let inventory =
+            eligible_racers_at_point(&ready, &initial, &vector, &source, &mut budget).unwrap();
+        assert_eq!(inventory.len(), 3);
+        assert_eq!(
+            inventory
+                .iter()
+                .filter(|choice| choice.identity.operation.contains("Call/a"))
+                .count(),
+            2
+        );
+        let due = inventory
+            .iter()
+            .map(|choice| choice.schedule.clone())
+            .collect::<Vec<_>>();
+        let (cells, ages, _) =
+            complete_cells_at_ready(&ready, &initial, &vector, &inventory, &source, &mut budget)
+                .unwrap();
+        let mut complete = Vec::new();
+        for mut cell in cells {
+            cell.minimum(&[0, 1, 2], &mut budget).unwrap();
+            complete.extend(
+                given::ordered_trees_at_ready(
+                    cell,
+                    &ready,
+                    &initial,
+                    &ages,
+                    &due,
+                    &inventory,
+                    &claim.scheduler,
+                    &source,
+                    &mut budget,
+                )
+                .unwrap(),
+            );
+        }
+        assert!(!complete.is_empty(), "every positive native PM2/current-draw history has a causal response under one common law");
+        for cell in complete {
+            assert!(cell
+                .contains_ready_fire(initial.clocks(), &fraction(1, 1), grid.scale, &mut budget)
+                .unwrap());
+            assert!(!cell
+                .contains_ready_fire(initial.clocks(), &fraction(0, 1), grid.scale, &mut budget)
+                .unwrap());
+        }
+        assert_eq!(
+            inventory.len(),
+            3,
+            "hypothetical posts cannot replace the immutable Ready population"
+        );
+    }
+    #[trace(
+        "FR-196-AC-31",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
+    #[test]
+    fn actual_saturated_ready_keeps_native_source_age_through_conditioning_and_plan() {
+        let document = crate::timed_world::document(&["x"], &[("a", &[])]);
+        let body = format!(
+            "{}\
+            pre A using v on M::Call::a {{ self.x >= 0 ms }}\n\
+            post Same using v on M::Call::a {{ true }}\n\
+            delay M::Call::a ~ discrete {{ 0 ms: 1, 1 ms: 3 }};\n\
+            probabilistic Law using inf on M under every scheduler on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let age = fraction(1001, 4);
+        let actual = timed.delay(&initial, &age).unwrap().unwrap();
+        let ready = Frame::at_point(&timed, &actual, &grid.caps, grid.scale, &mut budget).unwrap();
+        assert_eq!(ready.region.places(), vec![ClockPlace::Saturated]);
+        let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
+        let racers =
+            given::conditioned_racers_at_point(&ready, &actual, &source, &mut budget).unwrap();
+        assert_eq!(racers.len(), 1);
+        assert_eq!(
+            racers[0].support,
+            vec![(0, fraction(1, 4)), (grid.scale, fraction(3, 4))]
+        );
+        let vector = vec![(racers[0].schedule.clone(), grid.scale)];
+        let plans = laws_at_fire(
+            &ready,
+            &actual,
+            &vector,
+            &fraction(1, 1),
+            std::slice::from_ref(&racers[0].schedule),
+            &source,
+            &mut budget,
+        )
+        .unwrap();
+        assert_eq!(plans.len(), 1);
+        assert_eq!(plans[0].given_probability, fraction(3, 4));
+        assert!(plans[0].current_ages.iter().all(|age| matches!(age, law_cell::Age::Origin(_))),
+            "actual-only conditioning and complete-cell construction retain every old saturated source origin");
+        assert_eq!(plans[0].actual_ready.as_ref().unwrap().get(0), Some(&age));
+        assert!(plans[0]
+            .cell
+            .contains_ready_fire(actual.clocks(), &fraction(1, 1), grid.scale, &mut budget)
+            .unwrap());
+    }
 }
 
 /// Each returned Fire target has a full strictly lawful assignment to EVERY
@@ -928,6 +1384,7 @@ pub(super) fn enumerate(
                     inventory: Vec::new(),
                     remaining: Vec::new(),
                     elapsed: None,
+                    current_ages: Vec::new(),
                 });
             }
         }
