@@ -12,6 +12,7 @@ use crate::analyze_cli_support::{analyze, label, package_selection, request_over
     "FR-159-AC-2",
     "FR-159-AC-3",
     "FR-159-AC-4",
+    "FR-337-AC-5",
     "FR-940-AC-6"
 )]
 #[test]
