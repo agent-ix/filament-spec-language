@@ -375,6 +375,16 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
         .as_array()
         .expect("the actual native warning list");
     assert_eq!(warnings.len(), 1, "{item}");
+    assert_eq!(warnings[0]["position"], 0);
+    assert_eq!(
+        warnings[0]["identity"]["operation"],
+        "ix://test/counter/Counter/setTo"
+    );
+    assert_eq!(warnings[0]["identity"]["receiver"]["identity"], "63");
+    assert_eq!(
+        warnings[0]["identity"]["arguments"],
+        serde_json::json!([{"type":"integer","value":"1"}])
+    );
     let actual: fsl_replay::RecordedWarning = serde_json::from_value(warnings[0].clone())
         .expect("the canonical warning owner reads its native projection");
     let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(mut actual) = actual else {
@@ -410,16 +420,12 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     decoded
         .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
         .expect("warning identities stay in the actual item graph scope");
+    let filament_exact::ValueType::Reference(over_type) = &fixture.clauses[0].over().1 else {
+        panic!("the Counter clause binds an object reference");
+    };
     let over = counterexample.over_binding.as_ref().map(|instance| {
         system
-            .written_reference(
-                fixture.clauses[0]
-                    .over()
-                    .expect("the actual over parameter")
-                    .object
-                    .clone(),
-                instance,
-            )
+            .written_reference(over_type.clone(), instance)
             .expect("the original model's binding")
     });
     let unchanged =
@@ -428,6 +434,32 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     assert_eq!(
         item["counterexample"], unchanged,
         "accounting preserves the complete original bound, fair lasso"
+    );
+    let public = &item["counterexample"];
+    assert_eq!(public["over_binding"]["identity"], "63");
+    assert_eq!(
+        public["over_binding"]["object_type"],
+        serde_json::json!({
+        "owner_effective_type":null,"original":{
+            "package":"test/counter","node":"ix://test/counter/Counter"}})
+    );
+    assert_eq!(public["prefix"].as_array().map(Vec::len), Some(0));
+    assert_eq!(public["loop"].as_array().map(Vec::len), Some(2));
+    assert_eq!(
+        public["loop"][0]["transition"]["operation"],
+        "ix://test/counter/Counter/setTo"
+    );
+    assert_eq!(
+        public["loop"][0]["transition"]["arguments"],
+        serde_json::json!([{"type":"integer","value":"2"}])
+    );
+    assert_eq!(
+        public["loop"][1]["transition"]["operation"],
+        "ix://test/counter/Counter/inc"
+    );
+    assert_eq!(
+        public["loop"][1]["transition"]["arguments"],
+        serde_json::json!([])
     );
 
     let (each, payload) =
