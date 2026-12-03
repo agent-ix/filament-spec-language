@@ -80,8 +80,8 @@ use super::fair_summary::{
 };
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::fingerprint::fingerprint;
-use super::spill::{Frontier, Scratch, SeenSet};
 use super::initial::{admit_initial, Refused};
+use super::spill::{Frontier, Scratch, SeenSet};
 use super::FingerprintOptions;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
@@ -2255,9 +2255,11 @@ impl Run<'_, '_> {
             };
             self.initial_positions.push(at);
         }
-        while let Some(at) = self.queue.pop_front().map_err(|error| {
-            End::Refusal(ModelCheckRefusal::SpillStorage(error))
-        })? {
+        while let Some(at) = self
+            .queue
+            .pop_front()
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
+        {
             self.poll()?;
             self.expand(at)?;
         }
@@ -2711,9 +2713,11 @@ impl Run<'_, '_> {
         } else {
             encoded
         };
-        if let Some(existing) = self.known.get(&identity).map_err(|error| {
-            End::Refusal(ModelCheckRefusal::SpillStorage(error))
-        })? {
+        if let Some(existing) = self
+            .known
+            .get(&identity)
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
+        {
             return Ok(existing);
         }
         if self.nodes.len() >= self.limits.limits.max_states {
@@ -2733,10 +2737,7 @@ impl Run<'_, '_> {
             )
             .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
         self.queue
-            .push_back(
-                at,
-                &mut self.scratch,
-            )
+            .push_back(at, &mut self.scratch)
             .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
         Ok(at)
     }

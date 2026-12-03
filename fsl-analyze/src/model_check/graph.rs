@@ -803,20 +803,16 @@ where
                     .expect("frontier states retain their payload")
                     .clone(),
             );
-            batch.extend(
-                queued
-                    .iter()
-                    .filter_map(|id| {
-                        let state = &graph.states[*id];
-                        (!max_depth.is_some_and(|horizon| state.depth >= horizon)).then(|| {
-                            state
-                                .state
-                                .as_ref()
-                                .expect("frontier payload exists")
-                                .clone()
-                        })
-                    }),
-            );
+            batch.extend(queued.iter().filter_map(|id| {
+                let state = &graph.states[*id];
+                (!max_depth.is_some_and(|horizon| state.depth >= horizon)).then(|| {
+                    state
+                        .state
+                        .as_ref()
+                        .expect("frontier payload exists")
+                        .clone()
+                })
+            }));
             prefetch(system, &batch, workers);
         }
         let source_state = graph.states[source.0]
