@@ -675,8 +675,9 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
 #[test]
 fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
     const PROFILE: &str = "filament.composition.guarantee-powerset/v1";
-    let declaration =
-        format!("compose Sys rule assume-guarantee using powerset {{ {CASE_ONE_MEMBERS} }}");
+    let declaration = format!(
+        "compose Sys rule assume-guarantee using powerset {{ {COMPONENTS}{CASE_ONE_MEMBERS} }}"
+    );
     let source = unit(&declaration).replace(
         "profile q = \"filament.value.complete/v1\";",
         "profile q = \"filament.value.complete/v1\";\n\
