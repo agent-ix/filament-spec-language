@@ -1478,7 +1478,7 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
     let report = fsl_replay::spine::run_clause(request).unwrap();
     assert_eq!(report.disposition.category().exit_code(), 22);
     assert!(report.disposition.truth().is_none());
-    let fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) = report.disposition else {
+    let fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) = &report.disposition else {
         panic!("original cancellation refusal");
     };
     assert_eq!(
