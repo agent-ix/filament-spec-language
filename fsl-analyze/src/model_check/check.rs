@@ -1369,7 +1369,7 @@ fn check_safety<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
-    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
