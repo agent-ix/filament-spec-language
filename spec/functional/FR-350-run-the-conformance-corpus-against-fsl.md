@@ -159,6 +159,31 @@ their original field identities even when an inherited or redefining slot
 supplies their values; optional, empty and collection values keep their
 admitted meanings. All population arguments share the caller's one binding
 admission meter.
+### Native clause request inputs
+
+For a runtime `run` vector, one listed `kind: input` file MAY carry the
+existing `native-run/1` function-call or clause request instead of a corpus `CallInput`.
+This mode SHALL invoke the public command run route with the authored source
+identities and caller's effective limit overrides. The request and its source,
+model and observation references SHALL resolve only to listed input files;
+missing, unlisted, unsafe or ambiguous inputs SHALL fail before execution.
+A native request together with a `call` input, or multiple native requests,
+is ambiguous. Every runtime `kind: input` file SHALL be strictly decoded as
+JSON during native request selection; a malformed candidate SHALL fail rather
+than fall back to a legacy call or be ignored beside a valid native request.
+The supported subset selects exactly one source-backed function call or state clause and
+excludes package selections, analysis, requirements and other run families; an attempted excluded
+family is a corpus-decode tool failure before routing or negotiation. The
+product request reader retains ownership of request admission.
+
+In this mode, `expected.value` SHALL be the complete typed
+`filament-outcome/1` envelope returned by that route. Comparison SHALL retain
+all members, including `result`, every item and its axes, diagnostics, witnesses,
+provenance and artifacts. A null `result` alone never establishes a match.
+The existing `CallInput` function and value comparison of AC-8 is unchanged.
+This interpretation uses FSpec FR-336's consumer-owned `input` kind and typed
+`ValueDisposition`; it adds no shared schema field or product wire.
+
 ### The replay-request adapter
 
 The runner reads a `replay-request` file with its own decoder in `xtask`,
@@ -455,6 +480,8 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-40 | The worked Pick request independently checks canonical integer candidate 7 for square 49 and matches the whole synthesis wrapper and thirteen-member outcome, including actual explored/work counts, limits, lineage and nulls. Missing declaration or zero work bound retains the owning public Execute refusal document. A bare 7 or a generator-only assertion cannot satisfy comparison. | Test |
 | FR-350-AC-41 | Independently changing an expected retained trace witness, provenance member, plan step disposition or synthesis candidate fails full-value comparison although the outer status is unchanged. Real conditional members and nulls are preserved. Two equal executions retain their actual complete public document bytes for determinism; an absent lifecycle outcome on a valid specialized success is not a tool failure and never causes a fabricated lifecycle wrapper. | Test |
 | FR-350-AC-42 | In a fixture holding one valid function-entry vector and one valid vector of each recognized specialized family, the shared parity caller builds only the function case and reports the three specialized vectors not selected under FR-563. No function call, executed comparison, parity PASS or unbuildable finding is attributed to those three specialized modes. Selected defective function cases retain their existing unbuildable-case behavior; corpus equality does not establish specialized parity. | Test |
+| FR-350-AC-26 | A runtime `run` vector carrying one listed `native-run/1` function-call or clause request invokes the public command route and matches an independently authored complete `filament-outcome/1` envelope. Mutating an expected item's truth or settlement, or any emitted witness or provenance member, fails even when top-level `result` is null. Missing, unlisted or unsafe source, model and snapshot references, multiple requests and a native request mixed with a `call` input fail before execution. Authored identities and effective caller limit overrides are preserved; legacy AC-8 function/value vectors retain their behavior. | Test |
+
 
 ## Dependencies
 
