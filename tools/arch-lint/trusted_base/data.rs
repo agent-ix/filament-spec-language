@@ -474,17 +474,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-7",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::smt", &["fsl_eval::smt"]),
-            (
-                "refinement_query.rs",
-                &["fsl-replay/src/refinement_query.rs"],
-            ),
-        ],
-    ),
-    row(
         "S-8",
         Rule::SharedSemantics,
         &[

@@ -362,7 +362,8 @@ the shared storage does not grant a caller's readers or systems authority.
   are allowed: `AutomatonStateKey` (a certificate member the checker
   recomputes and compares), `SmtEncodingLimits` (a checker limit),
   `RefinementCertificateRequest` (the package, refinement key and the two
-  subjects: subject binding; the code that builds it is S-7),
+  subjects: subject binding; producer and checker construct the request
+  independently),
   `ParameterBinding` (the clause instance: claim binding), `FiniteFalseTuple`
   (the counterexample itself), `ProtocolClass` and `ProtocolFairness` (members
   of the protocol assumption witness the replay checks) and `UndefinedCause`
@@ -476,7 +477,6 @@ item a row already records raises the count and fails the check (AC-23).
 | S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-4067 (2026-12-02) |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
-| S-7 | Shared semantics | `fsl_eval::smt`; `refinement_query.rs` (the refinement certificate request and step rows) | The SMT query encoders, used by the query producers and re-run by the SMT proof checker; and the refinement certificate request and step-row count, built by the same code for the encoder and `check_smt_proof` | QSL-4067 (2026-12-02) |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | Protocol fairness constraints and loop proof, used by counterexample replay, the closure checker, refinement and `fsl-analyze` | QSL-4067 (2026-12-02) |
 | S-10 | Shared semantics | `fsl_eval::simulation`'s zero progress (`progress.rs`) | The zero-progress fair-loop analysis of the closure checker and `fsl-analyze` model checking | QSL-4067 (2026-12-02) |

@@ -216,27 +216,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_eval::value::expression::ModelRelationEvaluation",
         11,
     ),
-    shared("S-7", "fsl_eval::smt::kind::SmtQueryKind", 5),
-    shared("S-7", "fsl_eval::smt::limits::SmtEncodingLimits", 2),
-    shared("S-7", "fsl_eval::smt::query::encode_smt_query", 2),
-    shared("S-7", "fsl_eval::smt::query::SmtItem", 3),
-    shared(
-        "S-7",
-        "fsl_eval::smt::refinement::encode_refinement_query",
-        2,
-    ),
-    shared(
-        "S-7",
-        "fsl_eval::smt::refinement::RefinementCertificateRequest",
-        5,
-    ),
-    shared("S-7", "fsl_eval::smt::refinement::RefinementQueryKind", 3),
-    shared("S-7", "fsl_eval::smt::refusal::SmtEncodingRefusal", 6),
-    shared(
-        "S-7",
-        "fsl_replay::refinement_query::refinement_step_rows",
-        1,
-    ),
     shared(
         "S-8",
         "fsl_eval::simulation::model::task_automaton::CertificationRefusal",
