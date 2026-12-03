@@ -3509,9 +3509,16 @@ pub struct GenerateSourceMapEntry {
 
 impl GenerateSourceMapEntry {
     /// Attribute the complete artifact to its authenticated checked occurrence.
-    pub fn whole_artifact(occurrence: &filament_semantic_value::provenance::OccurrenceKey, byte_len: usize) -> Self {
-        Self::new(occurrence.node().to_string(), occurrence.to_string(), 0,
-            u64::try_from(byte_len).expect("supported pointer widths fit in u64"))
+    pub fn whole_artifact(
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+        byte_len: usize,
+    ) -> Self {
+        Self::new(
+            occurrence.node().to_string(),
+            occurrence.to_string(),
+            0,
+            u64::try_from(byte_len).expect("supported pointer widths fit in u64"),
+        )
     }
 
     /// Construct one typed source-map entry.
@@ -3529,13 +3536,30 @@ impl GenerateSourceMapEntry {
 impl GenerateArtifact {
     /// Associate an existing artifact payload with its request item.
     pub fn from_data(request_index: usize, data: GenerateArtifactData) -> Self {
-        Self { request_index, data }
+        Self {
+            request_index,
+            data,
+        }
     }
 
     /// Construct one indexed wire artifact from its original provider data.
     #[implements("FR-286-AC-44")]
-    pub fn new(request_index: usize, kind: String, identity: String, bytes: Vec<u8>, source_map: Vec<GenerateSourceMapEntry>) -> Self {
-        Self::from_data(request_index, GenerateArtifactData {kind, identity, bytes, source_map})
+    pub fn new(
+        request_index: usize,
+        kind: String,
+        identity: String,
+        bytes: Vec<u8>,
+        source_map: Vec<GenerateSourceMapEntry>,
+    ) -> Self {
+        Self::from_data(
+            request_index,
+            GenerateArtifactData {
+                kind,
+                identity,
+                bytes,
+                source_map,
+            },
+        )
     }
 }
 
@@ -4995,10 +5019,7 @@ mod tests {
                 )],
             )],
         );
-        let document = OutcomeDocument::from_generate(
-            vec![item],
-            Vec::new(),
-        );
+        let document = OutcomeDocument::from_generate(vec![item], Vec::new());
 
         let wire = json_of(&document);
         assert_eq!(wire["operation"], "generate");

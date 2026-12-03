@@ -877,7 +877,13 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         ),
         GeneratePackageItemError,
     > {
-        let GenerateRouteInputs {subject, model_input, hybrid_read, native_join_budget, hybrid_work_limit} = inputs;
+        let GenerateRouteInputs {
+            subject,
+            model_input,
+            hybrid_read,
+            native_join_budget,
+            hybrid_work_limit,
+        } = inputs;
         let row = self
             .rows
             .get(row_index)
@@ -1607,9 +1613,11 @@ impl GenerateRequest {
                 message: cause.to_string(),
             },
         )?;
-        let document = crate::unique_json::read(bytes).map_err(|message| GenerateAdmissionError {
-            pointer: String::new(), message,
-        })?;
+        let document =
+            crate::unique_json::read(bytes).map_err(|message| GenerateAdmissionError {
+                pointer: String::new(),
+                message,
+            })?;
         Self::admit(document.into_inner())
     }
 
@@ -2337,7 +2345,8 @@ pub trait GeneratePrepared {
 }
 
 /// The executor's prepared subject, ordered selections and registered tools.
-pub type GeneratePreparation<P> = Result<(P, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement>;
+pub type GeneratePreparation<P> =
+    Result<(P, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement>;
 
 /// The FSL-owned callback boundary implemented by the driver.
 pub trait GenerateExecutor {
@@ -2439,7 +2448,14 @@ pub fn generate<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    generate_admitted(GenerateRequest::admit(document)?, inputs, executor, limits, output, cancel)
+    generate_admitted(
+        GenerateRequest::admit(document)?,
+        inputs,
+        executor,
+        limits,
+        output,
+        cancel,
+    )
 }
 
 fn generate_admitted<E: GenerateExecutor>(
@@ -2648,16 +2664,23 @@ pub fn generate_bytes<E: GenerateExecutor>(
             let original = super::RunError {
                 cause,
                 sources: crate::Sources::from_sources([]),
-            }.outcome_document(fsl_replay::Operation::Generate);
+            }
+            .outcome_document(fsl_replay::Operation::Generate);
             let terminal = terminal_for_category(original.category())?;
-            let settlement = GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;
+            let settlement =
+                GenerateSettlement::from_diagnostics(terminal, original.diagnostics().to_vec())?;
             let items = request
                 .items
                 .iter()
                 .enumerate()
                 .map(|(index, item)| outcome_item(index, item, &settlement, &[]))
                 .collect();
-            return strict_result_at(items, Vec::new(), original.diagnostics().to_vec(), original.last_stage());
+            return strict_result_at(
+                items,
+                Vec::new(),
+                original.diagnostics().to_vec(),
+                original.last_stage(),
+            );
         }
     };
     let resolved_output = output.map(|path| {
@@ -2787,7 +2810,9 @@ fn outcome_item(
     settlement: &GenerateSettlement,
     artifacts: &[GenerateArtifact],
 ) -> fsl_replay::outcome::GenerateOutcomeItem {
-    use fsl_replay::outcome::{GenerateArtifact as OutcomeArtifact, GenerateItemRecord, GenerateOutcomeItem};
+    use fsl_replay::outcome::{
+        GenerateArtifact as OutcomeArtifact, GenerateItemRecord, GenerateOutcomeItem,
+    };
     let record = match &settlement.record {
         GenerateRecord::Backend { backend } => GenerateItemRecord::Backend {
             backend: backend.clone(),
@@ -2799,7 +2824,11 @@ fn outcome_item(
             diagnostic: first.as_ref().clone(),
         },
     };
-    let artifacts = artifacts.iter().cloned().map(|artifact| OutcomeArtifact::from_data(index, artifact)).collect();
+    let artifacts = artifacts
+        .iter()
+        .cloned()
+        .map(|artifact| OutcomeArtifact::from_data(index, artifact))
+        .collect();
     GenerateOutcomeItem::new(
         index,
         item.target,
@@ -3163,7 +3192,8 @@ mod tests {
                     .collect(),
                 vec![GenerateRegistryEntry {
                     backend: fsl_foundation::BackendId::new("en-1"),
-                    tool: fsl_analyze::analyze::BackendTool::new("test-driver", "1").expect("tool metadata is valid"),
+                    tool: fsl_analyze::analyze::BackendTool::new("test-driver", "1")
+                        .expect("tool metadata is valid"),
                 }],
             ))
         }
@@ -3395,8 +3425,12 @@ mod tests {
             &cancel,
         )
         .expect("artifacts publish after strict outcome readback");
-        assert_eq!(result.outcome.registry().unwrap()[0]["tool"], json!({"name":"test-driver", "version":"1"}));
-        GenerateRegistryEntry::read(&result.outcome.registry().unwrap()[0]).expect("the registry owner's strict reader accepts its writer");
+        assert_eq!(
+            result.outcome.registry().unwrap()[0]["tool"],
+            json!({"name":"test-driver", "version":"1"})
+        );
+        GenerateRegistryEntry::read(&result.outcome.registry().unwrap()[0])
+            .expect("the registry owner's strict reader accepts its writer");
         assert_eq!(result.exit_code, 0);
         assert_eq!(executor.calls, 2);
         assert_eq!(result.outcome.items().len(), 2);
@@ -3438,7 +3472,10 @@ mod tests {
         for (member, invalid) in [("artifacts", json!([{}])), ("result", json!({}))] {
             let mut document: Value = serde_json::from_slice(&result.bytes).unwrap();
             document[member] = invalid;
-            assert!(read_outcome_document(&fsl_foundation::canonical_json::encode(&document).unwrap()).is_err());
+            assert!(read_outcome_document(
+                &fsl_foundation::canonical_json::encode(&document).unwrap()
+            )
+            .is_err());
         }
         let mut document: Value = serde_json::from_slice(&result.bytes).unwrap();
         document.as_object_mut().unwrap().remove("aggregate");
@@ -3520,19 +3557,26 @@ mod tests {
         both["request"]["program"] = json!({});
         cases.push(both);
         let mut neither = original.clone();
-        neither["request"].as_object_mut().unwrap().remove("package");
+        neither["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("package");
         cases.push(neither);
         for (member, value) in [
-            ("items", json!([])), ("items", Value::Null),
-            ("provider_config", json!({})), ("provider_limits", json!({})),
+            ("items", json!([])),
+            ("items", Value::Null),
+            ("provider_config", json!({})),
+            ("provider_limits", json!({})),
         ] {
             let mut value_document = original.clone();
             value_document["request"][member] = value;
             cases.push(value_document);
         }
         for (member, value) in [
-            ("claim", Value::Null), ("kind", json!("not-a-capability")),
-            ("target", json!("not-a-target")), ("extra", json!(true)),
+            ("claim", Value::Null),
+            ("kind", json!("not-a-capability")),
+            ("target", json!("not-a-target")),
+            ("extra", json!(true)),
             ("required", json!("true")),
         ] {
             let mut value_document = original.clone();
@@ -3541,7 +3585,10 @@ mod tests {
         }
         for member in ["claim", "kind", "target"] {
             let mut missing = original.clone();
-            missing["request"]["items"][0].as_object_mut().unwrap().remove(member);
+            missing["request"]["items"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove(member);
             cases.push(missing);
         }
         let mut wrong_format = original.clone();
@@ -3554,26 +3601,57 @@ mod tests {
         cases.push(json!({"format":"native-generate/1","request":[]}));
         let directory = tempfile::tempdir().unwrap();
         for document in cases {
-            let mut executor = FakeExecutor {cancel_in_callback: None, calls: 0};
-            let result = generate_bytes(directory.path(), &serde_json::to_vec(&document).unwrap(),
-                &mut executor, &super::super::limits::CommandLimits::generate(),
-                RunLimits::default(), None, &Cancel::new());
-            assert!(matches!(result, Err(GenerateRunFailure::Admission(_))), "{document}: {result:?}");
+            let mut executor = FakeExecutor {
+                cancel_in_callback: None,
+                calls: 0,
+            };
+            let result = generate_bytes(
+                directory.path(),
+                &serde_json::to_vec(&document).unwrap(),
+                &mut executor,
+                &super::super::limits::CommandLimits::generate(),
+                RunLimits::default(),
+                None,
+                &Cancel::new(),
+            );
+            assert!(
+                matches!(result, Err(GenerateRunFailure::Admission(_))),
+                "{document}: {result:?}"
+            );
             assert_eq!(executor.calls, 0);
         }
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
-        assert!(GenerateRequest::read(br#"{"format":"native-generate/1","request":{"package":{},"items":[],"items":[]}}"#).is_err());
+        assert!(GenerateRequest::read(
+            br#"{"format":"native-generate/1","request":{"package":{},"items":[],"items":[]}}"#
+        )
+        .is_err());
     }
 
     #[test]
     #[trace("FSpec-FR-834-AC-18")]
     fn generation_limits_preserve_defaults_and_refuse_every_non_safe_positive_kind() {
         let original: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
-        let defaults = GenerateRequest::admit(original.clone()).unwrap()
-            .effective_limits(&super::super::limits::CommandLimits::generate()).unwrap();
-        assert_eq!(defaults, GenerateLimits {work_units: 16777216, output_bytes: 16777216});
+        let defaults = GenerateRequest::admit(original.clone())
+            .unwrap()
+            .effective_limits(&super::super::limits::CommandLimits::generate())
+            .unwrap();
+        assert_eq!(
+            defaults,
+            GenerateLimits {
+                work_units: 16777216,
+                output_bytes: 16777216
+            }
+        );
         for member in ["generate.work_units", "generate.output_bytes"] {
-            for value in [json!(0), json!(-1), json!(1.5), json!("1"), json!(true), Value::Null, json!(9007199254740992_u64)] {
+            for value in [
+                json!(0),
+                json!(-1),
+                json!(1.5),
+                json!("1"),
+                json!(true),
+                Value::Null,
+                json!(9007199254740992_u64),
+            ] {
                 let mut document = original.clone();
                 document["request"]["limits"] = json!({(member): value});
                 let failure = GenerateRequest::admit(document).unwrap_err();
@@ -3588,20 +3666,37 @@ mod tests {
         let mut document: Value = serde_json::from_str(REQUEST).unwrap();
         document["request"]["items"][1]["target"] = json!("proof-harness");
         let request = GenerateRequest::admit(document.clone()).unwrap();
-        let expected = GenerateKaniContext {memory_bytes:1048576, wall_clock_ms:0, subject_path:"crate::subject".into(), unwind:1};
+        let expected = GenerateKaniContext {
+            memory_bytes: 1048576,
+            wall_clock_ms: 0,
+            subject_path: "crate::subject".into(),
+            unwind: 1,
+        };
         assert_eq!(request.items[0].kani.as_ref(), Some(&expected));
         assert_eq!(request.items[1].kani.as_ref(), Some(&expected));
-        for (member, value) in [("memory_bytes", json!(0)), ("wall_clock_ms", json!(-1)),
-            ("subject_path", json!("")), ("unwind", json!(0)), ("unwind", json!(1025)), ("extra", json!(1))] {
+        for (member, value) in [
+            ("memory_bytes", json!(0)),
+            ("wall_clock_ms", json!(-1)),
+            ("subject_path", json!("")),
+            ("unwind", json!(0)),
+            ("unwind", json!(1025)),
+            ("extra", json!(1)),
+        ] {
             let mut malformed = document.clone();
             malformed["request"]["kani"][member] = value;
             assert!(GenerateRequest::admit(malformed).is_err());
         }
         document["request"].as_object_mut().unwrap().remove("kani");
-        assert_eq!(GenerateRequest::admit(document).unwrap_err().pointer, "/request/kani");
+        assert_eq!(
+            GenerateRequest::admit(document).unwrap_err().pointer,
+            "/request/kani"
+        );
         let mut non_proof: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
         non_proof["request"]["kani"] = json!({});
-        assert_eq!(GenerateRequest::admit(non_proof).unwrap_err().pointer, "/request/kani");
+        assert_eq!(
+            GenerateRequest::admit(non_proof).unwrap_err().pointer,
+            "/request/kani"
+        );
     }
 
     struct SettlingExecutor {
@@ -3612,26 +3707,54 @@ mod tests {
 
     impl GenerateExecutor for SettlingExecutor {
         type Prepared = FakePrepared;
-        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
-            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement> {
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> Result<
+            (
+                Self::Prepared,
+                Vec<GenerateSelection>,
+                Vec<GenerateRegistryEntry>,
+            ),
+            GenerateSettlement,
+        > {
             self.prepared += 1;
             let (prepared, mut plan, registry) = self.inner.prepare(inputs, items, cancel)?;
             for selection in plan.iter_mut().skip(self.settled_from) {
                 *selection = GenerateSelection::Settled(GenerateSettlement::from_diagnostic(
                     GenerateTerminal::Unsupported,
-                    fsl_replay::outcome::OutcomeDiagnostic::new(Some("unsupported-requested-capability"),
-                        "unsupported_projection", None, "the fixture port has no target emitter")));
+                    fsl_replay::outcome::OutcomeDiagnostic::new(
+                        Some("unsupported-requested-capability"),
+                        "unsupported_projection",
+                        None,
+                        "the fixture port has no target emitter",
+                    ),
+                ));
             }
             Ok((prepared, plan, registry))
         }
-        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem,
-            backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
-            self.inner.generate_item(prepared, index, item, backend, claim)
+        fn generate_item(
+            &mut self,
+            prepared: &mut Self::Prepared,
+            index: usize,
+            item: &GenerateRequestItem,
+            backend: &str,
+            claim: &GenerateClaimContext,
+        ) -> GenerateExecution {
+            self.inner
+                .generate_item(prepared, index, item, backend, claim)
         }
     }
 
     #[test]
-    #[trace("FSpec-FR-834-AC-5", "FSpec-FR-834-AC-8", "FSpec-FR-834-AC-14", "FSpec-FR-834-AC-16")]
+    #[trace(
+        "FSpec-FR-834-AC-5",
+        "FSpec-FR-834-AC-8",
+        "FSpec-FR-834-AC-14",
+        "FSpec-FR-834-AC-16"
+    )]
     fn ordered_settlements_preserve_siblings_completeness_and_empty_output() {
         let directory = tempfile::tempdir().unwrap();
         let request_path = package_request(directory.path());
@@ -3639,22 +3762,58 @@ mod tests {
         for required in [true, false] {
             let mut document = original.clone();
             document["request"]["items"][1]["required"] = json!(required);
-            let mut executor = SettlingExecutor {inner: FakeExecutor {cancel_in_callback: None, calls: 0}, settled_from:1, prepared:0};
-            let result = generate_bytes(directory.path(), &serde_json::to_vec(&document).unwrap(), &mut executor,
-                &super::super::limits::CommandLimits::generate(), RunLimits::default(), None, &Cancel::new()).unwrap();
+            let mut executor = SettlingExecutor {
+                inner: FakeExecutor {
+                    cancel_in_callback: None,
+                    calls: 0,
+                },
+                settled_from: 1,
+                prepared: 0,
+            };
+            let result = generate_bytes(
+                directory.path(),
+                &serde_json::to_vec(&document).unwrap(),
+                &mut executor,
+                &super::super::limits::CommandLimits::generate(),
+                RunLimits::default(),
+                None,
+                &Cancel::new(),
+            )
+            .unwrap();
             assert_eq!(executor.prepared, 1);
             assert_eq!(executor.inner.calls, 1);
             assert_eq!(result.exit_code, 21);
             assert_eq!(result.outcome.items()[0]["result"], "generated");
             assert_eq!(result.outcome.items()[1]["result"], "unsupported");
-            assert!(result.outcome.items()[1]["artifacts"].as_array().unwrap().is_empty());
-            assert_eq!(result.outcome.aggregate().unwrap()["status"], if required {"incomplete"} else {"complete"});
+            assert!(result.outcome.items()[1]["artifacts"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                result.outcome.aggregate().unwrap()["status"],
+                if required { "incomplete" } else { "complete" }
+            );
         }
         let mut missing = original.clone();
         missing["request"]["items"][0]["claim"] = json!("Absent");
-        let mut executor = SettlingExecutor {inner: FakeExecutor {cancel_in_callback: None, calls: 0}, settled_from:0, prepared:0};
-        let result = generate_bytes(directory.path(), &serde_json::to_vec(&missing).unwrap(), &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits::default(), None, &Cancel::new()).unwrap();
+        let mut executor = SettlingExecutor {
+            inner: FakeExecutor {
+                cancel_in_callback: None,
+                calls: 0,
+            },
+            settled_from: 0,
+            prepared: 0,
+        };
+        let result = generate_bytes(
+            directory.path(),
+            &serde_json::to_vec(&missing).unwrap(),
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits::default(),
+            None,
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(result.exit_code, 20);
         assert_eq!(result.outcome.items()[0]["result"], "invalid-request");
         assert_eq!(result.outcome.items()[1]["result"], "unsupported");
@@ -3662,12 +3821,23 @@ mod tests {
         assert!(diagnostic["locus"].is_null());
         assert_eq!(diagnostic["details"]["locus"], "/request/items/0/claim");
         let output = directory.path().join("empty-output");
-        let result = generate_from_path(&request_path, Some(&output), &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        let result = generate_from_path(
+            &request_path,
+            Some(&output),
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(result.exit_code, 21);
         assert_eq!(executor.inner.calls, 0);
         assert_eq!(std::fs::read_dir(output).unwrap().count(), 0);
-        assert!(result.outcome.items().iter().all(|item| item["diagnostics"].as_array().unwrap().len() == 1));
+        assert!(result.outcome.items().iter().all(|item| item["diagnostics"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 1));
     }
 
     #[test]
@@ -3676,73 +3846,151 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
         let handoff = directory.path().join("handoff");
-        let package = std::fs::read_dir(&handoff).unwrap().map(|entry| entry.unwrap().path())
-            .find(|path| path.extension().is_some_and(|extension| extension == "json")).unwrap();
+        let package = std::fs::read_dir(&handoff)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .find(|path| {
+                path.extension()
+                    .is_some_and(|extension| extension == "json")
+            })
+            .unwrap();
         let removed = package.file_name().unwrap().to_string_lossy().into_owned();
         std::fs::remove_file(package).unwrap();
-        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
-        let result = generate_from_path(&request, None, &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let result = generate_from_path(
+            &request,
+            None,
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(executor.calls, 0);
         assert_eq!(result.exit_code, 20);
-        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert!(result
+            .outcome
+            .items()
+            .iter()
+            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
         assert!(String::from_utf8(result.bytes).unwrap().contains(&removed));
     }
 
     struct BothInputRoutes {
         inner: FakeExecutor<'static>,
-        retained: Option<(filament_contract_model::CheckedPackageV2, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>)>,
+        retained: Option<(
+            filament_contract_model::CheckedPackageV2,
+            Vec<GenerateSelection>,
+            Vec<GenerateRegistryEntry>,
+        )>,
         source: PathBuf,
         preparations: usize,
     }
 
     impl GenerateExecutor for BothInputRoutes {
         type Prepared = FakePrepared;
-        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
-            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement> {
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> Result<
+            (
+                Self::Prepared,
+                Vec<GenerateSelection>,
+                Vec<GenerateRegistryEntry>,
+            ),
+            GenerateSettlement,
+        > {
             self.preparations += 1;
             match inputs {
                 GenerateAdmittedInputs::Package(_) => {
-                    let (prepared, selections, registry) = self.inner.prepare(inputs, items, cancel)?;
-                    self.retained = Some((prepared.0.clone(), selections.clone(), registry.clone()));
+                    let (prepared, selections, registry) =
+                        self.inner.prepare(inputs, items, cancel)?;
+                    self.retained =
+                        Some((prepared.0.clone(), selections.clone(), registry.clone()));
                     Ok((prepared, selections, registry))
                 }
                 GenerateAdmittedInputs::Source(source) => {
                     assert_eq!(source.program().source().text(), UNIT);
                     assert!(matches!(source.parsed_program(), Some(Ok(_))));
-                    assert_eq!(source.program().source().identity(), &fsl_foundation::SourceIdentity::new("agent-ix", "test:requirements"));
+                    assert_eq!(
+                        source.program().source().identity(),
+                        &fsl_foundation::SourceIdentity::new("agent-ix", "test:requirements")
+                    );
                     // This fixture executor returns the real package compiled
                     // from this same source. Removing the input proves that the
                     // lifecycle continues with its admitted input, without a
                     // second file read. Driver lowering is tested by its owner.
                     std::fs::remove_file(&self.source).unwrap();
                     let (package, selections, registry) = self.retained.as_ref().unwrap();
-                    Ok((FakePrepared(package.clone()), selections.clone(), registry.clone()))
+                    Ok((
+                        FakePrepared(package.clone()),
+                        selections.clone(),
+                        registry.clone(),
+                    ))
                 }
             }
         }
-        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem,
-            backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
-            self.inner.generate_item(prepared, index, item, backend, claim)
+        fn generate_item(
+            &mut self,
+            prepared: &mut Self::Prepared,
+            index: usize,
+            item: &GenerateRequestItem,
+            backend: &str,
+            claim: &GenerateClaimContext,
+        ) -> GenerateExecution {
+            self.inner
+                .generate_item(prepared, index, item, backend, claim)
         }
     }
 
     #[test]
-    #[trace("FSpec-FR-834-AC-1", "FSpec-FR-834-AC-2", "FSpec-FR-834-AC-12", "FR-286-AC-44")]
+    #[trace(
+        "FSpec-FR-834-AC-1",
+        "FSpec-FR-834-AC-2",
+        "FSpec-FR-834-AC-12",
+        "FR-286-AC-44"
+    )]
     fn source_and_package_public_ports_retain_identical_artifacts_without_rereading_source() {
         let directory = tempfile::tempdir().unwrap();
         let package_path = package_request(directory.path());
-        let mut executor = BothInputRoutes {inner: FakeExecutor {cancel_in_callback:None, calls:0},
-            retained:None, source:directory.path().join("unit.native"), preparations:0};
+        let mut executor = BothInputRoutes {
+            inner: FakeExecutor {
+                cancel_in_callback: None,
+                calls: 0,
+            },
+            retained: None,
+            source: directory.path().join("unit.native"),
+            preparations: 0,
+        };
         let limits = super::super::limits::CommandLimits::generate();
-        let package = generate_from_path(&package_path, None, &mut executor, &limits,
-            RunLimits::default(), &Cancel::new()).unwrap();
+        let package = generate_from_path(
+            &package_path,
+            None,
+            &mut executor,
+            &limits,
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
         let mut source: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
         source["request"].as_object_mut().unwrap().remove("package");
         source["request"]["program"] = json!({"source":{"file":"unit.native", "authority":"agent-ix",
             "identity":"test:requirements", "document":"Requirements", "formal_revision":1}});
-        let generated = generate_bytes(directory.path(), &serde_json::to_vec(&source).unwrap(), &mut executor,
-            &limits, RunLimits::default(), None, &Cancel::new()).unwrap();
+        let generated = generate_bytes(
+            directory.path(),
+            &serde_json::to_vec(&source).unwrap(),
+            &mut executor,
+            &limits,
+            RunLimits::default(),
+            None,
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(generated.exit_code, 0);
         assert_eq!(executor.preparations, 2);
         assert_eq!(executor.inner.calls, 4);
@@ -3759,11 +4007,24 @@ mod tests {
         let target = directory.path().join("artifacts");
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
-        let result = run_fake(&mut executor, GenerateLimits::default(), Some(&target), &cancel).unwrap();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let result = run_fake(
+            &mut executor,
+            GenerateLimits::default(),
+            Some(&target),
+            &cancel,
+        )
+        .unwrap();
         assert_eq!(result.exit_code, 22);
         assert_eq!(executor.calls, 0);
-        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert!(result
+            .outcome
+            .items()
+            .iter()
+            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
 
@@ -3771,26 +4032,43 @@ mod tests {
     #[trace("FSpec-FR-834-AC-4")]
     fn request_admission_retains_deep_shared_values_and_rejects_nested_duplicates() {
         let nested = format!("{}0{}", "[".repeat(1000), "]".repeat(1000));
-        let bytes = PACKAGE_REQUEST.replace("\"models\":[]", &format!("\"refinement_internals\":{nested}"));
+        let bytes = PACKAGE_REQUEST.replace(
+            "\"models\":[]",
+            &format!("\"refinement_internals\":{nested}"),
+        );
         let admitted = GenerateRequest::read(bytes.as_bytes()).unwrap();
         let shared = admitted.admission_document();
         assert!(shared["request"]["refinement_internals"].is_array());
-        let duplicate = PACKAGE_REQUEST.replace("\"models\":[]", "\"refinement_internals\":{\"x\":1,\"x\":2}");
+        let duplicate = PACKAGE_REQUEST.replace(
+            "\"models\":[]",
+            "\"refinement_internals\":{\"x\":1,\"x\":2}",
+        );
         assert!(GenerateRequest::read(duplicate.as_bytes()).is_err());
     }
 
     struct InspectingExecutor(FakeExecutor<'static>);
     impl GenerateExecutor for InspectingExecutor {
         type Prepared = FakePrepared;
-        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
-            -> GeneratePreparation<Self::Prepared> {
-            let GenerateAdmittedInputs::Package(package) = inputs else {panic!("strict package fixture")};
+        fn prepare(
+            &mut self,
+            inputs: &mut GenerateAdmittedInputs,
+            items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            let GenerateAdmittedInputs::Package(package) = inputs else {
+                panic!("strict package fixture")
+            };
             let kind = fsl_semantics::check::Capability::TemporalSatisfaction;
-            let row = package.requirement_rows().row_index_for_claim("Unused", kind).unwrap();
+            let row = package
+                .requirement_rows()
+                .row_index_for_claim("Unused", kind)
+                .unwrap();
             let original = package.requirement_rows().claim_context("Unused").unwrap();
             let subject = package.subject().clone();
             for index in [7, 3] {
-                let (requirements, evidence, parts) = package.route_context(row, index, &subject, 1048576).unwrap();
+                let (requirements, evidence, parts) = package
+                    .route_context(row, index, &subject, 1048576)
+                    .unwrap();
                 assert_eq!(requirements.kind(), kind);
                 assert_eq!(evidence, None);
                 assert_eq!(parts.index, fsl_foundation::RequestIndex::new(index));
@@ -3801,8 +4079,14 @@ mod tests {
             }
             self.0.prepare(inputs, items, cancel)
         }
-        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem,
-            backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
+        fn generate_item(
+            &mut self,
+            prepared: &mut Self::Prepared,
+            index: usize,
+            item: &GenerateRequestItem,
+            backend: &str,
+            claim: &GenerateClaimContext,
+        ) -> GenerateExecution {
             self.0.generate_item(prepared, index, item, backend, claim)
         }
     }
@@ -3812,9 +4096,19 @@ mod tests {
     fn admitted_package_route_projection_retains_checked_occurrences_and_caller_indices() {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
-        let mut executor = InspectingExecutor(FakeExecutor {cancel_in_callback:None, calls:0});
-        let result = generate_from_path(&request, None, &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        let mut executor = InspectingExecutor(FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        });
+        let result = generate_from_path(
+            &request,
+            None,
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(result.exit_code, 0);
         assert_eq!(executor.0.calls, 2);
     }
@@ -3824,18 +4118,44 @@ mod tests {
     fn exact_output_byte_budget_commits_and_one_byte_less_retains_only_completed_items() {
         let directory = tempfile::tempdir().unwrap();
         let stopped_output = directory.path().join("stopped");
-        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
-        let complete = run_fake(&mut executor, GenerateLimits {work_units:2, output_bytes:30}, None, &Cancel::new()).unwrap();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let complete = run_fake(
+            &mut executor,
+            GenerateLimits {
+                work_units: 2,
+                output_bytes: 30,
+            },
+            None,
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(complete.exit_code, 0);
-        let stopped = run_fake(&mut executor, GenerateLimits {work_units:2, output_bytes:29}, Some(&stopped_output), &Cancel::new()).unwrap();
+        let stopped = run_fake(
+            &mut executor,
+            GenerateLimits {
+                work_units: 2,
+                output_bytes: 29,
+            },
+            Some(&stopped_output),
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(stopped.exit_code, 22);
-        assert_eq!(stopped.outcome.items()[0]["artifacts"], complete.outcome.items()[0]["artifacts"]);
-        assert!(stopped.outcome.items()[1]["artifacts"].as_array().unwrap().is_empty());
+        assert_eq!(
+            stopped.outcome.items()[0]["artifacts"],
+            complete.outcome.items()[0]["artifacts"]
+        );
+        assert!(stopped.outcome.items()[1]["artifacts"]
+            .as_array()
+            .unwrap()
+            .is_empty());
         let details = &stopped.outcome.items()[1]["diagnostics"][0]["details"];
         assert_eq!(details["bound"], 29);
         assert_eq!(details["value"], 30);
         assert_eq!(details["setting"], "generate.output_bytes");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
-
 }
