@@ -758,13 +758,12 @@ mod admitted_real_cg {
             &self,
             request: &ProviderRequest<'_>,
             cancel: &filament_exact::Cancel,
-        ) -> Vec<ProviderVerdict> {
+        ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
             use fsl_analyze::value_check::{check_value_target, ValueOutcome};
             self.0.fetch_add(1, Ordering::SeqCst);
-            request
-                .targets()
-                .iter()
-                .map(|target| {
+            crate::provider_test_support::answers(
+                request,
+                request.targets().iter().map(|target| {
                     let ProviderTarget::Value(target) = target else {
                         panic!("native value target")
                     };
@@ -783,8 +782,8 @@ mod admitted_real_cg {
                             "the real native checker must decide the bounded fixture: {other:?}"
                         ),
                     }
-                })
-                .collect()
+                }),
+            )
         }
     }
 

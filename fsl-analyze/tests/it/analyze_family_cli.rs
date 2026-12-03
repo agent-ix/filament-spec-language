@@ -542,7 +542,7 @@ fn non_interference_proves_and_refutes() {
         let accounting = &item["accounting"];
         assert_eq!(accounting["request_index"], 0);
         assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["method"], "exploration");
+        assert_eq!(accounting["method"], "reduced-exploration");
         let defaults = fsl_replay::ModelCheckLimits::default();
         for (name, bound) in defaults.used() {
             assert_eq!(accounting["limits"][name.as_str()], bound);

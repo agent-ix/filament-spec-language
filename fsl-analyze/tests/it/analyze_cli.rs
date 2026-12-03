@@ -91,7 +91,8 @@ fn analyze_is_routed_and_never_refused_as_not_routed() {
 #[trace("TC-1585", "FR-625-AC-1")]
 #[trace("TC-1585", "FR-625-AC-2")]
 #[test]
-#[trace("FR-621-AC-33", "FR-621-AC-34")]
+#[trace("FR-621-AC-37", "FR-621-AC-38")]
+#[trace("FSpec-FR-181-AC-21")]
 fn explicit_state_items_prove_and_refute() {
     let ws = Workspace::new("cli-mc");
     let body = format!("{}{}", bounded(), below_three());
@@ -104,6 +105,23 @@ fn explicit_state_items_prove_and_refute() {
     assert_eq!(run.item(0)["record"]["basis"]["type"], "exhaustive");
     assert_eq!(label(&run.item(1)), "refuted");
     assert_eq!(run.item(1)["replay"]["reproduced"], true);
+    let counterexample = &run.item(1)["counterexample"];
+    let effective_type = json!({"owner_effective_type":null,"original":{
+        "package":"test/counter","node":"ix://test/counter/Counter"}});
+    assert_eq!(
+        counterexample["over_binding"]["object_type"],
+        effective_type
+    );
+    let prefix = counterexample["prefix"]
+        .as_array()
+        .expect("the refuting trace");
+    assert_eq!(prefix.len(), 3);
+    for step in prefix {
+        assert_eq!(
+            step["transition"]["receiver"]["object_type"],
+            effective_type
+        );
+    }
     assert_eq!(run.exit, 10);
     for index in 0..2 {
         let item = run.item(index);

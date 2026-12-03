@@ -342,7 +342,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let mut seen = self.seen.lock().expect("the record lock");
         seen.settle_calls += 1;
         seen.deadline_ms = request.deadline_ms();
@@ -363,7 +363,14 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                 .flatten()
                 .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
         );
-        vec![self.verdict.clone(); request.items().len()]
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), self.verdict.clone())
+                    .expect("the actual routed item index")
+            })
+            .collect()
     }
 }
 

@@ -65,6 +65,7 @@ pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
     RetainedEdge, RetainedGraph, RetainedState, RetainedTransitionSystem, StateRebuildError,
 };
+pub(crate) use hyper::check_hyper_capturing_reductions;
 pub(crate) use hyper::check_single_existential_capturing;
 pub use hyper::{
     alias_provisions, alias_system, check_hyper, check_single_existential, HyperCheckRequest,
