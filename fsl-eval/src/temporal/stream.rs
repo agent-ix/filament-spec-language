@@ -1740,6 +1740,7 @@ mod walk_tests {
     /// A stop as text: the fault it names, or its kind.
     fn stop_text(stop: Stop) -> String {
         match stop {
+            Stop::Encoding(error) => format!("{error:?}"),
             Stop::Fault(fault) => format!("{fault:?}"),
             Stop::Incomplete(_) => "incomplete".to_owned(),
             Stop::FamilyIncomplete(_) => "family-semantic-incomplete".to_owned(),

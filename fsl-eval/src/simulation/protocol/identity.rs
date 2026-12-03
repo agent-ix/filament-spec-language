@@ -2196,11 +2196,11 @@ mod occurrence_identity_tests {
             let Err(EncodingRefusal::Limit(limit)) = result else {
                 panic!("a component byte denial retains its typed limit");
             };
-            assert_eq!(limit.setting, fsl_foundation::Setting::IdentityInputBytes);
-            assert_eq!(limit.configured_bound, bound);
-            assert!(limit.actual > u128::from(bound));
+            assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
             if bound == size - 1 {
-                assert_eq!(limit.actual, u128::from(size));
+                assert_eq!(limit.actual(), u128::from(size));
             }
         }
     }

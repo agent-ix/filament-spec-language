@@ -251,8 +251,8 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                 self.steps.push(ModelStep {
                     transition: self
                         .system
-                        .reported(step, &state)
-                        .map_err(LiftStop::Expansion)?,
+                        .reported_with_identity(step, &state, self.identity)
+                        .map_err(LiftStop::from)?,
                     post_state: self.key.clone(),
                     delay: None,
                 });
@@ -264,8 +264,8 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
             self.steps.push(ModelStep {
                 transition: self
                     .system
-                    .reported(transition.clone(), target)
-                    .map_err(LiftStop::Expansion)?,
+                    .reported_with_identity(transition.clone(), target, self.identity)
+                    .map_err(LiftStop::from)?,
                 post_state: self.key.clone(),
                 delay: None,
             });

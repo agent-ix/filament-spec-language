@@ -137,7 +137,7 @@ impl ModelSystem<'_> {
 
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
-    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
@@ -376,7 +376,7 @@ impl ModelSystem<'_> {
         }))
     }
 
-    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
     fn initial_projection_key(
         &self,
         base: &ModelSimState,
@@ -391,8 +391,10 @@ impl ModelSystem<'_> {
             for class in &group.classes {
                 let text = match encode::declaration_text(&class.population, limits) {
                     Ok(text) => text,
-                    Err(_) => {
-                        return Err(InitialStateRefusal::Expansion(stop(BROKEN)));
+                    Err(error) => {
+                        return Err(InitialStateRefusal::Encoding(
+                            crate::simulation::EncodingRefusal::of(&error, identity),
+                        ));
                     }
                 };
                 placeholders.push((
@@ -437,8 +439,10 @@ impl ModelSystem<'_> {
                         limits,
                     ) {
                         Ok(bytes) => bytes,
-                        Err(_) => {
-                            return Err(InitialStateRefusal::Expansion(stop(BROKEN)));
+                        Err(error) => {
+                            return Err(InitialStateRefusal::Encoding(
+                                crate::simulation::EncodingRefusal::of(&error, identity),
+                            ));
                         }
                     };
                     sorted.push((bytes, key));

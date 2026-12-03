@@ -1798,6 +1798,7 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
 /// steps replayed under `sc`, at the fork, the first step whose post-state
 /// differs. Over `sc` no step carries a component.
 #[trace("TC-672")]
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
 #[test]
 fn a_tso_counterexample_replays_only_under_tso() {
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
@@ -1833,6 +1834,41 @@ fn a_tso_counterexample_replays_only_under_tso() {
             .expect("a step over a weak parallel carries its memory component");
         let text: Json = serde_json::from_str(component.as_str()).expect("JSON");
         assert_eq!(text, memory_member(&system, &state));
+
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        let exact =
+            u64::try_from(component.as_str().len()).expect("complete carried memory length");
+        for bound in [exact, IdentityLimits::default().input_bytes, u64::MAX] {
+            let reported = system
+                .reported_with_identity(
+                    step.transition.clone(),
+                    &state,
+                    IdentityLimits { input_bytes: bound },
+                )
+                .expect("complete carried memory fits");
+            assert_eq!(reported.memory_component(), Some(component));
+        }
+        for bound in [0, exact - 1] {
+            let denied = system.reported_with_identity(
+                step.transition.clone(),
+                &state,
+                IdentityLimits { input_bytes: bound },
+            );
+            let Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+                fsl_eval::simulation::model::ModelKeyError::Encoding(
+                    fsl_eval::simulation::EncodingRefusal::Limit(limit),
+                ),
+            )) = denied
+            else {
+                panic!("reported weak memory retains the selected identity byte refusal");
+            };
+            assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
+            if bound == exact - 1 {
+                assert_eq!(limit.actual(), u128::from(exact));
+            }
+        }
         carried.push(buffers(&state));
     }
     let empty = BTreeMap::from([("left".to_owned(), vec![]), ("right".to_owned(), vec![])]);
