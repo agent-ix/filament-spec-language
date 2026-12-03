@@ -85,6 +85,7 @@ pub(crate) fn replay_with(
         None,
         &fixture.temporal_clock_selections,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -302,6 +303,7 @@ fn a_guarded_on_each_prefix_replays_through_production_letters() {
         None,
         &fixture.temporal_clock_selections,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("the lasso replays");
     assert_eq!(
@@ -458,6 +460,7 @@ fn a_counterexample_names_its_clause_by_node_and_occurrence() {
             None,
             &fixture.temporal_clock_selections,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     };
     assert!(replay_at(node.clone(), occurrence.clone()).is_ok());
@@ -529,6 +532,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 None,
                 &fixture.temporal_clock_selections,
                 ReplayLimits::default(),
+                &filament_exact::Cancel::new(),
             )
         },
     );
@@ -575,6 +579,7 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 None,
                 &fixture.temporal_clock_selections,
                 ReplayLimits::default(),
+                &filament_exact::Cancel::new(),
             )
         },
     );
@@ -934,6 +939,7 @@ fn a_clause_with_a_capture_replays_through_the_production_letters() {
         None,
         &fixture.temporal_clock_selections,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("replays");
     assert!(

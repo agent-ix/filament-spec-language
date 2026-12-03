@@ -90,6 +90,7 @@ pub(crate) fn replayed(
 ) -> RefinementTraceSettlement {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
+            cancel: &filament_exact::Cancel::new(),
             subject: fsl_replay::SimulationCertificateRequest {
                 concrete: fsl_analyze::analyze::checked_subject(
                     &world.concrete_request(AUX_UNLIMITED),

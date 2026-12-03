@@ -281,6 +281,7 @@ impl Invariant {
         limits: ModelCheckLimits,
         replay: impl FnOnce(
                 &fsl_replay::TemporalCounterexample,
+                &Cancel,
             )
                 -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal>
             + 'w,

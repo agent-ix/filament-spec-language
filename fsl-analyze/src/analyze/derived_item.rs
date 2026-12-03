@@ -170,10 +170,11 @@ pub fn deadlock_model_item<'a>(
         item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
     };
-    let replay: Box<CounterexampleReplayFn<'a>> =
-        Box::new(move |payload: &TemporalCounterexample| {
+    let replay: Box<CounterexampleReplayFn<'a>> = Box::new(
+        move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
             replay_derived(
                 &ReplayInputs {
+                    cancel,
                     reference_budget: reference_budget.clone(),
                     backend: en1::BACKEND_ID,
                     package,
@@ -189,7 +190,8 @@ pub fn deadlock_model_item<'a>(
                 &target,
                 payload,
             )
-        });
+        },
+    );
     Some(ModelItem {
         request,
         stutter_closure: false,
@@ -331,7 +333,11 @@ impl<'a> PackageDeadlockSubject<'a> {
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
-            replay: Box::new(move |payload: &TemporalCounterexample| self.replay(payload)),
+            replay: Box::new(
+                move |payload: &TemporalCounterexample, cancel: &filament_exact::Cancel| {
+                    self.replay(payload, cancel)
+                },
+            ),
         }
     }
 
@@ -376,7 +382,9 @@ impl<'a> PackageDeadlockSubject<'a> {
     fn replay(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
+        super::clause_item::poll_replay_cancel(cancel)?;
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let target = derived_target().ok_or_else(|| fault("derived-target"))?;
@@ -415,6 +423,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             &envelope,
             super::clause_item::replay_budget(&self.owner.input()),
             self.limits.replay,
+            cancel,
         )
     }
 }

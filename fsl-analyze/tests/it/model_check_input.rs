@@ -1414,8 +1414,10 @@ fn deadlock_parity(world: &crate::model_world::World, settles: &str) -> String {
         assert_eq!(settles, "Proved", "a violation is expected: {outcome:?}");
         return String::new();
     };
-    let source_replay = (source_item().replay)(&counterexample).expect("the source replays");
-    let package_replay = (package_item().replay)(&counterexample).expect("the bytes replay");
+    let source_replay = (source_item().replay)(&counterexample, &filament_exact::Cancel::new())
+        .expect("the source replays");
+    let package_replay = (package_item().replay)(&counterexample, &filament_exact::Cancel::new())
+        .expect("the bytes replay");
     assert_eq!(
         format!("{:?}", package_replay.settlement),
         format!("{:?}", source_replay.settlement)

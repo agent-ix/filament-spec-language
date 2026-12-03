@@ -70,6 +70,7 @@ fn settled(
             ),
             None,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
     };
     let record = settle_model_check(
@@ -226,7 +227,7 @@ fn a_stutter_loop_a_bounded_prefix_and_a_deadlock_carry_no_hint() {
     let case = model_settle_support::case(CONTRACT, &[0]);
     let deadlock = model_settle_support::counterexample(&case);
     assert_eq!(deadlock.kind, CounterexampleKind::Deadlock);
-    let replayed = model_settle_support::replay(&case, deadlock).expect("replays");
+    let replayed = model_settle_support::replay(&case, deadlock, &Cancel::new()).expect("replays");
     assert!(matches!(
         replayed.settlement,
         ModelTraceSettlement::Reproduced { .. }

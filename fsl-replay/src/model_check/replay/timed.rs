@@ -82,7 +82,9 @@ pub(super) fn settle(
     payload: &TemporalCounterexample,
     formula: Option<FormulaReplay<'_>>,
     exploration: &Limits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<(ModelTraceSettlement, Vec<StrongFairnessHint>), ReplayRefusal> {
+    super::poll_cancel(cancel)?;
     // FSpec FR-364 "Closure stutter": a timed subject has no closure alphabet.
     super::refuse_closure_alphabet(payload)?;
     // FR-236: `final_delay` belongs to a time-lock alone, and a time-lock is
@@ -131,7 +133,7 @@ pub(super) fn settle(
     let last = replayed.last().ok_or_else(|| fault("a-position-exists"))?;
     let settlement = match (&payload.kind, formula) {
         (CounterexampleKind::Race(_), _) => return Err(refused(ModelTraceRefusal::RaceOverModel)),
-        (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration)?,
+        (CounterexampleKind::TimeLock, _) => time_lock(timed, payload, last, exploration, cancel)?,
         (CounterexampleKind::Deadlock, _) => match timed.deadlocked(&last.state) {
             Ok(true) => ModelTraceSettlement::Reproduced {
                 value: ModelTraceValue::Truth(false),
@@ -187,7 +189,7 @@ pub(super) fn settle(
         // FR-237 "Admitted endpoint": the violation counts only where time
         // can diverge after it (ADR-026 TD-1, TV-1).
         return Ok((
-            admitted(timed, &last.state, exploration, settlement),
+            admitted(timed, &last.state, exploration, settlement, cancel)?,
             Vec::new(),
         ));
     }
@@ -813,6 +815,7 @@ fn time_lock(
     payload: &TemporalCounterexample,
     last: &TimedPosition,
     exploration: &Limits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     let delay = payload
         .final_delay
@@ -835,12 +838,15 @@ fn time_lock(
     if !positive && steps.is_empty() && timed.tick_period().is_none() {
         return Ok(reproduced);
     }
-    Ok(match explore(timed, &locked, exploration) {
+    Ok(match explore(timed, &locked, exploration, cancel) {
         Ok(Closure::Locked) => reproduced,
         Ok(Closure::Divergent) => {
             ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
         }
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
+        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+            return Err(ReplayRefusal::Cancelled(cause))
+        }
         Err(_) => no_value(),
     })
 }
@@ -854,13 +860,17 @@ fn admitted(
     last: &TimedState,
     exploration: &Limits,
     settlement: ModelTraceSettlement,
-) -> ModelTraceSettlement {
-    match explore(timed, last, exploration) {
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    Ok(match explore(timed, last, exploration, cancel) {
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => ModelTraceSettlement::Inconclusive(disagreement(Category::Success)),
         Ok(Closure::Stopped { states, count }) => stopped(exploration, states, count),
+        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+            return Err(ReplayRefusal::Cancelled(cause))
+        }
         Err(_) => no_value(),
-    }
+    })
 }
 
 fn stopped(exploration: &Limits, states: bool, count: u64) -> ModelTraceSettlement {

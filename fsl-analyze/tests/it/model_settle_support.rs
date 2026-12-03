@@ -112,7 +112,7 @@ impl Case {
             stutter_closure: false,
             certificate: self.request(),
             engines: Default::default(),
-            replay: Box::new(|payload| replay(self, payload.clone())),
+            replay: Box::new(|payload, cancel| replay(self, payload.clone(), cancel)),
         }
     }
 
@@ -207,6 +207,7 @@ pub(crate) fn trace_subject(case: &Case) -> ModelTraceSubject {
 pub(crate) fn replay(
     case: &Case,
     payload: TemporalCounterexample,
+    cancel: &filament_exact::Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     replay_model_trace(
         request(
@@ -220,6 +221,7 @@ pub(crate) fn replay(
         &envelope(payload),
         None,
         ReplayLimits::default(),
+        cancel,
     )
 }
 

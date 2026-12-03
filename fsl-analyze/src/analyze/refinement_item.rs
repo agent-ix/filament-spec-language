@@ -170,6 +170,7 @@ fn run(
         return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
     };
     let replay_request = RefinementReplayRequest {
+        cancel,
         subject: SimulationCertificateRequest {
             concrete: checked,
             refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),

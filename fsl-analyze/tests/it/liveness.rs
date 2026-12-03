@@ -914,7 +914,7 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             stutter_closure: false,
             certificate: fixture.certificate_request(&letters, UNLIMITED),
             engines: Default::default(),
-            replay: Box::new(|_| panic!("a claim that holds has no counterexample")),
+            replay: Box::new(|_, _| panic!("a claim that holds has no counterexample")),
         };
         if let Some(bound) = bound {
             assert!(item.engines.set(Setting::AnalysisRetainedBytes, bound));

@@ -141,7 +141,11 @@ fn a_refinement_lasso_with_no_loop_delay_is_refused_at_replay() {
     let mut forged = *counterexample;
     forged.prefix[0].delay = Some(Rational::from_integer(Integer::zero()));
     let refusal = replay_timed_refinement_trace(
-        &crate::timed_refinement::replay_request(&world, vec![world.abstract_initial.clone()]),
+        &crate::timed_refinement::replay_request(
+            &world,
+            vec![world.abstract_initial.clone()],
+            &filament_exact::Cancel::new(),
+        ),
         &forged,
     )
     .expect_err("a zero-delay loop is refused");

@@ -889,7 +889,13 @@ pub fn replay_timed_refinement_trace(
         request,
         RefinementTraceSettlement::Stopped,
         |refinement, systems| {
-            timed_refinement_trace_on(refinement, systems, payload, &request.limits.limits)
+            timed_refinement_trace_on(
+                refinement,
+                systems,
+                payload,
+                &request.limits.limits,
+                request.cancel,
+            )
         },
     )
 }
@@ -908,7 +914,13 @@ pub fn replay_free_delay_refinement_trace(
         request,
         RefinementTraceSettlement::Stopped,
         |refinement, systems| {
-            free_delay_refinement_trace_on(refinement, systems, payload, &request.limits.limits)
+            free_delay_refinement_trace_on(
+                refinement,
+                systems,
+                payload,
+                &request.limits.limits,
+                request.cancel,
+            )
         },
     )
 }
@@ -969,6 +981,7 @@ fn timed_refinement_trace_on(
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &Limits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let model = refinement
         .required_concrete_timed_model(systems.concrete.input())
@@ -979,7 +992,14 @@ fn timed_refinement_trace_on(
         model.model_node().package(),
     )
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
-    replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed)
+    replay_refinement_trace_with_time_source(
+        refinement,
+        systems,
+        payload,
+        exploration,
+        &timed,
+        cancel,
+    )
 }
 
 /// FR-900-AC-5: replay a refinement counterexample over an untimed concrete
@@ -991,13 +1011,21 @@ fn free_delay_refinement_trace_on(
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
     exploration: &Limits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let timed = TimedSystem::free_delay(
         &systems.concrete,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
     )
     .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))?;
-    replay_refinement_trace_with_time_source(refinement, systems, payload, exploration, &timed)
+    replay_refinement_trace_with_time_source(
+        refinement,
+        systems,
+        payload,
+        exploration,
+        &timed,
+        cancel,
+    )
 }
 
 fn replay_refinement_trace_with_time_source(
@@ -1006,7 +1034,9 @@ fn replay_refinement_trace_with_time_source(
     payload: &TemporalCounterexample,
     exploration: &Limits,
     timed: &TimedSystem<'_, '_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
+    super::replay::poll_cancel(cancel)?;
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
     };
@@ -1033,7 +1063,10 @@ fn replay_refinement_trace_with_time_source(
         let Some(post) = states.get(index) else {
             return Err(fault("a-failing-step-has-a-post-state"));
         };
-        return Ok(match explore(timed, post, exploration) {
+        return Ok(match explore(timed, post, exploration, cancel) {
+            Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+                return Err(ReplayRefusal::Cancelled(cause))
+            }
             Ok(Closure::Divergent) => RefinementTraceSettlement::Reproduced { failure, mapped },
             _ => RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)),
         });
@@ -1053,7 +1086,10 @@ fn replay_refinement_trace_with_time_source(
     let Some(point) = states.get(post) else {
         return Err(fault("a-failing-step-has-a-post-state"));
     };
-    Ok(match explore(timed, point, exploration) {
+    Ok(match explore(timed, point, exploration, cancel) {
+        Err(crate::timed::explore::ExploreStop::Cancelled(cause)) => {
+            return Err(ReplayRefusal::Cancelled(cause))
+        }
         Ok(Closure::Divergent) => settlement,
         Ok(Closure::Locked) => {
             RefinementTraceSettlement::Inconclusive(disagreement(Category::Success))

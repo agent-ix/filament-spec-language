@@ -15,11 +15,10 @@
 //! steps reach: a terminal state's stutter step is a tick, and a cycle
 //! through a tick step advances time.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Cancel, Integer, Rational};
-use fsl_eval::fairness::{components, EdgeLabel, Graph as Digraph, Identity};
+use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_eval::simulation::model::{
     ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem,
 };
@@ -51,6 +50,8 @@ pub(crate) enum Closure {
 /// Why the exploration completed no value.
 #[derive(Debug)]
 pub(crate) enum ExploreStop {
+    /// The original caller cancelled this exploration.
+    Cancelled(CancelCause),
     /// The timed subject could not decide a step, invariant or urgency.
     Timed,
     /// A state has no canonical key.
@@ -78,15 +79,17 @@ pub(crate) fn explore(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
     limits: &Limits,
+    cancel: &Cancel,
 ) -> Result<Closure, ExploreStop> {
+    poll(cancel)?;
     if timed.is_free_delay() {
         // Every concrete state admits unbounded delay when the concrete
         // model has no time source, clock places, invariants or urgency.
         return Ok(Closure::Divergent);
     }
     match timed.tick_period() {
-        Some(_) => explore_ticks(timed, start, limits),
-        None => explore_zones(timed, start, limits),
+        Some(_) => explore_ticks(timed, start, limits, cancel),
+        None => explore_zones(timed, start, limits, cancel),
     }
 }
 
@@ -145,34 +148,58 @@ impl<K: Ord> Graph<K> {
 
     /// Whether some cycle passes through an edge along which time advances:
     /// one whose ends lie in one strongly connected component.
-    fn advancing_cycle(&self) -> Result<bool, ExploreStop> {
-        let mut graph = Digraph::new();
-        let vertices: Vec<_> = self
-            .out
-            .iter()
-            .map(|_| graph.add_vertex(std::iter::empty::<Identity>()))
-            .collect();
-        for (from, edges) in self.out.iter().enumerate() {
-            for (to, _) in edges {
-                graph
-                    .add_edge(vertices[from], vertices[*to], EdgeLabel::Stutter)
-                    .map_err(|_| ExploreStop::Graph)?;
+    fn advancing_cycle(&self, cancel: &Cancel) -> Result<bool, ExploreStop> {
+        poll(cancel)?;
+        let count = self.out.len();
+        let mut edges = vec![Vec::new(); count];
+        let mut reverse = vec![Vec::new(); count];
+        for (from, leaving) in self.out.iter().enumerate() {
+            poll(cancel)?;
+            for &(to, _) in leaving {
+                poll(cancel)?;
+                let predecessors = reverse.get_mut(to).ok_or(ExploreStop::Graph)?;
+                predecessors.push(from);
+                edges[from].push(to);
             }
         }
-        let within: BTreeSet<_> = vertices.iter().copied().collect();
-        let found = components(&graph, &within, &Cancel::new()).map_err(|_| ExploreStop::Graph)?;
-        let mut component = vec![usize::MAX; self.out.len()];
+        let found = crate::certificate::scc::ordered_components(
+            &edges,
+            &reverse,
+            None,
+            &mut |_| poll(cancel),
+            || ExploreStop::Graph,
+        )?;
+        let mut component = vec![usize::MAX; count];
         for (index, members) in found.iter().enumerate() {
-            for member in members.vertices() {
-                component[member.index()] = index;
+            for &member in members {
+                poll(cancel)?;
+                component[member] = index;
             }
         }
-        Ok(self.out.iter().enumerate().any(|(from, edges)| {
-            edges
-                .iter()
-                .any(|(to, advances)| *advances && component[from] == component[*to])
-        }))
+        for (from, leaving) in self.out.iter().enumerate() {
+            poll(cancel)?;
+            for &(to, advances) in leaving {
+                poll(cancel)?;
+                if advances && component[from] == component[to] {
+                    return Ok(true);
+                }
+            }
+        }
+        poll(cancel)?;
+        Ok(false)
     }
+}
+
+fn poll(cancel: &Cancel) -> Result<(), ExploreStop> {
+    if let Some(cause) = cancel.tripped() {
+        return Err(ExploreStop::Cancelled(cause));
+    }
+    if cancel.poll() {
+        if let Some(cause) = cancel.tripped() {
+            return Err(ExploreStop::Cancelled(cause));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn widen(value: usize) -> u64 {
@@ -195,6 +222,7 @@ fn explore_ticks(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
     limits: &Limits,
+    cancel: &Cancel,
 ) -> Result<Closure, ExploreStop> {
     let identity = |state: &TimedState| {
         timed
@@ -208,6 +236,7 @@ fn explore_ticks(
         return Ok(stopped);
     }
     while let Some(state) = stack.pop() {
+        poll(cancel)?;
         let (from, _) = match graph.node(identity(&state)?, limits) {
             Ok(found) => found,
             Err(stopped) => return Ok(stopped),
@@ -218,6 +247,7 @@ fn explore_ticks(
             return Ok(Closure::Divergent);
         }
         for (step, next) in steps {
+            poll(cancel)?;
             let ticks = timed.tick_of(step.operation()) > zero();
             let (to, new) = match graph.node(identity(&next)?, limits) {
                 Ok(found) => found,
@@ -231,7 +261,7 @@ fn explore_ticks(
             }
         }
     }
-    Ok(if graph.advancing_cycle()? {
+    Ok(if graph.advancing_cycle(cancel)? {
         Closure::Divergent
     } else {
         Closure::Locked
@@ -310,6 +340,7 @@ fn explore_zones(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
     limits: &Limits,
+    cancel: &Cancel,
 ) -> Result<Closure, ExploreStop> {
     let scale = Scale::of(timed, start);
     let factor = &scale.factor;
@@ -339,6 +370,7 @@ fn explore_zones(
     }
     let mut next = 0;
     while let Some((state, zone)) = nodes.get(next).cloned() {
+        poll(cancel)?;
         let from = next;
         next += 1;
         if timed.is_quiescent(&state)? {
@@ -346,8 +378,10 @@ fn explore_zones(
         }
         let mut targets: Vec<(ModelSimState, Zone, bool)> = Vec::new();
         for step in timed.guarded_steps(&state)? {
+            poll(cancel)?;
             let target = timed.invariants(step.post())?;
             for part in step.parts() {
+                poll(cancel)?;
                 let mut after = zone.clone();
                 constrain(&mut after, part, factor)?;
                 if after.is_empty() {
@@ -381,6 +415,7 @@ fn explore_zones(
             targets.push((state.clone(), reset, true));
         }
         for (target, after, advances) in targets {
+            poll(cancel)?;
             if after.is_empty() {
                 continue;
             }
@@ -396,9 +431,65 @@ fn explore_zones(
             }
         }
     }
-    Ok(if graph.advancing_cycle()? {
+    Ok(if graph.advancing_cycle(cancel)? {
         Closure::Divergent
     } else {
         Closure::Locked
     })
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    use ix_trace_rs::trace;
+
+    use super::{Cancel, CancelCause, ExploreStop, Graph};
+
+    #[test]
+    #[trace("FR-237-AC-15")]
+    fn graph_scan_preserves_each_original_preexisting_cause() {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let other = match cause {
+                CancelCause::Requested => CancelCause::Deadline,
+                CancelCause::Deadline => CancelCause::Requested,
+            };
+            cancel.cancel(other);
+            let graph: Graph<usize> = Graph::new();
+            assert!(
+                matches!(graph.advancing_cycle(&cancel), Err(ExploreStop::Cancelled(found)) if found == cause)
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
+
+    #[test]
+    #[trace("FR-237-AC-15")]
+    fn graph_scan_observes_the_original_handle_during_traversal() {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let original = Arc::new(OnceLock::<Cancel>::new());
+            let calls = Arc::new(AtomicUsize::new(0));
+            let watched = Arc::clone(&original);
+            let observed = Arc::clone(&calls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::SeqCst) == 3 {
+                    watched
+                        .get()
+                        .expect("the caller installed its handle")
+                        .cancel(cause);
+                }
+            });
+            original.set(cancel.clone()).expect("one original handle");
+            let mut graph: Graph<usize> = Graph::new();
+            graph.out.push(vec![(0, true)]);
+            assert!(
+                matches!(graph.advancing_cycle(&cancel), Err(ExploreStop::Cancelled(found)) if found == cause)
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(calls.load(Ordering::SeqCst), 4);
+        }
+    }
 }

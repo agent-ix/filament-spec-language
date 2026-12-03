@@ -162,6 +162,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         return EngineReport::Refused(Refusal::Failed(BROKEN));
     };
     let inputs = ReplayInputs {
+        cancel,
         reference_budget: super::clause_item::replay_budget(system.input()),
         backend: en6::BACKEND_ID,
         package,
@@ -209,7 +210,8 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
-        replay: Box::new(|payload| {
+        replay: Box::new(|payload, cancel| {
+            let inputs = ReplayInputs { cancel, ..inputs };
             replay_over(
                 &inputs,
                 ReplayShape {
@@ -421,6 +423,7 @@ pub(super) fn zone_derived_item<'a>(
                     Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
                 };
                 let inputs = ReplayInputs {
+                    cancel,
                     reference_budget: super::clause_item::replay_budget(system.input()),
                     backend: en6::BACKEND_ID,
                     package,
@@ -476,7 +479,8 @@ pub(super) fn zone_derived_item<'a>(
                     },
                     certificate_limits: certificate_limits(&limits.engines),
                     replay: joined_replay(
-                        Box::new(|payload| {
+                        Box::new(|payload, cancel| {
+                            let inputs = ReplayInputs { cancel, ..inputs };
                             replay_over(
                                 &inputs,
                                 ReplayShape {

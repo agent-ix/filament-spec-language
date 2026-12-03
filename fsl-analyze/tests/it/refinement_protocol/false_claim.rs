@@ -90,9 +90,11 @@ fn r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reprodu
         matches!(neighbour, SafetyOutcome::HoldsUncertified { .. }),
         "the neighbour holds: {neighbour:?}"
     );
-    let settled =
-        replay_protocol_assumption_witness(&super::replay_request(&established), &witness)
-            .expect("the replay settles");
+    let settled = replay_protocol_assumption_witness(
+        &super::replay_request(&established, &filament_exact::Cancel::new()),
+        &witness,
+    )
+    .expect("the replay settles");
     assert!(
         matches!(
             settled,

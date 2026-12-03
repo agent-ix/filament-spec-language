@@ -30,9 +30,7 @@ fn r49_a_lasso_forged_for_a_true_claim_is_not_reproduced_verdicts() {
         "the claim is true"
     );
     let forged = found(&fixture, is_zero);
-    let settlement = replay_with(&fixture, forged)
-        .expect("replays")
-        .settlement;
+    let settlement = replay_with(&fixture, forged).expect("replays").settlement;
     let ModelTraceSettlement::Inconclusive(cause) = settlement else {
         panic!("the forged lasso is not reproduced: {settlement:?}");
     };
@@ -113,6 +111,7 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         &envelope,
         None,
         fsl_replay::ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
     .expect("the package route replays");
     let ModelTraceSettlement::Inconclusive(cause) = result.settlement else {

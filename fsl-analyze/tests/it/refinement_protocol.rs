@@ -58,8 +58,10 @@ fn native_replay_request<'p, 'r>(
     refinement: &str,
     abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
     binding: fsl_replay::AbstractProtocolBinding,
+    cancel: &'r Cancel,
 ) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
     fsl_replay::RefinementReplayRequest {
+        cancel,
         subject: SimulationCertificateRequest {
             concrete: fsl_replay::checked_subject(&concrete, Vec::new())
                 .expect("the native concrete subject"),
@@ -72,12 +74,16 @@ fn native_replay_request<'p, 'r>(
     }
 }
 
-fn replay_request<'p, 'r>(world: &'p World) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
+fn replay_request<'p, 'r>(
+    world: &'p World,
+    cancel: &'r Cancel,
+) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
     native_replay_request(
         world.concrete_request(UNLIMITED),
         fsl_replay::RefinementRead::name(world.refinement()),
         vec![world.abstract_initial()],
         protocol_binding(),
+        cancel,
     )
 }
 
@@ -443,15 +449,21 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     assert!(witness.path.loop_entry.is_some());
     assert_eq!(witness.identities.len(), 1);
     assert_eq!(
-        replay_protocol_assumption_witness(&replay_request(&world), witness)
-            .expect("typed lasso replay runs"),
+        replay_protocol_assumption_witness(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            witness
+        )
+        .expect("typed lasso replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
     );
     let mut stale = witness.as_ref().clone();
     stale.path.loop_entry = Some(usize::MAX);
     assert!(matches!(
-        replay_protocol_assumption_witness(&replay_request(&world), &stale)
-            .expect("a stale assumption lasso settles by parity"),
+        replay_protocol_assumption_witness(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &stale
+        )
+        .expect("a stale assumption lasso settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
 }
@@ -550,7 +562,8 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     // The replay stores the root it queues, so one byte stops it there.
     protocol.bound_replay_retained(1);
     let retained = protocol.replay_retained();
-    let mut bounded_replay = replay_request(&world);
+    let bounded_replay_cancel = Cancel::new();
+    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
     assert_eq!(
         replay_protocol_assumption_witness(&bounded_replay, witness).expect("the replay settles"),
@@ -558,7 +571,8 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     );
     protocol.bound_replay_retained(4_294_967_296);
     let retained = protocol.replay_retained();
-    let mut bounded_replay = replay_request(&world);
+    let bounded_replay_cancel = Cancel::new();
+    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
     assert!(!matches!(
         replay_protocol_assumption_witness(&bounded_replay, witness).expect("the replay settles"),
@@ -659,7 +673,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     // The root alone is more than one byte.
     protocol.bound_replay_retained(1);
     let retained = protocol.replay_retained();
-    let mut bounded_replay = replay_request(&world);
+    let bounded_replay_cancel = Cancel::new();
+    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
     assert_eq!(
         replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
@@ -669,7 +684,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     let allowance = node_bytes(&root_key);
     protocol.bound_replay_retained(allowance);
     let retained = protocol.replay_retained();
-    let mut bounded_replay = replay_request(&world);
+    let bounded_replay_cancel = Cancel::new();
+    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
     assert_eq!(
         replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
@@ -684,7 +700,8 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     // Under the default allowance the closure is stored whole.
     protocol.bound_replay_retained(4_294_967_296);
     let retained = protocol.replay_retained();
-    let mut bounded_replay = replay_request(&world);
+    let bounded_replay_cancel = Cancel::new();
+    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
     bounded_replay.retained = Some(&retained);
     assert!(!matches!(
         replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
@@ -918,11 +935,13 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
             .as_ref()
             .is_some_and(|transition| transition.operation() == commit)
     }));
+    let native_replay_cancel = Cancel::new();
     let native_replay = native_replay_request(
         concrete,
         fsl_replay::RefinementRead::name(world.refinement()),
         vec![world.abstract_initial()],
         protocol_binding(),
+        &native_replay_cancel,
     );
     assert_eq!(
         replay_protocol_assumption_witness(&native_replay, witness)
@@ -1161,8 +1180,11 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             .is_some_and(|transition| transition.operation().contains("inc"))
     }));
     assert_eq!(
-        replay_protocol_assumption_witness(&replay_request(&world), witness)
-            .expect("the paired witness replays"),
+        replay_protocol_assumption_witness(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            witness
+        )
+        .expect("the paired witness replays"),
         ProtocolAssumptionReplaySettlement::Reproduced
     );
 
@@ -1175,7 +1197,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
-    let replay = replay_request(&world);
+    let replay_cancel = Cancel::new();
+    let replay = replay_request(&world, &replay_cancel);
     let replay_assumption = move |candidate: &fsl_replay::ProtocolAssumptionWitness| {
         replay_protocol_assumption_witness(&replay, candidate)
     };
@@ -1453,6 +1476,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         population: crate::litmus::key("cells"),
         key: "c".to_owned(),
     };
+    let native_replay_cancel = Cancel::new();
     let native_replay = native_replay_request(
         concrete_request.clone(),
         fsl_replay::RefinementRead::name(refinement),
@@ -1461,6 +1485,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             over: abstract_over.clone(),
             capacities: Vec::new(),
         },
+        &native_replay_cancel,
     );
     let preopened = open_protocol_systems(
         refinement,
@@ -1680,22 +1705,31 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     assert!(witness.path.loop_entry.is_none());
     assert!(witness.undecided_locus.is_some());
     assert_eq!(
-        replay_protocol_assumption_witness(&replay_request(&world), witness)
-            .expect("typed assumption witness replay runs"),
+        replay_protocol_assumption_witness(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            witness
+        )
+        .expect("typed assumption witness replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
     );
     let mut stale = witness.as_ref().clone();
     stale.path.protocol_initial = vec![0];
     assert!(matches!(
-        replay_protocol_assumption_witness(&replay_request(&world), &stale)
-            .expect("a stale assumption witness settles by parity"),
+        replay_protocol_assumption_witness(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &stale
+        )
+        .expect("a stale assumption witness settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
     let mut stale_locus = witness.as_ref().clone();
     stale_locus.undecided_locus = Some("forged-contract-undetermined-locus".to_owned());
     assert!(matches!(
-        replay_protocol_assumption_witness(&replay_request(&world), &stale_locus)
-            .expect("a stale undecided locus settles by parity"),
+        replay_protocol_assumption_witness(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &stale_locus
+        )
+        .expect("a stale undecided locus settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
     let certificate_request = SimulationCertificateRequest {
@@ -1707,7 +1741,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
-    let replay = replay_request(&world);
+    let replay_cancel = Cancel::new();
+    let replay = replay_request(&world, &replay_cancel);
     let replay_assumption = move |witness: &fsl_replay::ProtocolAssumptionWitness| {
         replay_protocol_assumption_witness(&replay, witness)
     };
@@ -1892,7 +1927,8 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
                 fsl_replay::AssumptionTarget::RequiredTemporal { .. }
             )
     }));
-    let mut native_replay = replay_request(&world);
+    let native_replay_cancel = Cancel::new();
+    let mut native_replay = replay_request(&world, &native_replay_cancel);
     native_replay.subject.abstract_initial = vec![initial].into();
     assert_eq!(
         replay_protocol_assumption_witness(&native_replay, witness)
@@ -1970,7 +2006,8 @@ fn refuted_and_replayed_with(
     let checked = retained.map_or(0, |budget| {
         budget.consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
     });
-    let mut native_replay = replay_request(&world);
+    let native_replay_cancel = Cancel::new();
+    let mut native_replay = replay_request(&world, &native_replay_cancel);
     native_replay.limits = *limits;
     native_replay.retained = retained;
     let (settled, transitions) =
@@ -2202,8 +2239,11 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
         }) if class == "Twice::a1"
     ));
     assert!(matches!(
-        replay_refinement_trace(&replay_request(&world), &counterexample,)
-            .expect("protocol divergence replay runs"),
+        replay_refinement_trace(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &counterexample,
+        )
+        .expect("protocol divergence replay runs"),
         RefinementTraceSettlement::Reproduced { .. }
     ));
 }
@@ -2265,8 +2305,11 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
         counterexample.prefix
     );
     assert!(matches!(
-        replay_refinement_trace(&replay_request(&world), &counterexample,)
-            .expect("counterexample replay runs"),
+        replay_refinement_trace(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &counterexample,
+        )
+        .expect("counterexample replay runs"),
         RefinementTraceSettlement::Reproduced {
             failure: fsl_replay::RefinementFailure::RefusalNotPermitted { .. },
             ..
@@ -2279,8 +2322,11 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
         label.step.push_str("/forged");
     }
     assert!(matches!(
-        replay_refinement_trace(&replay_request(&world), &wrong_label,)
-            .expect("wrong refusal label replay runs"),
+        replay_refinement_trace(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &wrong_label,
+        )
+        .expect("wrong refusal label replay runs"),
         RefinementTraceSettlement::Inconclusive(_)
     ));
     let mut wrong_position = counterexample.as_ref().clone();
@@ -2290,8 +2336,11 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
         *position = position.saturating_add(1);
     }
     assert!(matches!(
-        replay_refinement_trace(&replay_request(&world), &wrong_position,)
-            .expect("wrong refusal position replay runs"),
+        replay_refinement_trace(
+            &replay_request(&world, &filament_exact::Cancel::new()),
+            &wrong_position,
+        )
+        .expect("wrong refusal position replay runs"),
         RefinementTraceSettlement::Inconclusive(_)
     ));
 }
@@ -2479,7 +2528,8 @@ fn an_intended_protocol_terminal_mismatch_replays() {
         counterexample.refinement,
         counterexample.prefix
     );
-    let mut native_replay = replay_request(&world);
+    let native_replay_cancel = Cancel::new();
+    let mut native_replay = replay_request(&world, &native_replay_cancel);
     native_replay.subject.abstract_initial = vec![initial].into();
     assert!(matches!(
         replay_refinement_trace(&native_replay, &counterexample,)
@@ -2580,7 +2630,8 @@ fn a_concrete_terminal_success_mismatch_replays() {
             direction: fsl_replay::TerminalSuccessDirection::ConcreteOnly,
         })
     ));
-    let mut native_replay = replay_request(&world);
+    let native_replay_cancel = Cancel::new();
+    let mut native_replay = replay_request(&world, &native_replay_cancel);
     native_replay.subject.abstract_initial = vec![initial].into();
     assert!(matches!(
         replay_refinement_trace(&native_replay, &counterexample,)
@@ -3464,6 +3515,7 @@ fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_r
                 fsl_replay::RefinementRead::name(unfair.refinement()),
                 vec![unfair.abstract_initial()],
                 forever_binding(&unit),
+                &filament_exact::Cancel::new(),
             ),
             &counterexample,
         )

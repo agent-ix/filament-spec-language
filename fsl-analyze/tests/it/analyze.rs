@@ -95,7 +95,8 @@ fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
         .and_then(|model| model.counterexample.clone())
         .expect("the record carries the counterexample");
     assert_eq!(counterexample.kind, CounterexampleKind::Deadlock);
-    let replayed = replay(&case, counterexample).expect("the counterexample replays");
+    let replayed = replay(&case, counterexample, &filament_exact::Cancel::new())
+        .expect("the counterexample replays");
     assert!(
         matches!(
             replayed.settlement,
@@ -130,7 +131,7 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
             derived_deadlock(broken.model_item()),
             model_item(
                 index(2),
-                invariant.model_item(&world, ModelCheckLimits::default(), |_| {
+                invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
                     panic!("a proved item replays nothing")
                 }),
             )
@@ -307,7 +308,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         ))
     };
     let accepted = run(
-        invariant.model_item(&world, ModelCheckLimits::default(), |_| {
+        invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
             panic!("a proved item replays nothing")
         }),
     );
@@ -319,7 +320,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
         }
     );
 
-    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_| {
+    let mut foreign = invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
         panic!("a proved item replays nothing")
     });
     foreign.certificate =
@@ -351,7 +352,7 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
     let world = world(CONTRACT, &[("c", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let run = |reduced: bool| {
-        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_| {
+        let mut item = invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
             panic!("a proved item replays nothing")
         });
         item.request.reductions.partial_order = reduced;
@@ -393,10 +394,10 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
     let case = case(&counter_body(""), &[0]);
     let run = |alter: fn(&mut TemporalCounterexample)| {
         let mut item = case.model_item();
-        item.replay = Box::new(|payload| {
+        item.replay = Box::new(|payload, cancel| {
             let mut payload = payload.clone();
             alter(&mut payload);
-            replay(&case, payload)
+            replay(&case, payload, cancel)
         });
         value(&only(analyze_items(
             &en1(),
@@ -435,7 +436,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
         &en1(),
         vec![model_item(
             index(0),
-            invariant.model_item(&world, limits, |_| panic!("nothing to replay")),
+            invariant.model_item(&world, limits, |_, _| panic!("nothing to replay")),
         )
         .expect("a clause run")],
         &Cancel::new(),
@@ -456,7 +457,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
         &en1(),
         vec![model_item(
             index(0),
-            invariant.model_item(&world, ModelCheckLimits::default(), |_| {
+            invariant.model_item(&world, ModelCheckLimits::default(), |_, _| {
                 panic!("a cancelled item runs nothing")
             }),
         )
@@ -519,7 +520,11 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
         &case.request(),
         &Cancel::new(),
         |payload| {
-            let mut result = replay(&case, crate::model_settle_support::counterexample(&case))?;
+            let mut result = replay(
+                &case,
+                crate::model_settle_support::counterexample(&case),
+                &filament_exact::Cancel::new(),
+            )?;
             result.settlement = ModelTraceSettlement::Reproduced {
                 value: ModelTraceValue::Undefined(evaluation.clone()),
                 trace_position: payload.trace_position(),
@@ -531,8 +536,12 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.
     let mut item = case.model_item();
-    item.replay = Box::new(|payload| {
-        let mut result = replay(&case, crate::model_settle_support::counterexample(&case))?;
+    item.replay = Box::new(|payload, cancel| {
+        let mut result = replay(
+            &case,
+            crate::model_settle_support::counterexample(&case),
+            cancel,
+        )?;
         result.settlement = ModelTraceSettlement::Reproduced {
             value: ModelTraceValue::Undefined(evaluation.clone()),
             trace_position: payload.trace_position(),
@@ -874,8 +883,13 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     assert_eq!(verdict.witnesses.len(), 3);
     for witness in &verdict.witnesses {
         assert_eq!(
-            crate::statistical_witness_support::replay(&world, "Two", &verdict.provenance, witness,)
-                .expect("provider witness replays"),
+            crate::statistical_witness_support::replay(
+                &world,
+                "Two",
+                &verdict.provenance,
+                witness,
+            )
+            .expect("provider witness replays"),
             fsl_replay::statistical::SampledWitnessReplay::Reproduced
         );
     }

@@ -75,6 +75,7 @@ fn replay_with_hints(
             digital: false,
         },
         &crate::model_settle_support::envelope_at(payload.clone(), key, occurrence),
+        &filament_exact::Cancel::new(),
     )?;
     Ok((replayed.settlement, replayed.hints))
 }
@@ -340,6 +341,7 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
             ),
             None,
             fsl_replay::ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         );
         let (cause, code) = refusal(refused.map(|result| result.settlement));
         assert_eq!(

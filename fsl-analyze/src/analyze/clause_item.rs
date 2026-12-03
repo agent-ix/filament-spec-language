@@ -304,7 +304,7 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload| subject.replay(payload)),
+                        replay: Box::new(|payload, cancel| subject.replay(payload, cancel)),
                     },
                     cancel,
                 );
@@ -343,8 +343,9 @@ impl<'a> ClauseSubject<'a> {
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay(payload)
+        self.replay(payload, cancel)
     }
 
     fn simulation(&self) -> ModelSimulationRequest<'a> {
@@ -375,12 +376,15 @@ impl<'a> ClauseSubject<'a> {
     fn replay(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        poll_replay_cancel(cancel)?;
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let name = clause_name(self.node).map_err(|_| fault("clause-name"))?;
         let identity = self.node.identity();
         let inputs = ReplayInputs {
+            cancel,
             reference_budget: replay_budget(&self.input),
             backend: en1::BACKEND_ID,
             package: self.package,
@@ -413,7 +417,12 @@ impl<'a> ClauseSubject<'a> {
         };
         let subject = fsl_replay::checked_subject(&self.simulation(), self.proof_bounds.clone())
             .ok_or_else(|| fault("checked-source-subject"))?;
-        fsl_replay::replay_checked_source_model_trace(&subject, &envelope, inputs.stutter_closure)
+        fsl_replay::replay_checked_source_model_trace(
+            &subject,
+            &envelope,
+            inputs.stutter_closure,
+            inputs.cancel,
+        )
     }
 }
 
@@ -472,6 +481,7 @@ fn clause_has_reference_literal(
 /// package, the subject binding, the shared limits, the source bytes and the
 /// expansion ceiling.
 pub(super) struct ReplayInputs<'r, 'a> {
+    pub(super) cancel: &'r filament_exact::Cancel,
     pub(super) reference_budget: Option<ReferenceBudget>,
     pub(super) package: &'a CheckedPackage,
     pub(super) binding: &'r SubjectBinding<'a>,
@@ -498,6 +508,23 @@ pub(crate) fn replay_budget(input: &ModelCheckInput<'_>) -> Option<ReferenceBudg
         .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity))
 }
 
+/// Stop the original invocation before constructing its replay inputs.
+pub(super) fn poll_replay_cancel(cancel: &filament_exact::Cancel) -> Result<(), ReplayRefusal> {
+    if let Some(cause) = cancel.tripped() {
+        return Err(ReplayRefusal::Cancelled(cause));
+    }
+    if cancel.poll() {
+        return Err(match cancel.tripped() {
+            Some(cause) => ReplayRefusal::Cancelled(cause),
+            None => ReplayRefusal::Fault(InternalFault::new(
+                "analyze",
+                "cancellation-has-its-original-cause",
+            )),
+        });
+    }
+    Ok(())
+}
+
 /// How a counterexample names its item (FR-128 Inputs): the replay target,
 /// the item's node and occurrence, and the witness transcript.
 pub(crate) struct ReplayShape {
@@ -516,6 +543,7 @@ pub(super) fn replay_over(
     shape: ReplayShape,
     payload: &TemporalCounterexample,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    poll_replay_cancel(inputs.cancel)?;
     let (wire, envelope) = replay_wire(inputs, shape, payload)?;
     replay_model_trace_with_temporal_selections(
         wire,
@@ -532,6 +560,7 @@ pub(super) fn replay_over(
         inputs.reference_budget.clone(),
         &clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
+        inputs.cancel,
     )
 }
 
@@ -1117,7 +1146,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: Box::new(|payload| subject.replay(payload)),
+                        replay: Box::new(|payload, cancel| subject.replay(payload, cancel)),
                     },
                     cancel,
                 );
@@ -1186,8 +1215,9 @@ impl<'a> PackageClauseSubject<'a> {
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        self.replay(payload)
+        self.replay(payload, cancel)
     }
 
     /// FR-128's replay of `payload` over the package bytes and the handoff
@@ -1196,7 +1226,9 @@ impl<'a> PackageClauseSubject<'a> {
     fn replay(
         &self,
         payload: &TemporalCounterexample,
+        cancel: &filament_exact::Cancel,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+        poll_replay_cancel(cancel)?;
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let name = named(self.source_clause.name()).map_err(|_| fault("clause-name"))?;
@@ -1235,6 +1267,7 @@ impl<'a> PackageClauseSubject<'a> {
             &envelope,
             replay_budget(&self.input),
             self.limits.replay,
+            cancel,
         )
     }
 }
@@ -1763,6 +1796,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             revision: "0123456789abcdef0123456789abcdef01234567".to_owned(),
         };
         let inputs = ReplayInputs {
+            cancel: &cancel,
             reference_budget: None,
             package,
             binding: &binding,

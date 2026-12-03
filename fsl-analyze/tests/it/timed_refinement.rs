@@ -156,11 +156,13 @@ pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_
 }
 
 /// Native claim and initial bindings for the checker-owned replay subjects.
-pub(crate) fn replay_request(
-    world: &Refining,
+pub(crate) fn replay_request<'w, 'r>(
+    world: &'w Refining,
     abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
-) -> fsl_replay::RefinementReplayRequest<'_, 'static> {
+    cancel: &'r Cancel,
+) -> fsl_replay::RefinementReplayRequest<'w, 'r> {
     fsl_replay::RefinementReplayRequest {
+        cancel,
         subject: fsl_replay::SimulationCertificateRequest {
             concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("the native concrete timed subject"),
@@ -650,7 +652,11 @@ fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
     ));
     assert!(matches!(
         replay_free_delay_refinement_trace(
-            &replay_request(&world, vec![world.abstract_initial.clone()]),
+            &replay_request(
+                &world,
+                vec![world.abstract_initial.clone()],
+                &filament_exact::Cancel::new()
+            ),
             &counterexample,
         ),
         Ok(RefinementTraceSettlement::Reproduced {
@@ -816,7 +822,11 @@ pub(crate) fn replay_attempt(
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_timed_refinement_trace(
-        &replay_request(world, world.abstract_initials.clone()),
+        &replay_request(
+            world,
+            world.abstract_initials.clone(),
+            &filament_exact::Cancel::new(),
+        ),
         payload,
     )
 }
@@ -897,7 +907,11 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
     };
     counterexample.prefix[0].delay = Some(Rational::from_integer(0_i64.into()));
     assert!(replay_timed_refinement_trace(
-        &replay_request(&free, vec![free.abstract_initial.clone()]),
+        &replay_request(
+            &free,
+            vec![free.abstract_initial.clone()],
+            &filament_exact::Cancel::new()
+        ),
         &counterexample,
     )
     .is_err());
@@ -1285,7 +1299,8 @@ fn analyzed_with_reference_budget(
             .input
             .with_reference_budget(budget, identity);
     }
-    let mut replay = replay_request(world, vec![world.abstract_initial.clone()]);
+    let replay_cancel = Cancel::new();
+    let mut replay = replay_request(world, vec![world.abstract_initial.clone()], &replay_cancel);
     replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
         .expect("the original timed subject and its reference ledger");
     let mut certificate = certificate_request(world);
@@ -1303,7 +1318,7 @@ fn analyzed_with_reference_budget(
             fsl_foundation::RequestIndex::new(0),
             item,
         )],
-        &Cancel::new(),
+        &replay_cancel,
         fsl_replay::CertificationPolicy::AdmitAny,
     );
     assert_eq!(records.len(), 1);

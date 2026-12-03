@@ -149,6 +149,7 @@ mod catalogue_verdicts {
             &crate::model_settle_support::envelope_at(payload, node, occurrence),
             None,
             fsl_replay::ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
         .expect("the counterexample replays through fsl-replay")
     }

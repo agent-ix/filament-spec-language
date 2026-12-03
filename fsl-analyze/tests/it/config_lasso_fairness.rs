@@ -49,6 +49,7 @@ fn replay(
         &envelope_at(payload, clause_node, occurrence),
         None,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
 }
 

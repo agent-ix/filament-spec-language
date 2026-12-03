@@ -303,6 +303,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         Some(RefinementFailure::InitialNotAbstract { initial: 0 })
     );
     let replay_request = fsl_replay::RefinementReplayRequest {
+        cancel: &filament_exact::Cancel::new(),
         subject: SimulationCertificateRequest {
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the native concrete subject"),

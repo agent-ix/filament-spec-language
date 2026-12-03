@@ -142,6 +142,7 @@ fn replay_entry(
         None,
         &fixture.temporal_clock_selections,
         ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     )
 }
 
@@ -166,6 +167,7 @@ fn replay_reference_route(
         &checked,
         &envelope_at(payload, node_key, occurrence),
         selected,
+        &filament_exact::Cancel::new(),
     )
 }
 

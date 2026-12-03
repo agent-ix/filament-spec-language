@@ -202,7 +202,7 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
             },
         },
         certificate_limits: CertificateCheckLimits::default(),
-        replay: Box::new(|payload| {
+        replay: Box::new(|payload, cancel| {
             let request = world.request();
             let subject = fsl_replay::checked_subject(&request, Vec::new())
                 .expect("the native timed subject");
@@ -219,6 +219,7 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
                     node.identity(),
                     node_occurrence(node),
                 ),
+                cancel,
             )
         }),
     };

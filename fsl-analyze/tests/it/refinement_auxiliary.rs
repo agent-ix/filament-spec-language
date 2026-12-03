@@ -61,6 +61,7 @@ fn replay(
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
+            cancel: &filament_exact::Cancel::new(),
             subject: SimulationCertificateRequest {
                 concrete: fsl_analyze::analyze::checked_subject(
                     &world.concrete_request(UNLIMITED),

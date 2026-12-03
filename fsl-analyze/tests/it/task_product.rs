@@ -1595,6 +1595,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         ),
         None,
         fsl_replay::ReplayLimits::default(),
+        &filament_exact::Cancel::new(),
     );
     match refused {
         Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) => assert!(
@@ -1682,6 +1683,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
             &envelope,
             None,
             fsl_replay::ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         );
         let mut package_wire = wire();
         package_wire.byte_provision.clear();
@@ -1697,6 +1699,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_route
             &envelope,
             None,
             fsl_replay::ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         );
         for (route, refused) in [("source", source), ("package", package)] {
             let Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) = refused else {

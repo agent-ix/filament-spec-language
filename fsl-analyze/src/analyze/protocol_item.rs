@@ -326,6 +326,7 @@ pub(super) fn protocol_clause_item<'a>(
                     max_live_instances: form.max_live_instances,
                 };
                 let inputs = ReplayInputs {
+                    cancel,
                     reference_budget: super::clause_item::replay_budget(&input),
                     backend: en1::BACKEND_ID,
                     package,

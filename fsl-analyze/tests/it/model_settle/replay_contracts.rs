@@ -11,7 +11,7 @@ fn record(case: &Case) -> fsl_replay::ModelCheckRecord {
         &ModelCheckLimits::default(),
         &case.request(),
         &Cancel::new(),
-        |witness| replay(case, witness.clone()),
+        |witness| replay(case, witness.clone(), &filament_exact::Cancel::new()),
     )
 }
 
@@ -71,7 +71,7 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             );
             assert_eq!(settled.counterexample.as_ref(), Some(&witness));
             assert!(matches!(
-                replay(&case, witness)
+                replay(&case, witness, &filament_exact::Cancel::new())
                     .expect("the returned witness admits")
                     .settlement,
                 ModelTraceSettlement::Reproduced {
@@ -90,7 +90,8 @@ fn a_returned_counterexample_rejects_an_out_of_range_initial_state() {
     let returned = counterexample(&case);
     let mut wrong_initial = returned.clone();
     wrong_initial.initial_state = 1;
-    let error = replay(&case, wrong_initial).expect_err("the initial index is outside the subject");
+    let error = replay(&case, wrong_initial, &filament_exact::Cancel::new())
+        .expect_err("the initial index is outside the subject");
     assert_eq!(error.code(), Code::InvalidRuntimeInput);
     assert_eq!(error.cause(), Some("invalid-value"));
     let ReplayRefusal::ModelTrace(reason) = error else {
@@ -119,7 +120,8 @@ fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mism
             .expect("initial key")
             .0,
     );
-    let error = replay(&case, wrong_target).expect_err("inc cannot remain at value2");
+    let error = replay(&case, wrong_target, &filament_exact::Cancel::new())
+        .expect_err("inc cannot remain at value2");
     assert_eq!(error.code(), Code::StaleDependency);
     assert_eq!(error.cause(), Some("content-mismatch"));
     let ReplayRefusal::ModelTrace(reason) = error else {
@@ -150,7 +152,7 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
     assert!(matches!(
-        replay(&undefined, witness)
+        replay(&undefined, witness, &filament_exact::Cancel::new())
             .expect("the recorded mode is preserved")
             .settlement,
         ModelTraceSettlement::Reproduced {
@@ -201,7 +203,8 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
         "one identity, two successors"
     );
     assert_eq!(expansion.successors[0].0, expansion.successors[1].0);
-    let taken = replay(&case, returned.clone()).expect("the recorded successor replays");
+    let taken = replay(&case, returned.clone(), &filament_exact::Cancel::new())
+        .expect("the recorded successor replays");
 
     let other = expansion
         .successors
@@ -221,7 +224,8 @@ fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity
         .expect("a second successor");
     let mut chosen = returned;
     chosen.prefix[0].post_state = other;
-    let result = replay(&case, chosen).expect("the other recorded successor is chosen");
+    let result = replay(&case, chosen, &filament_exact::Cancel::new())
+        .expect("the other recorded successor is chosen");
     assert!(
         matches!(
             taken.settlement,

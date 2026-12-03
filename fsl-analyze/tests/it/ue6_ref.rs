@@ -171,6 +171,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             replays.set(replays.get() + 1);
             let settled = replay_refinement_trace(
                 &fsl_replay::RefinementReplayRequest {
+                    cancel: &filament_exact::Cancel::new(),
                     subject: SimulationCertificateRequest {
                         concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                             .expect("the native concrete subject"),

@@ -364,6 +364,7 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
         closure_stutters: Vec::new(),
     };
     let replay_request = fsl_replay::RefinementReplayRequest {
+        cancel: &filament_exact::Cancel::new(),
         subject: certified(&world, b),
         abstract_protocol_binding: None,
         limits: ModelCheckLimits::default(),

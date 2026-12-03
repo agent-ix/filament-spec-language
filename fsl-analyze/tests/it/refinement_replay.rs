@@ -120,6 +120,7 @@ fn replay(
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
+            cancel: &filament_exact::Cancel::new(),
             subject: certified(subject),
             abstract_protocol_binding: None,
             limits: ModelCheckLimits::default(),

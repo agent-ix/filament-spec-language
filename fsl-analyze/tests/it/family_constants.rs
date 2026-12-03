@@ -124,6 +124,7 @@ fn a_time_lock_past_a_quantifier_family_constant_reproduces() {
             digital: false,
         },
         &crate::model_settle_support::envelope_at(counterexample, key, occurrence),
+        &filament_exact::Cancel::new(),
     )
     .expect("replays");
     assert_eq!(

@@ -520,6 +520,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
             &envelope_at(payload, identity.clone(), occurrence.clone()),
             None,
             ReplayLimits::default(),
+            &filament_exact::Cancel::new(),
         )
         .expect("replays")
         .settlement

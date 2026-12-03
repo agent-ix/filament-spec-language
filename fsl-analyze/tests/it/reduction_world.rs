@@ -556,12 +556,13 @@ impl World {
             stutter_closure: false,
             certificate,
             engines: Default::default(),
-            replay: Box::new(|counterexample| {
+            replay: Box::new(|counterexample, cancel| {
                 replay_unit_result(
                     &unit,
                     &trace_subject,
                     counterexample.clone(),
                     Some(identity),
+                    cancel,
                 )
             }),
         };
@@ -661,7 +662,7 @@ pub(crate) fn replay_unit(
     payload: TemporalCounterexample,
     clause: Option<(NodeKey, OccurrenceKey)>,
 ) -> ModelTraceSettlement {
-    replay_unit_result(unit, subject, payload, clause)
+    replay_unit_result(unit, subject, payload, clause, &Cancel::new())
         .expect("the counterexample replays")
         .settlement
 }
@@ -672,6 +673,7 @@ pub(crate) fn replay_unit_result(
     subject: &ModelTraceSubject,
     payload: TemporalCounterexample,
     clause: Option<(NodeKey, OccurrenceKey)>,
+    cancel: &Cancel,
 ) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
     let source = unit.checked.graph().source();
     let byte_provision = vec![(
@@ -755,6 +757,7 @@ pub(crate) fn replay_unit_result(
         None,
         &unit.temporal_clock_selections,
         ReplayLimits::default(),
+        cancel,
     )
 }
 
@@ -832,6 +835,7 @@ impl World {
                     &self.trace_subject(),
                     counterexample.clone(),
                     Some(clause_identity(&self.package, clause)),
+                    &Cancel::new(),
                 )
             },
         );

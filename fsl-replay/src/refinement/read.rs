@@ -538,6 +538,7 @@ mod tests {
         };
         let replay = replay_timed_refinement_trace(
             &crate::RefinementReplayRequest {
+                cancel: &filament_exact::Cancel::new(),
                 subject: crate::SimulationCertificateRequest {
                     concrete: crate::checked_subject(&concrete_request, Vec::new())
                         .expect("the original checked owner is retained"),

@@ -102,7 +102,11 @@ fn r60_a_guard_failure_forged_for_a_true_free_delay_refinement_is_not_reproduced
         "the neighbour refinement holds"
     );
     let RefinementTraceSettlement::Inconclusive(cause) = replay_free_delay_refinement_trace(
-        &super::replay_request(&true_world, vec![true_world.abstract_initial.clone()]),
+        &super::replay_request(
+            &true_world,
+            vec![true_world.abstract_initial.clone()],
+            &filament_exact::Cancel::new(),
+        ),
         &forged,
     )
     .expect("the trace replays") else {
