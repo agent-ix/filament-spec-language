@@ -15,6 +15,7 @@ use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{Capability, NodeTag, RequirementRecord};
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
 
 use super::{
     body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,
@@ -236,6 +237,7 @@ struct OperationContractKey<'a> {
     extent: &'a ClaimExtent,
 }
 
+#[implements("FSpec-FR-825-AC-3")]
 fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, EmitRefusal> {
     let OperationContractKey {
         renamed,
@@ -348,6 +350,7 @@ struct OperationContractAppend<'a> {
     boolean: &'a CheckedNodeId,
 }
 
+#[implements("FSpec-FR-825-AC-3")]
 fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), EmitRefusal> {
     let OperationContractAppend {
         renamed,
@@ -578,6 +581,7 @@ fn relation_owned(graph: &CheckedGraph, claim: &OccurrenceKey) -> bool {
     })
 }
 
+#[implements("FSpec-FR-825-AC-3")]
 pub(super) fn append(
     ids: &StructuralIds,
     graph: &CheckedGraph,
