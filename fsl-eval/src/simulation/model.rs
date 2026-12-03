@@ -1049,6 +1049,7 @@ struct TransitionKeys {
 
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
+    identity: IdentityLimits,
     /// Original constructor inputs for an independently scoped probability worker.
     worker_request: ModelSimulationRequest<'a>,
     worker_selections: Vec<filament_checked::model::domain_package::DomainPackageRef>,
@@ -1808,6 +1809,19 @@ impl<'a> ModelSystem<'a> {
     pub fn new(request: ModelSimulationRequest<'a>) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
         Self::over(request, selections, None, None)
+    }
+
+    /// Select this operation's canonical identity allowance without copying its backend.
+    #[must_use]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn with_identity_limits(mut self, identity: IdentityLimits) -> Self {
+        self.identity = identity;
+        self
+    }
+
+    /// The canonical identity allowance selected for this owned operation.
+    pub fn identity_limits(&self) -> IdentityLimits {
+        self.identity
     }
 
     /// Admit the complete initial-state domain over supplied universes when
@@ -2592,6 +2606,7 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
+            identity: identity_limits(),
             worker_request,
             worker_selections,
             worker_other_populations,
@@ -2666,17 +2681,14 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-262-AC-2")]
     #[implements("FR-259-AC-3")]
     #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn state_key(
         &self,
         state: &ModelSimState,
         identity: IdentityLimits,
     ) -> Result<(Vec<u8>, crate::simulation::StateKey), crate::simulation::EncodingRefusal> {
-        if identity == identity_limits() {
-            let key = self.canonical_state_key_ref(state)?;
-            return Ok((key.as_bytes().to_vec(), key.clone()));
-        }
-        self.encode_state_key(state.state(), identity)
-            .map(|key| (key.as_bytes().to_vec(), key))
+        let key = self.canonical_state_key_ref_with_identity(state, identity)?;
+        Ok((key.as_bytes().to_vec(), key.clone()))
     }
 
     /// The immutable layout derived from this system's checked populations
@@ -2735,6 +2747,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encode_state_key(
         &self,
         state: &fsl_semantics::model::state::ModelState,
@@ -2809,7 +2822,25 @@ impl<'a> ModelSystem<'a> {
         &self,
         state: &'s ModelSimState,
     ) -> Result<&'s crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
-        state.memoized_key(|state| self.encode_state_key(state, identity_limits()))
+        self.canonical_state_key_ref_with_identity(state, self.identity_limits())
+    }
+
+    /// Borrow the state's one complete canonical key under this caller allowance.
+    /// Failed cold encodes never publish a memo, and warm reads recheck the bound.
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-101-AC-2")]
+    pub(crate) fn canonical_state_key_ref_with_identity<'s>(
+        &self,
+        state: &'s ModelSimState,
+        identity: IdentityLimits,
+    ) -> Result<&'s crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
+        let key = state.memoized_key(|state| self.encode_state_key(state, identity))?;
+        let actual = u128::try_from(key.as_bytes().len()).unwrap_or(u128::MAX);
+        if actual > u128::from(identity.input_bytes) {
+            // Re-admit through the writer so a warm refusal reports the same
+            // first denied write as a cold encode under this allowance.
+            return self.encode_state_key(state.state(), identity).map(|_| key);
+        }
+        Ok(key)
     }
 
     /// Raw state encodes performed by the unmetered identity provider,
@@ -2882,6 +2913,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// The same identity refusal as [`Self::transition_key`].
     #[implements("FR-101-AC-1")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn shared_transition_key(
         &self,
         transition: &ModelTransition,
@@ -2893,12 +2925,17 @@ impl<'a> ModelSystem<'a> {
             .lock()
             .expect("transition key cache lock");
         if let Some(key) = keys.entries.get(transition) {
+            let actual = u128::try_from(key.len()).unwrap_or(u128::MAX);
+            if actual > u128::from(self.identity_limits().input_bytes) {
+                return crate::simulation::key::canonical_bytes(transition, self.identity_limits())
+                    .map(|_| key.clone());
+            }
             return Ok(key.clone());
         }
         #[cfg(feature = "engine-probe")]
         self.record_work(probe::ModelWorkEvent::TransitionEncode, 1);
         let bytes: std::sync::Arc<[u8]> =
-            crate::simulation::key::canonical_bytes(transition, identity_limits())?.into();
+            crate::simulation::key::canonical_bytes(transition, self.identity_limits())?.into();
         let units = length_amount(bytes.len())
             .saturating_add(length_amount(transition.operation().len()))
             .saturating_add(length_amount(transition.receiver().map_or(0, str::len)))
@@ -4451,25 +4488,24 @@ impl TransitionSystem for ModelSystem<'_> {
     }
 
     #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
         identity: IdentityLimits,
     ) -> Result<crate::simulation::StateKey, crate::simulation::EncodingRefusal> {
-        if identity == identity_limits() {
-            self.canonical_state_key(state)
-        } else {
-            self.encode_state_key(state.state(), identity)
-        }
+        self.canonical_state_key_ref_with_identity(state, identity)
+            .cloned()
     }
 
     #[implements("FR-101-AC-1")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encoded_transition_key(
         &self,
         transition: &Self::TransitionId,
         identity: IdentityLimits,
     ) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
-        if identity == identity_limits() {
+        if identity == self.identity_limits() {
             self.transition_key(transition)
         } else {
             crate::simulation::key::canonical_bytes(transition, identity)
@@ -4498,6 +4534,15 @@ impl TransitionSystem for ModelSystem<'_> {
         group: &SymmetryGroup,
     ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
         Some(self.canonicalise(state, group))
+    }
+
+    fn canonical_with_identity(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> Option<Result<(Self::State, Permutation), ModelKeyExpansionError>> {
+        Some(self.canonicalise_with_identity(state, group, identity))
     }
 
     fn holds_constraint(

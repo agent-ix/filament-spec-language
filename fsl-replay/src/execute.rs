@@ -709,6 +709,7 @@ impl ReplayRefusal {
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
             Self::FamilyIncomplete(cause) => {
@@ -748,6 +749,11 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
+            Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => match error {
+                fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
+                fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
+                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Code::InvalidRuntimeInput,
+            },
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => Code::RuntimeInvariant,
             Self::ObservedTemporalRefusal(_) => Code::InvalidRuntimeInput,
             Self::WrongReplayTarget { .. } => Code::InvalidRuntimeInput,
@@ -821,6 +827,7 @@ impl ReplayRefusal {
     /// The catalog cause tag under [`Self::code`], where the refusing stage
     /// or request check names one.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::FamilyIncomplete(cause) => Some(&cause.cause),
@@ -857,6 +864,11 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput { .. } => Some("invalid-value"),
+            Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => Some(match error {
+                fsl_eval::simulation::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
+                fsl_eval::simulation::EncodingRefusal::Allocation { .. } => "allocation-failed",
+                fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => "invalid-value",
+            }),
             Self::ObservedTemporalRefusal(TemporalRefusal::Fault(_)) => None,
             Self::ObservedTemporalRefusal(_) => Some("invalid-value"),
             Self::FrameIdentity(_)

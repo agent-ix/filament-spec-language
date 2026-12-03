@@ -224,6 +224,7 @@ pub(super) trait NoteUndefined {
 
 /// The outcome of the timed clause `clause` over the stamps of a trace, its
 /// letters read through `letters` (FR-234, FR-283).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn timed_result<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
@@ -276,6 +277,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -307,6 +311,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -321,6 +328,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             }
             if !clause.captures().is_empty() {
                 letters.select_activation(at).map_err(|stop| match stop {
+                    LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
                         "temporal.timed",
