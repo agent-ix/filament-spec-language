@@ -431,7 +431,8 @@ pub(super) fn check(
     Ok(checked)
 }
 
-fn formula_monitor_identity(
+#[implements("FR-196-AC-9")]
+pub(super) fn formula_monitor_identity(
     key: &ProbabilityProductKey,
     limits: ProbabilityDocumentLimits,
 ) -> Result<Option<Vec<u8>>, ProbabilityDocumentError> {

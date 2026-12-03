@@ -489,7 +489,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
     }
 }
 
-#[trace("TC-637", "FR-202-AC-20")]
+#[trace("TC-637", "FR-202-AC-20", "FR-202-AC-48")]
 #[test]
 fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
     for event in [UNTIL, ALWAYS] {
@@ -541,18 +541,46 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &["m", "other"],
             std::slice::from_ref(&model.initial),
         );
+        let system = ModelSystem::new(both.subject().simulation).unwrap();
+        let initial = system.initial().remove(0);
+        let state_key = system
+            .state_key(
+                &initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap();
+        let mut foreign_initial = witness.clone();
+        foreign_initial.initial_key = fsl_replay::ProbabilityProductKey::for_model_state(
+            witness.binding.as_ref(),
+            &state_key.0,
+        )
+        .unwrap();
+        let replayed = subject.replay_witness(
+            &foreign_initial.item,
+            &foreign_initial,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(replayed, Err(ProbabilityWitnessError::Refused)),
+            "the selected subject has no initial state with the two-object key: {replayed:?}"
+        );
         let unrestricted_subject = both.checker();
-        assert!(matches!(
-            unrestricted_subject.replay_witness(
-                &witness.item,
-                witness,
-                &ExactProbLimits::default(),
-                &Cancel::new()
+        let replayed = unrestricted_subject.replay_witness(
+            &witness.item,
+            witness,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(
+                replayed,
+                Err(ProbabilityWitnessError::Graph(
+                    fsl_replay::ExactProbabilityGraphError::UnsupportedDraw
+                ))
             ),
-            Err(ProbabilityWitnessError::Graph(
-                fsl_replay::ExactProbabilityGraphError::UnsupportedBinding
-            ))
-        ));
+            "the unrestricted subject has several post-states per actual draw: {replayed:?}"
+        );
     }
 }
 

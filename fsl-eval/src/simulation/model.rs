@@ -106,7 +106,7 @@ use filament_checked::model::operation::OperationKey;
 use filament_exact::{
     ClockPlaceReference, EffectiveId, Incomplete, Integer, IntegerDecimalBudget, IntegerInterval,
     Meter, NodeKey, ObjectReference, Refusal, Reservation, ReservationDenied, ScalarLimits,
-    Undefined, UniverseId, ValueType,
+    Undefined, UniverseId, Value, ValueType,
 };
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -3652,6 +3652,68 @@ impl<'a> ModelSystem<'a> {
     /// before search rather than treating a missing domain as no outcomes.
     pub fn has_native_result_domain(&self, value_type: &ValueType) -> bool {
         self.value_domain(value_type, &[]).is_some()
+    }
+
+    /// The finite result constants proved by one operation's checked
+    /// postconditions, if an authored top-level conjunct equates `result`
+    /// with one typed constant or a finite disjunction of them.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
+    pub fn finite_native_result_values(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+    ) -> Option<Vec<Value>> {
+        let operation_clauses = package.graph().operation_clauses().iter().filter(|clause| {
+            clause.declaring() == declaring && clause.operation_name() == operation
+        });
+        frames::finite_result_constants(operation_clauses, result_type).or_else(|| {
+            let state_clauses = package.graph().state_clauses().iter().filter(|clause| {
+                clause.operation().is_some_and(|selected| {
+                    &selected.declaring == declaring && selected.declaration.name() == operation
+                })
+            });
+            frames::finite_state_result_constants(state_clauses, result_type)
+        })
+    }
+
+    /// The source locus of the first result-bearing checked postcondition
+    /// for one operation, when such a predicate exists.
+    #[implements("FSpec-FR-806-AC-9")]
+    pub fn native_result_contract_locus(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+    ) -> Option<filament_semantic_value::location::ExpressionLocation> {
+        let operation_clauses = package.graph().operation_clauses().iter().filter(|clause| {
+            clause.declaring() == declaring && clause.operation_name() == operation
+        });
+        frames::result_contract_locus(operation_clauses).or_else(|| {
+            let state_clauses = package.graph().state_clauses().iter().filter(|clause| {
+                clause.operation().is_some_and(|selected| {
+                    &selected.declaring == declaring && selected.declaration.name() == operation
+                })
+            });
+            frames::state_result_contract_locus(state_clauses)
+        })
+    }
+
+    /// Whether an operation result is completely enumerable either from its
+    /// declared type or from the finite checked result fragment.
+    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
+    pub fn has_complete_native_result_domain(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+    ) -> bool {
+        self.has_native_result_domain(result_type)
+            || self
+                .finite_native_result_values(package, declaring, operation, result_type)
+                .is_some()
     }
 
     /// The active FR-190 bounded domain for one value type. Without a

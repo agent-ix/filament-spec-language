@@ -996,7 +996,7 @@ impl<C: Copy> Iterator for NodeChildIds<'_, C> {
 
     #[implements("NFR-141-AC-6")]
     fn next(&mut self) -> Option<Self::Item> {
-        for child in self.prefix.by_ref().flatten() {
+        if let Some(child) = self.prefix.by_ref().flatten().next() {
             self.remaining -= 1;
             return Some(child);
         }

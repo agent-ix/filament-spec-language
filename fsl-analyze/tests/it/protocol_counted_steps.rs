@@ -102,10 +102,19 @@ impl Case {
         protocol: &str,
         letters: &dyn ModelLetters,
     ) -> ModelCheckOutcome<ProtocolTransition> {
+        self.check_with_spill(protocol, letters, None)
+    }
+
+    fn check_with_spill(
+        &self,
+        protocol: &str,
+        letters: &dyn ModelLetters,
+        spill_memory_ceiling_bytes: Option<u64>,
+    ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
                 fingerprint: None,
-                spill_memory_ceiling_bytes: None,
+                spill_memory_ceiling_bytes,
                 workers: 1,
                 temporal_clock_selections: &self.temporal_clock_selections,
                 subject: self.subject(protocol),
@@ -375,11 +384,11 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
     ));
 }
 
-/// FR-331-AC-75/76: spill and fingerprint options are refused for a
-/// protocol EN-1 item outside temporal satisfaction.
+/// FR-331-AC-75/76: spill-memory options are refused for a protocol EN-1
+/// item outside temporal satisfaction.
 #[trace("FSpec-FR-331-AC-75")]
 #[test]
-fn protocol_en1_rejects_search_options_for_non_temporal_items() {
+fn protocol_en1_rejects_spill_options_for_non_temporal_items() {
     let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
     let refusal = check_protocol(
         ProtocolCheckRequest {
@@ -1408,6 +1417,26 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
         .iter()
         .all(|state| cycle.contains(&state.model_state)));
     assert_eq!(&at, &looping[0].states[0]);
+}
+
+/// FR-126-AC-34/FR-159: protocol TP-4's liveness product keeps its component
+/// certificate when the product frontier and seen set use spill storage.
+#[trace("TC-3245", "FR-126-AC-34", "FR-159-AC-3")]
+#[test]
+fn protocol_tp4_liveness_product_spill_preserves_certificate() {
+    let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
+    let letters = CellV(|value| value == 1);
+    let case = lossy_claim("", &clause);
+    let exact = case.check("P", &letters);
+    let spilled = case.check_with_spill("P", &letters, Some(1024));
+    assert_eq!(spilled, exact);
+    assert!(matches!(
+        spilled,
+        ModelCheckOutcome::Holds {
+            certificate: ProofCertificate::Component(_),
+            ..
+        }
+    ));
 }
 
 /// A protocol `P` over `k` whose `run` is `run`, with `members` before it

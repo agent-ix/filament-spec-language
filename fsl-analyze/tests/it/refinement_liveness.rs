@@ -28,6 +28,7 @@ use crate::refinement_fixture::{
 };
 use crate::refinement_liveness_support::{
     assert_reproduced, check_aux, hidden_tick_refinement, holds, lasso, replayed, run,
+    run_with_spill,
 };
 
 fn check(world: &World) -> RefinementOutcome {
@@ -94,6 +95,30 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
     let safety_only = check(&World::new(&without_ensure(&divergence_refinement())));
     assert!(matches!(safety_only.safety, SafetyOutcome::Holds { .. }));
     assert_eq!(safety_only.liveness, None);
+}
+
+/// FR-126-AC-34: the refinement's safety exploration and its liveness phase
+/// use the same spilled product graph and preserve the complete outcome.
+#[trace("TC-3245", "FR-126-AC-34")]
+#[test]
+fn refinement_safety_and_liveness_spill_preserves_outcome() {
+    let world = World::new(&cas_refines_counter());
+    let exact = run(
+        world.refinement(),
+        world.concrete_request(UNLIMITED),
+        world.package(),
+        vec![world.abstract_initial()],
+    );
+    let spilled = run_with_spill(
+        world.refinement(),
+        world.concrete_request(UNLIMITED),
+        world.package(),
+        vec![world.abstract_initial()],
+        Some(1024),
+    );
+    assert_eq!(spilled, exact);
+    assert!(matches!(spilled.safety, SafetyOutcome::Holds { .. }));
+    assert!(matches!(spilled.liveness, Some(LivenessHalf::Checked(_))));
 }
 
 /// The `terminal` declarations of FR-143-AC-2's combinations: each model

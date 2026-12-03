@@ -400,10 +400,7 @@ mod tests {
                 &crate::fixture_node(2),
                 &amount,
                 &amount,
-                IdentityLimits {
-                    input_bytes: 32,
-                    ..IdentityLimits::default()
-                },
+                IdentityLimits { input_bytes: 32 },
                 budget,
                 &cancel,
             )

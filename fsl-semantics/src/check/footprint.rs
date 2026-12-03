@@ -901,7 +901,7 @@ impl<'a> Reader<'a> {
                 }
                 NodeKind::Call { function, .. } => {
                     if self.call_reads_no_model_state(node, *function, &mut BTreeSet::new()) {
-                        pending.extend(node.children().into_iter().map(ReadWork::Node));
+                        pending.extend(node.children().map(ReadWork::Node));
                         continue;
                     }
                     let NodeKind::Call { arguments, .. } = node.kind() else {
@@ -918,7 +918,7 @@ impl<'a> Reader<'a> {
                     );
                     // The callee body is read before the operands and
                     // children below, so its entry is pushed last.
-                    pending.extend(node.children().into_iter().map(ReadWork::Node));
+                    pending.extend(node.children().map(ReadWork::Node));
                     pending.push(ReadWork::Enter {
                         call: node,
                         function: *function,
@@ -942,7 +942,7 @@ impl<'a> Reader<'a> {
                     let Some(functions) = node.dispatch_functions(self.graph) else {
                         return Err(unsupported("dispatched call"));
                     };
-                    pending.extend(node.children().into_iter().map(ReadWork::Node));
+                    pending.extend(node.children().map(ReadWork::Node));
                     // Each function body is read in order before the
                     // operands and children, so the first is pushed last.
                     for function in functions.into_iter().rev() {
@@ -1008,7 +1008,7 @@ impl<'a> Reader<'a> {
                 }
                 _ => {}
             }
-            pending.extend(node.children().into_iter().map(ReadWork::Node));
+            pending.extend(node.children().map(ReadWork::Node));
         }
         Ok(())
     }
@@ -1594,10 +1594,10 @@ pub fn atom_form<'a, C: Copy, L, N>(
 /// Every node under `root`, root excluded, in pre-order.
 fn descendants<'a, N: ReadNode<'a>>(root: N) -> Vec<N> {
     let mut found = Vec::new();
-    let mut pending: Vec<N> = root.children().into_iter().rev().collect();
+    let mut pending: Vec<N> = root.children().rev().collect();
     while let Some(node) = pending.pop() {
         found.push(node);
-        pending.extend(node.children().into_iter().rev());
+        pending.extend(node.children().rev());
     }
     found
 }

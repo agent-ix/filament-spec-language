@@ -122,7 +122,7 @@ pub struct SingleExistentialRun {
 /// [`ModelCheckRefusal`] as [`check_model`](crate::model_check::check_model)
 /// returns it for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause that is not HP-5.
-#[implements("FR-126-AC-33", "FR-126-AC-35")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     cancel: &Cancel,
@@ -349,17 +349,16 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let model_state = state
-                            .components
-                            .first()
-                            .ok_or_else(|| fault("a-product-state-has-its-component"))?;
-                        let (key, _) = self
-                            .system
-                            .state_key(model_state, IdentityLimits::default())
-                            .map_err(ModelCheckRefusal::Encoding)?;
-                        let key = fsl_replay::ProductStateKey(
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(key),
-                        );
+                        let key = match &member.key {
+                            Some(bytes) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
+                            }
+                            None => product
+                                .product
+                                .encoded_state_key(&state, IdentityLimits::default())
+                                .map_err(ModelCheckRefusal::Encoding)?,
+                        };
+                        let key = fsl_replay::ProductStateKey(key);
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -726,6 +725,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Explore `instance`'s product under the limits `shared` leaves, adding
     /// its counts to `shared` and to `mine`.
+    #[implements("FR-126-AC-34")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
@@ -767,6 +767,7 @@ impl<'a> Run<'_, 'a> {
             IdentityLimits::default(),
             self.request.max_depth,
             self.request.fingerprint,
+            self.request.spill_memory_ceiling_bytes,
             || self.cancel.poll() && self.cancel.cause().is_some(),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;

@@ -2967,6 +2967,7 @@ pub fn read_anchor_letter(
                 Err(LetterStop::Incomplete(incomplete)) => {
                     return Err(incomplete);
                 }
+                Err(LetterStop::Encoding(_)) => return Ok(None),
                 Err(
                     LetterStop::Encoding(_)
                     | LetterStop::FamilyIncomplete(_)

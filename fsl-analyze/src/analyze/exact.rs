@@ -2987,6 +2987,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
 #[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
+#[implements("FR-201-AC-62")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn run(
     mut request: ProductRequest<'_>,
@@ -3247,6 +3248,28 @@ fn run(
                 } => reward_subject_stopped = Some(error),
                 error => return document_failure_at_claim(error, subject, claim),
             }
+        }
+        Some(system)
+    } else {
+        None
+    };
+    let state_subject_system = if state_predicate {
+        let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+            Ok(system) => system,
+            Err(error) => return build_refusal(ProductRefusal::Admission(error), subject),
+        };
+        if let Some(cause) = cancel.tripped() {
+            return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
+        }
+        if system.initial().len() > 1 {
+            return not_yet();
+        }
+        let bindings = match claim_subject::claim_bindings(&system, claim) {
+            Ok(bindings) => bindings,
+            Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
+        };
+        if bindings.len() > 1 {
+            return not_yet();
         }
         Some(system)
     } else {
@@ -3890,7 +3913,7 @@ fn run(
         Ok(item) => item,
         Err(error) => return graph_failure_at_claim(error, &limits, subject, Some(claim)),
     };
-    let admitted = match reward_system {
+    let admitted = match reward_system.or(state_subject_system) {
         Some(system) => Ok(system),
         None => ModelSystem::new_with_cancel(simulation.clone(), cancel),
     };

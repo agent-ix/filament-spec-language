@@ -53,6 +53,20 @@ that consumes it (ADR-013 C-13, TK-01 executor entry, is #243's), and it
 performs no recompilation and no function
 call. The executor is [FR-098](FR-098-execute-a-replay-request.md).
 
+For an internal model-derived temporal replay under FR-128, FSL SHALL carry a
+typed `ModelSubject` replay target alongside the `ModelTraceSubject` inputs.
+This target selects the model subject whose counterexample is replayed; the
+`WitnessEnvelope<TemporalCounterexample>` retains the actual model-derived
+item's FR-070 `ObligationIdentity` and occurrence key, including its model
+identity. `ModelSubject` is an FSL replay target, not a
+member of FSpec FR-323's external `replay` wire. FSL constructs this target
+through its typed internal request API and dispatches it directly to FR-128;
+it is not decoded from or round-tripped through the external FR-323 JSON
+request. The external request decoder continues to require an FR-323 target
+for every source except `ModelGraph`. `ModelSubject` SHALL NOT be encoded as a
+`function`, `frame_operation` or `state_clause`, and it carries no function
+invocation.
+
 For `ReplaySource::ProtocolAssumption`, the request uses the FSL
 `ReplayTarget::ProtocolRefinement{package_id, node: NodeKey}` carrying the
 FSL checked-package identity and the structural node identity of the checked
@@ -60,11 +74,13 @@ refinement declaration, and carries FR-148's typed assumption witness. This targ
 FSL replay-request member and is not encoded as an FSpec FR-323 function,
 frame or state-clause target.
 
-The FR-170 `ModelGraph` source is the sole exception: it carries no generic
+The FR-170 `ModelGraph` source remains distinct: it carries no generic
 replay-target member, because its `GraphEvidenceEnvelope` selects the checked
 claim by claim-node and occurrence identity. Its decoder accepts an absent
 target only for that source arm and refuses a target, arguments, occurrence
-key or request `over` member on that arm.
+key or request `over` member on that arm. The `ModelSubject` target above is
+used only for FR-128 model-trace replay and does not change the ModelGraph
+request.
 
 ## Inputs
 
@@ -88,6 +104,11 @@ key or request `over` member on that arm.
   `ProtocolAssumptionWitness` and checked refinement identity in the
   `ReplaySource::ProtocolAssumption` arm; the concrete and abstract package
   bytes used to re-admit its subjects are in the byte provision.
+- For an internal FR-128 replay of a model-derived temporal counterexample, the
+  typed `ModelSubject` target, the matching `ModelTraceSubject`, and the
+  `WitnessEnvelope<TemporalCounterexample>` whose source is
+  `ReplaySource::ModelTrace`. The target has no authored declaration name or
+  invocation; the envelope carries the actual claim identity.
 
 ## Outputs
 
@@ -107,6 +128,11 @@ key or request `over` member on that arm.
   keyed by parameter node id, profile selections, proof bounds and declared
   domains, trace position, `backend`), the byte provision, and the limits
   exactly.
+- An internal model-derived temporal replay SHALL select its model with the
+  typed `ModelSubject` target and the `ModelTraceSubject` supplied to FR-128.
+  It SHALL keep the witness envelope's actual model-claim identity.
+- This replay SHALL carry no function invocation.
+- The FSL target SHALL NOT add or alter an external FSpec FR-323 replay member.
 - Every recompilation input SHALL be reachable from the request only by
   lookup in its byte provision, by source labels or package identity; the
   request type SHALL define no path-typed, environment-variable-typed, or
@@ -297,6 +323,7 @@ key or request `over` member on that arm.
 | FR-071-AC-25 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-26 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-33 | A function request always carries the exact four-label product invocation reference; Witness/Input additionally carry the independently selected source invocation reference and require exact equality, while ClaimFree carries no source invocation member. Missing product or Witness/Input source references refuse `missing-member` at their respective pointers; malformed labels refuse `invalid-value` at their pointer; a well-shaped Witness/Input mismatch refuses `invalid-value` at `/replay/invocation`; and a source invocation on ClaimFree refuses `unknown-member`. A frame-operation or state-clause request carries neither reference and refuses either as `unknown-member`. A function parameter path is rooted at the product invocation identity, including its revision, and a minimized Witness/Input candidate retains its source identity. | Test (TC-185, TC-429) |
+| FR-071-AC-34 | FSL constructs an internal model-derived temporal replay through its typed API and dispatches it to FR-128 without decoding or round-tripping it through FSpec FR-323's external JSON request. It selects the typed `ModelSubject` target and carries the matching `ModelTraceSubject` and `ReplaySource::ModelTrace` envelope, preserving the actual model-derived item's FR-070 `ObligationIdentity` and occurrence key, including its model identity. It carries no invocation and no `function`, `frame_operation` or `state_clause` target. The external FR-323 decoder still requires one of its declared targets for every non-`ModelGraph` source. A function-target replay still requires the references of AC-33. | Test (TC-523) |
 | FR-071-AC-27 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-28 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
 | FR-071-AC-29 | **RETIRED (source-byte integrity removed).** Withdrawn with no replacement: a package-reference source entry is `{authority, identity}` and no entry's bytes are digested. | Test (TC-1324), retired |
