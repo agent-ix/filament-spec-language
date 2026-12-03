@@ -165,6 +165,10 @@ fn declaration_with(with_progress: bool, fp: &FairnessConstraint) -> PlannerDecl
         node: node("G"),
         package: PACKAGE.to_owned(),
         rule: None,
+        composition_profile: None,
+        cyclic: false,
+        cycle_guarantees: Vec::new(),
+        cycle_guarantee_slots: Vec::new(),
         clause: Some(ClauseFacts {
             node: node("P"),
             form: ClauseForm::Liveness,

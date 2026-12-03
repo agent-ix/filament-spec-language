@@ -2738,6 +2738,12 @@ fn composition_term(
     };
     Ok(CheckedTerm::ComponentComposition {
         rule: composition.rule().as_str().into(),
+        composition_profile: composition.composition_profile().map(|profile| {
+            CheckedArtifactRef {
+                authority: profile.authority().into(),
+                identity: profile.identity().into(),
+            }
+        }),
         components: composition
             .components()
             .iter()
@@ -9841,6 +9847,20 @@ fn emit_package_nodes(
     // follow every other emitted node and source-map entry.
     move_model_roots_to_end(&mut nodes, &mut source_map);
     let (mut profile_selections, mut laws) = split_laws(&order);
+    for composition in graph.compositions() {
+        if let Some(profile) = composition.composition_profile() {
+            let selection = CheckedSelection {
+                role: CheckedSelectionRole::CompositionProfile,
+                definition: CheckedArtifactRef {
+                    authority: profile.authority().into(),
+                    identity: profile.identity().into(),
+                },
+            };
+            if !profile_selections.contains(&selection) {
+                profile_selections.push(selection);
+            }
+        }
+    }
     for refinement in emitted_refinements {
         let selection = CheckedSelection {
             role: CheckedSelectionRole::TemporalProfile,
