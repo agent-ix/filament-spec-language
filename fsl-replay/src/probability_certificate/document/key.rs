@@ -1113,6 +1113,10 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
         },
         Some(_) => return Err(ProbabilityDocumentError::Unsupported),
     }
+    admit_root(parts)
+}
+
+pub(super) fn admit_root(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocumentError> {
     if let Some(root) = parts.get(8) {
         let Node::Number(number) = root.node() else {
             return Err(ProbabilityDocumentError::Malformed);
