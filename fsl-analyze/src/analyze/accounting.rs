@@ -83,7 +83,7 @@ fn capture(
 pub(crate) fn hyper_parameters(
     accounting: &mut ItemAccounting,
     hyper: &fsl_replay::HyperRecord,
-    form: Option<fsl_semantics::check::HyperForm>,
+    form: Option<&fsl_semantics::check::HyperForm>,
 ) -> Result<(), AccountingError> {
     let method = if hyper.method == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
