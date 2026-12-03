@@ -369,6 +369,8 @@ The exact fairness constructor `fsl_eval::fairness::graph::Vertex::new` is
 C-2 supplied-member assembly: its body only stores the caller's index in the
 native `Vertex`. It derives no graph membership, edge, fairness constraint or
 judgement. No other `Vertex` or `Graph` method is admitted by this recording.
+`fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
+the supplied node and origin role/ordinal; it resolves no claim or occurrence.
 The value entries retain only supplied collection/composite state and typed
 outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.
