@@ -60,6 +60,28 @@ struct Identity {
     decoded: Result<EffectiveIdRead, NativeRunReadError>,
 }
 
+struct Located<'a> {
+    node: NodeRef<'a>,
+    path: String,
+}
+
+impl Located<'_> {
+    #[implements("FR-356-AC-14")]
+    fn field(self, name: &str, index: usize) -> Option<Self> {
+        match self.node.node() {
+            Node::Object(_) => Some(Self {
+                node: self.node.get(name)?,
+                path: format!("{}.{name}", self.path),
+            }),
+            Node::Array(mut items) => Some(Self {
+                node: items.nth(index)?,
+                path: format!("{}[{index}]", self.path),
+            }),
+            _ => None,
+        }
+    }
+}
+
 struct Splice<'a> {
     root: NodeRef<'a>,
     identities: Vec<(NodeId, Identity)>,
@@ -161,15 +183,17 @@ impl Encode for Splice<'_> {
 fn malformed(
     error: serde_path_to_error::Error<serde_json::Error>,
     path: &str,
-    depth: usize,
+    parents: &[(Probed, &'static str)],
 ) -> NativeRunReadError {
     let suffix = error.path().to_string();
     let mut member = path.to_owned();
-    for _ in 0..depth {
-        member.push_str(".owner_effective_type");
+    for (_, segment) in parents {
+        member.push_str(segment);
     }
     if suffix != "." {
-        member.push('.');
+        if !suffix.starts_with('[') {
+            member.push('.');
+        }
         member.push_str(&suffix);
     }
     NativeRunReadError::MalformedMember {
@@ -177,6 +201,8 @@ fn malformed(
         source: error.into_inner(),
     }
 }
+
+type Probed = Result<EffectiveIdRead, serde_path_to_error::Error<serde_json::Error>>;
 
 fn scalar(node: NodeRef<'_>, budget: &mut WorkingBudget) -> Result<Value, NativeRunReadError> {
     Ok(match node.node() {
@@ -290,17 +316,22 @@ fn identity(
         let (value, owner, before_owner) = probe(current, budget)?;
         let local = serde_path_to_error::deserialize::<_, EffectiveIdRead>(value);
         if before_owner && local.is_err() {
-            return local.map_err(|error| malformed(error, path, pending.len()));
+            return local.map_err(|error| malformed(error, path, &pending));
         }
         if let Some(owner) = owner.filter(|owner| !matches!(owner.node(), Node::Null)) {
             reserve(&mut pending, budget)?;
-            pending.push(local);
+            let segment = if matches!(current.node(), Node::Array(_)) {
+                "[0]"
+            } else {
+                ".owner_effective_type"
+            };
+            pending.push((local, segment));
             current = owner;
             continue;
         }
-        let mut decoded = local.map_err(|error| malformed(error, path, pending.len()))?;
-        while let Some(parent) = pending.pop() {
-            let mut parent = parent.map_err(|error| malformed(error, path, pending.len()))?;
+        let mut decoded = local.map_err(|error| malformed(error, path, &pending))?;
+        while let Some((parent, _)) = pending.pop() {
+            let mut parent = parent.map_err(|error| malformed(error, path, &pending))?;
             parent.owner_effective_type = Some(Box::new(decoded));
             decoded = parent;
         }
@@ -329,34 +360,42 @@ pub(in crate::spine::native_result) fn decode_native(
             ));
             Ok(())
         };
-    if let Some(node) = root
-        .get("constraint")
-        .and_then(|n| n.get("operation"))
-        .and_then(|n| n.get("declaring_type"))
-    {
-        retain(
+    if let Some(located) = root.get("constraint").and_then(|node| {
+        Located {
             node,
-            Position::Premise,
-            "disposition.temporal.constraint.operation.declaring_type".into(),
-        )?;
+            path: "disposition.temporal.constraint".into(),
+        }
+        .field("operation", 2)?
+        .field("declaring_type", 0)
+    }) {
+        retain(located.node, Position::Premise, located.path)?;
     }
     if let Some(counterexample) = root.get("counterexample") {
-        if let Some(Node::Array(fairness)) = counterexample.get("fairness").map(|n| n.node()) {
-            for (index, entry) in fairness.enumerate() {
-                if let Some(node) = entry.get("operation").and_then(|n| n.get("declaring_type")) {
-                    retain(node, Position::Fairness(index), format!("disposition.temporal.counterexample.fairness[{index}].operation.declaring_type"))?;
+        let locate = || Located {
+            node: counterexample,
+            path: "disposition.temporal.counterexample".into(),
+        };
+        if let Some(located) = locate().field("fairness", 6) {
+            if let Node::Array(fairness) = located.node.node() {
+                for (index, entry) in fairness.enumerate() {
+                    let entry = Located {
+                        node: entry,
+                        path: format!("{}[{index}]", located.path),
+                    };
+                    if let Some(identity) = entry
+                        .field("operation", 2)
+                        .and_then(|n| n.field("declaring_type", 0))
+                    {
+                        retain(identity.node, Position::Fairness(index), identity.path)?;
+                    }
                 }
             }
         }
-        if let Some(node) = counterexample
-            .get("over_binding")
-            .and_then(|n| n.get("object_type"))
+        if let Some(located) = locate()
+            .field("over_binding", 5)
+            .and_then(|n| n.field("object_type", 2))
         {
-            retain(
-                node,
-                Position::Binding,
-                "disposition.temporal.counterexample.over_binding.object_type".into(),
-            )?;
+            retain(located.node, Position::Binding, located.path)?;
         }
     }
     identities.sort_unstable_by_key(|(id, _)| *id);

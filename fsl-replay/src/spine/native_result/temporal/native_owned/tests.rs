@@ -213,6 +213,331 @@ fn deep_identity(depth: usize) -> String {
     text
 }
 
+#[derive(Clone, Copy, Debug)]
+struct Ancestors {
+    model: bool,
+    binding: bool,
+    undefined: bool,
+    counterexample_array: bool,
+    fairness_array: bool,
+    operation_array: bool,
+    binding_array: bool,
+}
+
+fn ancestor_cases() -> Vec<Ancestors> {
+    let mut cases = Vec::new();
+    for fairness_array in [false, true] {
+        for operation_array in [false, true] {
+            cases.push(Ancestors {
+                model: false,
+                binding: false,
+                undefined: false,
+                counterexample_array: false,
+                fairness_array,
+                operation_array,
+                binding_array: false,
+            });
+            for undefined in [false, true] {
+                for counterexample_array in [false, true] {
+                    if undefined && counterexample_array {
+                        continue;
+                    }
+                    cases.push(Ancestors {
+                        model: true,
+                        binding: false,
+                        undefined,
+                        counterexample_array,
+                        fairness_array,
+                        operation_array,
+                        binding_array: false,
+                    });
+                }
+            }
+        }
+    }
+    for undefined in [false, true] {
+        for counterexample_array in [false, true] {
+            if undefined && counterexample_array {
+                continue;
+            }
+            for binding_array in [false, true] {
+                cases.push(Ancestors {
+                    model: true,
+                    binding: true,
+                    undefined,
+                    counterexample_array,
+                    fairness_array: false,
+                    operation_array: false,
+                    binding_array,
+                });
+            }
+        }
+    }
+    cases
+}
+
+fn positional(value: &mut Value, fields: &[&str]) {
+    let members = value.as_object_mut().expect("a fixture struct object");
+    let entries = fields
+        .iter()
+        .map(|name| members.remove(*name).expect("each declared field"))
+        .collect();
+    assert!(members.is_empty(), "fixture includes every struct field");
+    *value = Value::Array(entries);
+}
+
+fn shape_fairness(value: &mut Value, case: Ancestors) {
+    if case.operation_array {
+        positional(&mut value["operation"], &["declaring_type", "name"]);
+    }
+    if case.fairness_array {
+        positional(value, &["kind", "granularity", "operation"]);
+    }
+}
+
+fn shape(mut value: Value, case: Ancestors) -> Value {
+    if !case.model {
+        shape_fairness(&mut value["constraint"], case);
+        return value;
+    }
+    let counterexample = &mut value["counterexample"];
+    shape_fairness(&mut counterexample["fairness"][0], case);
+    if case.binding_array {
+        positional(
+            &mut counterexample["over_binding"],
+            &["type", "universe", "object_type", "identity"],
+        );
+    }
+    if case.counterexample_array {
+        positional(
+            counterexample,
+            &[
+                "trace",
+                "kind",
+                "initial_state",
+                "prefix",
+                "loop",
+                "over_binding",
+                "fairness",
+                "interval",
+                "trace_position",
+            ],
+        );
+    }
+    value
+}
+
+fn ancestor_temporal(identity: Value, case: Ancestors) -> Value {
+    if case.model {
+        counterexample(identity, case.binding, case.undefined)
+    } else {
+        premise(identity)
+    }
+}
+
+fn positional_paths(case: Ancestors) -> Vec<String> {
+    let mut paths = Vec::new();
+    let fairness = if case.model {
+        if case.counterexample_array {
+            paths.push("/counterexample".to_owned());
+            "/counterexample/6/0"
+        } else {
+            "/counterexample/fairness/0"
+        }
+    } else {
+        "/constraint"
+    };
+    if case.fairness_array {
+        paths.push(fairness.to_owned());
+    }
+    if case.operation_array {
+        paths.push(format!(
+            "{fairness}/{}",
+            if case.fairness_array {
+                "2"
+            } else {
+                "operation"
+            }
+        ));
+    }
+    if case.binding_array {
+        paths.push(
+            if case.counterexample_array {
+                "/counterexample/5"
+            } else {
+                "/counterexample/over_binding"
+            }
+            .to_owned(),
+        );
+    }
+    paths
+}
+
+fn check_owner(record: &crate::spine::ClauseRunRecord, case: Ancestors, depth: usize) {
+    let identity = match record.temporal().unwrap() {
+        TemporalRecord::MissingFairnessPremise { constraint } => {
+            &constraint.operation.declaring_type
+        }
+        TemporalRecord::Violated { counterexample, .. }
+        | TemporalRecord::Undefined { counterexample, .. } => {
+            if case.binding {
+                let typed = counterexample.model_over_binding().unwrap().typed();
+                assert_eq!(typed.object_type().owner_chain().len(), depth + 1);
+                counterexample
+                    .model_over_binding()
+                    .unwrap()
+                    .object_type_ref()
+            } else {
+                &counterexample.fairness[0].operation.declaring_type
+            }
+        }
+        other => panic!("identity-bearing row for {case:?}: {other:?}"),
+    };
+    let mut levels = 0;
+    let mut leaf = identity;
+    while let Some(owner) = leaf.owner_effective_type.as_deref() {
+        levels += 1;
+        leaf = owner;
+    }
+    assert_eq!(levels, depth, "{case:?}");
+    assert_eq!(leaf.original.node, "sentinel-leaf", "{case:?}");
+    let typed = identity.typed();
+    assert_eq!(typed.owner_chain().len(), depth + 1, "{case:?}");
+    assert_eq!(typed.owner_chain()[0].node(), "sentinel-leaf", "{case:?}");
+    let mut count = Count(0);
+    write!(&mut count, "{identity:?}").unwrap();
+    assert_eq!(count.0, depth + 1, "{case:?}");
+}
+
+#[test]
+#[trace("FR-356-AC-14", "FR-267-AC-30", "FR-267-AC-31", "FR-535-AC-3")]
+fn positional_identity_ancestors_keep_prior_arity_paths_first_errors_and_bounds() {
+    let cases = ancestor_cases();
+    assert_eq!(cases.len(), 22);
+    for case in cases {
+        let accepted = shape(ancestor_temporal(id(), case), case);
+        assert!(
+            super::super::decode(&accepted).is_ok(),
+            "accepted prior shape {case:?}"
+        );
+        compare(&accepted);
+        let bytes = serde_json::to_vec(&envelope(accepted, case.model, case.undefined)).unwrap();
+        let NativeRunResult::Clause(record) =
+            read_native_run_result_bounded(&bytes, NativeRunLimits::UNBOUNDED).unwrap()
+        else {
+            panic!("clause result")
+        };
+        check_owner(&record, case, 0);
+        let working = NativeRunLimits {
+            max_input_bytes: u64::MAX,
+            max_working_bytes: 1,
+        };
+        assert!(
+            matches!(
+                read_native_run_result_bounded(&bytes, working),
+                Err(NativeRunReadError::WorkingBytes { .. })
+            ),
+            "{case:?}"
+        );
+        let input = NativeRunLimits {
+            max_input_bytes: 1,
+            max_working_bytes: u64::MAX,
+        };
+        assert!(
+            matches!(
+                read_native_run_result_bounded(&bytes, input),
+                Err(NativeRunReadError::Read(_))
+            ),
+            "{case:?}"
+        );
+        for identity in [
+            json!({}),
+            json!({"original": {"package": "p", "node": "n"}, "owner_effective_type": {}}),
+            json!([{}, {"package": "p", "node": "n"}]),
+            json!([null, {"package": 0, "node": "n"}]),
+            json!({"original": {"package": "p", "node": "n"}, "owner_effective_type": [null]}),
+        ] {
+            let malformed = ancestor_temporal(identity, case);
+            compare(&shape(malformed.clone(), case));
+            let mut earlier = malformed;
+            if case.model {
+                earlier["counterexample"]["fairness"][0]["granularity"] = json!("wrong");
+            } else {
+                earlier["constraint"]["granularity"] = json!("wrong");
+            }
+            compare(&shape(earlier, case));
+        }
+        for path in positional_paths(case) {
+            for identity in [id(), json!({})] {
+                let mut shorter = shape(ancestor_temporal(identity.clone(), case), case);
+                shorter
+                    .pointer_mut(&path)
+                    .unwrap()
+                    .as_array_mut()
+                    .unwrap()
+                    .pop();
+                compare(&shorter);
+                let mut longer = shape(ancestor_temporal(identity, case), case);
+                longer
+                    .pointer_mut(&path)
+                    .unwrap()
+                    .as_array_mut()
+                    .unwrap()
+                    .push(json!("extra"));
+                compare(&longer);
+            }
+        }
+    }
+    let rejected = shape(
+        counterexample(id(), false, true),
+        Ancestors {
+            model: true,
+            binding: false,
+            undefined: true,
+            counterexample_array: true,
+            fairness_array: true,
+            operation_array: true,
+            binding_array: false,
+        },
+    );
+    assert!(
+        super::super::decode(&rejected).is_err(),
+        "undefined counterexample requires an object"
+    );
+    compare(&rejected);
+}
+
+#[test]
+#[trace("FR-356-AC-14", "FR-267-AC-30", "FR-535-AC-1", "FR-535-AC-3")]
+fn all_positional_identity_ancestor_combinations_reach_actual_native_deep_owners() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            const DEPTH: usize = 100_000;
+            for case in ancestor_cases() {
+                let temporal = shape(ancestor_temporal(json!("IDENTITY"), case), case);
+                let bytes = serde_json::to_string(&envelope(temporal, case.model, case.undefined))
+                    .unwrap()
+                    .replace("\"IDENTITY\"", &deep_identity(DEPTH))
+                    .into_bytes();
+                let NativeRunResult::Clause(record) =
+                    read_native_run_result_bounded(&bytes, NativeRunLimits::UNBOUNDED)
+                        .unwrap_or_else(|error| panic!("{case:?}: {error}"))
+                else {
+                    panic!("clause result")
+                };
+                check_owner(&record, case, DEPTH);
+                drop(record);
+                eprintln!(
+                    "native positional identity {case:?} depth={DEPTH} restored/formatted/dropped"
+                );
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 struct Count(usize);
 impl Write for Count {
     fn write_str(&mut self, text: &str) -> fmt::Result {
