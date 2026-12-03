@@ -19,7 +19,7 @@
 //! node reaches is left out, which can only shrink the sets. Each round is
 //! charged to `max_certificate_edges`.
 
-use std::collections::BTreeMap;
+use fsl_eval::simulation::StateKeyMap;
 
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{GuardedStep, PlaceConstraint};
@@ -172,18 +172,14 @@ impl<O> Checker<'_, '_, O> {
     /// The valuations of each model state the certificate reaches with a
     /// time-divergent continuation, by the state's state key; under a dense
     /// source over the clock places and `z`.
-    fn divergent_valuations(
-        &self,
-    ) -> Step<BTreeMap<fsl_eval::simulation::StateKey, Federation>, O> {
+    fn divergent_valuations(&self) -> Step<StateKeyMap<Federation>, O> {
         let dense = self.timed.tick_period().is_none();
-        let mut index: BTreeMap<fsl_eval::simulation::StateKey, usize> = BTreeMap::new();
+        let mut index: StateKeyMap<usize> = StateKeyMap::default();
         let mut states = Vec::new();
         for state in self.states.iter().flatten() {
             let state_key = self.state_key(state)?;
-            if let std::collections::btree_map::Entry::Vacant(entry) =
-                index.entry(state_key.clone())
-            {
-                entry.insert(states.len());
+            if !index.contains_key(&state_key) {
+                index.insert(state_key.clone(), states.len());
                 states.push((state_key.clone(), state.clone()));
             }
         }
