@@ -5150,14 +5150,6 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
-    mixed_unit_clock_with_over(library, checked_with_selections, "Sample")
-}
-
-fn mixed_unit_clock_with_over(
-    library: &str,
-    checked_with_selections: bool,
-    over: &str,
-) -> MixedUnitClock {
     use crate::spine::{
         check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
         ParseRequest, SpineLimits,
@@ -5186,7 +5178,7 @@ fn mixed_unit_clock_with_over(
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
-         temporal Window using t over (e: {over}) clock \"plant-ms\" on origin \
+         temporal Window using t over (e: Sample) clock \"plant-ms\" on origin \
          {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n"
     );
     let identity = fsl_foundation::SourceIdentity::new("test", "window");
@@ -5613,34 +5605,159 @@ fn the_item_path_places_the_clock_unit_in_the_owning_package() {
     item_path_reemits_in(OTHER_LIBRARY);
 }
 
-/// QSL-1662, the certificate closure path (`check_closure`, `closure.rs`): the
-/// request's selections reach the clause-identity re-emit, so the check goes
-/// on to the item's instances with them and is refused as
-/// `clause-root-unresolved` without them.
-fn closure_path_reemits_in(library: &str) {
+/// Run actual timestamped record samples through the selected event clock.
+fn event_path_forwards_clock_in(library: &str) {
+    let MixedUnitClock {
+        checked,
+        packages,
+        selections,
+        millisecond,
+    } = mixed_unit_clock_in(library, true);
+    let request = || ClauseRunRequest {
+        source: ClauseRunSource::Program {
+            identity: checked.source().identity().clone(),
+            path: checked.source().path().to_owned(),
+            bytes: checked.source().text().as_bytes().to_vec(),
+        },
+        package_name: library.to_owned(),
+        packages: packages.clone(),
+        dependencies: DependencyInput::default(),
+        snapshots: BTreeMap::new(),
+        invocations: BTreeMap::new(),
+        selection: ClauseRunSelection::SampledTemporal {
+            name: "Window".to_owned(),
+            trace: TraceInput::Timestamped {
+                observations: (0..=3)
+                    .map(|stamp| crate::spine::TimestampedObservation {
+                        document: crate::spine::sample_position(r#"{"v":{"integer":"0"}}"#),
+                        stamp,
+                        order_key: None,
+                    })
+                    .collect(),
+                progress: crate::spine::ProgressAssertion {
+                    watermark: 3,
+                    completeness: crate::spine::ProgressCompleteness::Complete { through: 3 },
+                    scope: crate::spine::ProgressClosure::Closed,
+                    execution: crate::spine::ProgressClosure::Closed,
+                },
+                window: Box::new(crate::spine::TimestampedWindow {
+                    binding: Some(crate::spine::TraceBinding {
+                        profile: "filament.temporal.timestamped-event.finite-window/v1".to_owned(),
+                        clock_name: "plant-ms".to_owned(),
+                        parameters: fsl_package::ClockConfiguration::TimestampedEvent {
+                            timestamp_unit: millisecond.as_str().into(),
+                        },
+                    }),
+                    authoritative_origin: true,
+                    cover: None,
+                    missing_valuations: Vec::new(),
+                    late: Default::default(),
+                }),
+            },
+            ledger: None,
+        },
+        limits: SpineLimits::default(),
+        observation_limits: ObservationLimits::default(),
+        accounting: default_accounting(1_000_000),
+        clocks: Default::default(),
+    };
+    let with = crate::spine::run_clause_with_temporal_selections(request(), &selections)
+        .expect("the event request is formed");
+    assert!(
+        matches!(
+            with.disposition,
+            ClauseDisposition::Temporal(TemporalVerdict::Holds)
+        ),
+        "the selected duration window runs over actual events: {:?}",
+        with.disposition
+    );
+    let authenticated = with
+        .authenticated_temporal_selection
+        .as_ref()
+        .expect("the actual event run authenticates its declaration and clock");
+    assert_eq!(authenticated.clock_name.as_ref(), "plant-ms");
+    assert_eq!(
+        authenticated.clock,
+        fsl_package::ClockConfiguration::TimestampedEvent {
+            timestamp_unit: millisecond.as_str().into(),
+        }
+    );
+    let actual_library: &str = with
+        .binding
+        .as_ref()
+        .expect("the event run retains its package")
+        .package_id
+        .name
+        .as_ref();
+    assert_eq!(actual_library, library);
+
+    let without = crate::spine::run_clause_with_temporal_selections(request(), &[])
+        .expect("the event request is formed without a selected clock");
+    let ClauseDisposition::Compile(failure) = &without.disposition else {
+        panic!(
+            "missing event clock refuses compilation: {:?}",
+            without.disposition
+        );
+    };
+    let CompileRefusal::Emit(fsl_package::EmitRefusal::ClockSelection(refusal), _) =
+        failure.as_ref()
+    else {
+        panic!("the exact clock selection is missing: {failure:?}");
+    };
+    assert_eq!(
+        refusal.cause,
+        fsl_package::ClockSelectionCause::MissingClockSelection
+    );
+    assert_eq!(refusal.clock, "plant-ms");
+}
+
+#[trace("TC-1267", "FR-337-AC-15")]
+#[test]
+fn the_event_path_passes_the_clock_selections_to_the_run() {
+    event_path_forwards_clock_in(super::receiver_frames::fixture::PACKAGE);
+}
+
+#[trace("TC-1267", "FR-337-AC-15")]
+#[test]
+fn the_event_path_places_the_clock_unit_in_the_owning_package() {
+    event_path_forwards_clock_in(OTHER_LIBRARY);
+}
+
+/// The intrinsic model-steps clock needs no caller clock selection.
+/// Empty model states refuse before instancing and produce no proof.
+#[trace("FR-125-AC-13")]
+#[test]
+fn a_model_closure_without_initial_states_refuses_before_instances() {
     use crate::certificate::closure::{
         check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
     };
     use crate::certificate::subject::{
         CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
     };
-    use crate::model_check::identity::ClauseRootRefusal;
-    use crate::model_check::item::{CheckItem, ItemRefusal};
+    use crate::model_check::item::CheckItem;
 
-    let MixedUnitClock {
-        checked,
-        packages,
-        selections,
-        ..
-    } = mixed_unit_clock_with_over(library, true, "Counters::Counter");
-    let package = checked.package();
+    let (text, packages) = unit_and_packages(OPERATIONS);
+    let header = "profile v = \"filament.value.complete/v1\";\n";
+    assert!(text.contains(header));
+    let text = text.replacen(header, &format!("{header}{}", Unit::Safety.profile()), 1);
+    let text = format!("{text}{}", Unit::Safety.clauses());
+    let unit = crate::spine::compose(
+        fsl_foundation::SourceIdentity::new("test", "empty-model-closure"),
+        "empty-model-closure.native",
+        text.as_bytes(),
+        &packages,
+        &DependencyInput::default(),
+        SpineLimits::default(),
+    )
+    .expect("the genuine model clause checks with its intrinsic clock");
+    let package = unit.package.as_ref();
     let [node] = package.graph().temporal_clauses() else {
-        panic!("one clause");
+        panic!("one model clause");
     };
-    let snapshots = std::collections::BTreeMap::new();
+    let snapshots = BTreeMap::new();
     let simulation = reemit_subject(package, &packages, &snapshots).simulation;
     let claim = crate::model_check::identity::node_occurrence(node);
-    let request = |selections| CertificateRequest {
+    let request = CertificateRequest {
         subject: CheckedSubject {
             reference_budget: None,
             package: SubjectPackage::Source {
@@ -5650,8 +5767,8 @@ fn closure_path_reemits_in(library: &str) {
             binding: SubjectBinding {
                 packages: simulation.packages,
                 snapshots: simulation.snapshots,
-                initial: simulation.initial.clone(),
-                universes: simulation.universes.clone(),
+                initial: simulation.initial,
+                universes: simulation.universes,
             },
             limits: SubjectRunLimits {
                 normalization: simulation.normalization,
@@ -5662,45 +5779,21 @@ fn closure_path_reemits_in(library: &str) {
             },
             proof_bounds: Vec::new(),
         },
-        temporal_clock_selections: selections,
+        temporal_clock_selections: &[],
         item: CheckItem::Clause { claim: &claim },
         smt_encoding: fsl_eval::smt::SmtEncodingLimits::default(),
     };
-    let certificate = ClosureCertificate { states: Vec::new() };
-    let limits = crate::model_check::limits::ModelCheckLimits::default();
-    let cancel = filament_exact::Cancel::new();
-    let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
-    assert!(
-        matches!(with, Err(ClosureRefusal::NoInitialState)),
-        "the selections reach the re-emit and empty-state check: {:?}",
-        with.err()
+    assert!(request.subject.binding.initial.is_empty());
+    let checked = check_closure(
+        &request,
+        &ClosureCertificate { states: Vec::new() },
+        &crate::model_check::limits::ModelCheckLimits::default(),
+        &filament_exact::Cancel::new(),
     );
-    let without = check_closure(&request(&[]), &certificate, &limits, &cancel);
     assert!(
-        matches!(
-            without,
-            Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
-                ClauseRootRefusal::Package(_)
-            )))
-        ),
-        "a re-emit without the selections is refused: {:?}",
-        without.err()
+        matches!(checked, Err(ClosureRefusal::NoInitialState)),
+        "a valid model closure with no initial states refuses exactly: {checked:?}"
     );
-}
-
-#[trace("TC-1267", "FR-337-AC-15")]
-#[test]
-fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
-    closure_path_reemits_in(super::receiver_frames::fixture::PACKAGE);
-}
-
-/// QSL-1662: the same path with the unit compiled in a library other than the
-/// model package that owns the time units. The owning package itself is
-/// asserted by the identity-path test (FSpec FR-370-AC-20).
-#[trace("TC-1267", "FR-337-AC-15")]
-#[test]
-fn the_closure_path_places_the_clock_unit_in_the_owning_package() {
-    closure_path_reemits_in(OTHER_LIBRARY);
 }
 
 /// The library a unit is compiled as when it is not the model package.
