@@ -945,10 +945,14 @@ fn repeated_local_body_labels_keep_their_original_units_across_both_append_route
             ids[0], ids[1],
             "the same local label never merges operation keys"
         );
+        let mut evidence = emission.evidence().clone();
+        evidence
+            .insert_domain_package_document(PACKAGE, document.clone())
+            .unwrap();
         let read = filament_contract_model::CheckedPackageV2::read(
             emission.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
-            emission.evidence(),
+            &evidence,
         );
         assert!(
             matches!(

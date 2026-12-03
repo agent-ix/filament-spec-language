@@ -750,8 +750,8 @@ impl PackageDeclarations {
                     .source_operation_spans
                     .get(&clause.declaration)
                     .cloned();
-                if site.as_ref().is_some_and(|(_, source)| source.is_none())
-                    && self.sources.len() > 1
+                if matches!(site.as_ref(), Some((_, None)))
+                    || (site.is_none() && self.sources.len() > 1)
                 {
                     return Err(invariant(clause.declaration.clone()));
                 }
@@ -941,6 +941,108 @@ fn invariant(operation: DeclarationKey) -> DispatchLinkCause {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    /// Missing retained source metadata is an original dispatch invariant,
+    /// not an absent declaration site or a different source's member.
+    #[trace("FR-096-AC-1", "FR-569-AC-6", "FR-302-AC-7")]
+    #[test]
+    fn authored_multi_unit_sites_refuse_missing_original_sources() {
+        let header = "language \"ix:native\" edition \"1-draft\";\nprofile P = \"filament.model.complete/v1\";\n";
+        let primary = format!("{header}function unrelated(): Integer pure {{ 1 }}\n");
+        let later = format!(
+            "{header}object A {{ operation size(): Integer; }}\n\
+            body B using P on A::size() {{ 1 }}\n\
+            pre Ready using P on A::size {{ true }}\n\
+            invariant Call using P on A at current {{ self.size() >= 0 }}\n"
+        );
+        let units = [
+            ("a-primary", primary.as_str()),
+            ("z-authored", later.as_str()),
+        ]
+        .into_iter()
+        .map(|(identity, text)| {
+            let parsed = fsl_cst::parse(
+                &fsl_cst::ParserContext::new(),
+                fsl_foundation::SourceIdentity::new("agent-ix", identity),
+                "original.native",
+                text.as_bytes(),
+                fsl_cst::Limits::default(),
+            )
+            .unwrap();
+            assert!(parsed.diagnostics().is_empty());
+            (
+                parsed.source().reference().clone(),
+                fsl_forms::build_unit(&parsed).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+        let mut declarations = PackageDeclarations::assemble_units(
+            "pkg".into(),
+            units,
+            crate::model::intake::SelectedModels::default(),
+            Vec::new(),
+            super::super::AssemblyLimits::default(),
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap();
+        declarations.link_dispatch(Default::default()).unwrap();
+        let clause = declarations
+            .model_clauses
+            .values()
+            .find(|clause| {
+                clause.source_declaration.as_ref().is_some_and(|path| {
+                    path.get(2)
+                        .is_some_and(|kind| kind == EFFECTIVE_PRECONDITION)
+                })
+            })
+            .expect("the genuine effective source clause")
+            .clone();
+        let (span, source) = declarations
+            .clause_declaration_span(&clause)
+            .unwrap()
+            .unwrap();
+        assert_eq!(source.as_ref().unwrap().identity(), "z-authored");
+        assert_eq!(&later[span.start..span.end], "operation size(): Integer;");
+        let site = declarations
+            .source_operation_spans
+            .remove(&clause.declaration)
+            .unwrap();
+        for original in [None, Some((site.0, None))] {
+            if let Some(site) = original {
+                declarations
+                    .source_operation_spans
+                    .insert(clause.declaration.clone(), site);
+            }
+            let cause = declarations.clause_declaration_span(&clause).unwrap_err();
+            assert_eq!(cause.code, Code::RuntimeInvariant);
+            assert_eq!(cause.operation, clause.declaration);
+        }
+        declarations
+            .source_operation_spans
+            .insert(clause.declaration.clone(), site);
+        let body = declarations
+            .model_clauses
+            .values()
+            .find(|clause| clause.kind == DeclaredClauseKind::Body)
+            .unwrap()
+            .declaration
+            .clone();
+        assert_eq!(
+            declarations.body_source(&body).unwrap().unwrap().identity(),
+            "z-authored"
+        );
+        declarations.operation_body_sources.remove(&body).unwrap();
+        assert_eq!(
+            declarations.body_source(&body).unwrap_err().code,
+            Code::RuntimeInvariant
+        );
+        let mut model_clause = clause;
+        model_clause.source_declaration = None;
+        assert!(declarations
+            .clause_declaration_span(&model_clause)
+            .unwrap()
+            .is_none());
+    }
 
     /// FR-302-AC-4: an ambiguous outcome that names no failing subtype yields
     /// the invariant cause, never no cause, so the call's own refusal is
