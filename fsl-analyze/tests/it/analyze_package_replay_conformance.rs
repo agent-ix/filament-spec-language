@@ -412,36 +412,10 @@ fn an_undefined_protocol_finite_replay_refutes_as_the_source_route() {
     ] {
         let source = kernel_replay_items(&protocol, name, &trace);
         assert_eq!(label(&source[0]), expected, "{}", source[0]);
-        let ws = Workspace::new(name);
-        let path = litmus_request(
-            &ws,
-            &protocol,
-            json!({"items": [{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": name}}]}),
-        );
-        let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        ws.write("trace.json", trace.to_string().as_bytes());
-        request["request"]["documents"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!({"file": "trace.json"}));
-        let (members, _) = crate::analyze_cli_support::package_selection_named_with_mode(
-            &ws,
-            &request["request"],
-            "package",
-            filament_semantic_value::checking::CheckMode::Kernel,
-        );
-        std::fs::remove_file(ws.path("program.fsl")).unwrap();
-        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
-        let package = analyze(
-            &ws.write(
-                "package.json",
-                json!({"format": "native-analyze/1", "request": members})
-                    .to_string()
-                    .as_bytes(),
-            ),
-        );
+        let package = kernel_package_replay(&protocol, name, &trace);
         let item = package.item(0);
         assert_eq!(label(&item), expected, "{item}");
+        assert_eq!(source[0], item, "source/package undefined replay parity");
         if expected == "refuted" {
             assert_eq!(
                 item["record"]["cause"]["kind"], "undefined-evaluation",
@@ -465,6 +439,122 @@ fn an_undefined_protocol_finite_replay_refutes_as_the_source_route() {
             );
         }
     }
+}
+
+/// Compile a Kernel-checked protocol through the public handoff writer,
+/// remove every authored source, then enter the package reader and engine.
+fn kernel_package_replay(protocol: &str, identity: &str, trace: &Value) -> Run {
+    let ws = Workspace::new("kernel-package-finite-replay");
+    let path = litmus_request(
+        &ws,
+        protocol,
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": identity}}]}),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    ws.write("trace.json", trace.to_string().as_bytes());
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    let (members, _) = crate::analyze_cli_support::package_selection_named_with_mode(
+        &ws,
+        &request["request"],
+        "package",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    analyze(
+        &ws.write(
+            "package.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    )
+}
+
+#[trace("TC-2965", "TC-2410", "FR-941-AC-7", "FR-850-AC-17")]
+#[test]
+fn two_refuting_requirements_select_the_same_canonical_evidence_in_either_source_order() {
+    use crate::protocol_composition::{kernel_replay_items, order_requiring, order_steps_over};
+    use fsl_semantics::check::wire_id::structural_id;
+    let mut witnessed_orders = [false; 2];
+    for (fails, undefined) in [("A", "Z"), ("Z", "A")] {
+        let declarations = format!(
+            "function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{}",
+            order_requiring(&[
+                (fails, "always holds(k.r1 != k.r1)"),
+                (undefined, "always holds(q(k.r1 - k.r1) >= 0)")
+            ])
+        );
+        let checked = crate::litmus::package_kernel(&declarations);
+        let clauses = checked.graph().temporal_clauses();
+        let fail_key = clauses
+            .iter()
+            .find(|node| node.clause().name() == fails)
+            .unwrap()
+            .identity();
+        let undefined_key = clauses
+            .iter()
+            .find(|node| node.clause().name() == undefined)
+            .unwrap()
+            .identity();
+        let fail_first = structural_id(&fail_key) < structural_id(&undefined_key);
+        assert_ne!(fail_key, undefined_key);
+        witnessed_orders[usize::from(fail_first)] = true;
+        let trace = trace_document(
+            "canonical",
+            &order_steps_over(
+                &checked,
+                &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+            ),
+        );
+        let reversed = declarations.replacen(
+            &format!("requires temporal {fails};\nrequires temporal {undefined};"),
+            &format!("requires temporal {undefined};\nrequires temporal {fails};"),
+            1,
+        );
+        assert_ne!(declarations, reversed, "only the requirements are reversed");
+        let mut first = None;
+        for protocol in [&declarations, &reversed] {
+            let source = kernel_replay_items(protocol, "canonical", &trace);
+            let package = kernel_package_replay(protocol, "canonical", &trace);
+            let item = package.item(0);
+            assert_eq!(source[0], item, "canonical source/package parity");
+            assert_eq!(label(&item), "refuted", "{item}");
+            assert_eq!(
+                item["disposition"]["temporal"]["kind"],
+                if fail_first { "violated" } else { "undefined" },
+                "{item}"
+            );
+            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            if fail_first {
+                assert_eq!(item["counterexample"]["kind"], "formula", "{item}");
+            } else {
+                assert_eq!(
+                    item["counterexample"]["kind"]["cause"], "division-by-zero",
+                    "{item}"
+                );
+            }
+            let selected = (
+                item["disposition"]["temporal"].clone(),
+                item["counterexample"].clone(),
+                item["record"]["cause"].clone(),
+            );
+            match &first {
+                Some(first) => {
+                    assert_eq!(first, &selected, "authored order must not select evidence")
+                }
+                None => first = Some(selected),
+            }
+        }
+    }
+    assert_eq!(
+        witnessed_orders,
+        [true, true],
+        "fixture covers both resolved-key orders"
+    );
 }
 
 #[trace("FR-620-AC-17", "FR-850-AC-2")]
@@ -532,36 +622,10 @@ fn a_package_finite_replay_preserves_an_undefined_required_atom() {
     );
     let source = kernel_replay_items(&protocol, "undefined-atom", &trace);
     assert_eq!(label(&source[0]), "refuted", "{}", source[0]);
-    let ws = Workspace::new("package-undefined-required-atom");
-    let path = litmus_request(
-        &ws,
-        &protocol,
-        json!({"items": [{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": "undefined-atom"}}]}),
-    );
-    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    ws.write("trace.json", trace.to_string().as_bytes());
-    request["request"]["documents"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!({"file": "trace.json"}));
-    let (members, _) = crate::analyze_cli_support::package_selection_named_with_mode(
-        &ws,
-        &request["request"],
-        "package",
-        filament_semantic_value::checking::CheckMode::Kernel,
-    );
-    std::fs::remove_file(ws.path("program.fsl")).unwrap();
-    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
-    let package = analyze(
-        &ws.write(
-            "package.json",
-            json!({"format": "native-analyze/1", "request": members})
-                .to_string()
-                .as_bytes(),
-        ),
-    );
+    let package = kernel_package_replay(&protocol, "undefined-atom", &trace);
     let item = package.item(0);
     assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(source[0], item, "source/package required-atom parity");
     assert_eq!(
         item["disposition"]["temporal"]["kind"], "undefined",
         "{item}"

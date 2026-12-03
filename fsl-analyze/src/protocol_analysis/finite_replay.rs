@@ -365,7 +365,7 @@ impl ReplayFault {
 
 /// What a claim's required clauses add to a replay (FR-941 "Formula claims").
 struct Formula<'c, 'a> {
-    /// The required clauses, in `requires` order.
+    /// The required clauses, in canonical resolved structural-key order.
     required: &'c [RequiredClause<'a>],
     /// The object the protocol's `over` input is bound to, which each
     /// required clause's `over` parameter is bound to.
@@ -478,7 +478,7 @@ fn refutes(reading: &Reading) -> bool {
     )
 }
 
-/// FR-941 "Formula claims": each required clause in `requires` order over the
+/// FR-941 "Formula claims": each required clause in canonical order over the
 /// replayed behaviour; the first violated or undefined clause decides, else
 /// the first that is not `holds`, else the claim holds.
 #[implements("FR-941-AC-4")]
@@ -785,10 +785,11 @@ impl<'a> ReplaySubject<'a, '_> {
             .map_err(ReplayFault::instancing)
     }
 
-    /// The temporal clauses the protocol requires (FR-218), in `requires`
-    /// order.
+    /// FR-941: the required temporal clauses in the admitted set's structural-key order.
+    #[implements("FR-941-AC-7", "FR-850-AC-17")]
     pub(crate) fn required(&self) -> Result<Vec<&'a TemporalClauseNode>, ReplayFault> {
-        self.protocol
+        let mut required = self
+            .protocol
             .requirements
             .iter()
             .map(|requirement| {
@@ -798,7 +799,11 @@ impl<'a> ReplaySubject<'a, '_> {
                     .get(requirement.temporal)
                     .ok_or(ReplayFault::Broken)
             })
-            .collect()
+            .collect::<Result<Vec<_>, _>>()?;
+        required.sort_by_cached_key(|node| {
+            fsl_semantics::check::wire_id::structural_id(&node.identity())
+        });
+        Ok(required)
     }
 
     /// Replay `trace` with `over` bound to `instance`.
@@ -1351,7 +1356,7 @@ impl<'a> PackageFiniteReplay<'a> {
         }
     }
 
-    #[implements("FR-941-AC-4", "FR-850-AC-2")]
+    #[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
     fn required(
         &self,
         form: &fsl_package::protocol_view::ProtocolExecutionView<'a>,

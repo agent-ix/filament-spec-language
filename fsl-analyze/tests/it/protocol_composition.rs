@@ -767,7 +767,7 @@ fn kernel_replay_items_without(
             certification: Default::default(),
             invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
                 authority: "test".to_owned(),
-                identity: "finite-replay".to_owned(),
+                identity: "analyze".to_owned(),
                 revision_namespace: "test".to_owned(),
                 revision: "1".to_owned(),
             }),
