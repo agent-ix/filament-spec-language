@@ -203,7 +203,6 @@ fn clause_fact_inventory_candidate_bounded_probability_formula() {
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
     const START: &[u8] =
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-    let mut failures = Vec::new();
     for (name, formula) in [
         ("Single", "eventually[0,2] holds(m.delivered)"),
         (
@@ -236,17 +235,14 @@ fn clause_fact_inventory_candidate_bounded_probability_formula() {
             package.exit,
             package.document()
         );
-        if name == "Single"
-            && (package.exit != source.exit
-                || package.document()["items"] != source.document()["items"])
-        {
-            failures.push(name);
-        } else if name != "Single" {
+        if name == "Single" {
+            assert_eq!(source.exit, 0, "{name}: {}", source.document());
+            assert_pair(name, &source, &package);
+        } else {
             assert_eq!(source.exit, 21, "{name}: {}", source.document());
             assert_eq!(package.exit, 21, "{name}: {}", package.document());
         }
     }
-    assert!(failures.is_empty(), "probability fact parity: {failures:?}");
 }
 
 #[trace("FR-531-AC-74", "FR-531-AC-75", "FR-940-AC-39", "FR-940-AC-58")]
@@ -258,7 +254,6 @@ fn clause_fact_inventory_candidate_probability_profiles() {
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
     const START: &[u8] =
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
-    let mut failures = Vec::new();
     for (name, declaration) in [
         ("MixedMeasureProfiles", "temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }"),
         ("MixedBoundedProfiles", "temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ] }"),
@@ -267,17 +262,12 @@ fn clause_fact_inventory_candidate_probability_profiles() {
         let base = UNIT.replace("model M =", "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =");
         let path = request_over(&ws, &format!("{base}\n{declaration}"), MODEL, &[START.to_vec()], json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}));
         let source = analyze(&path);
+        assert_eq!(source.exit, 0, "{name}: {}", source.document());
+        assert_eq!(source.item(0)["record"]["result"], "proved", "{name}");
         report_source(name, &source);
         let package = package_run(&ws, &path);
-        eprintln!("{name}: source={} {}; package={} {}", source.exit, source.document(), package.exit, package.document());
-        if package.exit != source.exit || package.document()["items"] != source.document()["items"] {
-            failures.push(name);
-        }
+        assert_pair(name, &source, &package);
     }
-    assert!(
-        failures.is_empty(),
-        "probability activation/profile parity: {failures:?}"
-    );
 }
 
 #[trace("FR-531-AC-73", "FR-940-AC-39", "FR-850-AC-2")]
@@ -353,12 +343,13 @@ fn mixed_long_run_profiles_require_the_shared_contract() {
 fn clause_fact_inventory_candidate_hyper_normal_form_work() {
     let ws = Workspace::new("clause-fact-hyper-normal-work");
     let body = format!(
-        "terminal Done using v on M any;\nhyper Claim using t0 over behaviours (c: M::Counter) forall trace a of M forall trace b of M {{ {}true }}",
+        "terminal Done using v on M any;\nhyper Claim using t0 over behaviours forall trace a of M forall trace b of M forall trace d of M forall trace e of M {{ {}true }}",
         "not ".repeat(96)
     );
     let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
     let source = analyze(&path);
-    report_source("hyper96-two-copies", &source);
+    report_source("hyper96-four-copies", &source);
+    assert_eq!(source.exit, 0, "{}", source.document());
     let package = package_run(&ws, &path);
     assert_pair("hyper-normal-form-work", &source, &package);
 }
