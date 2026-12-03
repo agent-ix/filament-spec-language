@@ -169,10 +169,22 @@ fn a_reference_result_spells_structural_identities() {
     assert!(universe["ordinal"].is_u64(), "{first}");
     let kind = triple["object_type"]
         .as_object()
-        .expect("an object type node id");
+        .expect("an effective object type identity");
     let mut kind_members: Vec<_> = kind.keys().cloned().collect();
     kind_members.sort();
-    assert_eq!(kind_members, ["ordinal", "package", "path"], "{first}");
+    assert_eq!(
+        kind_members,
+        ["original", "owner_effective_type"],
+        "{first}"
+    );
+    assert_eq!(
+        triple["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": spine::PACKAGE_IDENTITY,
+            "node": format!("ix://{}/ConfigVersion", spine::PACKAGE_IDENTITY),
+        }}),
+        "the exact effective declaration identity retains its original owner"
+    );
     assert_eq!(triple["identity"], identity_hex("child"), "{first}");
     let again = completed(&spine_call(
         directory.path(),

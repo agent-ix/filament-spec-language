@@ -2414,8 +2414,8 @@ fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     }
 }
 
-/// (TC-3019): an evaluated refusal on a lasso retains its complete
-/// source disposition, including its caller-rendered region, on both routes.
+/// (TC-3019): an evaluated refusal on a lasso retains its code, cause,
+/// fields and caller-rendered region without inventing source AST coordinates.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-11")]
 fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_routes() {
@@ -2444,15 +2444,21 @@ fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_route
     );
     assert_eq!(refusal["locus"]["file"], "caller.native");
     assert!(refusal["locus"]["span"].is_object());
+    assert_eq!(
+        refusal["location"],
+        json!({"origin": {"kind": "type-declaration", "name": "temporal 0 holds 1"},
+            "path": [0, 0]})
+    );
     let actual = write_request(
         directory.path(),
         &json!({"format":"native-run/1","request":{
         "models":models,"package":{"directory":"handoff"},"sources":[caller],"clause":clause}}),
     );
-    assert_eq!(
-        actual, expected,
-        "all refusal fields and the actual source span are retained"
-    );
+    let mut package_expected = expected;
+    package_expected.1["disposition"]["outcome"]["location"]["origin"] =
+        json!({"kind": "expression"});
+    assert_eq!(actual, package_expected,
+        "the full report retains all fields and the source span; package coordinates have no source AST owner");
     fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&actual.1).unwrap()).unwrap();
 }
 

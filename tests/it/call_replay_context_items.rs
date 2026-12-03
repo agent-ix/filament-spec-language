@@ -124,10 +124,13 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         plugin.clone(),
         &replayed,
     );
-    assert!(matches!(
-        record.value(),
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-    ));
+    assert!(
+        matches!(
+            record.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        ),
+        "member replay settles its actual outcome: {record:?}; replay: {replayed:?}"
+    );
     assert_eq!(record.backend(), Some(&plugin));
 }
 
