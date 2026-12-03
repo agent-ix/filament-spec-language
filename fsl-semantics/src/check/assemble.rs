@@ -5705,13 +5705,15 @@ impl PackageDeclarations {
                 );
             }
         }
-        for body in &unit.operation_bodies {
+        for (body_index, body) in unit.operation_bodies.iter().enumerate() {
             for form in expression_type_forms([&body.body]) {
                 check_names(
                     &unit,
                     &names,
                     &model_spellings,
-                    source_owners.get(&body.label.name),
+                    unit.operation_body_sources
+                        .get(body_index)
+                        .and_then(Option::as_ref),
                     &qualified,
                     &form,
                     &mut errors,
@@ -7509,7 +7511,6 @@ fn operation_bodies(
     AssemblyRefusal,
 > {
     let Resolve {
-        source_owners,
         profiles,
         spellings,
         types,
@@ -7522,6 +7523,7 @@ fn operation_bodies(
     let mut bodies = Vec::with_capacity(forms.len());
     let mut body_sources = BTreeMap::new();
     for (form_index, form) in forms.into_iter().enumerate() {
+        let original_source = form_sources.get(form_index).and_then(Option::as_ref);
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
@@ -7564,9 +7566,7 @@ fn operation_bodies(
             }
         };
         let context_name = super::source_model::qualified(alias, &object.name);
-        let Some(context) =
-            spellings.object_type(source_owners.get(&form.label.name), &context_name)
-        else {
+        let Some(context) = spellings.object_type(original_source, &context_name) else {
             errors.push(error(
                 AssemblyCause::UnresolvedTypeName { name: context_name },
                 form.target_span,
@@ -7614,7 +7614,7 @@ fn operation_bodies(
         let Some(selection) = selection else {
             continue;
         };
-        if let Some(source) = form_sources.get(form_index).and_then(Option::as_ref) {
+        if let Some(source) = original_source {
             body_sources.insert(key.clone(), source.clone());
         }
         bodies.push(OperationBodyDeclaration {

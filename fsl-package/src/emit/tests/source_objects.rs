@@ -3059,52 +3059,16 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
     let expected_start = later.find("population orders").unwrap() + "population ".len();
     let mut first_bytes = None;
     for reversed in [false, true] {
-        let mut units = [
+        let mut sources = [
             ("a-primary", primary.as_str()),
             ("z-population", later.as_str()),
-        ]
-        .into_iter()
-        .map(|(identity, text)| {
-            let parsed = fsl_cst::parse(
-                &fsl_cst::ParserContext::new(),
-                fsl_foundation::SourceIdentity::new("agent-ix", identity),
-                "population.native",
-                text.as_bytes(),
-                fsl_cst::Limits::default(),
-            )
-            .expect("original unit parses");
-            assert!(parsed.diagnostics().is_empty());
-            (
-                parsed.source().reference().clone(),
-                fsl_forms::build_unit(&parsed).unwrap(),
-            )
-        })
-        .collect::<Vec<_>>();
+        ];
         if reversed {
-            units.reverse();
+            sources.reverse();
         }
         let inputs =
             fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
-        let selections = units
-            .iter()
-            .map(|(_, unit)| unit.selections().models.as_slice())
-            .collect::<Vec<_>>();
-        let selected = fsl_semantics::model::intake::admit_units_with_cancel(
-            &selections,
-            &inputs,
-            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &filament_exact::Cancel::new(),
-        )
-        .unwrap();
-        let mut declarations = PackageDeclarations::assemble_units(
-            "pkg".into(),
-            units,
-            selected,
-            Vec::new(),
-            fsl_semantics::check::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
-        )
-        .unwrap();
+        let mut declarations = assemble_units_with_models(&sources, "population.native", &inputs);
         let pending = declarations.link_dispatch(Default::default()).unwrap();
         let graph = declarations
             .check(
@@ -3115,6 +3079,30 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
             .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
         let package = CheckedPackage::link(graph);
         let emission = emit_checked(&package).expect("both original population reads emit");
+        let wire = wire(&emission);
+        let function = nodes(&wire)
+            .iter()
+            .find(|node| {
+                node["declaration"]["qualified_name"] == json!(["Order", "measure", "body"])
+            })
+            .expect("the actual source body function");
+        assert_eq!(function["owner"]["identity"], "z-population");
+        let declaration = wire["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["node_id"] == function["node_id"] && row["role"] == "declaration")
+            .expect("the genuine body declaration occurrence");
+        let [region] = declaration["regions"].as_array().unwrap().as_slice() else {
+            panic!("one original body declaration region: {declaration}");
+        };
+        assert_eq!(region["source"]["identity"], "z-population");
+        let start = usize::try_from(region["start"].as_u64().unwrap()).unwrap();
+        let end = usize::try_from(region["end"].as_u64().unwrap()).unwrap();
+        assert_eq!(
+            &later[start..end],
+            "body C using P on Order::measure(n) { n }"
+        );
         let read = CheckedPackageV2::read(
             emission.package().bytes(),
             CheckedPackageReadLimits::bounded(),
@@ -3125,7 +3113,6 @@ fn source_population_declaration_retains_its_defining_unit_and_original_name_onc
             "original strict admission: {read:?}"
         );
         drop(read);
-        let wire = wire(&emission);
         let population = nodes(&wire)
             .iter()
             .find(|node| {
