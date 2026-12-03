@@ -496,6 +496,7 @@ fn stack_safe_prove_provider_deep() {
         limits.emit.use_location_work_units = USE_LOCATION_WORK;
         limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
+        limits.emit = limits.emit.with_read(limits.read);
         let results = fsl_analyze::provider::run(
             &world.package,
             &SubjectBinding {
