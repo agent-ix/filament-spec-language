@@ -363,6 +363,48 @@ fn statistical_method_from_source(method: &str, method_selection: Value) {
         "{first}"
     );
     assert_eq!(first["verdict"]["provenance"]["seed"], "7", "{first}");
+    let accounting = &first["accounting"];
+    let limits = fsl_replay::statistical::StatisticalLimits::default();
+    assert_eq!(accounting["request_index"], 0, "{first}");
+    assert_eq!(accounting["settled_by"], "result", "{first}");
+    assert_eq!(accounting["seed"], "7", "{first}");
+    assert_eq!(
+        accounting["limits"]["max_samples"], limits.max_samples,
+        "{first}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_draws"], limits.max_draws,
+        "{first}"
+    );
+    if method == "regenerative" {
+        assert_eq!(
+            accounting["limits"]["max_cycle_steps"], limits.max_cycle_steps,
+            "{first}"
+        );
+    } else {
+        assert!(
+            accounting["limits"].get("max_cycle_steps").is_none(),
+            "{first}"
+        );
+    }
+    for unused in ["method", "max_depth", "witness_samples", "usage", "reached"] {
+        assert!(accounting.get(unused).is_none(), "{unused}: {first}");
+    }
+    for unused in [
+        "max_sample_steps",
+        "max_states",
+        "max_rational_bits",
+        "work_units",
+    ] {
+        assert!(
+            accounting["limits"].get(unused).is_none(),
+            "{unused}: {first}"
+        );
+    }
+    assert_eq!(
+        accounting, &four["items"][0]["accounting"],
+        "workers preserve accounting"
+    );
     // FSpec FR-410-AC-12: the verdict states the bound it was judged against.
     let (form, numerator, denominator) = if method == "regenerative" {
         ("long-run-fraction", "3", "10")
@@ -408,6 +450,7 @@ fn statistical_method_from_source(method: &str, method_selection: Value) {
 
 #[trace("TC-2066", "FR-741-AC-1", "FR-192-AC-2", "FSpec-FR-410-AC-12")]
 #[trace("FSpec-TC-1564", "FSpec-FR-641-AC-1")]
+#[trace("FR-621-AC-33")]
 #[test]
 fn statistical_okamoto_from_source() {
     statistical_method_from_source("okamoto", json!({"type": "okamoto"}));
@@ -415,6 +458,7 @@ fn statistical_okamoto_from_source() {
 
 #[trace("TC-2066", "FR-741-AC-1", "FR-192-AC-2", "FSpec-FR-410-AC-12")]
 #[trace("FSpec-TC-1564", "FSpec-FR-641-AC-1")]
+#[trace("FR-621-AC-33")]
 #[test]
 fn statistical_sprt_from_source() {
     statistical_method_from_source("sprt", json!({"type": "sprt"}));
@@ -422,6 +466,7 @@ fn statistical_sprt_from_source() {
 
 #[trace("TC-2066", "FR-741-AC-1", "FR-192-AC-2", "FSpec-FR-410-AC-12")]
 #[trace("FSpec-TC-1564", "FSpec-FR-641-AC-1")]
+#[trace("FR-621-AC-33")]
 #[test]
 fn statistical_regenerative_from_source() {
     statistical_method_from_source(
@@ -487,6 +532,7 @@ fn pta_from_source() {
 #[trace("TC-2066", "FR-741-AC-2")]
 #[trace("FSpec-TC-1564", "FSpec-FR-641-AC-2")]
 #[trace("TC-2065", "FR-203-AC-8")]
+#[trace("FR-621-AC-33")]
 #[test]
 fn an_exact_item_settles_proved_with_its_certificate() {
     let document = run(
@@ -498,6 +544,60 @@ fn an_exact_item_settles_proved_with_its_certificate() {
     assert_eq!(label(item), "proved", "{item}");
     assert_eq!(item["certificate"]["accepted"], true, "{item}");
     assert_eq!(item["certificate"]["kind"], "exact", "{item}");
+    let accounting = &item["accounting"];
+    let limits = ExactProbLimits::default();
+    assert_eq!(accounting["request_index"], 0, "{item}");
+    assert_eq!(accounting["settled_by"], "result", "{item}");
+    assert_eq!(
+        accounting["limits"]["max_states"], limits.model.limits.max_states,
+        "{item}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_transitions"], limits.model.limits.max_transitions,
+        "{item}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_automaton_states"], limits.model.max_automaton_states,
+        "{item}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_policy_iterations"], limits.max_policy_iterations,
+        "{item}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_rational_bits"], limits.max_rational_bits,
+        "{item}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_certificate_bytes"], limits.document.bytes,
+        "{item}"
+    );
+    assert_eq!(
+        accounting["limits"]["max_working_bytes"], limits.document.storage_bytes,
+        "{item}"
+    );
+    for unused in [
+        "method",
+        "max_depth",
+        "seed",
+        "witness_samples",
+        "usage",
+        "reached",
+    ] {
+        assert!(accounting.get(unused).is_none(), "{unused}: {item}");
+    }
+    for unused in [
+        "max_samples",
+        "max_draws",
+        "max_cycle_steps",
+        "work_units",
+        "scalar_bits",
+    ] {
+        assert!(
+            accounting["limits"].get(unused).is_none(),
+            "{unused}: {item}"
+        );
+    }
     assert!(item["certificate"]["document"].is_object(), "{item}");
     // FR-621: the certificate names its identity and its checker.
     assert!(
@@ -511,6 +611,81 @@ fn an_exact_item_settles_proved_with_its_certificate() {
     assert!(item["certificate"]["checker"].is_string(), "{item}");
     let text = item.to_string();
     assert!(text.contains("391") && text.contains("400"), "{text}");
+}
+
+/// The free-delay, invariant-bounded time-lock fixture also used by
+/// `region_walks::always_at_a_time_lock_settles_proved_on_digital_and_region_routes`.
+/// An upper bound on `always` requires the auxiliary time-lock search for
+/// digital admission before the region producer reads the primary budget.
+#[trace("FR-621-AC-33", "FSpec-FR-331-AC-85")]
+#[test]
+fn timed_exact_primary_limits_exclude_auxiliary_time_lock_defaults() {
+    let body = format!(
+        "{}\
+         pre Step using v on M::Call::step {{ self.late and not self.late }}\n\
+         post Stepped using v on M::Call::step {{ self.late = true }}\n\
+         time invariant Stop when {{ true }} {{ self.x <= 1 ms }}\n\
+         probabilistic Early using ev on M over (c: M::Call) under every scheduler \
+         on origin {{ probability <= 0.5 [ always[0 ms, 2 ms] holds(not c.late) ] }}",
+        crate::timed_world::DENSE,
+    );
+    let source = crate::timed_world::unit_text(
+        crate::timed_world::PACKAGE,
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &body,
+    );
+    let model = crate::timed_world::document(&["x"], &[("step", &["late"])]);
+    let snapshot = json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "start"},
+        "observation": "current", "model": {"identity": crate::timed_world::PACKAGE},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [{"population": crate::timed_world::ident("calls"), "complete": true,
+            "objects": [{"key": "c", "type": crate::timed_world::ident("Call"),
+                "fields": {"phase": {"integer": "0"}, "inflight": {"boolean": false},
+                    "late": {"boolean": false}, "retried": {"boolean": false}}}]}]
+    });
+    let ws = Workspace::new("exact-time-lock-accounting");
+    let request = request_over(
+        &ws,
+        &source,
+        &model,
+        &[serde_json::to_vec(&snapshot).expect("snapshot JSON")],
+        json!({"items": [{"claim": "Early", "probabilistic": {
+            "evidence": "exact", "limits": {"max_automaton_states": 17}}}]}),
+    );
+    let document = analyze(&request).document();
+    let item = &document["items"][0];
+    assert_eq!(label(item), "refuted", "{item}");
+    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert_eq!(
+        item["certificate"]["document"]["objective"]["timed"]["route"], "region",
+        "{item}"
+    );
+    let accounting = &item["accounting"];
+    assert_eq!(accounting["request_index"], 0, "{item}");
+    assert_eq!(accounting["limits"]["max_automaton_states"], 17, "{item}");
+    assert_eq!(
+        fsl_analyze::zone_check::ZoneCheckLimits::default().max_automaton_states,
+        1_048_576
+    );
+    assert!(
+        accounting.get("reached").is_none(),
+        "auxiliary search did not reach an item limit: {item}"
+    );
+    for auxiliary in [
+        "max_symbolic_states",
+        "max_symbolic_transitions",
+        "max_zone_bytes",
+    ] {
+        assert!(
+            accounting["limits"].get(auxiliary).is_none(),
+            "{auxiliary}: {item}"
+        );
+    }
+    for unused in ["method", "seed", "witness_samples", "usage"] {
+        assert!(accounting.get(unused).is_none(), "{unused}: {item}");
+    }
 }
 
 /// FR-203-AC-4 (TC-638): two exact proofs are counted as two proved items;
@@ -1694,6 +1869,7 @@ fn exact_fair_scheduler_from_source() {
 
 #[trace("TC-2066", "FR-741-AC-1", "FR-192-AC-2", "FSpec-FR-410-AC-12")]
 #[trace("FSpec-TC-1564", "FSpec-FR-641-AC-1")]
+#[trace("FR-621-AC-33")]
 #[test]
 fn statistical_clopper_pearson_from_source() {
     statistical_method_from_source("clopper-pearson", json!({"type": "clopper-pearson"}));
@@ -2906,6 +3082,7 @@ fn an_item_notes_each_witness_its_verdict_omits() {
 /// `incomplete` naming `exact_prob.max_states`, and an unknown limit member
 /// is an invalid value of the item.
 #[trace("TC-2066", "FR-741-AC-2")]
+#[trace("FR-621-AC-33", "FSpec-FR-331-AC-85")]
 #[test]
 fn exact_limits_from_source_reach_the_engine() {
     let document = run(
@@ -2920,6 +3097,22 @@ fn exact_limits_from_source_reach_the_engine() {
     );
     let limited = &document["items"][0];
     assert_eq!(label(limited), "incomplete", "{limited}");
+    assert_eq!(limited["accounting"]["request_index"], 0, "{limited}");
+    assert_eq!(
+        limited["accounting"]["limits"]["max_states"], 1,
+        "{limited}"
+    );
+    assert_eq!(
+        limited["accounting"]["reached"],
+        json!(["max_states"]),
+        "{limited}"
+    );
+    for unused in ["max_samples", "max_draws", "max_cycle_steps", "work_units"] {
+        assert!(
+            limited["accounting"]["limits"].get(unused).is_none(),
+            "{unused}: {limited}"
+        );
+    }
     assert!(
         limited.to_string().contains("exact_prob.max_states"),
         "{limited}"

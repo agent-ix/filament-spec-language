@@ -320,6 +320,7 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
 /// The same lasso under `strong each` is refused by replay `UnfairLasso`, so
 /// no replay result carries a hint, and its EN-1 settlement carries none.
 #[trace("TC-534", "FR-133-AC-1", "FR-133-AC-5")]
+#[trace("FR-621-AC-33", "FR-621-AC-34")]
 #[test]
 fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let fixture = mutex("fair strong M::Counter::setTo;");
@@ -353,6 +354,76 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
         [r#"{"type":"integer","value":"1"}"#],
         "acq(1)"
     );
+
+    let ws = crate::analyze_cli_support::Workspace::new("native-strong-warning-accounting");
+    let snapshots: Vec<_> = fixture
+        .documents
+        .snapshot_bytes()
+        .map(|(_, bytes)| bytes.clone())
+        .collect();
+    let path = crate::analyze_cli_support::request_over(
+        &ws,
+        std::str::from_utf8(&fixture.unit).expect("native fixture source"),
+        &fixture.documents.document,
+        &snapshots,
+        serde_json::json!({"items":[{"claim":"C"}]}),
+    );
+    let native = crate::analyze_cli_support::analyze(&path);
+    let item = native.item(0);
+    assert_eq!(item["record"]["result"], "refuted", "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    let warnings = item["accounting"]["warnings"]
+        .as_array()
+        .expect("the actual native warning list");
+    assert_eq!(warnings.len(), 1, "{item}");
+    let actual: fsl_replay::RecordedWarning = serde_json::from_value(warnings[0].clone())
+        .expect("the canonical warning owner reads its native projection");
+    let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(actual) = actual else {
+        panic!("the real fairness warning family");
+    };
+    assert_eq!(
+        &actual, hint,
+        "the resolved constraint, transition identity and position survive"
+    );
+    let document = native.document();
+    crate::analyze_cli_support::assert_no_nested_node_ids(&document);
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("the actual native item and accounting strict-read");
+    assert_eq!(
+        serde_json::to_value(decoded.accounting(0).unwrap()).unwrap(),
+        item["accounting"]
+    );
+    let request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let (_, package) = crate::analyze_cli_support::package_selection(&ws, &request["request"]);
+    let graph = fsl_semantics::check::wire_id::WireGraph::of_package_value(
+        &serde_json::from_slice(&package).expect("the actual emitted package"),
+    )
+    .expect("its own native graph");
+    decoded
+        .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
+        .expect("warning identities stay in the actual item graph scope");
+    let system = fixture.system();
+    let operations =
+        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
+    let unchanged = fsl_replay::replay_model_trace_document(
+        &item["counterexample"],
+        fsl_replay::TraceAlphabet::Model,
+        &operations,
+        |read| match read {
+            fsl_replay::ReadCounterexample::Model(payload) => {
+                assert_eq!(
+                    payload,
+                    counterexample.as_ref(),
+                    "accounting does not change the reproduced witness"
+                );
+                Ok(true)
+            }
+            fsl_replay::ReadCounterexample::Task(_) => Ok(false),
+        },
+    )
+    .expect("the unchanged native witness reads through its existing owner");
+    assert!(unchanged);
 
     let (each, payload) =
         crate::strong_fairness::mutex_lasso_for(crate::strong_fairness::STRONG_EACH);

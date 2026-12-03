@@ -1353,3 +1353,98 @@ fn caller_s1_diagnostics_moves_the_syntax_error_cut() {
         );
     }
 }
+
+/// The typed native caller selects the existing fingerprint search configuration.
+#[trace("FR-621-AC-33", "FR-621-AC-34", "FR-126-AC-33")]
+#[test]
+fn actual_fingerprint_inputs_survive_native_refuted_and_clean_items() {
+    use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
+    use fsl_analyze::analyze::Engines;
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let ws = Workspace::new("native-fingerprint-accounting");
+    let path = counter_request(
+        &ws,
+        &format!("{}{}", bounded(), below_three()),
+        json!([{"claim":"Bounded"},{"claim":"BelowThree"}]),
+    );
+    let input = fsl_command::command::prepare_analyze(&path, Default::default())
+        .expect("actual native intake")
+        .into_input();
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    crate::analyze_cli_support::package_selection(&ws, &request["request"]);
+    let compiled =
+        fsl_command::checked_handoff::compile(&ws.path(crate::analyze_cli_support::HANDOFF))
+            .expect("the actual checked handoff");
+    let package = compiled.checked();
+    let binding = input.subject.binding(compiled.packages(), &input.documents);
+    let engines = Engines::fsl().unwrap();
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry.register(descriptor.clone()).unwrap();
+    }
+    let selections = input.items.expect("two actual claim selections");
+    let mut limits = input.limits;
+    limits.model_check_search.fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("the real selected key"),
+    });
+    let items = resolve_items(
+        package,
+        &input.subject,
+        Some(&selections),
+        &registry,
+        &[package.graph().source().clone()],
+        &binding,
+        &limits,
+    );
+    let run = settle_run(
+        AnalyzeRun {
+            package,
+            binding,
+            provision: compiled.sources().clone(),
+            items,
+            engines: &engines,
+            limits,
+            certification: Default::default(),
+            invocation: None,
+            selections: &selections,
+        },
+        &crate::analyze_cli_support::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("native results");
+    let clean = &run.document["items"][0];
+    let refuted = &run.document["items"][1];
+    assert_eq!(clean["record"]["result"], "inconclusive", "{clean}");
+    assert_eq!(
+        clean["record"]["cause"]["kind"],
+        "fingerprint-collision-bound"
+    );
+    let measured = clean["record"]["cause"]["fingerprint_key_inputs"]
+        .as_u64()
+        .expect("the original native measurement");
+    assert_eq!(
+        clean["accounting"]["fingerprint"]["key_inputs"],
+        measured.to_string()
+    );
+    assert_eq!(refuted["record"]["result"], "refuted", "{refuted}");
+    assert_eq!(refuted["replay"]["reproduced"], true);
+    for item in [clean, refuted] {
+        let measured = &item["accounting"]["fingerprint"];
+        assert_eq!(measured["bits"], 64);
+        assert_eq!(measured["seed"], "ab".repeat(32));
+        assert!(
+            measured["key_inputs"]
+                .as_str()
+                .unwrap()
+                .parse::<u64>()
+                .unwrap()
+                > 0
+        );
+        assert!(item["accounting"]
+            .get("spill_memory_ceiling_bytes")
+            .is_none());
+    }
+    fsl_replay::read_outcome_document(&serde_json::to_vec(&run.document).unwrap())
+        .expect("strict native accounting read");
+}
