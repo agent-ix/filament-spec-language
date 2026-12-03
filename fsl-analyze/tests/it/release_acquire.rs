@@ -1506,9 +1506,9 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     );
 
     let guarded_body = format!(
-        "parallel Both {{ branch left sequence L {{ parallel Guarded {{ \\
-         branch store sequence Store {{ {} }} branch load sequence Load {{ {} }} \\
-         }} join all [store, load]; }} branch right sequence R {{ {} }} }} \\
+        "parallel Both {{ branch left sequence L {{ \
+         repeat Loop by w visible () while {{ true }} sequence Body {{ {} {} }} }} \
+         branch right sequence R {{ {} }} }} \
          join all [left, right];",
         attempt(
             "S0",
@@ -1521,11 +1521,11 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         put("S1", "x", "relaxed"),
     );
     let guarded_unit = String::from(
-        "pre IsX using v on M::Cell::set { self.id = 0 }\n\\
-         pre IsZero using v on M::Cell::set { self.v = 0 }\n\\
-         post SetZero using v on M::Cell::set { self.v = 0 }\n\\
-         post StoreOne using v on M::Cell::set { self.v = 1 }\n\\
-         pre ReadsX2 using v on M::Core::read2 { c.id = 0 and c.v = 1 }\n\\
+        "pre IsX using v on M::Cell::set { self.id = 0 }\n\
+         pre IsZero using v on M::Cell::set { self.v = 0 }\n\
+         post SetZero using v on M::Cell::set { self.v = 0 }\n\
+         post StoreOne using v on M::Cell::set { self.v = 1 }\n\
+         pre ReadsX2 using v on M::Core::read2 { c.id = 0 and c.v = 1 }\n\
          post Read2 using v on M::Core::read2 { self.r2 = pre(c.v) }\n",
     ) + &protocol("SB", &guarded_body);
     let guarded_case = Case::new(&guarded_unit);
@@ -1549,13 +1549,20 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         .iter()
         .find(|(transition, _)| {
             transition.node().is_some_and(|node| node.ends_with("/S0"))
-                && transition.memory_choice().is_some_and(|choice| choice.slot_depth == Some(1))
+                && transition.memory_choice().is_some_and(|choice| choice.read_depth == Some(1))
         })
         .cloned()
-        .expect("the guarded x = 0 store is enabled from the checkpoint");
-    assert_eq!(guarded_store.memory_choice().and_then(|choice| choice.slot_depth), Some(1));
-    assert_eq!(values(&after_guarded_store, &x), [0, 0, 1]);
-    let (guarded_load, after_guarded_load) = successors
+        .expect("the guarded x = 0 store reads the current x = 0 message");
+    assert_eq!(
+        guarded_store
+            .memory_choice()
+            .and_then(|choice| choice.read_depth),
+        Some(1)
+    );
+    let (guarded_load, after_guarded_load) = guarded_system
+        .successors(&after_guarded_store)
+        .expect("guarded load choices expand")
+        .successors
         .into_iter()
         .find(|(transition, _)| {
             transition.node().is_some_and(|node| node.ends_with("/L1"))
@@ -1563,5 +1570,11 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         })
         .expect("the guarded load of x = 1 is enabled from the same checkpoint");
     assert_eq!(guarded_load.memory_choice().and_then(|choice| choice.read_depth), Some(0));
-    assert_eq!(values(&after_guarded_load, &x), [0, 1]);
+    assert_eq!(register(after_guarded_load.model(), "core", "r2"), 1);
+    assert!(!guarded_system
+        .successors(&after_guarded_load)
+        .expect("next guarded iteration expands")
+        .successors
+        .iter()
+        .any(|(transition, _)| transition.node().is_some_and(|node| node.ends_with("/S0"))));
 }
