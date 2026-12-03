@@ -3136,6 +3136,7 @@ pub enum NavigationBound {
 /// Project a retained admitted origin as its imported path, identity and coordinates.
 /// Missing source coordinates remain unavailable. A partial end pair repeats the
 /// start without changing the retained origin or inventing byte offsets.
+#[implements("FSpec-FR-047-AC-4", "FR-663-AC-4")]
 #[ix_trace_rs::string_edge]
 pub fn imported_source_location(
     origin: &serde_json::Value,

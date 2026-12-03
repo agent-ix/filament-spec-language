@@ -203,6 +203,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 /// # Errors
 /// [`CheckCause::UnsupportedFeature`] at `location` when the unit's type
 /// environment cannot take the declarations.
+#[implements("FR-663-AC-4")]
 #[ix_trace_rs::string_edge]
 #[implements(
     "FSpec-FR-808-AC-1",
