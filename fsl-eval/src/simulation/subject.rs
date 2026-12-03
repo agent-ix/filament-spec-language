@@ -112,6 +112,10 @@ pub enum ConstraintError {
 /// state; `None` when the subject's edges are already concrete.
 pub type LiftedEdge<T, S> = Option<(T, S)>;
 
+/// Number a transition, retaining canonical encoding failures separately
+/// from a transition absent from the recorded graph.
+pub type TransitionNumbering<'a, T> = dyn Fn(&T) -> Result<Option<Identity>, EncodingRefusal> + 'a;
+
 /// A refusal encountered while admitting initial states for a check.
 #[derive(Debug, thiserror::Error)]
 pub enum InitialStateRefusal {
@@ -193,7 +197,6 @@ pub trait SubjectSystem:
     /// # Errors
     ///
     /// [`EncodingRefusal`] when the key has no RFC 8785 encoding.
-
     fn state_key(
         &self,
         state: &Self::State,
@@ -314,7 +317,7 @@ pub trait SubjectSystem:
         &self,
         authored: &[FairnessConstraint],
         transitions: &[Self::TransitionId],
-        identity: &dyn Fn(&Self::TransitionId) -> Result<Option<Identity>, EncodingRefusal>,
+        identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError>;
 
     /// The model state a temporal atom reads at `state` (ADR-027 PB-2, SE-1

@@ -2006,7 +2006,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 ));
             }
             Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(cause)),
-            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
+            Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => {
                 return Err(fault(refused_invariant(&outcome)).into());
@@ -2396,7 +2396,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
-            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
+            Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
@@ -2437,7 +2437,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
-            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
+            Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
