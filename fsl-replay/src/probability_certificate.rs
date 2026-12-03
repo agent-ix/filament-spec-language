@@ -179,6 +179,7 @@ impl ProbabilityProductKey {
     ///
     /// # Errors
     /// Original caller denial, cancellation, malformed key or pending syntax.
+    #[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
     pub fn with_pending_with_budget(
         &self,
         pending: &[u8],

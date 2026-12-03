@@ -4785,6 +4785,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-877-AC-9", "FR-877-AC-10")]
     #[implements("FR-204-AC-35")]
     #[implements("FR-196-AC-32", "FR-920-AC-15", "FR-204-AC-59")]
+    #[implements("FR-196-AC-25", "FR-196-AC-28")]
     fn certificate_key(
         &self,
         state: &DState,
@@ -5053,6 +5054,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Set native instance/phase and public draw slots using the same caller.
+    #[implements("FR-196-AC-25", "FR-196-AC-28")]
     fn certificate_metadata(
         &self,
         key: ProbabilityProductKey,
@@ -5089,6 +5091,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// The metadata operations share their caller with the native base-key encoder.
+    #[implements("FR-196-AC-25", "FR-196-AC-28")]
     fn certificate_metadata_with_budget(
         &self,
         key: ProbabilityProductKey,
@@ -5201,6 +5204,7 @@ impl<'c> Builder<'_, '_, 'c> {
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     #[implements("FR-204-AC-45")]
     #[implements("FR-196-AC-30", "FR-921-AC-33")]
+    #[implements("FR-875-AC-10")]
     fn truths(
         &mut self,
         state: &ModelSimState,
@@ -5287,6 +5291,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// activation their undefined values are outside the claim's reading
     /// scope (FR-875).
     #[implements("FR-875-AC-11")]
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
     fn truths_at(
         &mut self,
         state: &mut DState,
@@ -5315,6 +5320,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Whether the activation object has triggered at this timed position.
     #[implements("FR-875-AC-11")]
+    #[implements("FR-875-AC-9")]
     fn activation_holds(&self, state: &ModelSimState, binding: usize) -> Step<Result<bool, Hit>> {
         // The activating instance is the binding's `each` object, or the
         // instance a per-instance window build is bound to.
@@ -5641,6 +5647,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-1")]
     #[implements("FR-1042-AC-11", "FR-201-AC-81", "FR-204-AC-45")]
+    #[implements("FR-875-AC-9", "FR-875-AC-10")]
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let deadline = if matches!(self.form, Form::Elapsed { .. }) {
@@ -6044,6 +6051,7 @@ impl<'c> Builder<'_, '_, 'c> {
         clippy::too_many_arguments,
         reason = "Original post, control and reward belong to the same physical observation."
     )]
+    #[implements("FR-875-AC-9", "FR-875-AC-10", "FR-196-AC-30", "FR-204-AC-21")]
     fn observe_post(
         &mut self,
         at: usize,
@@ -6138,6 +6146,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Admit the completed original target once, after its native observation.
+    #[implements("FR-204-AC-45")]
     fn retain_arrival(
         &mut self,
         target: Target,
@@ -6163,6 +6172,7 @@ impl<'c> Builder<'_, '_, 'c> {
     )]
     #[implements("FR-1042-AC-11", "FR-201-AC-81")]
     #[implements("FR-204-AC-57", "FR-204-AC-45")]
+    #[implements("FR-196-AC-30", "FR-875-AC-9", "FR-875-AC-10")]
     fn arrive(
         &mut self,
         at: usize,

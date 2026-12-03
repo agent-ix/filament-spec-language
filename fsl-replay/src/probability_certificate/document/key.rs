@@ -18,6 +18,7 @@ struct PendingMember<'a> {
 }
 
 impl Encode for PendingMember<'_> {
+    #[implements("FR-196-AC-25", "FR-196-AC-28")]
     fn encode_into<S: Sink + ?Sized>(
         &self,
         writer: &mut Writer<'_, S>,
@@ -40,6 +41,7 @@ impl Encode for PendingMember<'_> {
 }
 
 /// Attach the original complete drawn payload through the native key owner.
+#[implements("FR-196-AC-25", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
 pub(crate) fn pending_product_key_with_budget(
     key: &ProbabilityProductKey,
     pending: &[u8],
