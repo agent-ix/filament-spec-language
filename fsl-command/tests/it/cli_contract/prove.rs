@@ -107,7 +107,12 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
 }
 
 #[test]
-#[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20", "FR-850-AC-12")]
+#[trace(
+    "FSpec-FR-833-AC-2",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-20",
+    "FR-850-AC-12"
+)]
 fn prove_package_route_settles_from_the_admitted_handoff() {
     let (case, source_request) = prepare_source_case();
     let compile = json!({"format":"native-compile/1","request":{
@@ -121,8 +126,27 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     command::compile(&compile_path).expect("source emits a checked package handoff");
 
     let prove_path = case.json("prove-package.json", &prove_request(true));
-    let result = command::prove_with_providers_and_limits(
+    let result = command::prove_with_providers_and_limits_and_certification(
         &prove_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        Some(true),
+        &Cancel::new(),
+    )
+    .expect("native prove reads and settles the admitted handoff with caller certification");
+    assert_prove_result(&result);
+    assert!(
+        result.sources.is_empty(),
+        "package route has no program source"
+    );
+    let mut explicit = prove_request(true);
+    explicit["request"]["require_certified"] = json!(true);
+    let explicit_path = case.json("prove-package-require-certified.json", &explicit);
+    let explicit = command::prove_with_providers_and_limits(
+        &explicit_path,
         RunLimits::default(),
         &CommandLimits::prove(),
         &crate::negotiation::Fr290,
@@ -130,11 +154,11 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         &ProviderOptions::default(),
         &Cancel::new(),
     )
-    .expect("native prove reads and settles the admitted handoff");
-    assert_prove_result(&result);
-    assert!(
-        result.sources.is_empty(),
-        "package route has no program source"
+    .expect("the explicit certification request is admitted");
+    assert_eq!(result.exit_code, explicit.exit_code);
+    assert_eq!(
+        result.outcome.to_bytes().unwrap(),
+        explicit.outcome.to_bytes().unwrap()
     );
     assert!(source_request.exists());
 }

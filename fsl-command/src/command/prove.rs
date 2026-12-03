@@ -90,6 +90,33 @@ pub fn prove_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
+    prove_with_providers_and_limits_and_certification(
+        path, limits, caller, negotiate, providers, options, None, cancel,
+    )
+}
+
+/// [`prove_with_providers_and_limits`] with a caller-selected
+/// `require_certified` override. `None` preserves the request member and
+/// assurance-profile default; `Some` has the same precedence as the native
+/// request's explicit member.
+#[implements("FSpec-FR-833-AC-14")]
+pub fn prove_with_providers_and_limits_and_certification(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    require_certified: Option<bool>,
+    cancel: &Cancel,
+) -> Result<ProveResult, Box<RunError>> {
+    let certification = require_certified.map(|required| {
+        if required {
+            fsl_replay::CertificationPolicy::RequireCertified
+        } else {
+            fsl_replay::CertificationPolicy::AdmitAny
+        }
+    });
     let run = super::analyze::run_with_operation(
         path,
         limits,
@@ -99,6 +126,7 @@ pub fn prove_with_providers_and_limits(
         options,
         cancel,
         fsl_replay::Operation::Prove,
+        certification,
     )?;
     let bytes = run.value.to_bytes().map_err(|_| {
         Box::new(RunError {
@@ -221,5 +249,77 @@ mod tests {
             .expect("a result-settled prove item retains its FR-331 record");
         assert_eq!(read.items()[0]["result"], "proved");
         assert_eq!(read.items()[0]["record"]["settled_by"], "result");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-14")]
+    fn caller_certification_override_matches_the_explicit_request_member() {
+        let (case, path) = prepare_source_case();
+        let mut explicit: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("prove request")).unwrap();
+        explicit["request"]["require_certified"] = serde_json::Value::Bool(true);
+        let explicit_path = case.json("prove-require-certified.json", &explicit);
+
+        let overridden = prove_with_providers_and_limits_and_certification(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            Some(true),
+            &Cancel::new(),
+        )
+        .expect("the caller override is admitted");
+        let explicit = prove(&explicit_path, &crate::negotiation::Fr290, &Cancel::new())
+            .expect("the explicit request member is admitted");
+        assert_eq!(overridden.exit_code, explicit.exit_code);
+        assert_eq!(
+            overridden.outcome.to_bytes().unwrap(),
+            explicit.outcome.to_bytes().unwrap()
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-14")]
+    fn caller_false_overrides_a_true_request_member() {
+        use fsl_replay::CertificationPolicy::{AdmitAny, RequireCertified};
+
+        assert_eq!(
+            super::super::analyze::apply_certification_override(
+                Some(AdmitAny),
+                Some(RequireCertified)
+            ),
+            Some(AdmitAny)
+        );
+    }
+
+    #[test]
+    #[trace("FSpec-FR-833-AC-15")]
+    fn invalid_request_certification_is_refused_before_the_caller_override() {
+        let (case, path) = prepare_source_case();
+        let mut request: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("prove request")).unwrap();
+        request["request"]["require_certified"] = serde_json::json!("yes");
+        let path = case.json("prove-invalid-certification.json", &request);
+
+        let error = prove_with_providers_and_limits_and_certification(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            Some(true),
+            &Cancel::new(),
+        )
+        .expect_err("a non-boolean request member remains a refusal");
+        let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Prove))
+            .expect("the refusal document is JSON");
+        assert_eq!(document["category"], "refusal");
+        assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+        assert!(document["diagnostics"][0]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("require_certified")));
     }
 }
