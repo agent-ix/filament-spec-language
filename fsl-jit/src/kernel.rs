@@ -163,7 +163,9 @@ pub(crate) struct KernelState<'a> {
     pub(crate) values: Vec<Value>,
     builders: Vec<Vec<Value>>,
     call_arguments: Vec<Vec<Value>>,
+    call_slots: Vec<Vec<i64>>,
     call_frames: Vec<(usize, u64)>,
+    continuations: Vec<Box<ContinuationRecord>>,
     /// The calls entered and not yet left.
     pub(crate) frame_depth: u32,
     live_occurrences: u64,
@@ -172,6 +174,11 @@ pub(crate) struct KernelState<'a> {
     iterations: Vec<Option<Iteration>>,
     /// The loss records produced by completed kernel operations.
     pub(crate) losses: Vec<LocatedLoss>,
+}
+
+struct ContinuationRecord {
+    base_call_depth: usize,
+    slots: Vec<i64>,
 }
 
 impl<'a> KernelState<'a> {
@@ -190,7 +197,9 @@ impl<'a> KernelState<'a> {
             values: Vec::new(),
             builders: Vec::new(),
             call_arguments: Vec::new(),
+            call_slots: Vec::new(),
             call_frames: Vec::new(),
+            continuations: Vec::new(),
             frame_depth: 0,
             live_occurrences: initial_live_occurrences,
             peak_live_occurrences: initial_live_occurrences,
@@ -198,10 +207,35 @@ impl<'a> KernelState<'a> {
             losses: Vec::new(),
         }
     }
+
+    /// Release every activation still open after a stop or an abnormal exit.
+    #[implements("FR-1056-AC-3")]
+    pub(crate) fn unwind_calls(&mut self) -> Result<(), &'static str> {
+        while let Some((index, occurrences)) = self.call_frames.pop() {
+            self.frame_depth = self
+                .frame_depth
+                .checked_sub(1)
+                .ok_or("jit-frame-depth-does-not-underflow")?;
+            self.live_occurrences = self
+                .live_occurrences
+                .checked_sub(occurrences)
+                .ok_or("jit-live-occurrences-do-not-underflow")?;
+            self.call_arguments
+                .get_mut(index)
+                .ok_or("jit-call-frame-index")?
+                .clear();
+            self.call_slots
+                .get_mut(index)
+                .ok_or("jit-call-frame-index")?
+                .clear();
+        }
+        self.continuations.clear();
+        Ok(())
+    }
 }
 
 /// Run `op` on the operands `a` and `b` over `state`.
-#[implements("FR-560-AC-2")]
+#[implements("FR-560-AC-2", "FR-1056-AC-3")]
 pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
     let KernelState {
         meter,
@@ -211,7 +245,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         values,
         builders,
         call_arguments,
+        call_slots,
         call_frames,
+        continuations,
         frame_depth,
         live_occurrences,
         peak_live_occurrences,
@@ -246,6 +282,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         OpKind::FrameStart => {
             let index = call_arguments.len();
             call_arguments.push(Vec::new());
+            call_slots.push(Vec::new());
             Ok(i64::try_from(index).unwrap_or(i64::MAX))
         }
         OpKind::FrameArgument {
@@ -264,6 +301,10 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .get_mut(index)
                 .ok_or(Halt::Fault("jit-call-frame-index"))?
                 .push(argument);
+            call_slots
+                .get_mut(index)
+                .ok_or(Halt::Fault("jit-call-frame-index"))?
+                .push(b);
             Ok(0)
         }
         OpKind::FrameEnter => {
@@ -286,6 +327,91 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             call_frames.push((index, occurrences));
             Ok(0)
         }
+        OpKind::FrameAddress => {
+            let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
+            let slots = call_slots
+                .get_mut(index)
+                .ok_or(Halt::Fault("jit-call-frame-index"))?;
+            Ok(i64::try_from(slots.as_mut_ptr() as usize)
+                .map_err(|_| Halt::Fault("jit-call-frame-address"))?)
+        }
+        OpKind::ContinuationStart => {
+            let mut continuation = Box::new(ContinuationRecord {
+                base_call_depth: call_frames.len(),
+                slots: Vec::new(),
+            });
+            let address = continuation.as_mut() as *mut ContinuationRecord as usize;
+            let address =
+                i64::try_from(address).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+            continuations.push(continuation);
+            Ok(address)
+        }
+        OpKind::ContinuationStore { slot } => {
+            let address =
+                usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+            let continuation = continuations
+                .iter_mut()
+                .find(|continuation| {
+                    continuation.as_ref() as *const ContinuationRecord as usize == address
+                })
+                .ok_or(Halt::Fault("jit-continuation-is-live"))?;
+            let slots = &mut continuation.slots;
+            if slots.len() <= *slot {
+                slots.resize(slot + 1, 0);
+            }
+            slots[*slot] = b;
+            Ok(0)
+        }
+        OpKind::ContinuationLoad { slot } => {
+            let address =
+                usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+            let continuation = continuations
+                .iter()
+                .find(|continuation| {
+                    continuation.as_ref() as *const ContinuationRecord as usize == address
+                })
+                .ok_or(Halt::Fault("jit-continuation-is-live"))?;
+            continuation
+                .slots
+                .get(*slot)
+                .copied()
+                .ok_or(Halt::Fault("jit-continuation-slot-present"))
+        }
+        OpKind::ContinuationRelease => {
+            let address =
+                usize::try_from(a).map_err(|_| Halt::Fault("jit-continuation-address"))?;
+            let position = continuations
+                .iter()
+                .position(|continuation| {
+                    continuation.as_ref() as *const ContinuationRecord as usize == address
+                })
+                .ok_or(Halt::Fault("jit-continuation-is-live"))?;
+            let base_call_depth = continuations[position].base_call_depth;
+            if base_call_depth >= call_frames.len() {
+                return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
+            }
+            while call_frames.len() > base_call_depth {
+                let (opened_index, occurrences) = call_frames
+                    .pop()
+                    .ok_or(Halt::Fault("jit-call-frame-stack-present"))?;
+                *frame_depth = frame_depth
+                    .checked_sub(1)
+                    .ok_or(Halt::Fault("jit-frame-depth-does-not-underflow"))?;
+                *live_occurrences = (*live_occurrences)
+                    .checked_sub(occurrences)
+                    .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
+                call_arguments
+                    .get_mut(opened_index)
+                    .ok_or(Halt::Fault("jit-call-frame-index"))?
+                    .clear();
+                call_slots
+                    .get_mut(opened_index)
+                    .ok_or(Halt::Fault("jit-call-frame-index"))?
+                    .clear();
+            }
+            continuations.remove(position);
+            Ok(0)
+        }
         OpKind::FrameLeave => {
             let index = usize::try_from(a).map_err(|_| Halt::Fault("jit-call-frame-index"))?;
             let (opened_index, occurrences) = call_frames
@@ -301,6 +427,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 .checked_sub(occurrences)
                 .ok_or(Halt::Fault("jit-live-occurrences-do-not-underflow"))?;
             call_arguments[index].clear();
+            call_slots[index].clear();
             Ok(0)
         }
         OpKind::PopulationObjects {

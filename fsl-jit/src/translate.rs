@@ -6,13 +6,12 @@
 //! interval image fits. Unbounded or wide values use exact-value handles and
 //! the same kernel operations and charges as the interpreter.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use cranelift_codegen::ir::condcodes::IntCC;
-use cranelift_codegen::ir::{
-    types, AbiParam, Block, InstBuilder, MemFlagsData, StackSlotData, StackSlotKind, Value as Clif,
-};
+use cranelift_codegen::ir::{types, AbiParam, Block, InstBuilder, MemFlagsData, Value as Clif};
+use cranelift_codegen::isa::CallConv;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_jit::JITModule;
 use cranelift_module::{FuncId, Module};
@@ -193,6 +192,15 @@ pub(crate) enum OpKind {
         integer: bool,
     },
     FrameEnter,
+    FrameAddress,
+    ContinuationStart,
+    ContinuationStore {
+        slot: usize,
+    },
+    ContinuationLoad {
+        slot: usize,
+    },
+    ContinuationRelease,
     FrameLeave,
 }
 
@@ -364,10 +372,39 @@ fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, F
     NativeIntegerInterval::new(low, high).map_err(|_| fault("jit-native-interval-is-ordered"))
 }
 
+#[implements("FR-1056-AC-1")]
+fn contains_call(root: CheckedNode<'_>) -> bool {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if matches!(node.kind(), NodeKind::Call { .. }) {
+            return true;
+        }
+        pending.extend(node.children());
+    }
+    false
+}
+
 enum State {
-    InProgress,
+    Declared(FuncId, Ty),
     Done(FuncId, Ty),
     Unsupported,
+}
+
+struct FunctionCompileFrame<'a> {
+    index: usize,
+    id: FuncId,
+    result_ty: Ty,
+    parameters: Vec<Option<Ty>>,
+    body: CheckedNode<'a>,
+    calls: Vec<(usize, CheckedNode<'a>)>,
+    next_call: usize,
+}
+
+#[derive(Clone, Copy)]
+struct ArithmeticContinuationStep<'a> {
+    node: CheckedNode<'a>,
+    operator: Arithmetic,
+    pending: CheckedNode<'a>,
 }
 
 /// The translator of one prepared value: the functions it has translated, the
@@ -380,6 +417,9 @@ pub(crate) struct Compiler<'a, 'm> {
     ops: &'a mut Vec<Op>,
     meter: &'a mut PrepareMeter<'m>,
     state: HashMap<usize, State>,
+    recursive_group: HashMap<usize, usize>,
+    analyzed_functions: HashSet<usize>,
+    identity_continuation: Option<FuncId>,
 }
 
 struct Emitter<'a, 'b, 'm> {
@@ -391,8 +431,15 @@ struct Emitter<'a, 'b, 'm> {
     exit: Block,
     ops: &'a mut Vec<Op>,
     state: &'a HashMap<usize, State>,
+    current_function: usize,
+    current_recursive: bool,
+    recursive_group: &'a HashMap<usize, usize>,
+    identity_continuation: Option<FuncId>,
+    return_function: Option<Clif>,
+    return_data: Option<Clif>,
     slots: HashMap<usize, (Clif, Ty)>,
     meter: &'a mut PrepareMeter<'m>,
+    terminated: bool,
     /// A backend invariant a code-generation step could not uphold.
     refused: Option<&'static str>,
 }
@@ -414,6 +461,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
             ops,
             meter,
             state: HashMap::new(),
+            recursive_group: HashMap::new(),
+            analyzed_functions: HashSet::new(),
+            identity_continuation: None,
         }
     }
 
@@ -427,8 +477,49 @@ impl<'a, 'm> Compiler<'a, 'm> {
     /// Translate the function at `index` and its callees, then the entry
     /// trampoline that adapts it to the one entry signature (FR-568).
     pub(crate) fn entry(&mut self, index: usize) -> Result<Translated, Failure> {
-        let (block, ty) = self.function(index, 0)?;
-        self.entry_for(index, block, ty)
+        self.ensure_identity_continuation()?;
+        let (block, ty) = self.function(index)?;
+        let recursive = self.recursive_group.contains_key(&index);
+        self.entry_for(index, block, ty, recursive)
+    }
+
+    #[implements("FR-1056-AC-2")]
+    fn ensure_identity_continuation(&mut self) -> Result<FuncId, Failure> {
+        if let Some(id) = self.identity_continuation {
+            return Ok(id);
+        }
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(types::I64));
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-identity-continuation"))?;
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let result = builder.block_params(entry)[1];
+            builder.ins().return_(&[result]);
+            builder.seal_all_blocks();
+            builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-identity-continuation"))?;
+        module.clear_context(&mut context);
+        self.identity_continuation = Some(id);
+        Ok(id)
     }
 
     /// Translate a state clause body with no bound inputs. Clause callers only
@@ -440,13 +531,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
         parameters: &[Option<Ty>],
         body: CheckedNode<'_>,
     ) -> Result<Translated, Failure> {
+        self.ensure_identity_continuation()?;
         let mut pending = vec![body];
         while let Some(node) = pending.pop() {
             if let NodeKind::Call {
                 function: callee, ..
             } = node.kind()
             {
-                match self.function(*callee, 1) {
+                match self.function(*callee) {
                     Ok(_) => {}
                     Err(Failure::Unsupported(_)) => {
                         let key = self
@@ -466,10 +558,17 @@ impl<'a, 'm> Compiler<'a, 'm> {
             pending.extend(node.children().into_iter().rev());
         }
         let (block, ty) = self.build(index, parameters, body)?;
-        self.entry_for(index, block, ty)
+        self.entry_for(index, block, ty, false)
     }
 
-    fn entry_for(&mut self, index: usize, block: FuncId, ty: Ty) -> Result<Translated, Failure> {
+    #[implements("FR-1056-AC-2")]
+    fn entry_for(
+        &mut self,
+        index: usize,
+        block: FuncId,
+        ty: Ty,
+        recursive: bool,
+    ) -> Result<Translated, Failure> {
         let pointer = self.module.target_config().pointer_type();
         let mut signature = self.module.make_signature();
         signature.params.push(AbiParam::new(pointer));
@@ -496,7 +595,19 @@ impl<'a, 'm> Compiler<'a, 'm> {
             let flags = MemFlagsData::trusted();
             let arguments = builder.ins().load(pointer, flags, frame, ARGUMENTS_OFFSET);
             let callee = self.module.declare_func_in_func(block, builder.func);
-            let call = builder.ins().call(callee, &[frame, arguments]);
+            let call = if recursive {
+                let identity = self
+                    .identity_continuation
+                    .ok_or_else(|| fault("jit-identity-continuation-present"))?;
+                let identity_ref = self.module.declare_func_in_func(identity, builder.func);
+                let return_function = builder.ins().func_addr(pointer, identity_ref);
+                let return_data = builder.ins().iconst(pointer, 0);
+                builder
+                    .ins()
+                    .call(callee, &[frame, arguments, return_function, return_data])
+            } else {
+                builder.ins().call(callee, &[frame, arguments])
+            };
             let result = builder.inst_results(call)[0];
             builder.ins().store(flags, result, frame, RESULT_OFFSET);
             let failed = builder.ins().load(types::I64, flags, frame, FAILED_OFFSET);
@@ -518,14 +629,199 @@ impl<'a, 'm> Compiler<'a, 'm> {
     }
 
     /// Translate the function at `index` (once) after the functions it calls.
-    fn function(&mut self, index: usize, depth: usize) -> Result<(FuncId, Ty), Failure> {
+    #[implements("FR-1056-AC-2")]
+    fn function(&mut self, index: usize) -> Result<(FuncId, Ty), Failure> {
         match self.state.get(&index) {
-            Some(State::Done(id, ty)) => return Ok((*id, *ty)),
-            Some(State::Unsupported) | Some(State::InProgress) => {
-                return Err(self.placeholder(index));
+            Some(State::Declared(id, ty)) | Some(State::Done(id, ty)) => {
+                return Ok((*id, *ty));
             }
-            None => {}
+            Some(State::Unsupported) => return Err(self.placeholder(index)),
+            None => self.ensure_recursive_groups(index)?,
         }
+        let Some(first) = self.prepare_function(index)? else {
+            return Err(self.placeholder(index));
+        };
+        let mut stack = vec![first];
+        while let Some(action) = stack.last().map(|frame| {
+            if let Some((callee, site)) = frame.calls.get(frame.next_call) {
+                (frame.index, Some((*callee, *site)))
+            } else {
+                (frame.index, None)
+            }
+        }) {
+            let (current, next_call) = action;
+            if let Some((callee, site)) = next_call {
+                match self.state.get(&callee) {
+                    Some(State::Declared(..) | State::Done(..)) => {
+                        if let Some(frame) = stack.last_mut() {
+                            frame.next_call += 1;
+                        }
+                    }
+                    Some(State::Unsupported) => {
+                        let outside = self.unsupported_call(site)?;
+                        let Some(frame) = stack.pop() else {
+                            return Err(fault("jit-function-compile-stack-present"));
+                        };
+                        self.define_stub(
+                            frame.id,
+                            self.recursive_group.contains_key(&frame.index),
+                        )?;
+                        self.state.insert(frame.index, State::Unsupported);
+                        if current == index {
+                            return Err(Failure::Unsupported(outside));
+                        }
+                    }
+                    None => match self.prepare_function(callee) {
+                        Ok(Some(frame)) => stack.push(frame),
+                        Ok(None) => {}
+                        Err(Failure::Unsupported(_)) => {}
+                        Err(other) => return Err(other),
+                    },
+                }
+            } else {
+                let Some(frame) = stack.pop() else {
+                    return Err(fault("jit-function-compile-stack-present"));
+                };
+                let recursive = self.recursive_group.contains_key(&frame.index);
+                match self.build_declared(
+                    frame.index,
+                    frame.id,
+                    &frame.parameters,
+                    frame.body,
+                    recursive,
+                ) {
+                    Ok(result_ty) if result_ty == frame.result_ty => {
+                        self.state
+                            .insert(frame.index, State::Done(frame.id, result_ty));
+                    }
+                    Ok(_) => return Err(fault("jit-function-result-type-matches")),
+                    Err(Failure::Unsupported(outside)) => {
+                        self.define_stub(
+                            frame.id,
+                            self.recursive_group.contains_key(&frame.index),
+                        )?;
+                        self.state.insert(frame.index, State::Unsupported);
+                        if frame.index == index {
+                            return Err(Failure::Unsupported(outside));
+                        }
+                    }
+                    Err(other) => return Err(other),
+                }
+            }
+        }
+        match self.state.get(&index) {
+            Some(State::Done(id, ty)) => Ok((*id, *ty)),
+            Some(State::Unsupported) => Err(self.placeholder(index)),
+            Some(State::Declared(..)) | None => Err(fault("jit-function-compile-completed")),
+        }
+    }
+
+    #[implements("FR-1056-AC-2")]
+    fn ensure_recursive_groups(&mut self, root: usize) -> Result<(), Failure> {
+        if self.analyzed_functions.contains(&root) {
+            return Ok(());
+        }
+
+        let mut edges = HashMap::<usize, Vec<usize>>::new();
+        let mut nodes = Vec::new();
+        let mut pending = vec![root];
+        while let Some(index) = pending.pop() {
+            if self.analyzed_functions.contains(&index) || edges.contains_key(&index) {
+                continue;
+            }
+            let Some(function) = self.graph.function_state(index) else {
+                return Err(fault("jit-function-index"));
+            };
+            let mut calls = Vec::new();
+            let mut body_pending = vec![function.body];
+            while let Some(node) = body_pending.pop() {
+                self.meter.charge_node()?;
+                if let NodeKind::Call {
+                    function: callee, ..
+                } = node.kind()
+                {
+                    calls.push(*callee);
+                    pending.push(*callee);
+                }
+                body_pending.extend(node.children().into_iter().rev());
+            }
+            edges.insert(index, calls);
+            nodes.push(index);
+        }
+
+        let node_set: HashSet<usize> = nodes.iter().copied().collect();
+        let mut visited = HashSet::new();
+        let mut finish_order = Vec::with_capacity(nodes.len());
+        for start in nodes.iter().copied() {
+            if !visited.insert(start) {
+                continue;
+            }
+            let mut stack = vec![(start, 0usize)];
+            loop {
+                let Some((node, next_edge)) = stack.last_mut() else {
+                    break;
+                };
+                let successors = edges.get(node).map_or(&[][..], Vec::as_slice);
+                if *next_edge < successors.len() {
+                    let successor = successors[*next_edge];
+                    *next_edge += 1;
+                    if node_set.contains(&successor) && visited.insert(successor) {
+                        stack.push((successor, 0));
+                    }
+                } else if let Some((finished, _)) = stack.pop() {
+                    finish_order.push(finished);
+                }
+            }
+        }
+
+        let mut reverse = HashMap::<usize, Vec<usize>>::new();
+        for &node in &nodes {
+            reverse.entry(node).or_default();
+        }
+        for (&caller, callees) in &edges {
+            for &callee in callees {
+                if node_set.contains(&callee) {
+                    reverse.entry(callee).or_default().push(caller);
+                }
+            }
+        }
+
+        let mut assigned = HashSet::new();
+        for start in finish_order.into_iter().rev() {
+            if !assigned.insert(start) {
+                continue;
+            }
+            let mut component = Vec::new();
+            let mut stack = vec![start];
+            while let Some(node) = stack.pop() {
+                component.push(node);
+                if let Some(predecessors) = reverse.get(&node) {
+                    for &predecessor in predecessors {
+                        if assigned.insert(predecessor) {
+                            stack.push(predecessor);
+                        }
+                    }
+                }
+            }
+            let self_recursive = component.len() == 1
+                && edges
+                    .get(&start)
+                    .is_some_and(|successors| successors.contains(&start));
+            if component.len() > 1 || self_recursive {
+                let group = component.iter().copied().min().unwrap_or(start);
+                for member in component {
+                    self.recursive_group.insert(member, group);
+                }
+            }
+        }
+        self.analyzed_functions.extend(nodes);
+        Ok(())
+    }
+
+    fn prepare_function(
+        &mut self,
+        index: usize,
+    ) -> Result<Option<FunctionCompileFrame<'a>>, Failure> {
         let graph = self.graph;
         let (Some(function), Some(identity)) = (
             graph.function_state(index),
@@ -535,61 +831,59 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         let Some(callable) = graph.callable_by_identity(identity) else {
             self.state.insert(index, State::Unsupported);
-            return Err(self.placeholder(index));
+            return Ok(None);
         };
-        if depth > MAX_DEPTH {
-            self.state.insert(index, State::Unsupported);
-            return Err(Failure::Unsupported(untranslated(function.body)));
-        }
         let outside = first_outside_body(graph, callable.parameters, function.body, self.coverage)
             .map_err(|fault| Failure::Prepare(PrepareFailure::Fault(fault)))?;
         if let Some(outside) = outside {
             self.state.insert(index, State::Unsupported);
             return Err(Failure::Unsupported(outside));
         }
-        self.state.insert(index, State::InProgress);
-        // Callees first, so a call site finds them translated.
-        let mut pending = vec![function.body];
-        while let Some(node) = pending.pop() {
-            if let NodeKind::Call {
-                function: callee, ..
-            } = node.kind()
-            {
-                match self.function(*callee, depth + 1) {
-                    Ok(_) => {}
-                    Err(Failure::Unsupported(_)) => {
-                        self.state.insert(index, State::Unsupported);
-                        let key = self
-                            .graph
-                            .node_key(node)
-                            .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
-                        return Err(Failure::Unsupported(Outside {
-                            construct: filament_eval::UntranslatableConstruct::Operation(
-                                key.clone(),
-                            ),
-                            location: node.location().clone(),
-                        }));
-                    }
-                    Err(other) => return Err(other),
-                }
-            }
-            pending.extend(node.children().into_iter().rev());
-        }
         let parameters: Vec<Option<Ty>> = callable
             .parameters
             .iter()
             .map(|(_, t)| type_of(t))
             .collect();
-        match self.build(index, &parameters, function.body) {
-            Ok((id, ty)) => {
-                self.state.insert(index, State::Done(id, ty));
-                Ok((id, ty))
+        let Some(result_ty) = type_of(function.body.value_type()) else {
+            self.state.insert(index, State::Unsupported);
+            return Err(Failure::Unsupported(untranslated(function.body)));
+        };
+        let recursive = self.recursive_group.contains_key(&index);
+        let id = self.declare_function(index, recursive)?;
+        self.state.insert(index, State::Declared(id, result_ty));
+        // Keep this source-order walk iterative; an acyclic call chain has no
+        // backend depth limit and must not consume the compiler's host stack.
+        let mut pending = vec![function.body];
+        let mut calls = Vec::new();
+        while let Some(node) = pending.pop() {
+            if let NodeKind::Call {
+                function: callee, ..
+            } = node.kind()
+            {
+                calls.push((*callee, node));
             }
-            Err(failure) => {
-                self.state.insert(index, State::Unsupported);
-                Err(failure)
-            }
+            pending.extend(node.children().into_iter().rev());
         }
+        Ok(Some(FunctionCompileFrame {
+            index,
+            id,
+            result_ty,
+            parameters,
+            body: function.body,
+            calls,
+            next_call: 0,
+        }))
+    }
+
+    fn unsupported_call(&self, node: CheckedNode<'_>) -> Result<Outside, Failure> {
+        let key = self
+            .graph
+            .node_key(node)
+            .ok_or_else(|| fault("jit-call-site-has-node-key"))?;
+        Ok(Outside {
+            construct: filament_eval::UntranslatableConstruct::Operation(key.clone()),
+            location: node.location().clone(),
+        })
     }
 
     fn placeholder(&self, index: usize) -> Failure {
@@ -605,22 +899,96 @@ impl<'a, 'm> Compiler<'a, 'm> {
         parameters: &[Option<Ty>],
         body: CheckedNode<'_>,
     ) -> Result<(FuncId, Ty), Failure> {
+        let id = self.declare_function(index, false)?;
+        let ty = self.build_declared(index, id, parameters, body, false)?;
+        Ok((id, ty))
+    }
+
+    #[implements("FR-1056-AC-2")]
+    fn declare_function(&mut self, index: usize, recursive: bool) -> Result<FuncId, Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
         let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
         signature.params.push(AbiParam::new(pointer));
         signature.params.push(AbiParam::new(pointer));
+        if recursive {
+            signature.params.push(AbiParam::new(pointer));
+            signature.params.push(AbiParam::new(pointer));
+        }
         signature.returns.push(AbiParam::new(types::I64));
-        let id = module
+        module
             .declare_function(
                 &format!("qsl_f{index}"),
                 cranelift_module::Linkage::Export,
                 &signature,
             )
-            .map_err(|_| fault("jit-declare-function"))?;
+            .map_err(|_| fault("jit-declare-function"))
+    }
+
+    fn define_stub(&mut self, id: FuncId, recursive: bool) -> Result<(), Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut context = module.make_context();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        if recursive {
+            signature.params.push(AbiParam::new(pointer));
+            signature.params.push(AbiParam::new(pointer));
+        }
+        signature.returns.push(AbiParam::new(types::I64));
+        context.func.signature = signature;
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let block = builder.create_block();
+            builder.switch_to_block(block);
+            let zero = builder.ins().iconst(types::I64, 0);
+            builder.ins().return_(&[zero]);
+            builder.seal_all_blocks();
+            builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-function"))?;
+        module.clear_context(&mut context);
+        Ok(())
+    }
+
+    #[implements("FR-1056-AC-2")]
+    fn build_declared(
+        &mut self,
+        index: usize,
+        id: FuncId,
+        parameters: &[Option<Ty>],
+        body: CheckedNode<'_>,
+        recursive: bool,
+    ) -> Result<Ty, Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        if recursive {
+            signature.params.push(AbiParam::new(pointer));
+            signature.params.push(AbiParam::new(pointer));
+        }
+        signature.returns.push(AbiParam::new(types::I64));
         let frontend = module.target_config();
         let mut context = module.make_context();
         context.func.signature = signature;
+        let mut return_signature = module.make_signature();
+        return_signature.call_conv = CallConv::Tail;
+        return_signature.params.push(AbiParam::new(pointer));
+        return_signature.params.push(AbiParam::new(types::I64));
+        return_signature.params.push(AbiParam::new(pointer));
+        return_signature.params.push(AbiParam::new(pointer));
+        return_signature.returns.push(AbiParam::new(types::I64));
+        let continuation_signature = context.func.dfg.signatures.push(return_signature);
         let mut builder_context = FunctionBuilderContext::new();
         let ty = {
             let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
@@ -631,6 +999,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 builder.block_params(entry)[0],
                 builder.block_params(entry)[1],
             );
+            let (return_function, return_data) = if recursive {
+                (
+                    Some(builder.block_params(entry)[2]),
+                    Some(builder.block_params(entry)[3]),
+                )
+            } else {
+                (None, None)
+            };
             let exit = builder.create_block();
             let mut emitter = Emitter {
                 builder,
@@ -641,8 +1017,15 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 exit,
                 ops: &mut *self.ops,
                 state: &self.state,
+                current_function: index,
+                current_recursive: recursive,
+                recursive_group: &self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                return_function,
+                return_data,
                 slots: HashMap::new(),
                 meter: &mut *self.meter,
+                terminated: false,
                 refused: None,
             };
             for (position, ty) in parameters.iter().enumerate() {
@@ -658,11 +1041,26 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     emitter.slots.insert(position, (value, *ty));
                 }
             }
-            let (result, ty) = emitter.emit(body, 0)?;
+            let (result, ty) = emitter.emit_tail(body, 0)?;
             if let Some(invariant) = emitter.refused {
                 return Err(fault(invariant));
             }
-            emitter.builder.ins().return_(&[result]);
+            if !emitter.terminated {
+                if recursive {
+                    let return_function =
+                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
+                    let return_data =
+                        return_data.ok_or_else(|| fault("jit-return-data-present"))?;
+                    let zero = emitter.builder.ins().iconst(pointer, 0);
+                    emitter.builder.ins().return_call_indirect(
+                        continuation_signature,
+                        return_function,
+                        &[ctx_value, result, return_data, zero],
+                    );
+                } else {
+                    emitter.builder.ins().return_(&[result]);
+                }
+            }
             emitter.builder.switch_to_block(exit);
             let zero = emitter.builder.ins().iconst(types::I64, 0);
             emitter.builder.ins().return_(&[zero]);
@@ -681,7 +1079,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         };
         module.clear_context(&mut context);
         self.meter.charge_block(code_bytes)?;
-        Ok((id, ty))
+        Ok(ty)
     }
 }
 
@@ -700,9 +1098,625 @@ impl Emitter<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-1056-AC-2")]
+    fn is_recursive_call(&self, function: usize) -> bool {
+        self.current_recursive
+            && self
+                .recursive_group
+                .get(&self.current_function)
+                .is_some_and(|group| self.recursive_group.get(&function) == Some(group))
+    }
+
+    fn is_tail_recursive_arithmetic(&self, left: CheckedNode<'_>, right: CheckedNode<'_>) -> bool {
+        let NodeKind::Call { function, .. } = left.kind() else {
+            return false;
+        };
+        let pure_right = matches!(right.kind(), NodeKind::Literal(_) | NodeKind::Local(_));
+        self.is_recursive_call(*function)
+            && pure_right
+            && type_of(left.value_type()) == Some(Ty::Opaque)
+            && matches!(type_of(right.value_type()), Some(Ty::Int(..)))
+    }
+
+    fn recursive_left_arithmetic_chain<'g>(
+        &self,
+        root: CheckedNode<'g>,
+    ) -> Option<(CheckedNode<'g>, Vec<ArithmeticContinuationStep<'g>>)> {
+        let mut current = root;
+        let mut steps = Vec::new();
+        loop {
+            match current.kind() {
+                NodeKind::Call { function, .. }
+                    if self.is_recursive_call(*function)
+                        && type_of(current.value_type()) == Some(Ty::Opaque)
+                        && !steps.is_empty() =>
+                {
+                    steps.reverse();
+                    return Some((current, steps));
+                }
+                NodeKind::Arithmetic(operator, left, right)
+                    if !contains_call(current.at(*right))
+                        && type_of(current.value_type()) == Some(Ty::Opaque) =>
+                {
+                    steps.push(ArithmeticContinuationStep {
+                        node: current,
+                        operator: *operator,
+                        pending: current.at(*right),
+                    });
+                    current = current.at(*left);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn emit_recursive_left_chain<'g>(
+        &mut self,
+        root: CheckedNode<'g>,
+        call_node: CheckedNode<'g>,
+        steps: Vec<ArithmeticContinuationStep<'g>>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        self.meter.charge_node()?;
+        for _ in steps.iter().take(steps.len().saturating_sub(1)) {
+            self.meter.charge_node()?;
+        }
+        let NodeKind::Call {
+            function,
+            arguments,
+        } = call_node.kind()
+        else {
+            return Err(self.unsupported(root));
+        };
+        let Some((callee, result_ty)) = self.state.get(function).and_then(|state| match state {
+            State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
+            State::Unsupported => None,
+        }) else {
+            return Err(self.unsupported(root));
+        };
+        let mut captured = HashMap::<usize, (Clif, Ty)>::new();
+        for step in &steps {
+            let mut pending = vec![step.pending];
+            while let Some(node) = pending.pop() {
+                match node.kind() {
+                    NodeKind::Local(slot) => {
+                        if let Some(value) = self.slots.get(slot).copied() {
+                            captured.entry(*slot).or_insert(value);
+                        }
+                    }
+                    _ => pending.extend(node.children()),
+                }
+            }
+        }
+        let captured: Vec<_> = captured.into_iter().collect();
+        let callback = self.arithmetic_chain_continuation(root, &steps, result_ty, &captured)?;
+        let mut call_values = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
+        let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
+        let arguments_builder = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
+        for (value, ty) in &call_values {
+            let _ = self.shim_call_typed(
+                call_node,
+                OpKind::FrameArgument {
+                    boolean: *ty == Ty::Boolean,
+                    integer: matches!(ty, Ty::Int(..)),
+                },
+                (arguments_builder, Ty::Opaque),
+                (*value, *ty),
+            );
+        }
+        for (_, (value, ty)) in &captured {
+            let _ = self.shim_call_typed(
+                root,
+                OpKind::FrameArgument {
+                    boolean: *ty == Ty::Boolean,
+                    integer: matches!(ty, Ty::Int(..)),
+                },
+                (arguments_builder, Ty::Opaque),
+                (*value, *ty),
+            );
+        }
+        let _ = self.shim_call(call_node, OpKind::FrameEnter, arguments_builder, zero);
+        let pointer = self.module.target_config().pointer_type();
+        let return_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
+        let return_data = self
+            .return_data
+            .ok_or_else(|| fault("jit-return-data-present"))?;
+        let return_function_bits = if pointer == types::I64 {
+            return_function
+        } else {
+            self.builder.ins().uextend(types::I64, return_function)
+        };
+        let return_data_bits = if pointer == types::I64 {
+            return_data
+        } else {
+            self.builder.ins().uextend(types::I64, return_data)
+        };
+        let _ = self.shim_call(
+            root,
+            OpKind::ContinuationStore { slot: 0 },
+            continuation,
+            return_function_bits,
+        );
+        let _ = self.shim_call(
+            root,
+            OpKind::ContinuationStore { slot: 1 },
+            continuation,
+            return_data_bits,
+        );
+        for (offset, (_, (value, ty))) in captured.iter().enumerate() {
+            let _ = self.shim_call_typed(
+                root,
+                OpKind::ContinuationStore { slot: offset + 2 },
+                (continuation, Ty::Opaque),
+                (*value, *ty),
+            );
+        }
+        let address_bits = self.shim_call(root, OpKind::FrameAddress, arguments_builder, zero);
+        let address = if pointer == types::I64 {
+            address_bits
+        } else {
+            self.builder.ins().ireduce(pointer, address_bits)
+        };
+        let continuation_address = if pointer == types::I64 {
+            continuation
+        } else {
+            self.builder.ins().ireduce(pointer, continuation)
+        };
+        let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
+        let callback_ref = self
+            .module
+            .declare_func_in_func(callback, self.builder.func);
+        let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        self.builder.ins().return_call(
+            function_ref,
+            &[
+                self.context,
+                address,
+                callback_pointer,
+                continuation_address,
+            ],
+        );
+        self.terminated = true;
+        Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-3")]
+    fn arithmetic_chain_continuation<'g>(
+        &mut self,
+        root: CheckedNode<'g>,
+        steps: &[ArithmeticContinuationStep<'g>],
+        result_ty: Ty,
+        captured: &[(usize, (Clif, Ty))],
+    ) -> Result<FuncId, Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-arithmetic-continuation"))?;
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut return_signature = module.make_signature();
+        return_signature.call_conv = CallConv::Tail;
+        return_signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        return_signature.returns.push(AbiParam::new(types::I64));
+        let return_signature = context.func.dfg.signatures.push(return_signature);
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let (ctx, mut result, record) = (
+                builder.block_params(entry)[0],
+                builder.block_params(entry)[1],
+                builder.block_params(entry)[2],
+            );
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: false,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                return_function: None,
+                return_data: None,
+                slots: HashMap::new(),
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let record_bits = if pointer == types::I64 {
+                record
+            } else {
+                emitter.builder.ins().uextend(types::I64, record)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            let mut current_ty = result_ty;
+            let parent_function = emitter.shim_call(
+                root,
+                OpKind::ContinuationLoad { slot: 0 },
+                record_bits,
+                zero,
+            );
+            let parent_data = emitter.shim_call(
+                root,
+                OpKind::ContinuationLoad { slot: 1 },
+                record_bits,
+                zero,
+            );
+            for (offset, (slot, (_, ty))) in captured.iter().enumerate() {
+                let value = emitter.shim_call(
+                    root,
+                    OpKind::ContinuationLoad { slot: offset + 2 },
+                    record_bits,
+                    zero,
+                );
+                emitter.slots.insert(*slot, (value, *ty));
+            }
+            for step in steps {
+                let (pending, pending_ty) = emitter.emit(step.pending, 0)?;
+                result = emitter.shim_call_typed(
+                    step.node,
+                    OpKind::Arithmetic(step.operator),
+                    (result, current_ty),
+                    (pending, pending_ty),
+                );
+                current_ty = Ty::Opaque;
+                emitter.leave_on_failure();
+            }
+            let _ = emitter.shim_call(root, OpKind::ContinuationRelease, record_bits, zero);
+            emitter.leave_on_failure();
+            let parent_function = if pointer == types::I64 {
+                parent_function
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_function)
+            };
+            let parent_data = if pointer == types::I64 {
+                parent_data
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_data)
+            };
+            let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
+            emitter.builder.ins().return_call_indirect(
+                return_signature,
+                parent_function,
+                &[ctx, result, parent_data, zero_pointer],
+            );
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-arithmetic-continuation"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        Ok(id)
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-3")]
+    fn emit_recursive_arithmetic_continuation(
+        &mut self,
+        node: CheckedNode<'_>,
+        operator: Arithmetic,
+        call_node: CheckedNode<'_>,
+        pending_node: CheckedNode<'_>,
+        call_is_right: bool,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        self.meter.charge_node()?;
+        let NodeKind::Call {
+            function,
+            arguments,
+        } = call_node.kind()
+        else {
+            return Err(self.unsupported(node));
+        };
+        let Some((callee, result_ty)) = self.state.get(function).and_then(|state| match state {
+            State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
+            State::Unsupported => None,
+        }) else {
+            return Err(self.unsupported(node));
+        };
+        let (pending, pending_ty) = self.emit(pending_node, depth + 1)?;
+        let callback =
+            self.arithmetic_continuation(node, operator, result_ty, pending_ty, 0, call_is_right)?;
+        let mut call_values = Vec::with_capacity(arguments.len());
+        for argument in arguments {
+            call_values.push(self.emit(call_node.at(*argument), depth + 1)?);
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let _ = self.shim_call(call_node, OpKind::ChargeCall, zero, zero);
+        let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let record = self.shim_call(call_node, OpKind::FrameStart, zero, zero);
+        for (value, ty) in &call_values {
+            let _ = self.shim_call_typed(
+                call_node,
+                OpKind::FrameArgument {
+                    boolean: *ty == Ty::Boolean,
+                    integer: matches!(ty, Ty::Int(..)),
+                },
+                (record, Ty::Opaque),
+                (*value, *ty),
+            );
+        }
+        let _ = self.shim_call_typed(
+            node,
+            OpKind::FrameArgument {
+                boolean: false,
+                integer: matches!(pending_ty, Ty::Int(..)),
+            },
+            (record, Ty::Opaque),
+            (pending, pending_ty),
+        );
+        let _ = self.shim_call(call_node, OpKind::FrameEnter, record, zero);
+        let return_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
+        let return_data = self
+            .return_data
+            .ok_or_else(|| fault("jit-return-data-present"))?;
+        let pointer = self.module.target_config().pointer_type();
+        let return_function_bits = if pointer == types::I64 {
+            return_function
+        } else {
+            self.builder.ins().uextend(types::I64, return_function)
+        };
+        let return_data_bits = if pointer == types::I64 {
+            return_data
+        } else {
+            self.builder.ins().uextend(types::I64, return_data)
+        };
+        let parent_function_slot = 1;
+        let parent_data_slot = 2;
+        let _ = self.shim_call_typed(
+            node,
+            OpKind::ContinuationStore { slot: 0 },
+            (continuation, Ty::Opaque),
+            (pending, pending_ty),
+        );
+        let _ = self.shim_call(
+            node,
+            OpKind::ContinuationStore {
+                slot: parent_function_slot,
+            },
+            continuation,
+            return_function_bits,
+        );
+        let _ = self.shim_call(
+            node,
+            OpKind::ContinuationStore {
+                slot: parent_data_slot,
+            },
+            continuation,
+            return_data_bits,
+        );
+        let address_bits = self.shim_call(node, OpKind::FrameAddress, record, zero);
+        let address = if pointer == types::I64 {
+            address_bits
+        } else {
+            self.builder.ins().ireduce(pointer, address_bits)
+        };
+        let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
+        let callback_ref = self
+            .module
+            .declare_func_in_func(callback, self.builder.func);
+        let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        let continuation_address = if pointer == types::I64 {
+            continuation
+        } else {
+            self.builder.ins().ireduce(pointer, continuation)
+        };
+        self.builder.ins().return_call(
+            function_ref,
+            &[
+                self.context,
+                address,
+                callback_pointer,
+                continuation_address,
+            ],
+        );
+        self.terminated = true;
+        Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
+    }
+
+    fn arithmetic_continuation(
+        &mut self,
+        node: CheckedNode<'_>,
+        operator: Arithmetic,
+        result_ty: Ty,
+        pending_ty: Ty,
+        pending_slot: usize,
+        call_is_right: bool,
+    ) -> Result<FuncId, Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(types::I64));
+        signature.params.push(AbiParam::new(pointer));
+        signature.params.push(AbiParam::new(pointer));
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-arithmetic-continuation"))?;
+        let frontend = module.target_config();
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut return_signature = module.make_signature();
+        return_signature.call_conv = CallConv::Tail;
+        return_signature.params.push(AbiParam::new(pointer));
+        return_signature.params.push(AbiParam::new(types::I64));
+        return_signature.params.push(AbiParam::new(pointer));
+        return_signature.params.push(AbiParam::new(pointer));
+        return_signature.returns.push(AbiParam::new(types::I64));
+        let return_signature = context.func.dfg.signatures.push(return_signature);
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let (ctx, result, record) = (
+                builder.block_params(entry)[0],
+                builder.block_params(entry)[1],
+                builder.block_params(entry)[2],
+            );
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: false,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                return_function: None,
+                return_data: None,
+                slots: HashMap::new(),
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let record_bits = if pointer == types::I64 {
+                record
+            } else {
+                emitter.builder.ins().uextend(types::I64, record)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            let pending = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad { slot: pending_slot },
+                record_bits,
+                zero,
+            );
+            let parent_function = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad {
+                    slot: pending_slot + 1,
+                },
+                record_bits,
+                zero,
+            );
+            let parent_data = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad {
+                    slot: pending_slot + 2,
+                },
+                record_bits,
+                zero,
+            );
+            let result = emitter.shim_call_typed(
+                node,
+                OpKind::Arithmetic(operator),
+                if call_is_right {
+                    (pending, pending_ty)
+                } else {
+                    (result, result_ty)
+                },
+                if call_is_right {
+                    (result, result_ty)
+                } else {
+                    (pending, pending_ty)
+                },
+            );
+            emitter.leave_on_failure();
+            let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
+            emitter.leave_on_failure();
+            let parent_function = if pointer == types::I64 {
+                parent_function
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_function)
+            };
+            let parent_data = if pointer == types::I64 {
+                parent_data
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_data)
+            };
+            let zero = emitter.builder.ins().iconst(pointer, 0);
+            emitter.builder.ins().return_call_indirect(
+                return_signature,
+                parent_function,
+                &[ctx, result, parent_data, zero],
+            );
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-arithmetic-continuation"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        Ok(id)
+    }
+
+    fn emit(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+        self.terminated = false;
+        self.emit_position(node, depth, false)
+    }
+
+    fn emit_tail(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+        self.terminated = false;
+        self.emit_position(node, depth, true)
+    }
+
     #[implements("FR-560-AC-2")]
     #[implements("FR-560-AC-3")]
-    fn emit(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
+    fn emit_position(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+        tail_position: bool,
+    ) -> Result<(Clif, Ty), Failure> {
         if depth > MAX_DEPTH {
             return Err(self.unsupported(node));
         }
@@ -843,7 +1857,11 @@ impl Emitter<'_, '_, '_> {
             } => {
                 let bound = self.emit(node.at(*value), depth + 1)?;
                 let previous = self.slots.insert(*slot, bound);
-                let result = self.emit(node.at(*body), depth + 1);
+                let result = if tail_position {
+                    self.emit_tail(node.at(*body), depth + 1)
+                } else {
+                    self.emit(node.at(*body), depth + 1)
+                };
                 match previous {
                     Some(previous) => self.slots.insert(*slot, previous),
                     None => self.slots.remove(slot),
@@ -854,8 +1872,26 @@ impl Emitter<'_, '_, '_> {
                 condition,
                 then,
                 otherwise,
-            } => self.emit_if(node, (*condition, *then, *otherwise), depth),
+            } => self.emit_if(node, (*condition, *then, *otherwise), depth, tail_position),
             NodeKind::Arithmetic(operator, left, right) => {
+                if tail_position && type_of(node.value_type()) == Some(Ty::Opaque) {
+                    if let Some((call, steps)) = self.recursive_left_arithmetic_chain(node) {
+                        return self.emit_recursive_left_chain(node, call, steps, depth);
+                    }
+                }
+                if tail_position
+                    && type_of(node.value_type()) == Some(Ty::Opaque)
+                    && self.is_tail_recursive_arithmetic(node.at(*right), node.at(*left))
+                {
+                    return self.emit_recursive_arithmetic_continuation(
+                        node,
+                        *operator,
+                        node.at(*right),
+                        node.at(*left),
+                        true,
+                        depth,
+                    );
+                }
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
                 let (Ty::Int(al, ah), Ty::Int(bl, bh)) = (left_ty, right_ty) else {
@@ -1831,7 +2867,12 @@ impl Emitter<'_, '_, '_> {
                 function,
                 arguments,
             } => {
-                let Some(State::Done(callee, result_ty)) = self.state.get(function) else {
+                let Some((callee, result_ty)) =
+                    self.state.get(function).and_then(|state| match state {
+                        State::Declared(id, ty) | State::Done(id, ty) => Some((id, ty)),
+                        State::Unsupported => None,
+                    })
+                else {
                     return Err(self.unsupported(node));
                 };
                 let (callee, result_ty) = (*callee, *result_ty);
@@ -1855,25 +2896,69 @@ impl Emitter<'_, '_, '_> {
                     );
                 }
                 let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
-                let Ok(size) = u32::try_from(values.len().max(1) * 8) else {
-                    return Err(self.unsupported(node));
+                let pointer = self.module.target_config().pointer_type();
+                let address_bits =
+                    self.shim_call(node, OpKind::FrameAddress, arguments_builder, zero);
+                let address = if pointer == types::I64 {
+                    address_bits
+                } else {
+                    self.builder.ins().ireduce(pointer, address_bits)
                 };
-                let slot = self.builder.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    size,
-                    3,
-                ));
-                for (position, (value, _)) in values.iter().enumerate() {
-                    let Ok(offset) = i32::try_from(position * 8) else {
+                let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
+                if self.recursive_group.contains_key(function) {
+                    let same_group = self.is_recursive_call(*function);
+                    if same_group && !tail_position {
                         return Err(self.unsupported(node));
+                    }
+                    let same_group_tail = same_group && tail_position;
+                    let (return_function, return_data) = if same_group_tail {
+                        (self.return_function, self.return_data)
+                    } else {
+                        let identity = self
+                            .identity_continuation
+                            .ok_or_else(|| fault("jit-identity-continuation-present"))?;
+                        let identity_ref = self
+                            .module
+                            .declare_func_in_func(identity, self.builder.func);
+                        let function = self.builder.ins().func_addr(pointer, identity_ref);
+                        let data = self.builder.ins().iconst(pointer, 0);
+                        (Some(function), Some(data))
                     };
+                    let return_function =
+                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
+                    let return_data =
+                        return_data.ok_or_else(|| fault("jit-return-data-present"))?;
+                    if same_group_tail {
+                        self.builder.ins().return_call(
+                            function_ref,
+                            &[self.context, address, return_function, return_data],
+                        );
+                        self.terminated = true;
+                        return Ok((self.builder.ins().iconst(types::I64, 0), result_ty));
+                    }
+                    let call = self.builder.ins().call(
+                        function_ref,
+                        &[self.context, address, return_function, return_data],
+                    );
+                    let result = self.builder.inst_results(call)[0];
+                    self.leave_on_failure();
+                    let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
+                    return Ok((
+                        result,
+                        if matches!(result_ty, Ty::Int(..)) {
+                            Ty::Opaque
+                        } else {
+                            result_ty
+                        },
+                    ));
+                }
+                if tail_position && self.is_recursive_call(*function) {
                     self.builder
                         .ins()
-                        .stack_store(types::I64, *value, slot, offset);
+                        .return_call(function_ref, &[self.context, address]);
+                    self.terminated = true;
+                    return Ok((self.builder.ins().iconst(types::I64, 0), result_ty));
                 }
-                let pointer = self.module.target_config().pointer_type();
-                let address = self.builder.ins().stack_addr(pointer, slot, 0);
-                let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
                 let call = self
                     .builder
                     .ins()
@@ -1955,6 +3040,7 @@ impl Emitter<'_, '_, '_> {
             fsl_semantics::check::NodeId,
         ),
         depth: usize,
+        tail_position: bool,
     ) -> Result<(Clif, Ty), Failure> {
         let (selector, condition_ty) = self.emit(node.at(condition), depth + 1)?;
         if condition_ty != Ty::Boolean {
@@ -1974,47 +3060,81 @@ impl Emitter<'_, '_, '_> {
             .ins()
             .brif(selector, then_block, &[], else_block, &[]);
         self.builder.switch_to_block(then_block);
-        let (taken, then_ty) = self.emit(node.at(then), depth + 1)?;
-        self.builder.ins().jump(then_exit, &[taken.into()]);
+        let (taken, then_ty) = if tail_position {
+            self.emit_tail(node.at(then), depth + 1)?
+        } else {
+            self.emit(node.at(then), depth + 1)?
+        };
+        let then_terminated = self.terminated;
+        if !then_terminated {
+            self.builder.ins().jump(then_exit, &[taken.into()]);
+        }
         self.builder.switch_to_block(else_block);
-        let (other, else_ty) = self.emit(node.at(otherwise), depth + 1)?;
-        self.builder.ins().jump(else_exit, &[other.into()]);
+        let (other, else_ty) = if tail_position {
+            self.emit_tail(node.at(otherwise), depth + 1)?
+        } else {
+            self.emit(node.at(otherwise), depth + 1)?
+        };
+        let else_terminated = self.terminated;
+        if !else_terminated {
+            self.builder.ins().jump(else_exit, &[other.into()]);
+        }
         let ty = match (then_ty, else_ty) {
             (Ty::Boolean, Ty::Boolean) => Ty::Boolean,
             (Ty::Int(a, b), Ty::Int(c, d)) => Ty::Int(a.min(c), b.max(d)),
             (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
             _ => return Err(self.unsupported(node)),
         };
-        self.builder.switch_to_block(then_exit);
-        let taken = self.builder.block_params(then_exit)[0];
-        let taken = if ty == Ty::Opaque && matches!(then_ty, Ty::Int(..)) {
+        if then_terminated {
+            self.builder.switch_to_block(then_exit);
             let zero = self.builder.ins().iconst(types::I64, 0);
-            self.shim_call_typed(
-                node,
-                OpKind::MaterializeInteger,
-                (taken, then_ty),
-                (zero, Ty::Opaque),
-            )
+            self.builder.ins().return_(&[zero]);
         } else {
-            taken
-        };
-        self.builder.ins().jump(merge, &[taken.into()]);
-        self.builder.switch_to_block(else_exit);
-        let other = self.builder.block_params(else_exit)[0];
-        let other = if ty == Ty::Opaque && matches!(else_ty, Ty::Int(..)) {
+            self.builder.switch_to_block(then_exit);
+            let taken = self.builder.block_params(then_exit)[0];
+            let taken = if ty == Ty::Opaque && matches!(then_ty, Ty::Int(..)) {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.shim_call_typed(
+                    node,
+                    OpKind::MaterializeInteger,
+                    (taken, then_ty),
+                    (zero, Ty::Opaque),
+                )
+            } else {
+                taken
+            };
+            self.builder.ins().jump(merge, &[taken.into()]);
+        }
+        if else_terminated {
+            self.builder.switch_to_block(else_exit);
             let zero = self.builder.ins().iconst(types::I64, 0);
-            self.shim_call_typed(
-                node,
-                OpKind::MaterializeInteger,
-                (other, else_ty),
-                (zero, Ty::Opaque),
-            )
+            self.builder.ins().return_(&[zero]);
         } else {
-            other
-        };
-        self.builder.ins().jump(merge, &[other.into()]);
+            self.builder.switch_to_block(else_exit);
+            let other = self.builder.block_params(else_exit)[0];
+            let other = if ty == Ty::Opaque && matches!(else_ty, Ty::Int(..)) {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.shim_call_typed(
+                    node,
+                    OpKind::MaterializeInteger,
+                    (other, else_ty),
+                    (zero, Ty::Opaque),
+                )
+            } else {
+                other
+            };
+            self.builder.ins().jump(merge, &[other.into()]);
+        }
+        if then_terminated && else_terminated {
+            self.builder.switch_to_block(merge);
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.builder.ins().return_(&[zero]);
+            self.terminated = true;
+            return Ok((zero, ty));
+        }
         self.builder.switch_to_block(merge);
         let joined = self.builder.block_params(merge)[0];
+        self.terminated = false;
         Ok((joined, ty))
     }
 

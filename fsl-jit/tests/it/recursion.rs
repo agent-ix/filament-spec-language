@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FR-1056: recursive JIT calls use heap activations and preserve interpreter behavior.
+
+use filament_eval::CallFailure;
+use filament_exact::{Cancel, CancelCause, LimitKind, Meter, Value};
+use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use fsl_eval::execution::{CallLimits, PreparedEntries};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
+
+use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_names, UNLIMITED};
+
+#[trace("FR-1056-AC-1", "FR-295-AC-3", "FR-262-AC-1")]
+#[test]
+fn recursive_count_matches_interpreter() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let package = package_of(
+                "function count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else count(n - 1) + 1\
+                 }",
+            );
+            let prepared = prepare(&package, &["count"]);
+            assert!(unsupported_names(&prepared).is_empty());
+            for depth in [10, 10_000, 1_000_000] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "count", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "count", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+        })
+        .expect("the small-stack thread starts")
+        .join()
+        .expect("self recursion completes on the small native stack");
+}
+
+#[trace("FR-1056-AC-1", "FR-1056-AC-2", "FR-295-AC-3")]
+#[test]
+fn tail_mutual_recursion_uses_small_native_stack() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let package = package_of(
+                "function even using v(n: Int[0, 1000000]): Boolean pure decreases(n) {\
+                 if n = 0 then true else odd(n - 1)\
+                 }\
+                 function odd using v(n: Int[0, 1000000]): Boolean pure decreases(n) {\
+                 if n = 0 then false else even(n - 1)\
+                 }",
+            );
+            let prepared = prepare(&package, &["even", "odd"]);
+            assert!(unsupported_names(&prepared).is_empty());
+            for depth in [10, 10_000, 1_000_000] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "even", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "even", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+        })
+        .expect("the small-stack thread starts")
+        .join()
+        .expect("mutual recursion completes on the small native stack");
+}
+
+#[trace("FR-1056-AC-2")]
+#[test]
+fn long_acyclic_call_chain_keeps_its_native_calls() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let mut declarations = String::new();
+            for index in (0..256).rev() {
+                let body = if index == 255 {
+                    "0".to_owned()
+                } else {
+                    format!("chain_{}(n)", index + 1)
+                };
+                declarations.push_str(&format!(
+                    "function chain_{index} using v(n: Int[0, 1]): Integer pure {{ {body} }}\n"
+                ));
+            }
+            let package = package_of(&declarations);
+            let prepared = prepare(&package, &["chain_0"]);
+            assert!(unsupported_names(&prepared).is_empty());
+            let arguments = [int(1)];
+            let expected = interpreted(&package, "chain_0", &arguments, UNLIMITED);
+            let actual = jitted(&prepared, "chain_0", &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result);
+            assert_eq!(actual.charges, expected.charges);
+        })
+        .expect("the small-stack thread starts")
+        .join()
+        .expect("the acyclic chain completes on the small native stack");
+}
+
+#[trace("FR-1056-AC-1", "FR-1056-AC-3", "FR-295-AC-3")]
+#[test]
+fn non_tail_recursive_sum_uses_heap_continuations() {
+    std::thread::Builder::new()
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            let package = package_of(
+                "function sum using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else sum(n - 1) + n\
+                 }\
+                 function nested using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else nested(n - 1) + n + 1\
+                 }",
+            );
+            let prepared = prepare(&package, &["sum", "nested"]);
+            assert!(unsupported_names(&prepared).is_empty());
+            for depth in [10, 10_000, 1_000_000] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "sum", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "sum", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+            let arguments = [int(32)];
+            let expected = interpreted(&package, "nested", &arguments, UNLIMITED);
+            let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result);
+            assert_eq!(actual.charges, expected.charges);
+        })
+        .expect("the small-stack thread starts")
+        .join()
+        .expect("non-tail recursion completes on the small native stack");
+}
+
+#[trace("FR-1056-AC-3")]
+#[test]
+fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
+    let package = package_of(
+        "function sum using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+         if n = 0 then 0 else sum(n - 1) + n\
+         }",
+    );
+    let prepared = prepare(&package, &["sum"]);
+    let arguments = [int(32)];
+    let work = interpreted_work_units(&package, "sum", &arguments);
+    for budget in [work, work - 1] {
+        let mut limits = UNLIMITED;
+        limits.work_units = budget;
+        let expected = interpreted(&package, "sum", &arguments, limits);
+        let actual = jitted(&prepared, "sum", &arguments, limits);
+        assert_eq!(actual.result, expected.result);
+        assert_eq!(actual.charges, expected.charges);
+    }
+
+    let pre_cancel = Cancel::new();
+    pre_cancel.cancel(CancelCause::Requested);
+    let mut pre_cancel_run =
+        SuppliedRun::new(SuppliedLimits::default(), pre_cancel.clone()).expect("a run");
+    let stopped_before_growth = prepared.call(
+        &crate::common::name("sum"),
+        &[int(32)],
+        &Default::default(),
+        &CallLimits {
+            accounting: UNLIMITED,
+            session: Default::default(),
+        },
+        &mut pre_cancel_run,
+        &pre_cancel,
+    );
+    assert!(matches!(
+        stopped_before_growth,
+        Err(CallFailure::Cancelled(CancelCause::Requested))
+    ));
+
+    let observed_charges = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let observed_charges_for_cancel = observed_charges.clone();
+    let cancel = Cancel::observing(move || {
+        observed_charges_for_cancel.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    });
+    let cancel_for_thread = cancel.clone();
+    let observed_for_thread = observed_charges.clone();
+    let canceller = std::thread::spawn(move || {
+        while observed_for_thread.load(std::sync::atomic::Ordering::Relaxed) < 100 {
+            std::thread::yield_now();
+        }
+        cancel_for_thread.cancel(CancelCause::Requested);
+    });
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
+    let stopped = prepared.call(
+        &crate::common::name("sum"),
+        &[int(1_000_000)],
+        &Default::default(),
+        &CallLimits {
+            accounting: UNLIMITED,
+            session: Default::default(),
+        },
+        &mut run,
+        &cancel,
+    );
+    canceller
+        .join()
+        .expect("the cancellation request completes");
+    assert!(matches!(
+        stopped,
+        Err(CallFailure::Cancelled(CancelCause::Requested))
+    ));
+    assert!(jitted(&prepared, "sum", &[int(4)], UNLIMITED)
+        .result
+        .contains("Ok"));
+}
+
+fn interpreted_work_units(
+    package: &fsl_package::CheckedPackage,
+    function: &str,
+    arguments: &[Value],
+) -> u64 {
+    let mut meter = Meter::new(UNLIMITED);
+    let cancel = Cancel::new();
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel).expect("a run");
+    let _ = package.call_supplied(
+        &crate::common::name(function),
+        arguments.to_vec(),
+        &ObjectEnvironment::default(),
+        &mut meter,
+        &mut run,
+    );
+    meter.consumed(LimitKind::WorkUnits)
+}
