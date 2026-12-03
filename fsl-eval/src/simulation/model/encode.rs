@@ -970,6 +970,7 @@ pub(super) enum ModelKeyValue {
 }
 
 impl Encode for ModelKeyValue {
+    #[implements("FR-120-AC-4")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         match self {
             Self::Tree(tree) => tree.encode_into(writer),
