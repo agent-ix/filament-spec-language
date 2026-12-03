@@ -169,7 +169,8 @@ impl ClockAtom {
 /// alternative is false; one empty alternative is true.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Guard {
-    alternatives: Vec<Vec<ClockAtom>>,
+    /// Native DNF rows; each consumer owns their semantic interpretation.
+    pub alternatives: Vec<Vec<ClockAtom>>,
 }
 
 impl Guard {
@@ -384,9 +385,12 @@ pub struct LocationKey {
 /// A location: a source discrete state and the scheduler control.
 #[derive(Clone, Debug)]
 pub struct TaskLocation {
-    source: ModelSimState,
-    source_key: StateKey,
-    control: TaskControl,
+    /// Native source state, supplied by the permitted source evaluator.
+    pub source: ModelSimState,
+    /// Native source state key.
+    pub source_key: StateKey,
+    /// Native scheduler-control storage.
+    pub control: TaskControl,
 }
 
 impl TaskLocation {

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Borrowed access to the caller's one checker work meter.
+
+use fsl_eval::simulation::model::{TaskAutomatonRefusal, TaskProductPlanRefusal};
+
+use super::super::super::super::task_product::TaskProductKeyRefusal;
+
+/// This adapter must borrow the existing Work, whose charge polls its actual
+/// Cancel. Implementations do not create a counter or replace a source ledger.
+pub(in super::super) trait Funding {
+    fn charge(&self) -> bool;
+}
+
+/// Semantic preparation stopped before producing an authoritative result.
+#[derive(Debug)]
+pub(in super::super) enum Stop {
+    Work,
+    Allocation,
+    Automaton(TaskAutomatonRefusal),
+    Plan(TaskProductPlanRefusal),
+    Key(TaskProductKeyRefusal),
+}
+
+impl From<TaskAutomatonRefusal> for Stop {
+    fn from(value: TaskAutomatonRefusal) -> Self {
+        Self::Automaton(value)
+    }
+}
+
+impl From<TaskProductPlanRefusal> for Stop {
+    fn from(value: TaskProductPlanRefusal) -> Self {
+        Self::Plan(value)
+    }
+}
+
+impl From<TaskProductKeyRefusal> for Stop {
+    fn from(value: TaskProductKeyRefusal) -> Self {
+        Self::Key(value)
+    }
+}
+
+impl From<fsl_eval::simulation::EncodingRefusal> for Stop {
+    fn from(value: fsl_eval::simulation::EncodingRefusal) -> Self {
+        Self::Automaton(TaskAutomatonRefusal::Key(value))
+    }
+}
+
+impl From<fsl_eval::simulation::model::CertificationRefusal> for Stop {
+    fn from(value: fsl_eval::simulation::model::CertificationRefusal) -> Self {
+        Self::Automaton(TaskAutomatonRefusal::Uncertified(value))
+    }
+}
+
+pub(in super::super) type Checked<T> = Result<T, Stop>;
+
+pub(in super::super) fn spend(funding: &dyn Funding, units: usize) -> Checked<()> {
+    for _ in 0..units {
+        if !funding.charge() {
+            return Err(Stop::Work);
+        }
+    }
+    Ok(())
+}
+
+pub(in super::super) fn reserve<T>(
+    funding: &dyn Funding,
+    values: &mut Vec<T>,
+    additional: usize,
+) -> Checked<()> {
+    spend(funding, additional)?;
+    values.try_reserve(additional).map_err(|_| Stop::Allocation)
+}
+
+pub(in super::super) fn push<T>(
+    funding: &dyn Funding,
+    values: &mut Vec<T>,
+    value: T,
+) -> Checked<()> {
+    reserve(funding, values, 1)?;
+    values.push(value);
+    Ok(())
+}
+
+pub(in super::super) fn filled<T: Clone>(
+    funding: &dyn Funding,
+    count: usize,
+    value: T,
+) -> Checked<Vec<T>> {
+    let mut result = Vec::new();
+    reserve(funding, &mut result, count)?;
+    for _ in 0..count {
+        spend(funding, 1)?;
+        result.push(value.clone());
+    }
+    Ok(result)
+}
+
+pub(in super::super) fn refs<'a, T>(funding: &dyn Funding, values: &'a [T]) -> Checked<Vec<&'a T>> {
+    let mut result = Vec::new();
+    reserve(funding, &mut result, values.len())?;
+    for value in values {
+        spend(funding, 1)?;
+        result.push(value);
+    }
+    Ok(result)
+}
+
+pub(in super::super) fn map<T, U>(
+    funding: &dyn Funding,
+    values: &[T],
+    map: impl Fn(&T) -> U,
+) -> Checked<Vec<U>> {
+    let mut result = Vec::new();
+    reserve(funding, &mut result, values.len())?;
+    for value in values {
+        spend(funding, 1)?;
+        result.push(map(value));
+    }
+    Ok(result)
+}
+
+pub(in super::super) fn text(
+    funding: &dyn Funding,
+    target: &mut String,
+    value: &str,
+) -> Checked<()> {
+    spend(funding, value.len().saturating_add(1))?;
+    target
+        .try_reserve(value.len())
+        .map_err(|_| Stop::Allocation)?;
+    target.push_str(value);
+    Ok(())
+}
+
+pub(in super::super) fn identity_work(
+    funding: &dyn Funding,
+    value: &filament_semantic_value::model_transition::ModelTransition,
+) -> Checked<()> {
+    spend(funding, 64)?;
+    for _ in 0..6 {
+        spend(funding, value.operation().len())?;
+    }
+    spend(funding, value.receiver().map_or(4, str::len))?;
+    for argument in value.arguments() {
+        spend(funding, argument.len().saturating_add(1))?;
+    }
+    Ok(())
+}
+
+pub(in super::super) fn control(
+    funding: &dyn Funding,
+    value: &fsl_eval::simulation::model::TaskControl,
+) -> Checked<fsl_eval::simulation::model::TaskControl> {
+    spend(
+        funding,
+        value.arrival_started.len().saturating_add(value.jobs.len()),
+    )?;
+    for job in &value.jobs {
+        identity_work(funding, &job.release)?;
+    }
+    Ok(fsl_eval::simulation::model::TaskControl {
+        arrival_started: map(funding, &value.arrival_started, |started| *started)?,
+        jobs: map(funding, &value.jobs, Clone::clone)?,
+        mode: value.mode,
+        missed: value.missed,
+    })
+}
+
+pub(in super::super) fn sort_owned<T>(
+    funding: &dyn Funding,
+    values: &mut [T],
+    compare: impl Fn(&T, &T) -> Checked<std::cmp::Ordering>,
+) -> Checked<()> {
+    for start in 1..values.len() {
+        spend(funding, 1)?;
+        let mut at = start;
+        while at > 0 {
+            spend(funding, 1)?;
+            if compare(&values[at - 1], &values[at])?.is_le() {
+                break;
+            }
+            spend(funding, 1)?;
+            values.swap(at - 1, at);
+            at -= 1;
+        }
+    }
+    Ok(())
+}
+
+/// Stable merge sort with a cancellation point before every comparison and
+/// copied element; an exhausted caller stops the sort immediately.
+pub(in super::super) fn sort<T: Copy>(
+    funding: &dyn Funding,
+    values: &mut Vec<T>,
+    compare: impl Fn(&T, &T) -> std::cmp::Ordering,
+) -> Checked<()> {
+    let mut scratch = Vec::new();
+    reserve(funding, &mut scratch, values.len())?;
+    let mut width = 1_usize;
+    while width < values.len() {
+        spend(funding, 1)?;
+        scratch.clear();
+        let mut start = 0;
+        while start < values.len() {
+            spend(funding, 1)?;
+            let middle = start.saturating_add(width).min(values.len());
+            let end = middle.saturating_add(width).min(values.len());
+            let (mut left, mut right) = (start, middle);
+            while left < middle || right < end {
+                spend(funding, 1)?;
+                let take_left = if right == end {
+                    true
+                } else if left == middle {
+                    false
+                } else {
+                    spend(funding, 1)?;
+                    compare(&values[left], &values[right]).is_le()
+                };
+                if take_left {
+                    scratch.push(values[left]);
+                    left += 1;
+                } else {
+                    scratch.push(values[right]);
+                    right += 1;
+                }
+            }
+            start = end;
+        }
+        std::mem::swap(values, &mut scratch);
+        width = width.checked_mul(2).unwrap_or(values.len());
+    }
+    Ok(())
+}

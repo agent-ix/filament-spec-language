@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-418's check of a fixed-work task-product certificate.
 //!
-//! The checker rebuilds the task automaton itself ([`TaskAutomaton`], the
-//! lowering `fsl-eval` shares with the producer, as `ModelSystem` is shared),
-//! explores it with its own difference-bound matrices into the closed
-//! refined-region quotient ([`explore_task_product`]), and matches the
+//! The checker independently selects and lowers the checked task declarations,
+//! then explores them with its own difference-bound matrices into the closed
+//! refined-region quotient (the private quotient explorer), and matches the
 //! certificate against that quotient. It reads nothing from the certificate
 //! but its nodes, edges, `initials` and `admitted`; every number the
 //! exploration uses is recomputed, and the `task_product` member is only
@@ -31,6 +30,10 @@
 //! every activated job, so (a) needs S3 to expose the intermediate
 //! locations, and would be a follow-up here.
 
+mod semantic;
+
+use semantic::{Funding, Stop as SemanticStop, TaskKernel};
+
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
@@ -39,18 +42,16 @@ use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::simulation::model::{
-    AllowancePhase, CertificationRefusal, ClockAtom, ClockRole, EdgeKind, JobPhase, LocationInfo,
-    Successors, TaskAutomaton, TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskProductPlan,
-    TaskProductSystem, TaskTemplate, TimedSystem,
+    ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyBudget, ModelKeyError, Successors,
+    TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_semantics::check::CheckedScheduleClaim;
 use ix_trace_rs::implements;
 
 use super::super::task_product::{
-    same_source_transition, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence,
-    TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
-    TaskProductCertificate, TaskProductKey, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
+    same_source_transition, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
+    TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate, TaskSubtraction,
     TaskTransitionTemplate,
 };
 use super::super::zone::{Coverage, DiagonalPredicate, Exact, TargetShape, Zone, ZoneError};
@@ -109,11 +110,87 @@ impl<'c> Work<'c> {
     }
 }
 
+impl Funding for Work<'_> {
+    fn charge(&self) -> bool {
+        Work::charge(self)
+    }
+}
+
+/// Funds the permitted B6 source-metadata walk from the same checker meter.
+/// Source evaluation retains ModelCheckInput's original reference ledger.
+struct SourceFunding<'w, 'c>(&'w Work<'c>);
+
+impl filament_exact::Reservation for SourceFunding<'_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
+        for _ in 0..bytes {
+            if !self.0.charge() {
+                return Err(filament_exact::ReservationDenied);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for SourceFunding<'_, '_> {
+    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
+        for _ in 0..units {
+            if !self.0.charge() {
+                return Err(filament_exact::ReservationDenied);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ModelKeyBudget for SourceFunding<'_, '_> {
+    fn integer(&mut self, _: &Integer) -> Result<(), filament_exact::ReservationDenied> {
+        if self.0.charge() {
+            Ok(())
+        } else {
+            Err(filament_exact::ReservationDenied)
+        }
+    }
+}
+
+fn source_halt<O>(error: ModelKeyError, work: &Work<'_>) -> Halt<O> {
+    match error {
+        ModelKeyError::Denied | ModelKeyError::Cancelled(_) => {
+            if work.cancel.poll() {
+                work.cancelled.set(true);
+            }
+            work.stop()
+        }
+        ModelKeyError::Encoding(_)
+        | ModelKeyError::Unsupported(_)
+        | ModelKeyError::SizeOverflow => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::ResourceExhausted,
+        )),
+    }
+}
+
+fn semantic_halt<O>(stop: SemanticStop, work: &Work<'_>) -> Halt<O> {
+    match stop {
+        SemanticStop::Work => work.stop(),
+        SemanticStop::Allocation => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::ResourceExhausted,
+        )),
+        SemanticStop::Plan(refusal) => {
+            Halt::Refusal(ZoneCertificateRefusal::TaskProductPlan(Box::new(refusal)))
+        }
+        SemanticStop::Automaton(refusal) => quotient_halt(refusal.into(), work),
+        SemanticStop::Key(_) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::CertificateUnchecked,
+        )),
+    }
+}
+
 /// Why the exploration stopped.
 #[derive(Debug)]
 pub enum QuotientStop {
     /// The work limit or a cancel stopped it.
     Work,
+    /// An allocator refused the bounded working storage.
+    Resource,
     /// A constant of the model is not an integer at the certificate's scale.
     Scale,
     /// The lowering cannot certify the set, or an allocation past a task's
@@ -136,6 +213,17 @@ impl From<TaskAutomatonRefusal> for QuotientStop {
         match refusal {
             TaskAutomatonRefusal::Uncertified(_) => Self::Uncertified,
             other => Self::Refused(other),
+        }
+    }
+}
+
+impl From<SemanticStop> for QuotientStop {
+    fn from(stop: SemanticStop) -> Self {
+        match stop {
+            SemanticStop::Work => Self::Work,
+            SemanticStop::Allocation => Self::Resource,
+            SemanticStop::Automaton(refusal) => refusal.into(),
+            SemanticStop::Plan(_) | SemanticStop::Key(_) => Self::Fault(CheckerFault::Automaton),
         }
     }
 }
@@ -277,61 +365,6 @@ fn identity_of(edge: &TaskEdge) -> QuotientIdentity {
     }
 }
 
-/// The complete source-plus-scheduler product key of a location. Its queue
-/// lists the ready jobs in `(task, rank)` order under every policy: the
-/// policy order is carried by the region's diagonal truth, not the key.
-fn product_key(location: &TaskLocation) -> Option<StateKey> {
-    let control = location.control();
-    let arrivals = control
-        .arrival_started
-        .iter()
-        .map(|started| {
-            if *started {
-                TaskArrivalPhase::Arrived
-            } else {
-                TaskArrivalPhase::NotArrived
-            }
-        })
-        .collect();
-    let mut jobs = Vec::new();
-    let mut queue = Vec::new();
-    for (position, job) in control.jobs.iter().enumerate() {
-        let rank = control.rank(position);
-        let phase = match job.phase {
-            JobPhase::Pending => TaskJobPhase::Pending,
-            JobPhase::Ready => TaskJobPhase::Ready,
-            JobPhase::Running => TaskJobPhase::Running,
-        };
-        if phase == TaskJobPhase::Ready {
-            queue.push((job.task_index, rank));
-        }
-        jobs.push(TaskLiveJob {
-            task: job.task_index,
-            rank,
-            slot: job.slot,
-            phase,
-            started: job.started,
-            allowance: AllowancePhase::Lo,
-            release: job.release.clone(),
-        });
-    }
-    queue.sort_unstable();
-    TaskProductKey::new(
-        location.source_key().clone(),
-        TaskSchedulerControl {
-            arrivals,
-            jobs,
-            queue,
-            mode: control.mode,
-            pending_budget_changes: Vec::new(),
-            missed: control.missed,
-        },
-    )
-    .ok()?
-    .octets()
-    .ok()
-}
-
 /// A location's time behaviour and edges, by key.
 struct LocationData {
     info: LocationInfo,
@@ -339,7 +372,7 @@ struct LocationData {
 }
 
 struct Explorer<'t, 's, 'a, 'c> {
-    automaton: &'t TaskAutomaton<'t, 's, 'a>,
+    automaton: &'t TaskKernel<'t, 's, 'a>,
     scale: &'c Integer,
     work: &'c Work<'c>,
     dim: usize,
@@ -355,15 +388,17 @@ type Explored<T> = Result<T, QuotientStop>;
 
 /// The scaled ceilings and refined-region diagonals of `automaton`.
 fn region_parameters(
-    automaton: &TaskAutomaton<'_, '_, '_>,
+    automaton: &TaskKernel<'_, '_, '_>,
     scale: &Integer,
 ) -> Explored<(Vec<Integer>, Vec<DiagonalPredicate>)> {
     let mut ceilings = Vec::new();
     for clock in automaton.clocks() {
+        automaton.spend(clock.name.len().saturating_add(1))?;
         ceilings.push(scaled(&clock.ceiling, scale).ok_or(QuotientStop::Scale)?);
     }
     let mut diagonals = Vec::new();
-    for diagonal in automaton.diagonals() {
+    for diagonal in automaton.diagonals()? {
+        automaton.spend(1)?;
         diagonals.push(DiagonalPredicate {
             left: diagonal.left,
             right: diagonal.right,
@@ -401,7 +436,7 @@ impl Explorer<'_, '_, '_, '_> {
     }
 
     fn data(&mut self, location: &TaskLocation) -> Explored<(StateKey, Rc<LocationData>)> {
-        let key = product_key(location).ok_or(QuotientStop::Fault(CheckerFault::Automaton))?;
+        let key = self.automaton.product_key(location)?;
         if let Some(data) = self.cache.get(&key) {
             return Ok((key, Rc::clone(data)));
         }
@@ -695,31 +730,20 @@ impl Explorer<'_, '_, '_, '_> {
 }
 
 /// Explores `automaton` into its closed refined-region quotient under the
-/// work limit `max_work`, polling `cancel`. Constants are read at `scale`.
+/// caller's existing work meter. Constants are read at `scale`.
 ///
 /// # Errors
 ///
 /// [`QuotientStop`] when the work limit or a cancel stops it, a constant is
 /// not exact at `scale`, the set cannot be certified, or a lowering step is
 /// refused.
-pub fn explore_task_product(
-    automaton: &TaskAutomaton<'_, '_, '_>,
-    scale: &Integer,
-    max_work: u64,
-    cancel: &Cancel,
-) -> Result<TaskProductQuotient, QuotientStop> {
-    let work = Work::new(max_work, cancel);
-    explore(automaton, scale, &work)
-}
 
 fn explore(
-    automaton: &TaskAutomaton<'_, '_, '_>,
+    automaton: &TaskKernel<'_, '_, '_>,
     scale: &Integer,
     work: &Work<'_>,
 ) -> Explored<TaskProductQuotient> {
-    automaton
-        .certification()
-        .map_err(|_| QuotientStop::Uncertified)?;
+    automaton.certification()?;
     let (ceilings, diagonals) = region_parameters(automaton, scale)?;
     let mut explorer = Explorer {
         automaton,
@@ -746,26 +770,23 @@ fn explore(
         explorer.expand(at, &mut queue)?;
     }
     let mut quotient = explorer.quotient;
-    quotient.discrete.sort_unstable();
+    semantic::funding::sort(work, &mut quotient.discrete, Ord::cmp)?;
+    semantic::funding::spend(work, quotient.discrete.len())?;
     quotient.discrete.dedup();
-    quotient.time.sort_unstable();
+    semantic::funding::sort(work, &mut quotient.time, Ord::cmp)?;
+    semantic::funding::spend(work, quotient.time.len())?;
     quotient.time.dedup();
     Ok(quotient)
 }
 
-fn unchecked<T, O>() -> Step<T, O> {
-    Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-        IncompleteCause::CertificateUnchecked,
-    )))
-}
-
 /// The ceilings and diagonals the checker recompiles for `automaton`.
 fn expected_clock_metadata(
-    automaton: &TaskAutomaton<'_, '_, '_>,
+    automaton: &TaskKernel<'_, '_, '_>,
     scale: &Integer,
 ) -> Explored<(Vec<TaskClockCeiling>, Vec<TaskDiagonalConstraint>)> {
     let mut ceilings = Vec::new();
     for clock in automaton.clocks() {
+        automaton.spend(clock.name.len().saturating_add(1))?;
         if matches!(clock.role, ClockRole::Task(_)) {
             ceilings.push(TaskClockCeiling {
                 clock: clock.name.clone(),
@@ -775,7 +796,8 @@ fn expected_clock_metadata(
     }
     let name = |index: usize| automaton.clocks()[index - 1].name.clone();
     let mut diagonals = Vec::new();
-    for diagonal in automaton.diagonals() {
+    for diagonal in automaton.diagonals()? {
+        automaton.spend(1)?;
         diagonals.push(TaskDiagonalConstraint {
             left: name(diagonal.left),
             operator: if diagonal.strict {
@@ -793,6 +815,9 @@ fn expected_clock_metadata(
 fn quotient_halt<O>(stop: QuotientStop, work: &Work<'_>) -> Halt<O> {
     match stop {
         QuotientStop::Work => work.stop(),
+        QuotientStop::Resource => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::ResourceExhausted,
+        )),
         QuotientStop::Scale => Halt::Verdict(ZoneCertificateVerdict::Rejected(
             super::CertificateRejection {
                 rule: CertificateRule::Malformed,
@@ -911,26 +936,24 @@ fn shape<O>(certificate: &ZoneCertificate<O>, dim: usize) -> Step<(), O> {
 /// The static part of the `task_product` member against its recompilation.
 #[ix_trace_rs::string_edge]
 fn compare_member<O>(
-    automaton: &TaskAutomaton<'_, '_, '_>,
+    automaton: &TaskKernel<'_, '_, '_>,
     certificate: &ZoneCertificate<O>,
     work: &Work<'_>,
 ) -> Step<(), O> {
     let Some(member) = &certificate.task_product else {
         return malformed(CertificateMember::TaskProduct);
     };
-    let plan = automaton.product().plan();
-    let rows = TaskQueueBound::from_evaluator_task_set(plan.task_set);
-    let cap = rows.as_ref().and_then(|rows| {
-        rows.iter()
-            .try_fold(0_u64, |sum, row| sum.checked_add(row.max_jobs))
-    });
+    let plan = automaton.plan();
+    let rows = semantic::queue_bounds(plan, work).map_err(|stop| semantic_halt(stop, work))?;
+    let cap = rows
+        .iter()
+        .try_fold(0_u64, |sum, row| sum.checked_add(row.max_jobs));
     let (ceilings, diagonals) = expected_clock_metadata(automaton, &certificate.scale)
         .map_err(|stop| quotient_halt(stop, work))?;
-    let fixed = rows
-        .as_ref()
-        .is_some_and(|rows| rows.iter().all(|row| row.work_lower == row.work_upper));
+    semantic::funding::spend(work, rows.len()).map_err(|stop| semantic_halt(stop, work))?;
+    let fixed = rows.iter().all(|row| row.work_lower == row.work_upper);
     let matches = member.abstraction == TaskProductCertificate::ABSTRACTION
-        && rows.as_ref() == Some(&member.queue_bounds)
+        && rows == member.queue_bounds
         && fixed
         && member.time_progress.method == TaskClosureMethod::ClosedFiniteProduct
         && member.time_progress.closure == TaskClosureEvidence::RecomputeAllReachableSuccessors
@@ -982,51 +1005,47 @@ fn compare_subtractions<O>(
 
 /// FSpec FR-418: checks a fixed-work task-product certificate over
 /// `automaton`, the checker's own lowering of the claim `identity` named.
-pub(super) fn check<O: Clone + Eq>(
-    automaton: &TaskAutomaton<'_, '_, '_>,
+fn check<O: Clone + Eq>(
+    automaton: &TaskKernel<'_, '_, '_>,
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
+    work: &Work<'_>,
 ) -> Step<(), O> {
-    // The policy check: a set the lowering cannot certify settles
-    // `certificate-unchecked`, whatever the certificate says.
-    if let Err(
-        CertificationRefusal::DualWcetModeSwitch
-        | CertificationRefusal::NotFixedWork
-        | CertificationRefusal::EqualPriorities
-        | CertificationRefusal::Jitter,
-    ) = automaton.certification()
-    {
-        return unchecked();
-    }
-    let work = Work::new(limits.max_check_work, cancel);
+    automaton
+        .certification()
+        .map_err(|stop| semantic_halt(stop, work))?;
     budgets(certificate, limits)?;
     let dim = automaton.clocks().len() + 1;
     shape(certificate, dim)?;
-    compare_member(automaton, certificate, &work)?;
+    compare_member(automaton, certificate, work)?;
     let quotient =
-        explore(automaton, &certificate.scale, &work).map_err(|stop| quotient_halt(stop, &work))?;
-    compare_subtractions(certificate, &quotient, &work)?;
+        explore(automaton, &certificate.scale, work).map_err(|stop| quotient_halt(stop, work))?;
+    compare_subtractions(certificate, &quotient, work)?;
     let (ceilings, diagonals) = region_parameters(automaton, &certificate.scale)
-        .map_err(|stop| quotient_halt(stop, &work))?;
+        .map_err(|stop| quotient_halt(stop, work))?;
     let mut matcher = Matcher {
         certificate,
         quotient: &quotient,
-        work: &work,
+        work,
         ceilings,
         diagonals,
-        shapes: vec![None; certificate.nodes.len()],
-        leaving: vec![Vec::new(); certificate.nodes.len()],
-        used: vec![false; certificate.edges.len()],
+        shapes: semantic::funding::filled(work, certificate.nodes.len(), None)
+            .map_err(|stop| semantic_halt(stop, work))?,
+        leaving: semantic::funding::filled(work, certificate.nodes.len(), Vec::new())
+            .map_err(|stop| semantic_halt(stop, work))?,
+        used: semantic::funding::filled(work, certificate.edges.len(), false)
+            .map_err(|stop| semantic_halt(stop, work))?,
         pairs: BTreeSet::new(),
         initial_nodes: Vec::new(),
     };
     for (index, edge) in certificate.edges.iter().enumerate() {
-        matcher.leaving[edge.from].push(index);
+        semantic::funding::push(work, &mut matcher.leaving[edge.from], index)
+            .map_err(|stop| semantic_halt(stop, work))?;
     }
     matcher.assign()?;
     matcher.canonical()?;
-    let into = quotient_graph(&quotient, &work, cancel)?;
+    let into = quotient_graph(&quotient, work, cancel)?;
     matcher.locked(&into)?;
     matcher.admitted(&into)
 }
@@ -1612,34 +1631,26 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     limits: CertificateCheckLimits,
     cancel: &Cancel,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    let product = TaskProductSystem::new(timed, &claim.name)
-        .map_err(|refusal| ZoneCertificateRefusal::TaskProductPlan(Box::new(refusal)))?;
-    let automaton = TaskAutomaton::new(&product);
-    match check(&automaton, certificate, limits, cancel) {
+    let work = Work::new(limits.max_check_work, cancel);
+    let checked = (|| -> Step<(), O> {
+        budgets(certificate, limits)?;
+        let plan =
+            semantic::select(&timed, claim, &work).map_err(|stop| semantic_halt(stop, &work))?;
+        let mut source_funding = SourceFunding(&work);
+        let compared = timed
+            .compared_constraints_with_budget(&mut source_funding, cancel)
+            .map_err(|error| source_halt(error, &work))?;
+        let maxima = semantic::source_maxima(&timed, &compared, &work)
+            .map_err(|stop| semantic_halt(stop, &work))?;
+        let automaton = TaskKernel::new(&timed, plan, &maxima, &work)
+            .map_err(|stop| semantic_halt(stop, &work))?;
+        check(&automaton, certificate, limits, cancel, &work)
+    })();
+    match checked {
         Ok(()) => Ok(ZoneCertificateVerdict::Accepted),
         Err(Halt::Verdict(verdict)) => Ok(verdict),
         Err(Halt::Refusal(refusal)) => Err(refusal),
     }
-}
-
-/// The `task_product` member the checker recomputes for `automaton` at
-/// `scale` and the reachable subtractions of `quotient`: the candidate a
-/// producer states and `check` compares member by member. `None` when the
-/// set has no finite product (a task without singleton work, an overflowing
-/// cap) or a constant is not an integer at `scale`.
-pub fn recomputed_member(
-    automaton: &TaskAutomaton<'_, '_, '_>,
-    scale: &Integer,
-    quotient: &TaskProductQuotient,
-) -> Option<TaskProductCertificate> {
-    let rows = TaskQueueBound::from_evaluator_task_set(automaton.product().plan().task_set)?;
-    let (ceilings, diagonals) = expected_clock_metadata(automaton, scale).ok()?;
-    TaskProductCertificate::closed_finite_product(
-        rows,
-        ceilings,
-        diagonals,
-        quotient.subtractions.clone(),
-    )
 }
 
 /// Which check a schedulability certificate takes.
@@ -1661,42 +1672,56 @@ pub(super) fn route<O>(
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedScheduleClaim,
     certificate: &ZoneCertificate<O>,
+    limits: CertificateCheckLimits,
+    cancel: &Cancel,
 ) -> Result<Route, ZoneCertificateRefusal<O>> {
     let broken = || {
-        Ok(Route::Verdict(ZoneCertificateVerdict::Rejected(
+        Route::Verdict(ZoneCertificateVerdict::Rejected(
             super::CertificateRejection {
                 rule: CertificateRule::Malformed,
                 at: CertificateLocus::CertificateMember(CertificateMember::TaskProduct),
             },
-        )))
+        ))
     };
     let Some(member) = &certificate.task_product else {
-        return broken();
+        return Ok(broken());
     };
     match member.time_progress.method {
         TaskClosureMethod::ClosedFiniteProduct => Ok(Route::FiniteProduct),
         TaskClosureMethod::ClosedNoReleaseProduct => {
-            let plan = TaskProductPlan::new(timed, &claim.name)
-                .map_err(|refusal| ZoneCertificateRefusal::TaskProductPlan(Box::new(refusal)))?;
-            let rows = TaskQueueBound::from_evaluator_task_set(plan.task_set);
-            let matches = member.abstraction == TaskProductCertificate::ABSTRACTION
-                && rows.as_ref() == Some(&member.queue_bounds)
-                && !member.queue_bounds.is_empty()
-                && member.time_progress.live_job_cap == 0
-                && member.time_progress.closure
-                    == TaskClosureEvidence::RecomputeAllSourceSuccessorsNoTaskRelease
-                && member.clock_ceilings.is_empty()
-                && member.diagonal_constraints.is_empty()
-                && member.subtractions.is_empty();
-            if !matches {
-                return broken();
+            let work = Work::new(limits.max_check_work, cancel);
+            let routed = (|| -> Step<Route, O> {
+                budgets(certificate, limits)?;
+                let plan = semantic::select(timed, claim, &work)
+                    .map_err(|stop| semantic_halt(stop, &work))?;
+                let rows = semantic::queue_bounds(&plan, &work)
+                    .map_err(|stop| semantic_halt(stop, &work))?;
+                let matches = member.abstraction == TaskProductCertificate::ABSTRACTION
+                    && rows == member.queue_bounds
+                    && !member.queue_bounds.is_empty()
+                    && member.time_progress.live_job_cap == 0
+                    && member.time_progress.closure
+                        == TaskClosureEvidence::RecomputeAllSourceSuccessorsNoTaskRelease
+                    && member.clock_ceilings.is_empty()
+                    && member.diagonal_constraints.is_empty()
+                    && member.subtractions.is_empty();
+                if !matches {
+                    return Ok(broken());
+                }
+                let mut operations = Vec::new();
+                for release in &plan.releases {
+                    semantic::funding::spend(&work, release.operation.len().saturating_add(1))
+                        .map_err(|stop| semantic_halt(stop, &work))?;
+                    semantic::funding::push(&work, &mut operations, release.operation.clone())
+                        .map_err(|stop| semantic_halt(stop, &work))?;
+                }
+                Ok(Route::NoRelease(operations))
+            })();
+            match routed {
+                Ok(route) => Ok(route),
+                Err(Halt::Verdict(verdict)) => Ok(Route::Verdict(verdict)),
+                Err(Halt::Refusal(refusal)) => Err(refusal),
             }
-            Ok(Route::NoRelease(
-                plan.releases
-                    .iter()
-                    .map(|release| release.operation.clone())
-                    .collect(),
-            ))
         }
     }
 }

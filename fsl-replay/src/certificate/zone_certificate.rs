@@ -87,8 +87,8 @@ pub use wire::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 mod product;
 mod state_graph;
 pub use task_check::{
-    explore_task_product, recomputed_member, QuotientEdge, QuotientIdentity, QuotientInitial,
-    QuotientStop, QuotientVertex, TaskProductQuotient,
+    QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    TaskProductQuotient,
 };
 mod task_check;
 
@@ -1269,7 +1269,7 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
     let mut release_ops = None;
     if let CertifiedItem::Schedulability { claim } = request.item.clone() {
-        match task_check::route(&timed, claim, certificate)? {
+        match task_check::route(&timed, claim, certificate, limits, cancel)? {
             task_check::Route::FiniteProduct => {
                 return task_check::schedulability(timed, claim, certificate, limits, cancel);
             }
