@@ -59,7 +59,7 @@ pub fn assess_native_outcome(value: &serde_json::Value) -> NativeOutcomeAssessme
                 .collect()
         })
         .unwrap_or_default();
-    let document = fsl_foundation::canonical_json::encode(value)
+    let document = fsl_foundation::canonical_json::encode_value(value)
         .map(|bytes| fsl_replay::read_outcome_document(&bytes));
     (document, root, items)
 }
