@@ -1819,6 +1819,7 @@ fn run_timed(
 /// admitted model, the root's timed state, and its instance binding; this
 /// helper does not re-admit the source or choose activation mass.
 #[implements("FR-204-AC-57")]
+#[implements("FR-204-AC-59")]
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
@@ -1834,9 +1835,13 @@ pub(super) fn on_each_window_document(
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
 ) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
+    let build_failure = |refusal: ProductRefusal| match refusal {
+        ProductRefusal::Document(error) => *error,
+        _ => ProbabilityDocumentError::Unsupported,
+    };
     let unit = timed.source().unit_node.clone();
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        .map_err(build_failure)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
         system,
         timed,
@@ -1849,7 +1854,7 @@ pub(super) fn on_each_window_document(
             binding,
         },
     )
-    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    .map_err(build_failure)?;
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };

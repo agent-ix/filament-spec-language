@@ -146,22 +146,7 @@ fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root()
     // starts a fresh five-millisecond window, all spent in phase1 (1).
     let origin = source("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6");
     assert_eq!(proved_value(&settle(&origin, "Claim")), ratio(3, 5));
-    // FR-875's existing window profile uses its on-each binder, with no
-    // separate over binder. The two-binder profile remains unfinished.
-    let body = source_body(
-        "2 ms",
-        "10 ms",
-        "5 ms",
-        "c.phase = 1",
-        ">= 0.99",
-        "on each (c: M::Call) when (c.phase = 1)",
-    )
-    .replace("over (c: M::Call) ", "");
-    let later = timed_world::world(
-        &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
-        PROFILES,
-        &body,
-    );
+    let later = later_source();
     let record = settle(&later, "Claim");
     assert_eq!(proved_value(&record), ratio(1, 1));
     let proof: Value = serde_json::from_slice(
@@ -187,6 +172,77 @@ fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root()
         ),
         "the original guard does not activate at phase0"
     );
+}
+
+fn later_source() -> World {
+    // FR-875's existing window profile uses its on-each binder, with no
+    // separate over binder. The two-binder profile remains unfinished.
+    let body = source_body(
+        "2 ms",
+        "10 ms",
+        "5 ms",
+        "c.phase = 1",
+        ">= 0.99",
+        "on each (c: M::Call) when (c.phase = 1)",
+    )
+    .replace("over (c: M::Call) ", "");
+    timed_world::world(
+        &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
+        PROFILES,
+        &body,
+    )
+}
+
+#[trace("FR-204-AC-59")]
+#[test]
+fn delay_window_on_each_preserves_original_work_storage_and_cancel() {
+    let world = later_source();
+    let engines = Engines::fsl().expect("engines");
+    let run = |request, cancel: &Cancel| {
+        analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0)
+    };
+    for bound in [0_u64, 1_u64] {
+        let mut limited = request(&world, "Claim");
+        limited.subject.simulation.meter.work_units = bound;
+        let record = run(limited, &Cancel::new());
+        assert!(
+            matches!(record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits }, value, ..
+            })) if *value == bound),
+            "original on-each work {bound}: {record:#?}"
+        );
+        assert!(
+            record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none()
+        );
+    }
+    let mut limited = request(&world, "Claim");
+    limited.limits.document.storage_bytes = 1;
+    let record = run(limited, &Cancel::new());
+    assert!(
+        matches!(record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
+        })) if required > &Integer::from(1_u64)),
+        "original on-each storage: {record:#?}"
+    );
+    assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let record = run(request(&world, "Claim"), &cancel);
+    assert_eq!(
+        record.terminal().expect("cancelled").value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline
+        })
+    );
+    assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 
 #[trace("FR-204-AC-59")]
