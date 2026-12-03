@@ -77,9 +77,10 @@ assertions to `FR-216` as applicable.
   `attempt(B)` are fresh, the selected ample set is `{attempt(B)}` by the
   minimum-size rule.
 - Step 3: each route settles `refuted`, `decisive-counterexample`. The
-  counterexample prefix is exactly `[attempt(A)]`, its final state has
-  `a.v = 1`, and replay from the initial state succeeds and confirms the
-  claim violation.
+  counterexample prefix is exactly `[fork(Both), attempt(B), attempt(A)]` in
+  that order. `attempt(B)` leaves `a.v = 0`; the final `attempt(A)` reaches
+  `a.v = 1`. Replay from the initial state succeeds and confirms the claim
+  violation.
 - Step 4: selecting symmetry settles V-8
   `unsupported-requested-capability`, naming `symmetry`; selecting
   non-preserving partial-order reduction settles `ReductionNotPreserving`.
