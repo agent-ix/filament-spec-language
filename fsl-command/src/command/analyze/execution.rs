@@ -83,6 +83,10 @@ impl<'a> AnalyzeInputs<'a> {
         sources: &crate::Sources,
         max_bytes: u64,
     ) -> Result<Vec<u8>, AnalyzeMeaningError> {
+        if self.selections.iter().any(|selection| selection.simulation.is_some())
+            || (!self.selections.is_empty() && selected.requests().len() != self.selections.len()) {
+            return Err(AnalyzeMeaningError::Unavailable);
+        }
         let emission = match self.package {
             Package::Source(package) => Some(package.remembered_emission().ok_or(AnalyzeMeaningError::Unavailable)?),
             Package::Admitted(_, _, _) => None,
@@ -113,7 +117,16 @@ impl<'a> AnalyzeInputs<'a> {
             authority: &identity.authority, identity: &identity.identity, bytes,
         }).collect();
         let settings = meaning_settings(&self.limits);
-        let required = self.selections.iter().map(|selection| selection.required.unwrap_or(true)).collect();
+        let required = selected.requests().iter().map(|request| request["request_index"].as_u64()
+            .and_then(|index| usize::try_from(index).ok()).and_then(|index| self.selections.get(index))
+            .and_then(|selection| selection.required).unwrap_or(true)).collect();
+        let declared = self.selections.iter().map(|selection| DeclaredMeaning {
+            claim: selection.claim.as_deref(), kind: selection.kind.as_deref(), backend: selection.backend.as_deref(),
+            options: selection.options.as_ref(), correspondence: selection.correspondence.as_ref(),
+            premises: selection.premises.as_ref(), assessed_root: selection.assessed_root.as_ref(),
+            effect_decisions: selection.effect_decisions.as_ref(), population: selection.population.as_ref(),
+            assessment: selection.assessment.map(|mode| mode.word()),
+        }).collect();
         let fingerprint = self.limits.model_check_search.fingerprint.map(|fingerprint| Fingerprint {
             bits: fingerprint.bits.get(), seed: fingerprint.seed.to_hex(),
         });
@@ -133,7 +146,7 @@ impl<'a> AnalyzeInputs<'a> {
             requests: selected.requests(), settings,
             required, require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
             fingerprint, spill: self.limits.model_check_search.spill_memory_ceiling_bytes,
-            subject: &subject, memory, invocation, diagnostics,
+            subject: &subject, memory, invocation, diagnostics, declared,
         };
         Ok(quire_canonical::to_vec(&meaning, Limits::new(max_bytes))?)
     }
@@ -154,6 +167,15 @@ struct DiagnosticMeaning {
 }
 
 #[derive(FixedShape)]
+struct DeclaredMeaning<'a> {
+    claim: Option<&'a str>, kind: Option<&'a str>, backend: Option<&'a str>,
+    options: Option<&'a BTreeMap<String, String>>,
+    correspondence: Option<&'a serde_json::Value>, premises: Option<&'a serde_json::Value>,
+    assessed_root: Option<&'a serde_json::Value>, effect_decisions: Option<&'a serde_json::Value>,
+    population: Option<&'a serde_json::Value>, assessment: Option<&'a str>,
+}
+
+#[derive(FixedShape)]
 struct Meaning<'a> {
     package: &'a [u8],
     dependencies: Vec<Content<'a>>,
@@ -169,6 +191,7 @@ struct Meaning<'a> {
     memory: Vec<Memory<'a>>,
     invocation: Option<Vec<&'a str>>,
     diagnostics: Option<DiagnosticMeaning>,
+    declared: Vec<DeclaredMeaning<'a>>,
 }
 
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {

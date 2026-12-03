@@ -70,6 +70,87 @@ fn results(document: &Value) -> Vec<String> {
         .collect()
 }
 
+#[test]
+#[trace("FR-620-AC-18", "FR-620-AC-19")]
+fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([
+        {"claim": "WithinCapacity"}, {"claim": "NeverFull"}
+    ])));
+    let ordinary = command::analyze_with_providers_and_limits(
+        &path, RunLimits::default(), &CommandLimits::analyze(),
+        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
+    ).expect("ordinary real analyze");
+    let mut visits = 0;
+    let actual = command::with_analyze_execution(
+        &path, RunLimits::default(), &CommandLimits::analyze(),
+        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
+        |execution| {
+            visits += 1;
+            let selection = execution.selection();
+            assert_eq!(selection.requests().len(), 2);
+            assert_eq!(selection.providers().map(|provider| provider.id().as_str()).collect::<Vec<_>>(), ["en-1", "en-1"]);
+            assert!(selection.registry().descriptors().any(|descriptor| descriptor.id().as_str() == "en-1"));
+            execution.execute()
+        },
+    ).expect("admit").expect("execute");
+    assert_eq!(visits, 1);
+    assert_eq!(actual.value.as_value(), ordinary.value.as_value());
+    assert_eq!(actual.exit_code, ordinary.exit_code);
+    assert_eq!(actual.sources().len(), ordinary.sources().len());
+}
+
+#[test]
+#[trace("FR-620-AC-19")]
+fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_paths() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let input = request(json!([{"claim": "WithinCapacity"}]));
+    let (case, path) = counter(SOURCE.as_bytes(), &input);
+    let meaning = |path: &std::path::Path| command::with_analyze_execution(
+        path, RunLimits::default(), &CommandLimits::analyze(),
+        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
+        |execution| (execution.package_identity(8_388_608).expect("nominal identity"),
+            execution.canonical_request(8_388_608).expect("actual content meaning")),
+    ).expect("admit without executing an engine");
+    let original = meaning(&path);
+    case.write("copied.fsl", SOURCE.as_bytes());
+    let mut copied = input.clone();
+    copied["request"]["program"]["source"]["file"] = "copied.fsl".into();
+    let copied_path = case.json("copy.json", &copied);
+    assert_eq!(meaning(&copied_path), original, "physical paths are not logical identities");
+    case.write("copied.fsl", SOURCE.replace("q.value <= 2", "q.value <= 1").as_bytes());
+    assert_ne!(meaning(&copied_path).1, original.1, "changed content cannot reuse the old meaning");
+    copied["request"]["program"]["source"]["identity"] = "different-logical-source".into();
+    let logical_path = case.json("logical.json", &copied);
+    assert_ne!(meaning(&logical_path).1, original.1);
+}
+
+#[test]
+#[trace("FR-620-AC-20")]
+fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_identity_first() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([{"claim": "WithinCapacity"}])));
+    let fault = command::with_analyze_execution(
+        &path, RunLimits::default(), &CommandLimits::analyze(),
+        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
+        |_execution| Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+    ).expect("admitted operation").expect_err("caller fault");
+    assert_eq!(fault.kind(), std::io::ErrorKind::PermissionDenied);
+    let mut visits = 0;
+    let refused = command::with_analyze_execution(
+        &path, RunLimits::default(), &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        vec![fsl_analyze::analyze::Engine::model_check().expect("real linked engine")],
+        &ProviderOptions::default(), &Cancel::new(),
+        |_execution| { visits += 1; },
+    );
+    assert!(refused.is_err(), "a duplicate identity must refuse admission");
+    assert_eq!(visits, 0, "no downstream lookup can occur before identity admission");
+}
+
 /// FR-621, FR-286-AC-3: a proved item exits 0 with one `analyze` outcome.
 #[test]
 #[trace("FR-621", "FR-286-AC-3")]
