@@ -166,7 +166,7 @@ fn offered(key: &ProbabilityProductKey, mutate: impl FnOnce(&mut Value)) -> Stri
     key_text(&from_raw(&value))
 }
 
-#[trace("FR-196-AC-9", "FR-920-AC-7")]
+#[trace("FR-196-AC-9", "FR-196-AC-18", "FR-920-AC-7")]
 #[test]
 fn key_transport_reset_controls_admit_the_complete_optional_root() {
     for endpoint in [false, true] {

@@ -1021,7 +1021,7 @@ fn admit_activation(parts: &[NodeRef<'_>], on_each: bool) -> Result<(), Probabil
 }
 
 #[implements("FR-196-AC-14", "FR-920-AC-1", "FR-920-AC-2")]
-#[implements("FR-196-AC-9")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocumentError> {
     let Node::Array(mut model) = parts[4].node() else {
         return Err(ProbabilityDocumentError::Malformed);
@@ -1117,7 +1117,7 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
     admit_root(parts)
 }
 
-#[implements("FR-196-AC-9")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 pub(super) fn admit_root(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocumentError> {
     if let Some(root) = parts.get(8) {
         let Node::Number(number) = root.node() else {
