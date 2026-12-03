@@ -2496,7 +2496,7 @@ mod family_incomplete_call_wire_tests {
     }
 
     #[test]
-    #[trace("FR-644-AC-7", "FR-644-AC-12")]
+    #[trace("FR-644-AC-7")]
     fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
         use crate::spine::TemporalTraceRefusal;
         use fsl_eval::simulation::EncodingRefusal;
