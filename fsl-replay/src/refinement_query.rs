@@ -16,7 +16,10 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, ScalarLimits};
-use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
+use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::{
+    ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
+};
 use fsl_eval::smt::{self, RefinementCertificateRequest};
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -246,9 +249,9 @@ impl<'a> RefinementQueryRequest<'a> {
     /// The checker has its existing fresh budget, independent of assembly.
     /// No internal certificate-request type crosses this facade.
     ///
-    /// The internal request bridge remains private:
+    /// No internal request bridge is available from this facade:
     ///
-    /// ```compile_fail,E0624
+    /// ```compile_fail,E0599
     /// fn internal(request: &fsl_replay::RefinementQueryRequest<'_>) {
     ///     request.with_certificate_request(|_| ());
     /// }
@@ -280,13 +283,6 @@ impl<'a> RefinementQueryRequest<'a> {
             abstract_: abstract_.binding,
             abstract_limits: abstract_.limits,
         }
-    }
-
-    fn with_certificate_request<T>(
-        &self,
-        body: impl FnOnce(&RefinementCertificateRequest<'_>) -> T,
-    ) -> T {
-        self.smt_request().with_certificate_request(body)
     }
 }
 
@@ -324,7 +320,49 @@ pub fn encode_refinement_query(
     request: &RefinementQueryRequest<'_>,
     kind: RefinementQueryKind,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
-    request.with_certificate_request(|inner| smt::encode_refinement_query(inner, kind.into()))
+    let package = request.closure.checked_package();
+    let concrete = query_subject(package, &request.concrete);
+    let abstract_ = query_subject(package, &request.abstract_);
+    smt::encode_refinement_query(
+        &RefinementCertificateRequest {
+            package,
+            refinement: request.refinement.clone(),
+            concrete: &concrete,
+            abstract_: &abstract_,
+        },
+        kind.into(),
+    )
+}
+
+/// Build the producer's query subject from the retained package and facade inputs.
+fn query_subject<'a>(
+    package: &'a CheckedPackage,
+    subject: &RefinementQuerySubject<'a>,
+) -> ModelSubject<'a> {
+    ModelSubject {
+        simulation: ModelSimulationRequest {
+            input: ModelCheckInput::source(package),
+            packages: subject.packages,
+            normalization: subject.normalization,
+            snapshots: subject.snapshots,
+            initial: subject.initial.clone(),
+            universes: subject
+                .universes
+                .iter()
+                .map(|universe| PopulationUniverse {
+                    population: universe.population.clone(),
+                    keys: universe.keys.clone(),
+                })
+                .collect(),
+            observation: subject.observation,
+            expansion: ExpansionLimits {
+                max_candidates: subject.max_candidates,
+            },
+            meter: subject.meter,
+            emit: subject.emit,
+        },
+        proof_bounds: Vec::new(),
+    }
 }
 
 /// Why [`CheckedClosureHandle::refinement_node_key`] gave no key.

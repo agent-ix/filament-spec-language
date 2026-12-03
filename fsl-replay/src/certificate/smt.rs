@@ -697,6 +697,16 @@ fn check_proofs(parts: &[Part<'_>], budget: &Budget<'_>) -> Result<SmtProofCheck
 
 /// The number of step rows of the refinement `request` names.
 fn step_rows(request: &RefinementCertificateRequest<'_>) -> Result<u64, Halt> {
-    crate::refinement_query::refinement_step_rows(request.package, &request.refinement)
+    request
+        .package
+        .graph()
+        .refinements()
+        .iter()
+        .find(|refinement| {
+            refinement
+                .v2_emission()
+                .is_ok_and(|emission| emission.identity == request.refinement)
+        })
+        .and_then(|refinement| u64::try_from(refinement.steps().len()).ok())
         .ok_or_else(|| fault("the request names a refinement of its package"))
 }
