@@ -3727,6 +3727,7 @@ fn guarantee(g: &mut Grammar) {
 /// hyphenated single spellings. At least two `component` members are grammar,
 /// so a declaration with one is a syntax defect at the token that should have
 /// begun the second.
+#[implements("FR-530-AC-11")]
 fn composition(g: &mut Grammar) {
     g.insert(
         P::CompositionDeclaration,
@@ -3740,6 +3741,7 @@ fn composition(g: &mut Grammar) {
                 literal("refinement-transfer"),
                 literal("interface"),
             ]),
+            opt(s(vec![literal("using"), ident()])),
             x("{"),
             r(P::CompositionComponent),
             r(P::CompositionComponent),
