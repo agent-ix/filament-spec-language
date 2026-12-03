@@ -969,6 +969,15 @@ pub(super) enum ModelKeyValue {
     Canonical(Arc<quire_canonical::Document>),
 }
 
+impl Encode for ModelKeyValue {
+    fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+        match self {
+            Self::Tree(tree) => tree.encode_into(writer),
+            Self::Canonical(document) => document.root().encode_into(writer),
+        }
+    }
+}
+
 impl ModelKey {
     /// Retains a canonical document whose members the caller already computed.
     ///
@@ -991,10 +1000,7 @@ impl Encode for ModelKey {
         if let Some(observer) = &self.1 {
             observer.record(super::probe::ModelWorkEvent::TreeStateEncode, 1);
         }
-        match &self.0 {
-            ModelKeyValue::Tree(tree) => tree.encode_into(writer),
-            ModelKeyValue::Canonical(document) => document.root().encode_into(writer),
-        }
+        self.0.encode_into(writer)
     }
 }
 
