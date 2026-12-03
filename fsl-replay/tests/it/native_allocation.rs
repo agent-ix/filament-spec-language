@@ -2,11 +2,15 @@
 //! Native physical failure evidence through the shared outcome writer.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{IntegerCopyError, Reservation, Value};
+use filament_exact::{FieldValue, IntegerCopyError, Reservation, Value};
 use fsl_foundation::native_allocation::NoQuotaReservation;
 use fsl_replay::{Operation, OutcomeDocument};
+use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::observation::{admit_current_snapshot, ObservationLimits};
 use ix_trace_rs::trace;
 
+#[path = "../../../tests/support/native_clock.rs"]
+mod native_clock;
 #[path = "../../../tests/support/ring_queue.rs"]
 mod ring_queue;
 
@@ -19,10 +23,22 @@ static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
 #[trace("FR-286-AC-43")]
 #[test]
 fn original_native_allocation_request_survives_the_outcome_writer() {
-    let checked = ring_queue::check_clock_refinement(
-        "function huge(): Integer pure { 340282366920938463463374607431768211457 }",
+    let checked = ring_queue::check_clock_refinement_with_heap_integer(
+        "dimension Time;
+         unit s : Time = rational(1, 1);
+         unit ms : Time = rational(1, 1000) * s;
+         time C dense unit ms;
+         function huge using m(c: C::Call): Integer pure { c.heap }",
     )
-    .unwrap_or_else(|_| panic!("the original Integer source checks"));
+    .unwrap_or_else(|refusals| {
+        panic!(
+            "the original Integer source checks: {:?}",
+            refusals
+                .iter()
+                .map(|refusal| (&refusal.refusal, &refusal.at))
+                .collect::<Vec<_>>()
+        )
+    });
     let graph = &checked.graph;
     let function = graph
         .function_by_identity(
@@ -35,13 +51,40 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     while let NodeKind::Coerce(operand, _) = node.kind() {
         node = node.at(*operand);
     }
-    let NodeKind::Literal(literal) = node.kind() else {
-        panic!("the original native literal");
-    };
-    let Value::Integer(integer) = &literal.0 else {
-        panic!("the source literal is an Integer");
+    let NodeKind::Attribute { field, .. } = node.kind() else {
+        panic!("the original checked function reads its native Integer field");
     };
     let location = node.location();
+    let snapshots = native_clock::snapshots_with_required_heap();
+    let types = graph.scope().types();
+    let (environment, _) = admit_current_snapshot(
+        graph.model_inputs(),
+        types,
+        &checked.packages,
+        ModelNormalizationLimits::default(),
+        &snapshots,
+        &native_clock::identity(),
+        ObservationLimits::default(),
+    )
+    .expect("the original heap Integer snapshot admits");
+    let reference = environment
+        .population_members(&native_clock::node(native_clock::CLOCKS, "calls"))
+        .and_then(|members| members.first())
+        .expect("the original snapshot's declared Call object");
+    let FieldValue::Present(Value::Integer(integer)) = environment
+        .attribute(types, reference, field)
+        .expect("the original checked attribute resolves in the admitted input")
+    else {
+        panic!("the admitted source field is an Integer");
+    };
+    assert_eq!(
+        integer.to_string(),
+        "340282366920938463463374607431768211457"
+    );
+    assert!(
+        integer.copy_footprint().bytes > 0,
+        "the input requires a native heap copy"
+    );
     let mut allocation = NoQuotaReservation;
     allocation
         .reserve(integer.copy_footprint().bytes)

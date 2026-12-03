@@ -3543,7 +3543,12 @@ impl PackageDeclarations {
             || self
                 .hyper_clauses
                 .iter()
-                .any(hyper_clause::declaration_has_ieee_literal);
+                .any(hyper_clause::declaration_has_ieee_literal)
+            || self.synthesis_forms.iter().any(|form| {
+                form.objective.as_ref().is_some_and(|objective| {
+                    objective.expression.expression.contains_ieee_literal()
+                }) || form.satisfies.expression.contains_ieee_literal()
+            });
         scope
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
