@@ -2156,6 +2156,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 #[implements("FR-255-AC-16")]
 #[implements("FR-096-AC-10")]
+#[implements("FR-194-AC-3")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2444,6 +2445,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -2475,6 +2477,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),
@@ -3017,6 +3020,7 @@ fn run_compiled_clause_selection(
     report
 }
 
+#[implements("FR-194-AC-3")]
 fn evaluate_compiled_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,
@@ -3130,6 +3134,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -3161,6 +3166,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),
