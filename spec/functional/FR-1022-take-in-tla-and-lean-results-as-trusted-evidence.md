@@ -297,11 +297,16 @@ an absent tool settles `tool-unavailable`.
 
 ### Paths
 
-`artifact` and `trace` resolve against the directory of the request file:
-no `..` component, no symbolic link, and a regular file, else
-`invalid-value` at the member. `export_evidence.max_artifact` is checked on
-the file's metadata before the read, and the bytes read are copied into the
-tool's own directory and never read twice.
+`artifact` and `trace` are relative paths rooted at the directory of the
+request file; absolute paths and any `..` component refuse
+`invalid-value` at the member. A `.` component is normalized and is allowed
+when the resulting path names a regular in-root file. FSL opens the request
+directory and resolves each path component relative to the held directory
+descriptor without following symlinks (or uses equivalent whole-path rooted
+no-symlink resolution). It checks the regular-file type and metadata size on
+the opened final descriptor, then copies from that same descriptor under the
+per-file `export_evidence.max_artifact` cap. Path replacement cannot redirect
+the copy, and the bounded copy also rejects growth past the cap.
 
 ### Result wire and exit codes
 
@@ -346,7 +351,7 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 | FR-1022-AC-18 | A `trace` is read back through the name map and settles `refuted` only when native replay reproduces the violation; a trace that does not replay, or holds a value the decoder cannot decode, settles `inconclusive`, exit `22`, with an observation recorded and no `refuted`. | Test (TC-2872) |
 | FR-1022-AC-19 | The four settings `export_evidence.max_wall_time` (120 seconds), `.max_memory` (2147483648 bytes), `.max_output` (4194304 bytes) and `.max_artifact` (16777216 bytes) bound a tool run; a reached limit settles `incomplete`, exit `22`, naming limit, value and setting, never a verdict; applying the settings and refusing them elsewhere is FR-255-AC-59; the same `export.*` setting in a nested `export.limits` and in `--limit` refuses `invalid-request` naming it. | Test (TC-2872) |
 | FR-1022-AC-20 | FSL probes the version of each host-configured tool at runtime and reports each used version in the trust base; it applies no static version allowlist or executable hash pin. The Lean checker must report the same Lean release as the configured compiler. A missing tool, failed version probe, incompatible Lean checker, or unavailable required runtime interface settles `unsupported`, `tool-unavailable` naming the tool, exit `21`. A tool that vanishes after a passing probe settles `failed`, exit `30`; `apalache` and `tlaps` settle `unsupported_projection`/`unsupported-requested-capability` naming the tool, exit `21`. | Test (TC-2872) |
-| FR-1022-AC-21 | `artifact` and `trace` are relative paths resolved against the request file's directory; an absolute path, a `..` component, a symbolic link in any path component, a non-regular file or a file over `export_evidence.max_artifact` refuses at that member. FSL opens the request directory and resolves every artifact/trace path component relative to that held directory descriptor without following symlinks (or uses equivalent whole-path, request-directory-rooted no-symlink resolution). It checks file type and metadata size on the opened file descriptor, then enforces the same per-file size cap while copying from that same descriptor; path replacement cannot redirect the copy or bypass the cap. | Test (TC-2872) |
+| FR-1022-AC-21 | `artifact` and `trace` are relative paths resolved against the request file's directory; `.` components are normalized, while an absolute path, a `..` component, a symbolic link in any path component, a non-regular file or a file over `export_evidence.max_artifact` refuses at that member. FSL opens the request directory and resolves every artifact/trace path component relative to that held directory descriptor without following symlinks (or uses equivalent whole-path, request-directory-rooted no-symlink resolution). It checks file type and metadata size on the opened file descriptor, then enforces the same per-file size cap while copying from that same descriptor; path replacement cannot redirect the copy or bypass the cap. | Test (TC-2872) |
 | FR-1022-AC-22 | A settled run returns `export_evidence` with `obligation`, `tool`, `value`, `certification`, `basis`, `extent`, `assumptions`, `trust_base`, `package`, `export` and `diagnostics`, and exits by the table in "Result wire and exit codes". | Test (TC-2872) |
 | FR-1022-AC-23 | After binding, the checks continue in this order and stop at the first failure: the support check, the tool probe, the artifact and trace read, the run. `apalache` and `tlaps`, with or without a `trace`, settle `unsupported_projection`/`unsupported-requested-capability` naming the tool before any probe; a request with a bound package, a supported tool that is absent and an artifact that does not exist settles `tool-unavailable` and reads no artifact. | Test (TC-2872) |
 
