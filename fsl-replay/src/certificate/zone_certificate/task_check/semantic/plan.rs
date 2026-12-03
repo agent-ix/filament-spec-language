@@ -122,7 +122,7 @@ pub(in super::super) fn select<'a>(
         let operation = operations
             .iter()
             .find(|(owner, name, _)| {
-                *owner == release.operation().declaring() && *name == release.operation().name()
+                owner == release.operation().declaring() && *name == release.operation().name()
             })
             .map(|(_, _, spelling)| (*spelling).to_owned())
             .ok_or(TaskProductPlanRefusal::UnknownTimedOperation)?;
@@ -167,7 +167,7 @@ pub(in super::super) fn select<'a>(
         let operation = operations
             .iter()
             .find(|(owner, name, _)| {
-                *owner == declaration.operation().declaring()
+                owner == declaration.operation().declaring()
                     && *name == declaration.operation().name()
             })
             .map(|(_, _, spelling)| (*spelling).to_owned())
