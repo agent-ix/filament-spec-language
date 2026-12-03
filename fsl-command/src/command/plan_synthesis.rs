@@ -366,7 +366,10 @@ pub(super) fn run(
             .ok_or_else(|| {
                 method_failure("the checked population bound has no admitted plan population")
             })?;
-        for state in system.initial() {
+        for state in system
+            .try_initial()
+            .map_err(|stop| plan_failure(PlanSearchError::Expansion(stop)))?
+        {
             let count = state
                 .state()
                 .populations
