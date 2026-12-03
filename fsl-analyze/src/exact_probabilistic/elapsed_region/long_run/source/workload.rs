@@ -12,6 +12,7 @@ use filament_exact::RationalArithmetic;
 /// converts a strictly positive original count, returning the caller's typed
 /// error for zero or overflow. Every scalar operation uses that same caller.
 /// The zero fallback repeats the immutable lookup instead of staging metadata.
+#[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
 pub(in crate::exact_probabilistic) fn original_ready_probabilities<C, E>(
     context: &mut C,
     probabilities: &mut [Rational],
