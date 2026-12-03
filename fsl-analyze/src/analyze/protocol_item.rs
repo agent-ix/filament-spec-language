@@ -437,7 +437,10 @@ fn replay_protocol(
         inputs.limits.replay,
     );
     if std::env::var_os("QSL4088_DEBUG_REPLAY").is_some() {
-        eprintln!("QSL-4088 protocol replay prefix={:?} result={result:?}", payload.prefix);
+        eprintln!(
+            "QSL-4088 protocol replay over={:?} prefix={:?} result={result:?}",
+            payload.over_binding, payload.prefix
+        );
     }
     result
 }

@@ -22,8 +22,8 @@ fn body(claim: &str) -> String {
            role left on M::ACell; role right on M::BCell;\
            scheduling adversarial;\
            run sequence Main {{ parallel Both memory sc {{\
-             branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (a: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
-             branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (b: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
+             branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
+             branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (outB: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
            }} join all [l, r]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
