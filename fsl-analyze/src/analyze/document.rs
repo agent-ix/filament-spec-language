@@ -4884,6 +4884,9 @@ fn with_settlement<'a, R>(
         super::reference_output::identity_limits(&limits),
     );
     let source_input = analysis.model.clone();
+    let negotiated = &negotiated;
+    let binding = &binding;
+    let provision = &provision;
     super::request::with_analyze_bound(
         analysis,
         &binding,

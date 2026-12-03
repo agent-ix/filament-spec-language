@@ -1132,7 +1132,7 @@ fn with_package_settlement<R>(
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
     let execute = Box::new(|| {
     let mut analyzed = Vec::with_capacity(negotiated.len());
-    if let (Some(input), Some(model)) = (input.as_ref(), model_input.as_ref()) {
+    if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
         // A provider's request over the package carries the admitted bytes
         // and their dependency closure, read once for every item it decides.
         let provider_decides = |item: &NegotiatedItem| {
