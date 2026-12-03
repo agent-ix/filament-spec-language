@@ -1267,6 +1267,9 @@ pub struct OutcomeItem {
     /// `invalid-request` disposition (FR-286), which carries it and no `cause`.
     #[serde(skip_serializing_if = "Option::is_none")]
     diagnostic: Option<ItemDiagnostic>,
+    /// Item-owned FR-286 diagnostics with their canonical source locus.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    diagnostics: Vec<OutcomeDiagnostic>,
     #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<ProofBasisOutput>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1844,6 +1847,7 @@ impl OutcomeItem {
                 }
             },
             diagnostic,
+            diagnostics: Vec::new(),
             basis,
             certification,
             cross_check: matches!(value, TerminalValue::Proved { .. })
@@ -1978,6 +1982,15 @@ impl OutcomeItem {
         self
     }
 
+    /// Attach item-owned FR-286 diagnostics without changing the terminal
+    /// record's disposition diagnostic.
+    #[implements("FR-520-AC-15", "FSpec-FR-331-AC-74")]
+    #[must_use]
+    pub fn with_outcome_diagnostics(mut self, diagnostics: Vec<OutcomeDiagnostic>) -> Self {
+        self.diagnostics = diagnostics;
+        self
+    }
+
     /// The item whose claim evaluated to an undefined value at `at` for
     /// `cause`: refuted, category violation, never labelled `undefined`.
     pub fn undefined_evaluation(
@@ -1993,6 +2006,7 @@ impl OutcomeItem {
                 cause: Some(Box::new(ItemCause::undefined_evaluation(at, cause))),
             },
             diagnostic: None,
+            diagnostics: Vec::new(),
             basis: None,
             certification: None,
             cross_check: None,
@@ -2063,6 +2077,7 @@ impl OutcomeItem {
             result: Some(result),
             label: result,
             diagnostic: clause_run_diagnostic(report),
+            diagnostics: Vec::new(),
             cause: ItemCauseMember::Present {
                 cause: clause_run_cause(report, clause).map(Box::new),
             },
@@ -6281,6 +6296,55 @@ mod tests {
                 "cause": "missing-name",
                 "detail": {"name": "missingClaim"},
             })
+        );
+    }
+
+    /// FR-520-AC-15: item diagnostics retain the canonical Document locus
+    /// while the terminal record keeps its own typed refusal.
+    #[trace("FR-520-AC-15", "FSpec-FR-331-AC-74")]
+    #[test]
+    fn item_diagnostics_accept_canonical_document_loci() {
+        let terminal = TerminalRecord::declined_with(
+            RequestIndex::new(0),
+            BackendId::new("fsl-analyze"),
+            ProofRefusalCause::InvalidInput,
+            DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            CatalogCode::new("invalid_runtime_input", "invalid-value"),
+        );
+        let document = OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
+            .with_items(vec![OutcomeItem::from_terminal(&terminal)
+                .with_outcome_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("invalid-value"),
+                    "invalid_runtime_input",
+                    Some(OutcomeLocus::Document {
+                        document: Some(
+                            fsl_foundation::source::provenance::RawSourceRef::new(
+                                "test",
+                                "population",
+                            )
+                            .expect("valid source identity"),
+                        ),
+                        path: None,
+                        pointer: "/traces/0/states/0/record/fields/value".to_owned(),
+                        object: None,
+                        member: Some("value".to_owned()),
+                    }),
+                    "admission refused: invalid_runtime_input/invalid-value",
+                )])])
+            .with_empty_analyze_members();
+        let bytes = document.to_bytes().expect("outcome writes");
+        let read = read_outcome_document(&bytes).expect("schema accepts the item diagnostic");
+        assert_eq!(
+            read.items()[0]["diagnostics"].as_array().map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(
+            read.items()[0]["diagnostics"][0]["locus"]["document"]["identity"],
+            "population"
+        );
+        assert_eq!(
+            read.items()[0]["diagnostics"][0]["locus"]["pointer"],
+            "/traces/0/states/0/record/fields/value"
         );
     }
 

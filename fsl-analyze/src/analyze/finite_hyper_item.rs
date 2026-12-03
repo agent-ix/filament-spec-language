@@ -73,19 +73,36 @@ pub(super) fn item<'a>(
         crate::model_check::manifest::BACKEND_ID,
         move |_| {
             let Some(reference) = request.options.traces.as_ref() else {
-                return invalid_population(None);
+                return invalid_population(None, None, "finite trace population is not selected");
             };
             let Some(bytes) = binding.snapshots.get(reference) else {
-                return invalid_population(None);
+                return invalid_population(
+                    Some(reference),
+                    None,
+                    "selected finite trace population is not provisioned",
+                );
             };
-            let Ok(document) = serde_json::from_slice::<PopulationDocument>(bytes) else {
-                return invalid_population(None);
+            let document = match serde_json::from_slice::<PopulationDocument>(bytes) {
+                Ok(document) => document,
+                Err(error) => {
+                    return invalid_population(
+                        Some(reference),
+                        Some(String::new()),
+                        error.to_string(),
+                    )
+                }
+            };
+            let invalid_at = |pointer: String, message: String| {
+                invalid_population(Some(reference), Some(pointer), message)
             };
             if document.format != fsl_foundation::wire_format::WireFormat::TracePopulation.as_str()
                 || !matches!(document.closure.as_str(), "closed" | "open")
                 || document.record_type != record_type_name(package, form.clause.record())
             {
-                return invalid_population(None);
+                return invalid_at(
+                    String::new(),
+                    "finite trace population header is invalid".to_owned(),
+                );
             }
             let expression = package.graph().finite_hyper_expression(form.clause.name());
             let Some(expression) = expression else {
@@ -115,60 +132,66 @@ pub(super) fn item<'a>(
             for (trace_index, trace) in document.traces.into_iter().enumerate() {
                 let named = trace.identity.clone();
                 if named.is_empty() {
-                    return invalid_population_at(
-                        Some(&named),
+                    return invalid_at(
                         format!("/traces/{trace_index}/identity"),
+                        "trace identity is empty".to_owned(),
                     );
                 }
                 if !identities.insert(named.clone()) {
-                    return invalid_population_at(
-                        Some(&named),
+                    return invalid_at(
                         format!("/traces/{trace_index}/identity"),
+                        "trace identity is duplicated".to_owned(),
                     );
                 }
                 if trace.states.is_empty() {
-                    return invalid_population_at(
-                        Some(&named),
+                    return invalid_at(
                         format!("/traces/{trace_index}/states"),
+                        "trace has no states".to_owned(),
                     );
                 }
                 let mut records = Vec::with_capacity(trace.states.len());
                 for (state_index, state) in trace.states.into_iter().enumerate() {
                     let state_pointer = format!("/traces/{trace_index}/states/{state_index}");
                     if state.as_object().is_none_or(|object| object.len() != 1) {
-                        return invalid_population_at(Some(&named), state_pointer);
+                        return invalid_at(
+                            state_pointer,
+                            "trace state must be one record object".to_owned(),
+                        );
                     }
                     let Some(record) = state.get("record").and_then(Json::as_object) else {
-                        return invalid_population_at(Some(&named), state_pointer);
+                        return invalid_at(
+                            state_pointer,
+                            "trace state has no record object".to_owned(),
+                        );
                     };
                     if record.len() != 2
                         || !record.contains_key("type")
                         || !record.contains_key("fields")
                     {
-                        return invalid_population_at(
-                            Some(&named),
+                        return invalid_at(
                             format!("{state_pointer}/record"),
+                            "record fields do not match the canonical record shape".to_owned(),
                         );
                     }
                     if record.get("type").and_then(Json::as_str) != Some(record_identity.as_str()) {
-                        return invalid_population_at(
-                            Some(&named),
+                        return invalid_at(
                             format!("{state_pointer}/record/type"),
+                            "record type does not match the selected hyper clause".to_owned(),
                         );
                     }
                     let Some(fields) = record.get("fields").filter(|value| value.is_object())
                     else {
-                        return invalid_population_at(
-                            Some(&named),
+                        return invalid_at(
                             format!("{state_pointer}/record/fields"),
+                            "record fields must be an object".to_owned(),
                         );
                     };
                     let encoded_fields = match serde_json::to_vec(fields) {
                         Ok(bytes) => bytes,
                         Err(_) => {
-                            return invalid_population_at(
-                                Some(&named),
+                            return invalid_at(
                                 format!("{state_pointer}/record/fields"),
+                                "record fields cannot be serialized canonically".to_owned(),
                             );
                         }
                     };
@@ -180,7 +203,15 @@ pub(super) fn item<'a>(
                                     &format!("{state_pointer}/record/fields"),
                                     &error.path,
                                 );
-                                return invalid_population_at(Some(&named), pointer);
+                                let message =
+                                    error.fields.get("message").cloned().unwrap_or_else(|| {
+                                        format!(
+                                            "admission refused: {}/{}",
+                                            error.catalog.code(),
+                                            error.catalog.cause()
+                                        )
+                                    });
+                                return invalid_at(pointer, message);
                             }
                         };
                     let Value::Composite(admitted) = admitted else {
@@ -221,12 +252,12 @@ pub(super) fn item<'a>(
                                             ),
                                         ));
                                     };
-                                    return invalid_population_at(
-                                        Some(&named),
+                                    return invalid_at(
                                         format!(
                                             "{state_pointer}/record/fields/{}",
                                             pointer_escape(field_name)
                                         ),
+                                        "required record field is absent or null".to_owned(),
                                     );
                                 }
                             },
@@ -255,13 +286,21 @@ pub(super) fn item<'a>(
             ) {
                 Ok(population) => population,
                 Err(error) => {
-                    return invalid_population(match &error {
-                        FinitePopulationError::EmptyTraceIdentity => None,
-                        FinitePopulationError::EmptyTrace { identity }
-                        | FinitePopulationError::ConflictingTraceIdentity { identity } => {
-                            Some(identity)
-                        }
-                    });
+                    let (pointer, message) = match error {
+                        FinitePopulationError::EmptyTraceIdentity => (
+                            "/traces".to_owned(),
+                            "finite trace identity is empty".to_owned(),
+                        ),
+                        FinitePopulationError::EmptyTrace { .. } => (
+                            "/traces".to_owned(),
+                            "finite trace contains no states".to_owned(),
+                        ),
+                        FinitePopulationError::ConflictingTraceIdentity { .. } => (
+                            "/traces".to_owned(),
+                            "finite trace identity is duplicated".to_owned(),
+                        ),
+                    };
+                    return invalid_at(pointer, message);
                 }
             };
             let quantifiers: Vec<_> = form
@@ -467,29 +506,43 @@ fn invalid_population_code() -> CatalogCode {
 }
 
 /// The FR-898 invalid population refusal, naming `trace` when one is at fault.
-fn invalid_population(trace: Option<&str>) -> EngineReport {
-    invalid_population_with_pointer(trace, None)
-}
-
-fn invalid_population_at(trace: Option<&str>, pointer: String) -> EngineReport {
-    invalid_population_with_pointer(trace, Some(pointer))
-}
-
-fn invalid_population_with_pointer(trace: Option<&str>, pointer: Option<String>) -> EngineReport {
+fn invalid_population(
+    reference: Option<&fsl_semantics::model::observation::DocumentRef>,
+    pointer: Option<String>,
+    message: impl Into<String>,
+) -> EngineReport {
     let cause = fsl_replay::ProofRefusalCause::InvalidInput;
     let decline = fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput);
-    let mut detail = serde_json::Map::new();
-    if let Some(trace) = trace {
-        detail.insert("trace".to_owned(), serde_json::json!(trace));
-    }
-    if let Some(pointer) = pointer {
-        detail.insert("pointer".to_owned(), serde_json::json!(pointer));
-    }
-    EngineReport::Refused(if detail.is_empty() {
-        Refusal::Declined(cause, decline, invalid_population_code())
-    } else {
-        Refusal::declined_with_detail(cause, decline, invalid_population_code(), detail)
-    })
+    let locus = pointer.map(|pointer| fsl_replay::OutcomeLocus::Document {
+        document: reference.and_then(|reference| {
+            fsl_foundation::source::provenance::RawSourceRef::new(
+                reference.authority.clone(),
+                reference.identity.clone(),
+            )
+            .ok()
+        }),
+        path: None,
+        member: pointer_member(&pointer),
+        pointer,
+        object: None,
+    });
+    let diagnostic = fsl_replay::OutcomeDiagnostic::new(
+        Some(invalid_population_code().cause()),
+        invalid_population_code().code(),
+        locus,
+        message,
+    );
+    EngineReport::Refused(Refusal::DeclinedWithOutcomeDiagnostic(
+        cause,
+        decline,
+        invalid_population_code(),
+        diagnostic,
+    ))
+}
+
+fn pointer_member(pointer: &str) -> Option<String> {
+    let member = pointer.rsplit('/').next()?;
+    (!member.is_empty()).then(|| member.replace("~1", "/").replace("~0", "~"))
 }
 
 fn pointer_escape(segment: &str) -> String {

@@ -90,15 +90,46 @@ fn canonical_trace(identity: &str, states: Vec<Value>) -> Value {
 }
 
 fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
+    let document = run.document();
     let item = run.item(0);
     assert_eq!(
         item["record"]["cause"]["code"], "invalid_runtime_input",
-        "{item}"
+        "{document}"
     );
     assert_eq!(
-        item["record"]["diagnostic"]["detail"]["pointer"], pointer,
-        "{item}"
+        item["record"]["cause"]["cause"], "invalid-value",
+        "{document}"
     );
+    let diagnostics = item["diagnostics"].as_array().expect("item diagnostics");
+    assert_eq!(diagnostics.len(), 1, "{document}");
+    let diagnostic = &diagnostics[0];
+    assert_eq!(diagnostic["code"], "invalid_runtime_input", "{document}");
+    assert_eq!(diagnostic["cause"], "invalid-value", "{document}");
+    assert!(
+        diagnostic["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "{document}"
+    );
+    assert_eq!(diagnostic["locus"]["kind"], "document", "{document}");
+    assert_eq!(
+        diagnostic["locus"]["document"]["authority"], "test",
+        "{document}"
+    );
+    assert_eq!(
+        diagnostic["locus"]["document"]["identity"], POPULATION,
+        "{document}"
+    );
+    assert_eq!(diagnostic["locus"]["path"], Value::Null, "{document}");
+    assert_eq!(diagnostic["locus"]["pointer"], pointer, "{document}");
+    assert_eq!(diagnostic["locus"]["object"], Value::Null, "{document}");
+    let member = pointer
+        .rsplit('/')
+        .next()
+        .filter(|member| !member.is_empty())
+        .map(|member| member.replace("~1", "/").replace("~0", "~"));
+    assert_eq!(diagnostic["locus"]["member"], member, "{document}");
+    assert!(item["record"].get("diagnostic").is_none(), "{document}");
 }
 
 const DET: &str = "hyper Det using ep over t in Obs bounded 3 \
@@ -269,7 +300,13 @@ fn missing_aligned_record_is_inconclusive() {
 /// FR-898-AC-8 (FSpec FR-739-AC-1): finite populations admit canonical tagged
 /// records of the declared type and reject malformed states and repeated IDs
 /// at their input pointers.
-#[trace("TC-2535", "FR-898-AC-8", "FSpec-FR-739-AC-1")]
+#[trace(
+    "TC-2535",
+    "FR-898-AC-8",
+    "FSpec-FR-739-AC-1",
+    "FSpec-FR-739-AC-3",
+    "FR-520-AC-15"
+)]
 #[test]
 fn canonical_trace_records_and_identity_errors_are_admitted_at_their_pointers() {
     let ws = Workspace::new("finite-hyper-canonical-record");

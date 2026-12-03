@@ -2796,6 +2796,13 @@ pub(crate) enum Refusal {
         CatalogCode,
         Box<serde_json::Map<String, serde_json::Value>>,
     ),
+    /// A declined input with its canonical item diagnostic and source locus.
+    DeclinedWithOutcomeDiagnostic(
+        ProofRefusalCause,
+        DeclineCode,
+        CatalogCode,
+        OutcomeDiagnostic,
+    ),
     /// An unbounded extent: `unsupported` with `unbounded-extent`.
     RequiresBound,
     /// An operation-contract extent whose bound availability is request data.
@@ -3262,6 +3269,9 @@ pub struct AnalyzeRecord {
     /// (FR-290): the item is `inconclusive`/`replay-parity` and writes one
     /// item diagnostic with this reason (FR-621 `diagnostics`).
     pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
+    /// Canonical source diagnostics owned by this item, separate from the
+    /// terminal record's disposition diagnostic.
+    pub item_diagnostics: Vec<OutcomeDiagnostic>,
 }
 
 /// How an item settled.
@@ -3311,6 +3321,7 @@ impl AnalyzeRecord {
             finite_hyper_counterexample: None,
             state_graph: None,
             unusable_counterexample: None,
+            item_diagnostics: Vec::new(),
         }
     }
 
@@ -3603,7 +3614,8 @@ impl AnalyzeRecord {
                 .map(|item| match &self.protocol_conformance {
                     Some(output) => item.with_protocol_conformance(output.clone()),
                     None => item,
-                }),
+                })
+                .map(|item| item.with_outcome_diagnostics(self.item_diagnostics.clone())),
         )
     }
 }
@@ -4585,6 +4597,21 @@ fn settle(
                 EncodingRefusal::NoEncoding(_) => TerminalRecord::failed(index, backend),
             };
             record(terminal(terminal_record), None)
+        }
+        EngineReport::Refused(Refusal::DeclinedWithOutcomeDiagnostic(
+            cause,
+            code,
+            catalog,
+            diagnostic,
+        )) => {
+            let mut record = record(
+                terminal(TerminalRecord::declined_with(
+                    index, backend, cause, code, catalog,
+                )),
+                None,
+            );
+            record.item_diagnostics.push(diagnostic);
+            record
         }
         EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
             use fsl_eval::simulation::model::ModelKeyError;

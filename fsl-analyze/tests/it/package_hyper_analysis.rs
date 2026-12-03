@@ -218,6 +218,46 @@ fn a_package_hyper_reference_literal_matches_source_and_replays() {
     }
 }
 
+/// FR-940 package admission refuses a stale object literal before evaluating
+/// the hyper body or observing a trace tuple.
+#[trace("FR-487-AC-13", "FR-940-AC-70")]
+#[test]
+fn a_package_hyper_reference_literal_outside_the_population_is_refused_before_observation() {
+    let ws = Workspace::new("package-hyper-reference-literal-stale-binding");
+    let items = json!([{"claim": "NamesMissing"}]);
+    let body = "hyper NamesMissing using t0 over behaviours (c: M::Counter) \
+        forall trace a of M forall trace b of M \
+        { always holds(c = M::Counter#\"ghost\") }";
+    let request = counter_request(&ws, body, items.clone());
+    let (members, _) = package_selection(&ws, &request_members(Some(items)));
+    ws.write("program.fsl", b"not a native unit");
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+        .expect("remove retained sources");
+
+    let package = analyze(
+        &ws.write(
+            "package-analyze.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    );
+    let document = package.document();
+    let item = package.item(0);
+    assert_eq!(package.exit, 20, "{document}");
+    assert_eq!(item["record"]["result"], "declined", "{document}");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "missing_declaration",
+        "{document}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "missing-name",
+        "{document}"
+    );
+    assert!(item.get("counterexample").is_none(), "{document}");
+    assert!(item.get("replay").is_none(), "{document}");
+}
+
 /// A subject whose model declares `terminal any` has no deadlock-freedom item
 /// on either route.
 #[test]
