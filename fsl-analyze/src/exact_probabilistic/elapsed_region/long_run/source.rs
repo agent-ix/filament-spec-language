@@ -547,6 +547,7 @@ where
         Ok(left.cmp(right))
     }
 
+    #[implements("FR-204-AC-45")]
     fn known_id(
         known: &SourceMap<Vec<u8>, usize>,
         admission: &mut ProbabilityKeyAdmission<'_>,
