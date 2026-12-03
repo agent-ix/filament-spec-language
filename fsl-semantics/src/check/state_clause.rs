@@ -571,7 +571,9 @@ pub struct ClauseDeclarations<'a> {
     /// The staged model type admission, which the clause reads through its
     /// immediate parents while the conformance stage has not yet judged them.
     pub(crate) staged: Option<
-        &'a std::cell::RefCell<filament_semantic_value::declaration::PendingTypeEnvironment>,
+        &'a std::cell::RefCell<
+            filament_semantic_value::declaration::PendingTypeEnvironment<'static>,
+        >,
     >,
     /// The unit that declares the clause, for a unit-level state clause: a
     /// source population is named in its own unit only.
