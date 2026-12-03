@@ -368,7 +368,21 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
             PROFILES,
             &body,
         );
-        let record = settle(&world, "Claim");
+        let record = if expected {
+            settle(&world, "Claim")
+        } else {
+            settle_witness_tampered(&world, "Claim", |witness| {
+                for (path, evidence) in witness.paths.iter().enumerate() {
+                    for (step, evidence) in evidence.steps.iter().enumerate() {
+                        eprintln!(
+                            "Delay comparison witness path{path} step{step}: elapsed={:?} key={}",
+                            evidence.elapsed,
+                            String::from_utf8_lossy(evidence.post_key.as_bytes()),
+                        );
+                    }
+                }
+            })
+        };
         if expected {
             assert_eq!(proved_value(&record), ratio(1, 1));
             assert_accepted(&world, "Claim", &document(&record));
