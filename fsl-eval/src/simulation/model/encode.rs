@@ -84,11 +84,13 @@ impl Encode for Enc {
     /// [`Canonicalizer`]'s work list: a map nested through a map key costs
     /// no native frame either, and a map of one entry or none needs no key
     /// bytes at all.
+    #[implements("FR-101-AC-2", "FR-101-AC-11")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let limits = Limits::new(u64::MAX);
         let canonical = Canonicalizer::default();
         let mut orders = Orders::new();
         let mut steps = vec![Step::Value(self)];
+        let mut events: Vec<Step<'_>> = Vec::new();
         while let Some(step) = steps.pop() {
             let value = match step {
                 Step::Value(value) => value,
@@ -118,7 +120,6 @@ impl Encode for Enc {
                 }
             };
             // The events of one value, in writing order; pushed reversed.
-            let mut events: Vec<Step<'_>> = Vec::new();
             match value {
                 Self::Null => writer.null()?,
                 Self::Bool(value) => writer.bool(*value)?,
@@ -184,7 +185,7 @@ impl Encode for Enc {
                 }
                 Self::Unencodable(what) => return Err(unencodable(what)),
             }
-            steps.extend(events.into_iter().rev());
+            steps.extend(events.drain(..).rev());
         }
         Ok(())
     }
@@ -734,6 +735,7 @@ impl Canonicalizer {
     /// stands in for the recursion over the nesting of values, so the depth
     /// of a tree, of the maps nested through map keys included, costs heap
     /// and never thread stack.
+    #[implements("FR-101-AC-2", "FR-101-AC-11")]
     fn run<'a>(
         &self,
         mut tasks: Vec<Task<'a>>,
@@ -746,13 +748,13 @@ impl Canonicalizer {
         let mut frames: Vec<ObjectFrame> = Vec::new();
         // The bytes of the keys written for the maps being written.
         let mut keys: Vec<Vec<u8>> = Vec::new();
+        let mut ordered: Vec<Task<'a>> = Vec::new();
         while let Some(task) = tasks.pop() {
             let current = match buffers.last_mut() {
                 Some(buffer) => buffer,
                 None => &mut *out,
             };
             // The tasks of one value in writing order; pushed reversed.
-            let mut ordered: Vec<Task<'a>> = Vec::new();
             match task {
                 Task::Lit(bytes) => current.push(bytes)?,
                 Task::Bytes(bytes) => current.push(bytes)?,
@@ -894,7 +896,7 @@ impl Canonicalizer {
                     Enc::Json(_) => return None,
                 },
             }
-            tasks.extend(ordered.into_iter().rev());
+            tasks.extend(ordered.drain(..).rev());
         }
         Some(())
     }
@@ -1566,12 +1568,14 @@ fn value_enc_with_decimal_mode(
 /// members are compared by variant and rank, which is what an enum's form
 /// names; options and collections, which may hold any of these, element by
 /// element.
+#[implements("FR-120-AC-16")]
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     // The pairs still to compare: a mismatch anywhere decides, so the order
     // does not matter and the work list replaces one native frame per
     // nesting level.
-    let mut pairs = vec![(left, right)];
-    while let Some((left, right)) = pairs.pop() {
+    let mut pairs = Vec::new();
+    let mut first = Some((left, right));
+    while let Some((left, right)) = first.take().or_else(|| pairs.pop()) {
         match (left, right) {
             (Value::Composite(left), Value::Composite(right)) => {
                 if left.declaration() != right.declaration()
