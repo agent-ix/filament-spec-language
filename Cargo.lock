@@ -1431,6 +1431,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "filament-specification-qualification",
+ "fsl-bench",
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",

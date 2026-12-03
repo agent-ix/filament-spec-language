@@ -60,6 +60,7 @@ pub mod parse;
 pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
+pub mod protocol_source;
 pub mod recursion;
 pub mod request_intake;
 pub mod rss;
