@@ -682,7 +682,9 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
             let report = if batch {
                 match run_clause_batch(vec![request]).expect("the batch has one compile input") {
                     ClauseRunBatchOutcome::CompileRefusal(report) => *report,
-                    other => panic!("the zero {setting:?} must refuse admission: {other:?}"),
+                    ClauseRunBatchOutcome::Reports(_) => {
+                        panic!("the zero {setting:?} must refuse admission")
+                    }
                 }
             } else {
                 crate::spine::run_clause(request).expect("the source is nonempty")
@@ -704,7 +706,9 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
         let report = if batch {
             match run_clause_batch(vec![request]).expect("the batch has one compile input") {
                 ClauseRunBatchOutcome::Reports(mut reports) => reports.remove(0),
-                other => panic!("the bounded request must admit: {other:?}"),
+                ClauseRunBatchOutcome::CompileRefusal(report) => {
+                    panic!("the bounded request must admit: {:?}", report.disposition)
+                }
             }
         } else {
             crate::spine::run_clause(request).expect("the source is nonempty")
