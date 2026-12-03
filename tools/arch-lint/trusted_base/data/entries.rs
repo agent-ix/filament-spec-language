@@ -31,8 +31,8 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     shared("S-4", "fsl_eval::fairness::constraint::Constraint::new", 7),
     shared("S-4", "fsl_eval::fairness::constraint::Strength::from", 3),
-    shared("S-4", "fsl_eval::fairness::graph::Graph", 9),
-    shared("S-4", "fsl_eval::fairness::graph::Graph::new", 4),
+    shared("S-4", "fsl_eval::fairness::graph::Graph", 7),
+    shared("S-4", "fsl_eval::fairness::graph::Graph::new", 3),
     shared("S-4", "fsl_eval::fairness::graph::Identity::new", 9),
     shared("S-4", "fsl_eval::fairness::lasso::LoopStep::new", 2),
     shared("S-4", "fsl_eval::fairness::refine::Analysis", 4),
@@ -42,7 +42,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         2,
     ),
     shared("S-4", "fsl_eval::fairness::refine::analyze", 6),
-    shared("S-4", "fsl_eval::fairness::scc::components", 2),
     shared("S-5", "fsl_eval::hyper::checked::CheckedStepMatch", 3),
     shared(
         "S-5",
