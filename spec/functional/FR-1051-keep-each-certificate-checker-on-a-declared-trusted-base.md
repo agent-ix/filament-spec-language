@@ -379,6 +379,14 @@ The exact fairness constructor `fsl_eval::fairness::graph::Vertex::new` is
 C-2 supplied-member assembly: its body only stores the caller's index in the
 native `Vertex`. It derives no graph membership, edge, fairness constraint or
 judgement. No other `Vertex` or `Graph` method is admitted by this recording.
+The exact functions `fsl_eval::fairness::graph::Identity::new` and
+`fsl_eval::fairness::lasso::LoopStep::new` are also C-2 supplied-member
+assembly. The former stores the supplied scalar; the latter stores the
+supplied label and collects the supplied identities as a set. Neither derives
+enabledness, a transition identity, an obligation or a fairness judgment.
+This permits no semantic iterator, other method, graph analysis or loop
+judgment, and supplies no collection-allocation owner, budget or cancellation
+handle. Caller allocation and cancellation obligations remain separate.
 `fsl_replay::contract_check::DocumentLocus::new` is C-2 document assembly from
 the supplied node and origin role/ordinal; it resolves no claim or occurrence.
 The value entries retain only supplied collection/composite state and typed
@@ -466,7 +474,7 @@ the shared storage does not grant a caller's readers or systems authority.
   of the protocol assumption witness the replay checks) and `UndefinedCause`
   (a member of the contract counterexample the replay checks).
 
-The exact-plan certificate entry independently validates the original native schedule and certificate; its initial-point derivation is private checker code. The schedule writer and producer derivation remain producer code. This role correction does not qualify original cancellation inside exact-plan checking: `HybridPlanSolveRequest` and `HybridPlanAnswer::check_exact_certificate` currently carry no caller handle, and `CertificateRefusal` has no cancellation-cause result. That interface gap remains open; cancellation is not a malformed-certificate refusal.
+The exact-plan certificate entry independently validates the original native schedule and certificate; its initial-point derivation is private checker code. The schedule writer and producer derivation remain producer code. This role correction does not qualify original cancellation inside exact-plan checking: `HybridPlanSolveRequest` and `HybridPlanAnswer::check_exact_certificate` currently carry no caller handle, and `CertificateRefusal` has no cancellation-cause result. That interface gap remains open; cancellation is not a malformed-certificate refusal. The legacy request's synthesis NodeKey binding is also unqualified against the current checked hybrid-synthesis representation; component proof tests do not qualify that public binding.
 
 ### Route parity and admission
 
@@ -572,7 +580,6 @@ item a row already records raises the count and fails the check (AC-23).
 | ID | Rule broken | Code it concerns | Sharing | Removed by |
 | --- | --- | --- | --- | --- |
 | S-1 | Shared semantics | `fsl_eval::automaton` outside B-9; `model_check::item`'s translations | The EN-1 product translations, which ADR-028 CE-7 no longer permits: property-automaton, safety and bounded monitor translations and their key contexts, used by the closure, SMT, zone, product-closure and hyper-replay checkers and by `fsl-analyze`; and the per-instance translations of a model-check item, built by the same code for both. EN-5 uses its own monitor and key derivation. AC-15 keeps CE-7 from permitting the shared translations again | QSL-4067 (2026-12-02) |
-| S-4 | Shared semantics | `fsl_eval::fairness` | The fairness graph analysis, used by the zone, SCC, refinement and counterexample-replay checkers and by `fsl-analyze` | QSL-4067 (2026-12-02) |
 | S-5 | Shared semantics | `fsl_eval::hyper`; the copy symmetry of `fsl_eval::simulation` (`reduction.rs`); `fsl_eval::simulation::model`'s checked hyper letters (`hyper_letters.rs`) | The hyperproperty product, closed-execution search and step matching, and copy symmetry reduction, used by the product-closure and hyper-replay checkers and by `fsl-analyze` hyper search. The closed-execution state key, the state keys and variables of the first undefined reading, and the claim's instance tuples are not in this row: hyper replay and the product-closure checker derive them with their own code, and `fsl-analyze` with its own (QSL-3659). The `match` and atom finding of that reading is still the closed tuple judgement of this row (`judge_closed_tuple`), which hyper replay and `fsl-analyze` both call | QSL-4067 (2026-12-02) |
 | S-6 | Shared semantics | `fsl_eval::temporal`, `fsl_eval::value` | The SM-1 formula evaluator and model-relation evaluation: `fsl-analyze` hyper search decides with the tuple and projected-prefix evaluators that hyper replay and the match-witness check use, and counterexample replay evaluates its formula with it. Predicate reading is B-8, not this row | QSL-4067 (2026-12-02) |
 | S-8 | Shared semantics | `fsl_eval::simulation::model`'s task lowering and task product (`task_automaton.rs`, `task_key.rs`, `task_product.rs`) | Task lowering and the task product, built by the same code for `fsl-analyze` task search and the task-product checker and replay | QSL-4067 (2026-12-02) |
@@ -605,13 +612,19 @@ route; a route it does not yet cover is tracked by QSL-3500.
 | R-42, R-43 | SMT proof; refinement SMT proof | covered, except R-43 (refinement): not yet |
 | R-44 | Simulation relation | not yet (refinement) |
 | R-45 | Closed form | covered |
-| R-46 to R-48 | Hybrid claim and exact-plan certificates; hybrid exact replay; hybrid static replay | covered |
+| R-46 to R-48 | Hybrid claim and exact-plan certificates; hybrid exact replay; hybrid static replay | covered for hybrid claims and replay; exact-plan public request binding and cancellation are unqualified |
 | R-49 to R-53 | Model trace replay, source route; byte route; protocol trace; timed counterexample; task-product trace | covered, except R-51 (protocols): not yet |
 | R-54 | State-graph evidence and trap replay | covered |
 | R-55 to R-57 | Hyper trace tuple; model relation; finite hyper refutation | covered, except R-56 (model relations): not yet |
 | R-58 to R-61 | Refinement trace; timed refinement trace; free-delay refinement trace; protocol assumption witness | not yet (refinement, protocols) |
 | R-62 | Operation-contract counterexample | not yet (contract claims) |
 | R-63 | EN-5 `on-each-timed-window/v1` (kind `timed-windows`): per-instance time-window documents of an `on each` time-window claim under a workload, digital route | covered |
+
+Direct native fairness sharing (S-4) is removed: checker code owns constraint
+assembly, lasso judgment, component traversal and fair-cycle refinement. The
+native records remain B-12 data and the exact supplied-member constructors
+above remain C-2. S-9 protocol constraint/loop-proof derivation and S-10
+zero-progress semantics remain separate open exceptions.
 
 ### Rejection evidence by mutation
 
