@@ -99,11 +99,12 @@ pub enum AnalyzeReadError {
 pub struct AnalyzeFacts {
     /// Native terminal records in request order.
     pub records: Vec<TerminalRecord>,
-    /// Origins of the actual admitted selected providers, in item order.
-    pub origins: Vec<ProviderOrigin>,
+    /// Each record's admitted producer origin; absent for a record without one.
+    pub origins: Vec<Option<ProviderOrigin>>,
     /// The owner category, including internal failure separately from item labels.
     pub category: Category,
-    /// Supported forms carry no elapsed/wall-time fields; other forms refuse admission.
+    /// Whether the outcome carries elapsed wall-clock measurements.
+    /// Native analyze writers emit no such measurements; time-limit causes remain in `records`.
     pub contains_wall_time: bool,
 }
 
@@ -142,6 +143,7 @@ pub struct AnalyzeCompute<'a> {
     sources: crate::Sources,
     cancel: &'a Cancel,
     session: Rc<()>,
+    registry: &'a fsl_route::Registry,
 }
 
 impl<'a> AnalyzeCompute<'a> {
@@ -151,12 +153,14 @@ impl<'a> AnalyzeCompute<'a> {
         sources: crate::Sources,
         cancel: &'a Cancel,
         session: Rc<()>,
+        registry: &'a fsl_route::Registry,
     ) -> Self {
         Self {
             execute,
             sources,
             cancel,
             session,
+            registry,
         }
     }
 
@@ -166,19 +170,45 @@ impl<'a> AnalyzeCompute<'a> {
     /// Preserves the original cause and source provisions.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<RunResult, Box<RunError>> {
+        self.execute_with_facts().map(|(result, _)| result)
+    }
+
+    /// Execute once and move the original native facts alongside the unchanged result.
+    /// Facts remain available when this result has no supported persisted representation.
+    ///
+    /// # Errors
+    /// Preserves the original cause and source provisions.
+    pub fn execute_with_facts(self) -> Result<(RunResult, AnalyzeFacts), Box<RunError>> {
         let settled = (self.execute)().map_err(|cause| {
             Box::new(RunError {
                 cause,
                 sources: self.sources.clone(),
             })
         })?;
-        Ok(RunResult {
+        let origins = settled
+            .records
+            .iter()
+            .map(|record| {
+                record
+                    .backend()
+                    .and_then(|backend| self.registry.descriptor(backend))
+                    .map(fsl_route::BackendDescriptor::origin)
+            })
+            .collect();
+        let facts = AnalyzeFacts {
+            records: settled.records,
+            origins,
+            category: settled.category,
+            contains_wall_time: false,
+        };
+        let result = RunResult {
             exit_code: settled.exit_code,
             value: NativeResult::analyze_document(settled.document),
             outcome: None,
             requirements: None,
             sources: self.sources,
-        })
+        };
+        Ok((result, facts))
     }
 
     /// Finish an admitted hit through the original source owner.
@@ -569,7 +599,7 @@ impl<'a> AnalyzeReadContext<'a> {
                 });
             }
             records.push(record);
-            origins.push(origin);
+            origins.push(Some(origin));
         }
         let expected_aggregate = ExpectedAggregate {
             status: if gaps.is_empty() {

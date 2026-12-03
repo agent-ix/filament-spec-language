@@ -780,6 +780,7 @@ impl SettledRun {
         self.exit_code =
             Category::most_severe([self.exit_code, Category::Refusal.exit_code()]).unwrap_or(20);
         if self.exit_code == Category::Refusal.exit_code() {
+            self.category = Category::Refusal;
             self.document["category"] = Value::String(Category::Refusal.as_str().to_owned());
         }
         Ok(())

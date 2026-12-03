@@ -4637,6 +4637,8 @@ pub struct SettledRun {
     pub registry: Vec<RegistryEntry>,
     /// The FR-621 document.
     pub document: Value,
+    /// The owning outcome category, retained before JSON encoding.
+    pub category: Category,
     /// The most severe item's FR-285 exit code; 0 with no item.
     pub exit_code: u8,
 }
@@ -5687,6 +5689,10 @@ struct SettledParts {
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
 #[implements("FSpec-FR-833-AC-1")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The single owning writer receives the existing settled, evidence and route contexts directly."
+)]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5713,6 +5719,7 @@ fn write_run(
         .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut category = base.category();
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
     document["operation"] =
         serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -5863,6 +5870,7 @@ fn write_run(
             .collect();
         let base = super::analyze_document_routed(&records, &counterexamples, &routes)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
+        category = base.category();
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
         document["operation"] =
             serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -5911,6 +5919,7 @@ fn write_run(
         items,
         registry,
         document,
+        category,
         exit_code,
     })
 }

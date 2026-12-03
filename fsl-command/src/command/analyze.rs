@@ -1411,19 +1411,7 @@ impl<'a> AnalyzeExecution<'a> {
     /// Preserves the original execution cause and admitted sources.
     #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        let (_, settled) = self.admitted.execute().map_err(|cause| {
-            Box::new(RunError {
-                cause,
-                sources: self.sources.clone(),
-            })
-        })?;
-        Ok(RunResult {
-            exit_code: settled.exit_code,
-            value: NativeResult::analyze_document(settled.document),
-            outcome: None,
-            requirements: None,
-            sources: self.sources,
-        })
+        self.into_parts().1.execute()
     }
 
     /// The caller's original cancellation handle.
@@ -1437,6 +1425,7 @@ impl<'a> AnalyzeExecution<'a> {
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
         let session = std::rc::Rc::new(());
+        let registry = selection.registry();
         (
             AnalyzeReadContext::new(
                 selection,
@@ -1445,7 +1434,7 @@ impl<'a> AnalyzeExecution<'a> {
                 self.inputs,
                 session.clone(),
             ),
-            AnalyzeCompute::new(execute, self.sources, self.cancel, session),
+            AnalyzeCompute::new(execute, self.sources, self.cancel, session, registry),
         )
     }
 

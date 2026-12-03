@@ -20,10 +20,10 @@ pub struct AnalyzeSelection<'a> {
     routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
 }
 
-impl AnalyzeSelection<'_> {
+impl<'a> AnalyzeSelection<'a> {
     /// The same registry that resolved the operation's items.
     #[implements("FR-620-AC-19")]
-    pub fn registry(&self) -> &Registry {
+    pub fn registry(&self) -> &'a Registry {
         self.registry
     }
 

@@ -562,7 +562,10 @@ mod persisted_analyze {
                     let typed = reader
                         .validate_fresh(&fresh, LIMITS)
                         .expect("fresh native facts");
-                    assert_eq!(typed.facts().origins, [fsl_route::ProviderOrigin::Linked]);
+                    assert_eq!(
+                        typed.facts().origins,
+                        [Some(fsl_route::ProviderOrigin::Linked)]
+                    );
                     assert!(!typed.facts().contains_wall_time);
                     let bytes = reader
                         .encode(&fresh, LIMITS)
@@ -591,7 +594,10 @@ mod persisted_analyze {
                         .expect("authoritative context-bound read");
                     assert!(!value.facts().contains_wall_time);
                     assert_eq!(value.facts().records.len(), 1);
-                    assert_eq!(value.facts().origins, [fsl_route::ProviderOrigin::Linked]);
+                    assert_eq!(
+                        value.facts().origins,
+                        [Some(fsl_route::ProviderOrigin::Linked)]
+                    );
                     match expected {
                         "proved" => assert!(matches!(
                             value.facts().records[0].value(),
@@ -1263,7 +1269,22 @@ mod persisted_analyze {
                         "the final observed stop outranks the malformed stored value"
                     );
                     assert_eq!(polls.load(Ordering::SeqCst), 2);
-                    compute.execute().expect("original stopped settlement")
+                    let (result, facts) = compute
+                        .execute_with_facts()
+                        .expect("original stopped settlement");
+                    assert_eq!(
+                        facts.category,
+                        filament_semantic_value::catalog::Category::Incomplete
+                    );
+                    assert!(matches!(
+                        facts.records[0].value(),
+                        fsl_replay::TerminalValue::Incomplete(
+                            fsl_replay::IncompleteCause::Cancelled {
+                                source: filament_exact::CancelCause::Deadline
+                            }
+                        )
+                    ));
+                    result
                 },
             )
             .expect("admitted before the deadline");
@@ -1277,5 +1298,97 @@ mod persisted_analyze {
             );
             assert_eq!(calls.load(Ordering::SeqCst), 0);
         }
+    }
+    #[test]
+    #[trace("FR-620-AC-18", "FR-621-AC-36")]
+    fn admitted_analyze_fresh_facts_survive_unsupported_persistence_and_absent_producers() {
+        let (case, path) = counter(
+            SOURCE.as_bytes(),
+            &request(json!([{"claim":"WithinCapacity"}])),
+        );
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let (fresh, facts) = compute
+                    .execute_with_facts()
+                    .expect("original certified proof");
+                assert_eq!(
+                    facts.category,
+                    filament_semantic_value::catalog::Category::Success
+                );
+                assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+                assert_eq!(facts.records[0].request_index().get(), 0);
+                assert!(matches!(
+                    facts.records[0].value(),
+                    fsl_replay::TerminalValue::Proved {
+                        certification: fsl_replay::Certification::Certified,
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    reader.encode(&fresh, LIMITS),
+                    Err(command::AnalyzeReadError::Unsupported(_))
+                ));
+                assert_eq!(fresh.exit_code, 0);
+                assert_eq!(
+                    fresh.value.as_value()["items"][0]["record"]["certification"],
+                    "certified"
+                );
+            },
+        )
+        .expect("real source admission");
+        let mixed = case.json(
+            "mixed-facts.json",
+            &request(json!([{"claim":"WithinCapacity"},{"claim":"Absent"}])),
+        );
+        command::with_analyze_execution(
+            &mixed,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let (fresh, facts) = compute
+                    .execute_with_facts()
+                    .expect("original mixed settlement");
+                assert_eq!(
+                    facts.category,
+                    filament_semantic_value::catalog::Category::Refusal
+                );
+                assert_eq!(
+                    facts
+                        .records
+                        .iter()
+                        .map(|record| record.request_index().get())
+                        .collect::<Vec<_>>(),
+                    [0, 1]
+                );
+                assert_eq!(
+                    facts.origins,
+                    [Some(fsl_route::ProviderOrigin::Linked), None]
+                );
+                assert!(matches!(
+                    facts.records[1].value(),
+                    fsl_replay::TerminalValue::Declined { .. }
+                ));
+                assert!(reader.encode(&fresh, LIMITS).is_err());
+                assert_eq!(fresh.exit_code, 20);
+                assert_eq!(
+                    fresh.value.as_value()["items"][1]["record"]["settled_by"],
+                    "disposition"
+                );
+            },
+        )
+        .expect("source admission retains original item refusals");
     }
 }
