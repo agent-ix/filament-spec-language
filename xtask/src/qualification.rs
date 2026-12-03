@@ -1282,7 +1282,10 @@ mod tests {
                     .as_f64()
                     .expect("a supplied JSON float")
                     .is_sign_negative());
-                assert_eq!(leaf["exponent"], serde_json::json!(100.0));
+                assert_eq!(
+                    leaf["exponent"],
+                    serde_json::from_str::<serde_json::Value>("1e2").unwrap()
+                );
 
                 let mut duplicate = b"[".repeat(depth);
                 duplicate.extend_from_slice(br#"{"a":1,"\u0061":2}"#);
