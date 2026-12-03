@@ -4208,7 +4208,7 @@ mod tests {
         assert_eq!(details["setting"], "generate.output_bytes");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
-    struct LimitedPreparation;
+    struct LimitedPreparation {diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>}
     impl GenerateExecutor for LimitedPreparation {
         type Prepared = FakePrepared;
         fn prepare(&mut self, _inputs: &mut GenerateAdmittedInputs, _items: &[GenerateRequestItem], cancel: &Cancel)
@@ -4222,6 +4222,7 @@ mod tests {
                 Ok(_) => panic!("the real parser must exhaust its one-token budget"),
                 Err(failure) => failure,
             };
+            self.diagnostics = fsl_replay::outcome::OutcomeDocument::from_check(&Err(failure.clone())).diagnostics().to_vec();
             Err(GenerateSettlement::from_front_end_failure(fsl_replay::Operation::Check, failure).unwrap())
         }
         fn generate_item(&mut self, _prepared: &mut Self::Prepared, _index: usize, _item: &GenerateRequestItem,
@@ -4235,13 +4236,12 @@ mod tests {
     fn public_preparation_stop_retains_the_real_parsers_shared_limit_payload() {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
-        let result = generate_from_path(&request, None, &mut LimitedPreparation,
+        let mut executor = LimitedPreparation {diagnostics:Vec::new()};
+        let result = generate_from_path(&request, None, &mut executor,
             &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new())
             .expect("the real parser stop remains a strict typed generate outcome");
         assert_eq!(result.exit_code, 22);
-        let details = &result.outcome.items()[0]["diagnostics"][0]["details"];
-        assert_eq!(details["setting"], "s1.tokens");
-        assert_eq!(details["bound"], "1");
+        assert_eq!(result.outcome.items()[0]["diagnostics"], serde_json::to_value(executor.diagnostics).unwrap());
         assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
     }
 
@@ -4256,6 +4256,39 @@ mod tests {
         assert_eq!(result.exit_code, 22);
         assert_eq!(executor.calls, 0);
         assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+    }
+
+    struct RecordedStop(Vec<fsl_replay::outcome::OutcomeDiagnostic>);
+    impl GenerateExecutor for RecordedStop {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, _inputs: &mut GenerateAdmittedInputs, _items: &[GenerateRequestItem], _cancel: &Cancel)
+            -> GeneratePreparation<Self::Prepared> {
+            Err(GenerateSettlement::from_diagnostics(GenerateTerminal::Incomplete, self.0.clone()).unwrap())
+        }
+        fn generate_item(&mut self, _prepared: &mut Self::Prepared, _index: usize, _item: &GenerateRequestItem,
+            _backend: &str, _claim: &GenerateClaimContext) -> GenerateExecution {
+            panic!("a recorded preparation stop must not dispatch generation")
+        }
+    }
+
+    #[test]
+    #[trace("FR-286-AC-44")]
+    fn public_preparation_settlement_preserves_common_native_diagnostic_fields() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        // This is a codec conservation fixture, not an allocator acceptance
+        // test: the existing owner supplies the typed native-stop record.
+        let original = fsl_replay::outcome::OutcomeDocument::native_allocation(fsl_replay::Operation::Generate, 64, None);
+        let expected = serde_json::to_value(original.diagnostics()).unwrap();
+        let mut executor = RecordedStop(original.diagnostics().to_vec());
+        let result = generate_from_path(&request, None, &mut executor,
+            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new())
+            .expect("the common typed native-stop payload remains a strict generate outcome");
+        assert_eq!(result.exit_code, 22);
+        for item in result.outcome.items() {
+            assert_eq!(item["diagnostics"], expected);
+            assert!(item["artifacts"].as_array().unwrap().is_empty());
+        }
     }
 
 }
