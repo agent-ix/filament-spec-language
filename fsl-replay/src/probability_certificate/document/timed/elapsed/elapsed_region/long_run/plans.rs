@@ -1266,6 +1266,180 @@ mod tests {
             .contains_ready_fire(actual.clocks(), &fraction(1, 1), grid.scale, &mut budget)
             .unwrap());
     }
+    #[trace(
+        "FR-196-AC-28",
+        "FR-204-AC-20",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20"
+    )]
+    #[test]
+    fn symbolic_later_tie_keeps_mixed_positive_draws_as_causal_obligations() {
+        for reset in [false, true] {
+            let b_modifies: &[&str] = if reset { &["phase", "x"] } else { &["phase"] };
+            let mut document: serde_json::Value =
+                serde_json::from_slice(&crate::timed_world::document(
+                    &["x"],
+                    &[("a", &["phase"]), ("b", b_modifies), ("c", &[])],
+                ))
+                .unwrap();
+            document["types"][1]["operations"][1]["params"] =
+                serde_json::json!([crate::timed_world::boolean_parameter("b", "hit")]);
+            let clock_post = if reset { " and self.x = 0 ms" } else { "" };
+            let body = format!("{}\
+                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+                pre B using v on M::Call::b {{ true }}\n\
+                post BPost using v on M::Call::b {{ (if pre(self.phase) = 0 or hit then self.phase = 2 else self.phase = 3){clock_post} }}\n\
+                pre C using v on M::Call::c {{ true }}\n\
+                post CSame using v on M::Call::c {{ true }}\n\
+                time invariant Good when {{ self.phase = 2 }} {{ self.x <= 1 ms }}\n\
+                time invariant Blocked when {{ self.phase = 3 }} {{ self.x <= 0 ms }}\n\
+                delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+                delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+                delay M::Call::c ~ discrete {{ 1 ms: 1 }};\n\
+                random M::Call::b(hit) ~ {{ true: 1, false: 1 }};\n\
+                workload W on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::c = 1; }}\n\
+                probabilistic Law using inf on M under W on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE);
+            let world = crate::timed_world::world(
+                &serde_json::to_vec(&document).unwrap(),
+                crate::timed_hand_models::PROFILES,
+                &body,
+            );
+            let system = world.system();
+            let claim = &world.package.graph().probabilistic_model().claims()[0];
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let cancel = crate::Cancel::new();
+            let mut limits = crate::probability_certificate::document::tests::limits();
+            limits.accounting = system.meter_limits();
+            let mut meter = limits.accounting_meter(&cancel);
+            let mut storage = 0;
+            let mut budget = Budget {
+                limits,
+                cancel: &cancel,
+                meter: &mut meter,
+                storage: &mut storage,
+            };
+            let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
+            let initial = budget.initial_states(&timed).unwrap().remove(0);
+            let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+            let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
+            let racers =
+                given::conditioned_racers_at_point(&ready, &initial, &source, &mut budget).unwrap();
+            assert_eq!(racers.len(), 3);
+            let vector = racers
+                .iter()
+                .map(|racer| {
+                    assert_eq!(racer.support, vec![(grid.scale, fraction(1, 1))]);
+                    (racer.schedule.clone(), grid.scale)
+                })
+                .collect::<Vec<_>>();
+            let inventory =
+                eligible_racers_at_point(&ready, &initial, &vector, &source, &mut budget).unwrap();
+            assert_eq!(inventory.len(), 3);
+            let due = inventory
+                .iter()
+                .map(|choice| choice.schedule.clone())
+                .collect::<Vec<_>>();
+            let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+            let first =
+                super::super::physical_choices_at_point(&fire, &inventory, &timed, &mut budget)
+                    .unwrap();
+            assert_eq!(
+                first.len(),
+                3,
+                "every original due identity has all positive draws feasible at the first Fire"
+            );
+            let a = first
+                .iter()
+                .find(|choice| choice.identity.operation.contains("Call/a"))
+                .unwrap();
+            let reached = timed
+                .steps_over_candidates(vec![a.draws[0].posts[0].clone()], &fire)
+                .unwrap()
+                .remove(0)
+                .1;
+            let later =
+                Frame::at_point(&timed, &reached, &grid.caps, grid.scale, &mut budget).unwrap();
+            let later_templates = physical_templates(&later, &timed, &mut budget).unwrap();
+            let b = later_templates
+                .iter()
+                .find(|choice| choice.identity.operation.contains("Call/b"))
+                .unwrap();
+            let mut feasible = b
+                .draws
+                .iter()
+                .map(|draw| {
+                    assert!(!draw.probability.is_zero());
+                    super::super::qualify_physical_draw(
+                        &reached,
+                        draw,
+                        &timed,
+                        &mut budget,
+                        |_, _| Ok(()),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>();
+            feasible.sort();
+            assert_eq!(feasible, if reset { vec![true,true] } else { vec![false,true] },
+                "the later native B identity has two positive draws; zero post mass is not whole-identity disabledness");
+            let c = later_templates
+                .iter()
+                .find(|choice| choice.identity.operation.contains("Call/c"))
+                .unwrap();
+            assert!(
+                c.draws
+                    .iter()
+                    .all(|draw| super::super::qualify_physical_draw(
+                        &reached,
+                        draw,
+                        &timed,
+                        &mut budget,
+                        |_, _| Ok(())
+                    )
+                    .unwrap()),
+                "another original remaining due identity is enabled while B has a mixed draw law"
+            );
+            let (cells, ages, _) = complete_cells_at_ready(
+                &ready,
+                &initial,
+                &vector,
+                &inventory,
+                &source,
+                &mut budget,
+            )
+            .unwrap();
+            assert!(!cells.is_empty());
+            for mut cell in cells {
+                cell.minimum(&[0, 1, 2], &mut budget).unwrap();
+                let completed = given::ordered_trees_at_ready(
+                    cell,
+                    &ready,
+                    &initial,
+                    &ages,
+                    &due,
+                    &inventory,
+                    &claim.scheduler,
+                    &source,
+                    &mut budget,
+                );
+                if reset {
+                    assert!(
+                        !completed.unwrap().is_empty(),
+                        "a native common reset makes every later positive B draw feasible"
+                    );
+                } else {
+                    let error = completed.err().expect("mixed B draw cannot be discharged as disabled during the A-first positive workload history");
+                    assert!(matches!(error, Error::Build(issue) if matches!(*issue,
+                        crate::ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::DelayWeightedFraction))),
+                        "the original workload qualifier preserves its typed unavailable refusal for a positive zero-post draw");
+                }
+            }
+        }
+    }
 }
 
 /// Each returned Fire target has a full strictly lawful assignment to EVERY

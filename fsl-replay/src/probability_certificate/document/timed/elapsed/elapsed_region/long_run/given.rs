@@ -1468,7 +1468,7 @@ fn symbolic_choices(
             choice
                 .draws
                 .iter()
-                .all(|draw| draw.probability.is_zero() || !draw.posts.is_empty())
+                .any(|draw| !draw.probability.is_zero() && !draw.posts.is_empty())
         });
     }
     Ok(cases)
