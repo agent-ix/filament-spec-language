@@ -1400,6 +1400,67 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         result
     }
 
+    /// Project an observed integer through the selected native allocator.
+    /// Observation values are already admitted, but cloning a `LargeDigits`
+    /// integer still owns a native allocation. Keep that copy at the actual
+    /// Attribute read so its reservation and failure retain the read's source
+    /// location. `None` and non-integer projections retain shared behavior.
+    fn project_with_native_integer_copy(
+        &mut self,
+        slot: &FieldValue,
+        optional: bool,
+        value_type: &ValueType,
+        witnessed: bool,
+    ) -> Result<Value, Halt> {
+        match (slot, optional, value_type) {
+            (
+                FieldValue::Present(Value::Integer(integer)),
+                false,
+                ValueType::Integer | ValueType::Int(_),
+            ) => self.native_integer_copy(integer).map(Value::Integer),
+            (
+                FieldValue::Present(value @ Value::Integer(integer)),
+                true,
+                ValueType::Option(payload),
+            ) if matches!(payload.as_ref(), ValueType::Integer | ValueType::Int(_)) => {
+                if !witnessed {
+                    match self.world.types().admits(payload, value) {
+                        Ok(true) => {}
+                        Ok(false) => return Err(invariant("field-option-payload-rejected")),
+                        Err(
+                            filament_semantic_value::declaration::EnvironmentFailure::Allocation(_),
+                        ) => {
+                            return Err(invariant(
+                                "field-option-payload-admission-allocation-denied",
+                            ));
+                        }
+                        Err(
+                            filament_semantic_value::declaration::EnvironmentFailure::Capacity(_),
+                        ) => {
+                            return Err(invariant(
+                                "field-option-payload-admission-capacity-overflow",
+                            ));
+                        }
+                        Err(
+                            filament_semantic_value::declaration::EnvironmentFailure::Limit(_)
+                            | filament_semantic_value::declaration::EnvironmentFailure::Refused(_),
+                        ) => {
+                            return Err(invariant(
+                                "field-option-payload-admission-contract-broken",
+                            ));
+                        }
+                    }
+                }
+                let copied = self.native_integer_copy(integer)?;
+                Ok(OptionValue::from_admitted(
+                    (**payload).clone(),
+                    Some(Value::Integer(copied)),
+                ))
+            }
+            _ => Self::project(self.world.types(), slot, optional, value_type, witnessed),
+        }
+    }
+
     /// Attach the admitted package's atomic Clock declaration context.
     pub(crate) fn with_clock_declarations(
         mut self,
@@ -4159,8 +4220,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 } else {
                     self.witnessed_reads.remove(location);
                 }
-                let value = Self::project(
-                    self.world.types(),
+                let value = self.project_with_native_integer_copy(
                     slot,
                     *optional,
                     node.value_type(),
@@ -4255,7 +4315,13 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 };
                 let payload = option
                     .payload()
-                    .cloned()
+                    .map(|payload| match payload {
+                        Value::Integer(integer) => {
+                            self.native_integer_copy(integer).map(Value::Integer)
+                        }
+                        other => Ok(other.clone()),
+                    })
+                    .transpose()?
                     .ok_or(Stop::Undefined(Undefined::NoneValue))?;
                 self.note_unwrapped(&option, &payload);
                 result_origins =
@@ -8127,76 +8193,6 @@ mod clock_reference_tests {
             .iter()
             .any(|candidate| candidate.object().as_str() == retry.text()
                 && candidate.universe() == retry.universe()));
-        assert_eq!(machine.meter.admitted_charges(), before);
-    }
-
-    /// The checked native literal's original limb copy can physically fail
-    /// without inventing an evaluation charge or replacing its value.
-    #[trace("FR-262-AC-14")]
-    #[test]
-    fn ordinary_integer_literal_preserves_real_allocation_and_usage() {
-        use super::*;
-
-        let checked = crate::test_native_clock::checked();
-        let graph = &checked.graph;
-        let function = graph
-            .function_by_identity(
-                graph
-                    .function_identity("huge")
-                    .expect("the source function's original identity"),
-            )
-            .expect("the actual checked function");
-        let mut node = function.body.evaluator_node();
-        while let NodeKind::Coerce(operand, _) = node.kind() {
-            node = node.at(*operand);
-        }
-        let NodeKind::Literal(literal) = node.kind() else {
-            panic!("the checked source body is the native Integer literal");
-        };
-        let expected = literal.0.clone();
-        let objects = ObjectEnvironment::default();
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
-        let mut machine = Machine::new(
-            graph.evaluator_scope(),
-            graph,
-            &objects,
-            &mut meter,
-            graph.evaluator_dispatch_tables(),
-        );
-        let before = machine.meter.admitted_charges().to_vec();
-        let live = (machine.live_occurrences, machine.peak_live_occurrences);
-
-        fsv_failing_allocator::arm(0);
-        let failed = machine.eval(node);
-        let requested = fsv_failing_allocator::disarm()
-            .expect("the original native limb allocator actually failed");
-        let Err(Halt::Family(FamilyResult::Refused(cause))) = failed else {
-            panic!("native Integer copy failure reaches the original family exit");
-        };
-        assert_eq!(
-            cause.catalog_code(),
-            fsl_foundation::diagnostic::ALLOCATION_FAILED
-        );
-        assert_eq!(
-            cause
-                .catalog_fields()
-                .expect("original allocation metadata")
-                .get("requested"),
-            Some(&requested.to_string())
-        );
-        assert!(machine.values.is_empty());
-        assert_eq!(machine.meter.admitted_charges(), before);
-        assert_eq!(
-            (machine.live_occurrences, machine.peak_live_occurrences),
-            live
-        );
-        if machine.eval(node).is_err() {
-            panic!("disarmed native Integer copy succeeds");
-        }
-        assert_eq!(
-            filament_exact::compare_keys(machine.values.last().expect("original value"), &expected),
-            Some(std::cmp::Ordering::Equal)
-        );
         assert_eq!(machine.meter.admitted_charges(), before);
     }
 }

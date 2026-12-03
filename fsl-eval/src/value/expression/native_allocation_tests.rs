@@ -87,13 +87,37 @@ fn observed_meter(polls: &Arc<AtomicUsize>) -> Meter {
     ))
 }
 
+fn attribute_location(
+    package: &CheckedPackage,
+    clause_name: &str,
+    field_name: &str,
+) -> ExpressionLocation {
+    let mut pending = vec![package
+        .graph()
+        .state_clause(clause_name)
+        .expect("checked clause")
+        .body()
+        .evaluator_node()];
+    while let Some(node) = pending.pop() {
+        if let NodeKind::Attribute { field, .. } = node.kind() {
+            if field.name == field_name {
+                return node.location().clone();
+            }
+        }
+        pending.extend(node.children().into_iter().rev());
+    }
+    panic!("the checked {clause_name} clause reads {field_name}");
+}
+
 struct Permit {
     calls: usize,
+    requests: Vec<usize>,
 }
 
 impl Reservation for Permit {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.calls += 1;
+        self.requests.push(bytes);
         NoQuotaReservation.reserve(bytes)
     }
 }
@@ -104,7 +128,7 @@ fn assert_route(
     expected_point: Option<ExpressionLocation>,
     expected_calls: usize,
     require_prefix: bool,
-) {
+) -> (Vec<usize>, usize) {
     let ordinary_polls = Arc::new(AtomicUsize::new(0));
     let mut ordinary_meter = observed_meter(&ordinary_polls);
     let ordinary_result =
@@ -113,7 +137,10 @@ fn assert_route(
 
     let using_polls = Arc::new(AtomicUsize::new(0));
     let mut using_meter = observed_meter(&using_polls);
-    let mut permitted = Permit { calls: 0 };
+    let mut permitted = Permit {
+        calls: 0,
+        requests: Vec::new(),
+    };
     let permitted_result = using(&mut using_meter, &mut permitted)
         .expect("the lent ordinary policy evaluates the same clause");
     assert_eq!(permitted_result.completed_boolean(), Some(true));
@@ -211,7 +238,10 @@ fn assert_route(
         .expect("the ordinary cancelled clause retains its raw outcome");
     let mut cancelled_meter =
         Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED).with_cancel(cancel);
-    let mut not_reached = Permit { calls: 0 };
+    let mut not_reached = Permit {
+        calls: 0,
+        requests: Vec::new(),
+    };
     let cancelled = using(&mut cancelled_meter, &mut not_reached)
         .expect("ordinary cancellation is a raw evaluator outcome");
     let (
@@ -241,6 +271,7 @@ fn assert_route(
         cancelled_meter.admitted_charges(),
         ordinary_cancelled_meter.admitted_charges()
     );
+    (permitted.requests, requested)
 }
 
 #[trace("FR-1040-AC-13")]
@@ -310,7 +341,11 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
     )
-    .expect("strict admission of this source's real emission");
+    .unwrap_or_else(|refusal| {
+        let omissions = fsl_package::emit_checked(&package, EmitLimits::fixture())
+            .map(|emission| format!("{:?}", emission.omitted()));
+        panic!("strict admission of this source's real emission: {refusal:?}; omissions: {omissions:?}");
+    });
     let identities = read
         .emission()
         .identity_rows(
@@ -389,10 +424,79 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
 
 #[trace("FR-262-AC-14")]
 #[test]
-fn ordinary_integer_call_failure_preserves_original_charge_prefix_and_point() {
-    let checked = crate::test_native_clock::checked();
+fn ordinary_inline_integer_literal_preserves_data_and_usage_without_reservation() {
+    let checked = crate::test_native_clock::checked_with_inline_integer();
     let package = CheckedPackage::link(checked.graph);
     let snapshots = crate::test_native_clock::snapshots();
+    let observations = observations(
+        "Literal",
+        &package,
+        package.graph().scope().types(),
+        &checked.packages,
+        &snapshots,
+    );
+    let function = package
+        .graph()
+        .function_by_identity(
+            package
+                .graph()
+                .function_identity("inline_integer")
+                .expect("the original called function identity"),
+        )
+        .expect("the checked function");
+    let mut literal = function.body.evaluator_node();
+    while let NodeKind::Coerce(operand, _) = literal.kind() {
+        literal = literal.at(*operand);
+    }
+    assert!(matches!(literal.kind(), NodeKind::Literal(_)));
+    let name = QualifiedName::unqualified("Literal").expect("declared clause name");
+    let ordinary_polls = Arc::new(AtomicUsize::new(0));
+    let mut ordinary_meter = observed_meter(&ordinary_polls);
+    let ordinary = package
+        .evaluate_clause(&name, &observations, &mut ordinary_meter)
+        .expect("the original inline literal evaluates");
+    assert_eq!(ordinary.completed_boolean(), Some(true));
+    let polls = Arc::new(AtomicUsize::new(0));
+    let mut meter = observed_meter(&polls);
+    let mut allocation = Permit {
+        calls: 0,
+        requests: Vec::new(),
+    };
+    let actual = super::evaluate_source_clause_with_observation_using_allocation(
+        &package,
+        &name,
+        &observations,
+        &mut meter,
+        None,
+        &mut allocation,
+    )
+    .expect("the same inline literal evaluates with the ordinary owner loan");
+    assert_eq!(actual.completed_boolean(), Some(true));
+    assert_eq!(
+        allocation.calls, 0,
+        "the actual inline literal needs no heap block"
+    );
+    assert_eq!(meter.admitted_charges(), ordinary_meter.admitted_charges());
+    assert_eq!(
+        polls.load(Ordering::Relaxed),
+        ordinary_polls.load(Ordering::Relaxed)
+    );
+    assert_eq!(
+        actual.evaluation.frame_depth,
+        ordinary.evaluation.frame_depth
+    );
+    assert_eq!(
+        actual.evaluation.peak_live_occurrences,
+        ordinary.evaluation.peak_live_occurrences,
+    );
+}
+
+#[trace("FR-262-AC-14")]
+#[test]
+fn ordinary_integer_observation_failure_preserves_original_charge_prefix_and_point() {
+    let checked = crate::test_native_clock::checked_with_heap_integer();
+    let package = CheckedPackage::link(checked.graph);
+    let snapshots = crate::test_native_clock::snapshots_with_required_heap();
     let observations = observations(
         "Number",
         &package,
@@ -401,28 +505,7 @@ fn ordinary_integer_call_failure_preserves_original_charge_prefix_and_point() {
         &snapshots,
     );
     let name = QualifiedName::unqualified("Number").expect("declared clause name");
-    let function = package
-        .graph()
-        .function_by_identity(
-            package
-                .graph()
-                .function_identity("huge")
-                .expect("the actual called function"),
-        )
-        .expect("the checked called function");
-    let mut node = function.body.evaluator_node();
-    while let NodeKind::Coerce(operand, _) = node.kind() {
-        node = node.at(*operand);
-    }
-    assert!(
-        matches!(node.kind(), NodeKind::Literal(_)),
-        "the actual checked heap Integer literal"
-    );
-    let expected_point = Some(node.location().clone());
-    assert!(
-        expected_point.is_some(),
-        "the source body carries its genuine native point"
-    );
+    let expected_point = Some(attribute_location(&package, "Number", "heap"));
     assert_route(
         |meter| package.evaluate_clause(&name, &observations, meter),
         |meter, allocation| {
@@ -439,4 +522,84 @@ fn ordinary_integer_call_failure_preserves_original_charge_prefix_and_point() {
         1,
         true,
     );
+}
+
+#[trace("FR-262-AC-14")]
+#[test]
+fn ordinary_optional_integer_observation_failure_preserves_charge_prefix_and_point() {
+    let checked = crate::test_native_clock::checked_optional();
+    let package = CheckedPackage::link(checked.graph);
+    let snapshots = crate::test_native_clock::snapshots_with_optional_integer();
+    let observations = observations(
+        "OptionalNumber",
+        &package,
+        package.graph().scope().types(),
+        &checked.packages,
+        &snapshots,
+    );
+    let name = QualifiedName::unqualified("OptionalNumber").expect("declared clause name");
+    let expected_point = Some(attribute_location(
+        &package,
+        "OptionalNumber",
+        "optionalHeap",
+    ));
+    let (requests, requested) = assert_route(
+        |meter| package.evaluate_clause(&name, &observations, meter),
+        |meter, allocation| {
+            super::evaluate_source_clause_with_observation_using_allocation(
+                &package,
+                &name,
+                &observations,
+                meter,
+                None,
+                allocation,
+            )
+        },
+        expected_point,
+        3,
+        true,
+    );
+    assert_eq!(requests, vec![requested; 3]);
+    // The three requests are the present-check projection, the value-call
+    // projection, and the `value(...)` payload extraction, each at the same
+    // original observed LargeDigits value.
+}
+
+#[trace("FR-262-AC-14")]
+#[test]
+fn ordinary_optional_none_observation_does_not_request_integer_copy() {
+    let checked = crate::test_native_clock::checked_optional();
+    let package = CheckedPackage::link(checked.graph);
+    let snapshots = crate::test_native_clock::snapshots_with_optional_heap(None);
+    let observations = observations(
+        "OptionalAbsent",
+        &package,
+        package.graph().scope().types(),
+        &checked.packages,
+        &snapshots,
+    );
+    let name = QualifiedName::unqualified("OptionalAbsent").expect("declared clause name");
+    let mut ordinary_meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+    let ordinary = package
+        .evaluate_clause(&name, &observations, &mut ordinary_meter)
+        .expect("ordinary optional None clause evaluates");
+    assert_eq!(ordinary.completed_boolean(), Some(true));
+
+    let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED);
+    let mut allocation = Permit {
+        calls: 0,
+        requests: Vec::new(),
+    };
+    let result = super::evaluate_source_clause_with_observation_using_allocation(
+        &package,
+        &name,
+        &observations,
+        &mut meter,
+        None,
+        &mut allocation,
+    )
+    .expect("the optional None projection evaluates");
+    assert_eq!(result.completed_boolean(), Some(true));
+    assert_eq!(allocation.calls, 0, "None owns no Integer copy");
+    assert_eq!(meter.admitted_charges(), ordinary_meter.admitted_charges());
 }

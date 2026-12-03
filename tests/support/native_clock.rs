@@ -13,9 +13,77 @@ pub fn checked() -> ring_queue::Checked {
          unit s : Time = rational(1, 1);
          unit ms : Time = rational(1, 1000) * s;
          time C dense unit ms;
+         invariant Stored using m on C::Call at current { ref(self.x) = ref(self.x) }",
+    )
+    .unwrap_or_else(|refusals| {
+        panic!(
+            "the authenticated Clock fixture checks: {:?}",
+            refusals
+                .iter()
+                .map(|refusal| (&refusal.refusal, &refusal.at))
+                .collect::<Vec<_>>()
+        )
+    })
+}
+
+/// A valid source Integer literal, which the selected native owner stores inline.
+pub fn checked_with_inline_integer() -> ring_queue::Checked {
+    ring_queue::check_clock_refinement(
+        "dimension Time;
+         unit s : Time = rational(1, 1);
+         unit ms : Time = rational(1, 1000) * s;
+         time C dense unit ms;
+         function inline_integer(): Integer pure { 1 }
+         invariant Literal using m on C::Call at current { inline_integer() > 0 }",
+    )
+    .unwrap_or_else(|refusals| {
+        panic!(
+            "the inline Integer fixture checks: {:?}",
+            refusals
+                .iter()
+                .map(|refusal| (&refusal.refusal, &refusal.at))
+                .collect::<Vec<_>>()
+        )
+    })
+}
+
+/// Build a required heap-integer fixture for observation-backed copies.
+pub fn checked_with_heap_integer() -> ring_queue::Checked {
+    ring_queue::check_clock_refinement_with_heap_integer(
+        "dimension Time;
+         unit s : Time = rational(1, 1);
+         unit ms : Time = rational(1, 1000) * s;
+         time C dense unit ms;
          invariant Stored using m on C::Call at current { ref(self.x) = ref(self.x) }
-         function huge(): Integer pure { 340282366920938463463374607431768211457 }
-         invariant Number using m on C::Call at current { huge() > 0 }",
+         function ready(): Boolean pure { true }
+         invariant Number using m on C::Call at current { ready() and self.heap > 0 }",
+    )
+    .unwrap_or_else(|refusals| {
+        panic!(
+            "the authenticated Clock fixture checks: {:?}",
+            refusals
+                .iter()
+                .map(|refusal| (&refusal.refusal, &refusal.at))
+                .collect::<Vec<_>>()
+        )
+    })
+}
+
+/// Build the optional heap-integer cases in a separate checked graph.
+pub fn checked_optional() -> ring_queue::Checked {
+    ring_queue::check_clock_refinement_with_optional_heap_integer(
+        "dimension Time;
+         unit s : Time = rational(1, 1);
+         unit ms : Time = rational(1, 1000) * s;
+         time C dense unit ms;
+         function ready(): Boolean pure { true }
+         invariant OptionalNumber using m on C::Call at current {
+             present(self.optionalHeap) implies
+                 (ready() and value(self.optionalHeap) > 0)
+         }
+         invariant OptionalAbsent using m on C::Call at current {
+             ready() and not present(self.optionalHeap)
+         }",
     )
     .unwrap_or_else(|refusals| {
         panic!(
@@ -36,9 +104,43 @@ pub fn identity() -> fsl_semantics::model::observation::DocumentRef {
     }
 }
 
-/// A complete original model snapshot; physical Clock fields carry no data.
+/// A complete original snapshot with only the clock fields.
 pub fn snapshots() -> fsl_semantics::model::observation::DocumentProvision {
+    snapshot(false, false, None)
+}
+
+/// The required heap Integer observation used by the copy-failure control.
+pub fn snapshots_with_required_heap() -> fsl_semantics::model::observation::DocumentProvision {
+    snapshot(true, false, None)
+}
+
+/// The required heap Integer together with a present optional heap Integer.
+pub fn snapshots_with_optional_integer() -> fsl_semantics::model::observation::DocumentProvision {
+    snapshots_with_optional_heap(Some(serde_json::json!({
+        "present":{"integer":"340282366920938463463374607431768211457"}
+    })))
+}
+
+/// The original model snapshot with a caller-selected optional Integer slot.
+pub fn snapshots_with_optional_heap(
+    optional_heap: Option<serde_json::Value>,
+) -> fsl_semantics::model::observation::DocumentProvision {
+    snapshot(true, true, optional_heap)
+}
+
+fn snapshot(
+    include_heap: bool,
+    include_optional_heap: bool,
+    optional_heap: Option<serde_json::Value>,
+) -> fsl_semantics::model::observation::DocumentProvision {
     use serde_json::json;
+    let mut fields = json!({"n":{"integer":"1"},"d":{"integer":"0"}});
+    if include_heap {
+        fields["heap"] = json!({"integer":"340282366920938463463374607431768211457"});
+    }
+    if include_optional_heap {
+        fields["optionalHeap"] = optional_heap.unwrap_or_else(|| json!({"absent": {}}));
+    }
     std::collections::BTreeMap::from([(
         identity(),
         serde_json::to_vec(&json!({
@@ -48,9 +150,7 @@ pub fn snapshots() -> fsl_semantics::model::observation::DocumentProvision {
             "anchor":{"kind":"initialization","name":"start"},
             "populations":[{
                 "population":node(CLOCKS,"calls"),"complete":true,
-                "objects":[{"key":"c1","type":node(CLOCKS,"Call"),"fields":{
-                    "n":{"integer":"1"},"d":{"integer":"0"}
-                }}]
+                "objects":[{"key":"c1","type":node(CLOCKS,"Call"),"fields":fields}]
             }]
         }))
         .expect("the native snapshot encodes"),
