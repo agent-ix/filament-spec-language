@@ -349,17 +349,16 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let model_state = state
-                            .components
-                            .first()
-                            .ok_or_else(|| fault("a-product-state-has-its-component"))?;
-                        let (key, _) = self
-                            .system
-                            .state_key(model_state, IdentityLimits::default())
-                            .map_err(ModelCheckRefusal::Encoding)?;
-                        let key = fsl_replay::ProductStateKey(
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(key),
-                        );
+                        let key = match &member.key {
+                            Some(bytes) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
+                            }
+                            None => product
+                                .product
+                                .encoded_state_key(&state, IdentityLimits::default())
+                                .map_err(ModelCheckRefusal::Encoding)?,
+                        };
+                        let key = fsl_replay::ProductStateKey(key);
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
