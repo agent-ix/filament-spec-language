@@ -411,24 +411,25 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     decoded
         .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
         .expect("warning identities stay in the actual item graph scope");
-    let unchanged = fsl_replay::replay_model_trace_document(
-        &item["counterexample"],
-        fsl_replay::TraceAlphabet::Model,
-        &operations,
-        |read| match read {
-            fsl_replay::ReadCounterexample::Model(payload) => {
-                assert_eq!(
-                    payload,
-                    counterexample.as_ref(),
-                    "accounting does not change the reproduced witness"
-                );
-                Ok(true)
-            }
-            fsl_replay::ReadCounterexample::Task(_) => Ok(false),
-        },
-    )
-    .expect("the unchanged native witness reads through its existing owner");
-    assert!(unchanged);
+    let over = counterexample.over_binding.as_ref().map(|instance| {
+        system
+            .written_reference(
+                fixture.clauses[0]
+                    .over()
+                    .expect("the actual over parameter")
+                    .object
+                    .clone(),
+                instance,
+            )
+            .expect("the original model's binding")
+    });
+    let unchanged =
+        fsl_replay::temporal_wire(counterexample, over.as_ref(), Some(&fixture.claims[0]))
+            .expect("the actual reproduced witness's public writer");
+    assert_eq!(
+        item["counterexample"], unchanged,
+        "accounting preserves the complete original bound, fair lasso"
+    );
 
     let (each, payload) =
         crate::strong_fairness::mutex_lasso_for(crate::strong_fairness::STRONG_EACH);
