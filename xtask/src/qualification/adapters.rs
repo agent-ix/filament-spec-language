@@ -289,7 +289,7 @@ fn compile_native_request(
 }
 
 /// Stage a public product request with only its explicitly listed dependencies.
-#[implements("FR-350-AC-26")]
+#[implements("FR-350-AC-26", "FR-350-AC-27")]
 fn listed_request_directory(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
@@ -347,7 +347,7 @@ fn listed_request_directory(
     Ok(directory)
 }
 
-#[implements("FR-350-AC-26")]
+#[implements("FR-350-AC-26", "FR-350-AC-27")]
 fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
     let path = Path::new(value);
     if path.as_os_str().is_empty()
@@ -364,7 +364,7 @@ fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
     Ok(path.to_path_buf())
 }
 
-#[implements("FR-356-AC-10")]
+#[implements("FR-356-AC-10", "FR-350-AC-26", "FR-350-AC-27")]
 fn collect_file_references(value: &Value, references: &mut Vec<String>) {
     struct FileReferences<'a>(&'a mut Vec<String>);
 
@@ -537,7 +537,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     })
 }
 
-#[implements("FR-350-AC-26", "FR-350-AC-8")]
+#[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27")]
 pub(super) fn execute(
     vector: &Vector,
     root: &Path,
