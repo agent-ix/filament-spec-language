@@ -427,6 +427,9 @@ fn check_hyper_inner(
     };
     let admitted = admitted_keys(&instances);
     let instances = if symmetric && clause.parameters().len() == 1 {
+        if let Some(used) = used_reductions {
+            used.set(true);
+        }
         orbit_representatives(instances, &keys, &admitted)
     } else {
         instances
