@@ -702,6 +702,94 @@ impl ModelSystem<'_> {
         .ok()
     }
 
+    /// Encode a complete native draw, retaining every nonrandom argument's
+    /// original canonical document, including opaque clock selectors.
+    ///
+    /// This removes only declared random DATA argument positions from the
+    /// Schedule. Native timed invocations append Clock selectors after that
+    /// data prefix. The caller supplies the authenticated invocation; this
+    /// representation operation does not prove source membership.
+    ///
+    /// # Errors
+    /// Original metadata, identity, work, storage and cancellation refusals.
+    pub fn pending_drawn_transition_key_bytes_with_budget(
+        &self,
+        actual: &ModelTransition,
+        random: &[Value],
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        use super::key_budget::KeyPolicy;
+        use super::ModelKeyError;
+        let supports = {
+            let scope = super::key_budget::KeyScope {
+                identity,
+                budget: std::cell::RefCell::new(&mut *budget),
+                cancel,
+                refused: std::cell::RefCell::new(None),
+            };
+            let result = (|| {
+                let mut selected = None;
+                for application in self.applications.values().flatten() {
+                    scope.work(1)?;
+                    if scope
+                        .compare(application.text.as_bytes(), actual.operation().as_bytes())?
+                        .is_eq()
+                    {
+                        selected = Some(application);
+                        break;
+                    }
+                }
+                let application = selected.ok_or_else(|| {
+                    scope.fail(ModelKeyError::Unsupported("original drawn operation"))
+                })?;
+                let mut supports = &[][..];
+                for ((declaring, name), values) in &self.probabilistic.random {
+                    scope.work(1)?;
+                    if Self::operation_declaration_order(
+                        declaring,
+                        name,
+                        &application.declaring,
+                        &application.name,
+                        &scope,
+                    )?
+                    .is_eq()
+                    {
+                        supports = values.as_slice();
+                        break;
+                    }
+                }
+                if supports.len() != random.len() {
+                    return Err(scope.fail(ModelKeyError::Unsupported(
+                        "original drawn parameter vector",
+                    )));
+                }
+                // These are DATA argument positions. Native timed invocation
+                // documents append Clock selectors after the data prefix.
+                for support in supports {
+                    scope.work(1)?;
+                    if support.position >= application.declaration.parameters().len() {
+                        return Err(scope.fail(ModelKeyError::Unsupported(
+                            "original random data parameter position",
+                        )));
+                    }
+                }
+                Ok(supports)
+            })();
+            scope.finish_key(result)?
+        };
+        super::encode::bounded::pending_drawn_transition_bytes(
+            actual,
+            supports.iter().map(|support| support.position),
+            random,
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
     /// Every reward of the model, in canonical order.
     fn declared_rewards(&self) -> impl Iterator<Item = DeclaredReward<'_>> {
         self.probabilistic.rewards.iter().filter_map(|slot| {

@@ -1358,6 +1358,20 @@ pub(crate) fn pending_transition_bytes(
     pending_from_schedule(&scope, &schedule, random, typing)
 }
 
+pub(crate) fn pending_drawn_transition_bytes(
+    actual: &filament_semantic_value::model_transition::ModelTransition,
+    positions: impl Clone + ExactSizeIterator<Item = usize>,
+    random: &[Value],
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    let schedule = transition_schedule_excluding(&scope, actual, positions)?;
+    pending_from_schedule(&scope, &schedule, random, typing)
+}
+
 #[implements("FR-196-AC-25", "FR-204-AC-45")]
 pub(crate) fn scheduled_transition_bytes(
     scheduled: &filament_semantic_value::model_transition::ModelTransition,
@@ -1387,14 +1401,50 @@ fn transition_schedule(
     scope: &Scope<'_>,
     scheduled: &filament_semantic_value::model_transition::ModelTransition,
 ) -> Result<Vec<u8>, ModelKeyError> {
+    transition_schedule_excluding(scope, scheduled, std::iter::empty())
+}
+
+fn transition_schedule_excluding(
+    scope: &Scope<'_>,
+    scheduled: &filament_semantic_value::model_transition::ModelTransition,
+    positions: impl Clone + ExactSizeIterator<Item = usize>,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let excluded = positions.len();
+    let mut previous = None;
+    for position in positions.clone() {
+        scope.work(1)?;
+        if previous.is_some_and(|previous| previous >= position)
+            || position >= scheduled.arguments().len()
+        {
+            return Err(ModelKeyError::Unsupported(
+                "original random parameter positions",
+            ));
+        }
+        previous = Some(position);
+    }
     let operation = pending_operation(scope, scheduled.operation())?;
     let receiver = scheduled
         .receiver()
         .map(|text| pending_document(scope, text.as_bytes()))
         .transpose()?;
     let mut arguments = Vec::new();
-    scope.reserve(&mut arguments, scheduled.arguments().len())?;
-    for argument in scheduled.arguments() {
+    scope.reserve(
+        &mut arguments,
+        scheduled
+            .arguments()
+            .len()
+            .checked_sub(excluded)
+            .ok_or(ModelKeyError::SizeOverflow)?,
+    )?;
+    let mut random = positions.peekable();
+    for (index, argument) in scheduled.arguments().iter().enumerate() {
+        if excluded != 0 {
+            scope.work(1)?;
+            if random.peek().is_some_and(|position| *position == index) {
+                random.next();
+                continue;
+            }
+        }
         arguments.push(pending_document(scope, argument.as_bytes())?);
     }
     scope.canonical(|writer| {
