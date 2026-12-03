@@ -234,6 +234,10 @@ item per resolved analysis item, or a whole-request refusal (FR-624).
   `extent`, the `candidates` and every limit made explicit. FR-621 echoes it
   in the outcome.
 
+## Admitted execution boundary
+
+The command library SHALL expose a scoped admitted analyze execution boundary after intake, package and item admission and provider selection, before engine execution. The existing command entry SHALL compose that boundary with its original settlement path. The boundary SHALL retain the invocation's original owners and spent budgets, expose the actual admitted registry and selected descriptors, and permit a caller to return a context-validated typed result without executing engines. Caller operational errors SHALL remain outside the FSL result contract.
+
 ## Acceptance Criteria
 
 The Counter fixture: domain package `test/counter` (population `counters` of
@@ -262,13 +266,6 @@ and one initialization snapshot `start` holding counter `a` at 0.
 | FR-620-AC-15 | A `native-analyze/1` request carrying both TC-3242 link fixtures and `Bounded` item is admitted at exact `request_bytes` length; each inheritance and redefinition fixture settles `Bounded` `proved`. One additional request byte returns FR-624-AC-6's document-level `incomplete` outcome; any analysis-engine limit is item-level `incomplete`/`LimitReached`. | Test (TC-3242) |
 | FR-620-AC-16 | A `native-analyze/1` request carrying TC-3242's ordered 100,000-value sequence and `Bounded` item asserting `size(values)=100000` is admitted at its exact `request_bytes` length and settles the item `proved`; one extra request byte returns FR-624-AC-6's `incomplete` document. Every value form of the snapshot counts one against `observation.values` (FR-106-AC-27): the fixture's scalar field (1), its sequence form (1) and its 100,000 elements make 100,002, so it admits at `observation.values=100002`; a bound of 100001 returns the typed `stage_limit_exceeded` result naming `observation.values`, the bound 100001 and the count reached, 100002. | Test (TC-3242) |
 | FR-620-AC-17 | For a Counter request whose default items include a derived function-target replay, a nonempty four-label `invocation` is required and is copied unchanged to both the top-level replay invocation and the `Witness`/`Input` source invocation. Omitting it, supplying `null`, a non-object, a missing label, an unknown label, or an empty label refuses the whole request at `/invocation` before any item runs. A request containing only the non-function `Bounded` item is admitted without `invocation` and its replay contains no invocation member. | Test (TC-1580) |
-
-## Admitted execution boundary
-
-The command library SHALL expose a scoped admitted analyze execution boundary after intake, package and item admission and provider selection, before engine execution. The existing command entry SHALL compose that boundary with its original settlement path. The boundary SHALL retain the invocation's original owners and spent budgets, expose the actual admitted registry and selected descriptors, and permit a caller to return a context-validated typed result without executing engines. Caller operational errors SHALL remain outside the FSL result contract.
-
-| ID | Criteria | Verification |
-|----|----------|--------------|
 | FR-620-AC-18 | Source and checked-package analyze commands pass through the public admitted boundary and execute the existing settlement once when requested, preserving sources, mixed-provider item order, empty requests and exit semantics. | Test |
 | FR-620-AC-19 | Before execution the boundary exposes selected admitted provider descriptors and canonical operation meaning bound to actual package/dependency content and logical identities; copying physical intake paths alone preserves that meaning, while content, logical identity, selection or effective option changes alter it. No second registry admission occurs. | Test |
 | FR-620-AC-20 | A validated typed hit finishes through the same source owner without engine execution; a miss executes once. Identity admission refusals occur before the boundary. Caller faults remain typed outside the operation result. | Test |
