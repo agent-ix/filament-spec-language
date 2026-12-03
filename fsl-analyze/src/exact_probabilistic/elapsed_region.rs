@@ -828,8 +828,17 @@ impl SourceGraph {
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
-    pub(super) fn is_locked(&self, key: &ProbKey) -> Result<bool, ProductRefusal> {
-        Ok(!self.divergent.contains(&project(key)?))
+    pub(super) fn is_locked(&self, key: &ProbKey) -> Result<Option<bool>, ProductRefusal> {
+        let projected = project(key)?;
+        if !self
+            .keys
+            .iter()
+            .zip(&self.fresh)
+            .any(|(key, fresh)| *fresh && *key == projected)
+        {
+            return Ok(None);
+        }
+        Ok(Some(!self.divergent.contains(&projected)))
     }
 
     #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
@@ -1720,7 +1729,8 @@ mod source_admission_tests {
         let limits = limits();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
         let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
-        let legacy = SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
+        let mut legacy =
+            SourceGraph::build(&builder).unwrap_or_else(|_| panic!("tiny source builds"));
         let mut storage = 37;
         let mut admitted = SourceGraph::build_admitted(
             &system,
@@ -1775,7 +1785,7 @@ mod source_admission_tests {
                 admitted
                     .is_locked_admitted(&node.key, &mut admission)
                     .unwrap(),
-                Some(legacy.is_locked(&node.key).unwrap())
+                legacy.is_locked(&node.key).unwrap()
             );
         }
         let mut unknown = builder.nodes[0].key.clone();
@@ -1791,6 +1801,9 @@ mod source_admission_tests {
                 .unwrap(),
             None
         );
+        assert_eq!(legacy.is_locked(&unknown).unwrap(), None);
+        legacy.fresh.fill(false);
+        assert_eq!(legacy.is_locked(&builder.nodes[0].key).unwrap(), None);
         admitted.fresh.fill(false);
         assert_eq!(
             admitted
@@ -1798,6 +1811,113 @@ mod source_admission_tests {
                 .unwrap(),
             None,
             "a known projection without a fresh source member is unavailable"
+        );
+    }
+
+    #[trace("FR-204-AC-35", "FR-877-AC-12", "FR-877-AC-17")]
+    #[test]
+    fn a_real_mixed_tie_keeps_due_dispatch_without_an_idle_summary() {
+        let world = crate::timed_world::mixed_elapsed_race_world(
+            "profile ev = \"filament.temporal.timed/v1\";\n",
+            "probabilistic Refuted using ev on M over (c: M::Call) under every scheduler \
+             on origin { quantile 0.75 of (elapsed from holds(c.inflight) until holds(c.late) \
+             within 4 ms) <= 1 ms }\n",
+            1,
+        );
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Refuted")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = Cancel::new();
+        let limits = limits();
+        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let source = SourceGraph::build(&builder).unwrap_or_else(|halt| match halt {
+            Halt::Refusal(cause) => panic!("native source: {cause:?}"),
+            Halt::Undefined(_) => panic!("model-only source has no predicate"),
+        });
+        builder.source_graph = Some(Rc::new(source));
+        builder.explore().unwrap_or_else(|halt| match halt {
+            Halt::Refusal(cause) => panic!("native objective: {cause:?}"),
+            Halt::Undefined(_) => panic!("the original Boolean observation is defined"),
+        });
+        let mut ties = 0;
+        for (at, node) in builder.nodes.iter().enumerate() {
+            if node.state.tied.is_empty() {
+                continue;
+            }
+            ties += 1;
+            let edges = builder
+                .edges
+                .iter()
+                .filter(|edge| edge.from.index() == at)
+                .collect::<Vec<_>>();
+            assert_eq!(
+                edges.len(),
+                node.state.tied.len(),
+                "both native due choices remain"
+            );
+            for edge in edges {
+                assert!(matches!(edge.choice, ProductAction::Identity(_)));
+                assert!(edge
+                    .action
+                    .as_ref()
+                    .is_some_and(|identity| node.state.tied.contains(identity)));
+                assert!(
+                    edge.elapsed.is_zero(),
+                    "a due choice stays at the same instant"
+                );
+            }
+        }
+        assert!(
+            ties > 0,
+            "the unchanged public mixed fixture reaches a real tie"
+        );
+    }
+
+    #[trace("FR-877-AC-10", "FR-877-AC-12", "FR-877-AC-17")]
+    #[test]
+    fn a_fresh_native_source_lock_still_offers_its_idle_summary_without_pending_due() {
+        let world = world_with_given("delay M::Call::pulse ~ discrete { 2 ms: 1 };\n");
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = Cancel::new();
+        let limits = limits();
+        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
+        let source = SourceGraph::build(&builder).unwrap_or_else(|halt| match halt {
+            Halt::Refusal(cause) => panic!("native source: {cause:?}"),
+            Halt::Undefined(_) => panic!("model-only source has no predicate"),
+        });
+        builder.source_graph = Some(Rc::new(source));
+        builder.explore().unwrap_or_else(|halt| match halt {
+            Halt::Refusal(cause) => panic!("native objective: {cause:?}"),
+            Halt::Undefined(_) => panic!("the original Boolean observation is defined"),
+        });
+        let source = builder.source_graph.as_ref().unwrap();
+        let mut locks = 0;
+        for (at, node) in builder.nodes.iter().enumerate() {
+            if node.state.tail != super::super::Tail::Running || !node.state.tied.is_empty() {
+                continue;
+            }
+            if source.is_locked(&node.key).unwrap() == Some(true) {
+                locks += 1;
+                assert!(builder.edges.iter().any(|edge| {
+                    edge.from.index() == at && matches!(edge.choice, ProductAction::EnterIdleTail)
+                }));
+            }
+        }
+        assert!(
+            locks > 0,
+            "Given2 has no support in the native x=1 firing window"
         );
     }
 }

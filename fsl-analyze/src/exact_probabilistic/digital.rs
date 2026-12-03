@@ -6546,13 +6546,13 @@ impl<'c> Builder<'_, '_, 'c> {
         };
         if self.source_mode && !self.lattice_elapsed {
             self.source_restart(at, &state, &mut planned)?;
-        } else if self.symbolic_elapsed && state.tail == Tail::Running {
-            let locked = self
-                .source_graph
-                .as_ref()
-                .map(|source| source.is_locked(&self.nodes[at].key))
-                .transpose()?
-                .unwrap_or(false);
+        } else if self.symbolic_elapsed && state.tail == Tail::Running && state.tied.is_empty() {
+            let locked = match &self.source_graph {
+                Some(source) => source
+                    .is_locked(&self.nodes[at].key)?
+                    .ok_or_else(|| fault("elapsed-source-lock-requires-fresh-source-member"))?,
+                None => false,
+            };
             if locked
                 && !planned
                     .iter()
