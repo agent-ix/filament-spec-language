@@ -28,6 +28,7 @@ const CLASSES: Classes = Classes {
         "model_check/hyper_replay.rs",
         "model_check/hyper_replay/**",
         "model_check/finite_hyper_replay.rs",
+        "model_check/finite_hyper_replay/**",
         "refinement.rs",
         "refinement/**",
         "model_check/refinement_replay.rs",

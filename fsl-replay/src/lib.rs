@@ -360,6 +360,7 @@ pub use model_check::existential_settle::{
 };
 pub use model_check::finite_hyper_replay::{
     replay_finite_hyper_refutation, reproduce_finite_hyper_refutation,
+    FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument, PopulationTrace,
     ReproducedFiniteHyperRefutation,
 };
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};

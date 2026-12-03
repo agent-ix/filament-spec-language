@@ -1,10 +1,59 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898 finite-trace counterexample replay.
 
-use fsl_eval::hyper::{
-    replays_finite_refutation, FiniteFalseTuple, FiniteQuantifier, FiniteTrace,
-    FiniteTracePopulation, FiniteTupleOutcome,
-};
+use filament_eval::FamilyOutcome;
+use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, Value, ValueType};
+use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::hyper::FiniteFalseTuple;
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::model::observation::DocumentRef;
+use serde_json::Value as Json;
+
+use crate::certificate::subject::SubjectBinding;
+use crate::execute::ReplayRefusal;
+use crate::model_check::replay::ModelTraceRefusal;
+
+mod data;
+pub use data::{PopulationDocument, PopulationTrace};
+
+/// Original inputs of one finite hyper claim. Semantic readings come only
+/// from the selected occurrence in this checked owner.
+pub struct FiniteHyperReplayRequest<'p, 'r> {
+    /// Original checked source owner.
+    pub source: &'p fsl_package::CheckedPackage,
+    /// Complete authored claim occurrence.
+    pub claim: OccurrenceKey,
+    /// Original native document provision and bindings.
+    pub binding: SubjectBinding<'p>,
+    /// Original population document selection.
+    pub traces: DocumentRef,
+    /// Original scalar limits for the cumulative replay-stage meter.
+    pub accounting: filament_exact::ScalarLimits,
+    /// Original invocation cancellation handle.
+    pub cancel: &'r Cancel,
+}
+
+/// A native replay refusal or an exact scalar accounting stop.
+#[derive(Debug, thiserror::Error)]
+pub enum FiniteHyperReplayFailure {
+    /// Input, evaluator or cancellation refusal.
+    #[error(transparent)]
+    Refused(#[from] ReplayRefusal),
+    /// The body exhausted its original scalar accounting limit.
+    #[error("finite hyper body accounting stopped: {0:?}")]
+    Accounting(filament_exact::Incomplete),
+    /// The supplied population violates its record or trace identity contract.
+    #[error("invalid_runtime_input/invalid-value at {pointer}")]
+    Population {
+        /// The member of the original population document that was refused.
+        pointer: String,
+        /// The trace identified at that member, when available.
+        trace: Option<String>,
+    },
+}
 
 /// Evidence that a finite-hyperproperty refutation reproduced against its
 /// admitted population and checked body.
@@ -20,30 +69,398 @@ impl ReproducedFiniteHyperRefutation {
     }
 }
 
-/// Re-evaluate a finite-hyperproperty refutation against the supplied trace
-/// population and accept only the same trace identities and false positions.
-pub fn replay_finite_hyper_refutation<T>(
-    population: &FiniteTracePopulation<T>,
-    bound: u64,
-    quantifiers: &[(FiniteQuantifier, String)],
+/// Independently read the checked claim and original population, accepting
+/// only its exact falsifying trace identities and first positions.
+///
+/// # Errors
+/// Returns native input, cancellation, evaluator and scalar limit failures.
+pub fn replay_finite_hyper_refutation(
+    request: &FiniteHyperReplayRequest<'_, '_>,
     counterexample: &[FiniteFalseTuple],
-    body: impl FnMut(&[&FiniteTrace<T>]) -> FiniteTupleOutcome,
-) -> bool {
-    replays_finite_refutation(population, bound, quantifiers, counterexample, body)
+) -> Result<bool, FiniteHyperReplayFailure> {
+    poll(request)?;
+    let mut matching = request
+        .source
+        .graph()
+        .finite_hyper_clauses()
+        .iter()
+        .filter(|clause| clause.occurrence() == Some(&request.claim));
+    let clause = matching
+        .next()
+        .ok_or_else(|| invalid("unknown finite hyper claim"))?;
+    if matching.next().is_some() {
+        return Err(invalid("ambiguous finite hyper claim").into());
+    }
+    let bytes = request
+        .binding
+        .snapshots
+        .get(&request.traces)
+        .ok_or_else(|| invalid("missing finite population document"))?;
+    let population: PopulationDocument = serde_json::from_slice(bytes)
+        .map_err(|_| invalid("malformed finite population document"))?;
+    let record_name = request
+        .source
+        .graph()
+        .semantic_graph()
+        .node(clause.record().clone())
+        .and_then(|node| node.declaration())
+        .map(|name| {
+            name.iter()
+                .map(|part| part.as_str())
+                .collect::<Vec<_>>()
+                .join("::")
+        })
+        .ok_or_else(|| invalid("finite record declaration is absent"))?;
+    if population.format != fsl_foundation::wire_format::WireFormat::TracePopulation.as_str()
+        || population.record_type != record_name
+        || !matches!(population.closure.as_str(), "closed" | "open")
+    {
+        return Err(invalid("finite population differs from checked record domain").into());
+    }
+    let expression = request
+        .source
+        .graph()
+        .finite_hyper_expression(clause.name())
+        .ok_or_else(|| invalid("finite claim expression is absent"))?;
+    let parameters = expression.parameters();
+    let depth = clause.quantifiers().len();
+    let width = parameters
+        .len()
+        .checked_div(depth)
+        .filter(|width| width.checked_mul(depth) == Some(parameters.len()))
+        .ok_or_else(|| invalid("finite claim field parameters do not align"))?;
+    let types = request.source.graph().scope().types();
+    let mut unique: Vec<usize> = Vec::new();
+    let mut projected: Vec<Vec<Vec<Value>>> = Vec::new();
+    for (index, trace) in population.traces.iter().enumerate() {
+        poll(request)?;
+        if trace.identity.is_empty() || trace.states.is_empty() {
+            return Err(invalid("finite trace identity or states are empty").into());
+        }
+        if unique
+            .iter()
+            .filter_map(|index| population.traces.get(*index))
+            .any(|previous| previous.identity == trace.identity)
+        {
+            return Err(FiniteHyperReplayFailure::Population {
+                pointer: format!("/traces/{index}/identity"),
+                trace: Some(trace.identity.clone()),
+            });
+        }
+        let mut records = Vec::new();
+        for state in &trace.states {
+            poll(request)?;
+            let fields = state
+                .as_object()
+                .ok_or_else(|| invalid("finite state is not a record"))?;
+            let record = project_value(
+                state,
+                &ValueType::Composite(clause.record().clone()),
+                types,
+                request.cancel,
+            );
+            poll(request)?;
+            record.ok_or_else(|| invalid("finite state does not conform to its checked record"))?;
+            let mut values = Vec::new();
+            for (qualified, value_type) in parameters.iter().take(width) {
+                let (_, field) = qualified
+                    .split_once('.')
+                    .ok_or_else(|| invalid("finite expression field is not qualified"))?;
+                let value = fields
+                    .get(field)
+                    .ok_or_else(|| invalid("finite record field is absent"))?;
+                let projected = project_value(value, value_type, types, request.cancel);
+                poll(request)?;
+                values.push(
+                    projected.ok_or_else(|| invalid("finite record field has the wrong type"))?,
+                );
+            }
+            records.push(values);
+        }
+        unique.push(index);
+        projected.push(records);
+    }
+    if u64::try_from(unique.len()).map_or(true, |count| count > clause.bound()) {
+        return Ok(false);
+    }
+    let mut accounting_stop = None;
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    let truth = quantify(request, clause, unique.len(), |selected| {
+        let length = selected
+            .iter()
+            .filter_map(|index| projected.get(*index))
+            .map(Vec::len)
+            .max()
+            .unwrap_or(0);
+        for position in 0..length {
+            poll(request)?;
+            let mut arguments = Vec::new();
+            for index in selected {
+                let Some(record) = projected.get(*index).and_then(|trace| trace.get(position))
+                else {
+                    return Ok(Truth::Incomplete);
+                };
+                arguments.extend(record.iter().cloned());
+            }
+            let evaluation = request.source.evaluate(
+                &expression,
+                arguments,
+                &ObjectEnvironment::default(),
+                &mut meter,
+            );
+            poll(request)?;
+            let evaluation = match evaluation {
+                Ok(evaluation) => evaluation,
+                Err(filament_eval::CallFailure::Cancelled(cause)) => {
+                    return Err(ReplayRefusal::Cancelled(cause).into())
+                }
+                Err(filament_eval::CallFailure::Fault(fault)) => {
+                    return Err(ReplayRefusal::Fault(fault).into())
+                }
+                Err(_) => return Ok(Truth::Incomplete),
+            };
+            match evaluation.outcome {
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true))) => {}
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {
+                    let traces = selected
+                        .iter()
+                        .map(|index| {
+                            unique
+                                .get(*index)
+                                .and_then(|index| population.traces.get(*index))
+                                .map(|trace| trace.identity.clone())
+                                .ok_or_else(|| invalid("finite trace selection is absent"))
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    return Ok(Truth::False(vec![FiniteFalseTuple {
+                        traces,
+                        position: u64::try_from(position)
+                            .map_err(|_| invalid("finite position is unrepresentable"))?,
+                    }]));
+                }
+                FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
+                    accounting_stop = Some(incomplete);
+                    return Ok(Truth::Incomplete);
+                }
+                _ => return Ok(Truth::Incomplete),
+            }
+        }
+        Ok(Truth::True)
+    })?;
+    poll(request)?;
+    match truth {
+        Truth::False(tuples) => Ok(tuples == counterexample),
+        Truth::True => Ok(false),
+        Truth::Incomplete => match accounting_stop {
+            Some(incomplete) => Err(FiniteHyperReplayFailure::Accounting(incomplete)),
+            None => Ok(false),
+        },
+    }
 }
 
 /// Replay a finite-hyperproperty refutation and return evidence only when the
 /// supplied tuple identities and positions reproduce exactly.
-pub fn reproduce_finite_hyper_refutation<T>(
-    population: &FiniteTracePopulation<T>,
-    bound: u64,
-    quantifiers: &[(FiniteQuantifier, String)],
+///
+/// # Errors
+/// Returns the same native failures as [`replay_finite_hyper_refutation`].
+pub fn reproduce_finite_hyper_refutation(
+    request: &FiniteHyperReplayRequest<'_, '_>,
     counterexample: &[FiniteFalseTuple],
-    body: impl FnMut(&[&FiniteTrace<T>]) -> FiniteTupleOutcome,
-) -> Option<ReproducedFiniteHyperRefutation> {
-    replay_finite_hyper_refutation(population, bound, quantifiers, counterexample, body).then(
-        || ReproducedFiniteHyperRefutation {
-            counterexample: counterexample.to_vec(),
-        },
+) -> Result<Option<ReproducedFiniteHyperRefutation>, FiniteHyperReplayFailure> {
+    Ok(
+        replay_finite_hyper_refutation(request, counterexample)?.then(|| {
+            ReproducedFiniteHyperRefutation {
+                counterexample: counterexample.to_vec(),
+            }
+        }),
     )
+}
+
+fn invalid(reason: &'static str) -> ReplayRefusal {
+    ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::HyperShape { reason }))
+}
+
+fn poll(request: &FiniteHyperReplayRequest<'_, '_>) -> Result<(), ReplayRefusal> {
+    match request.cancel.tripped() {
+        Some(cause) => Err(ReplayRefusal::Cancelled(cause)),
+        None => Ok(()),
+    }
+}
+
+enum Truth {
+    True,
+    False(Vec<FiniteFalseTuple>),
+    Incomplete,
+}
+
+/// One open subtree, with the next population member and its collected results.
+struct Prefix {
+    next: usize,
+    incomplete: bool,
+    witnesses: Vec<FiniteFalseTuple>,
+}
+
+fn quantify(
+    request: &FiniteHyperReplayRequest<'_, '_>,
+    clause: &CheckedFiniteHyperClause,
+    count: usize,
+    mut body: impl FnMut(&[usize]) -> Result<Truth, FiniteHyperReplayFailure>,
+) -> Result<Truth, FiniteHyperReplayFailure> {
+    let mut selected = Vec::new();
+    let mut stack: Vec<Prefix> = Vec::new();
+    let mut result = None;
+    loop {
+        poll(request)?;
+        if let Some(truth) = result.take() {
+            let level = stack.len().checked_sub(1);
+            let Some(frame) = stack.last_mut() else {
+                return Ok(truth);
+            };
+            selected.pop();
+            let kind = level
+                .and_then(|level| clause.quantifiers().get(level))
+                .ok_or_else(|| invalid("finite quantifier continuation is absent"))?
+                .kind;
+            match (kind, truth) {
+                (QuantifierKind::Forall, Truth::False(tuples)) => {
+                    stack.pop();
+                    result = Some(Truth::False(tuples));
+                    continue;
+                }
+                (QuantifierKind::Exists, Truth::True) => {
+                    stack.pop();
+                    result = Some(Truth::True);
+                    continue;
+                }
+                (_, Truth::Incomplete) => frame.incomplete = true,
+                (QuantifierKind::Exists, Truth::False(mut tuples)) => {
+                    frame.witnesses.append(&mut tuples)
+                }
+                (QuantifierKind::Forall, Truth::True) => {}
+            }
+        }
+        if selected.len() == clause.quantifiers().len() {
+            result = Some(body(&selected)?);
+            continue;
+        }
+        if stack.len() == selected.len() {
+            stack.push(Prefix {
+                next: 0,
+                incomplete: false,
+                witnesses: Vec::new(),
+            });
+        }
+        let frame = stack
+            .last_mut()
+            .ok_or_else(|| invalid("finite continuation is absent"))?;
+        if frame.next < count {
+            selected.push(frame.next);
+            frame.next += 1;
+        } else {
+            let kind = clause
+                .quantifiers()
+                .get(selected.len())
+                .ok_or_else(|| invalid("finite quantifier is absent"))?
+                .kind;
+            let frame = stack
+                .pop()
+                .ok_or_else(|| invalid("finite continuation is absent"))?;
+            result = Some(if frame.incomplete {
+                Truth::Incomplete
+            } else {
+                match kind {
+                    QuantifierKind::Forall => Truth::True,
+                    QuantifierKind::Exists => Truth::False(frame.witnesses),
+                }
+            });
+        }
+    }
+}
+
+fn project_value(
+    value: &Json,
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    cancel: &Cancel,
+) -> Option<Value> {
+    enum Read<'a> {
+        Value(&'a Json, &'a ValueType),
+        Present(&'a ValueType),
+        Record(&'a filament_exact::NodeKey, Vec<&'a str>),
+    }
+    let mut work = vec![Read::Value(value, value_type)];
+    let mut values = Vec::new();
+    while let Some(read) = work.pop() {
+        if cancel.tripped().is_some() {
+            return None;
+        }
+        match read {
+            Read::Value(json, ty) => match (json, ty) {
+                (Json::Bool(value), ValueType::Boolean) => values.push(Value::Boolean(*value)),
+                (Json::Number(value), ValueType::Integer | ValueType::Int(_)) => {
+                    let integer = value
+                        .as_i64()
+                        .map(Integer::from)
+                        .or_else(|| value.as_u64().map(Integer::from))?;
+                    if let ValueType::Int(range) = ty {
+                        if !range.contains(&integer) {
+                            return None;
+                        }
+                    }
+                    values.push(Value::Integer(integer));
+                }
+                (Json::String(value), ValueType::String) => {
+                    values.push(Value::String(value.clone()))
+                }
+                (Json::Null, ValueType::Option(payload)) => {
+                    values.push(filament_exact::OptionValue::none((**payload).clone()))
+                }
+                (_, ValueType::Option(payload)) => {
+                    work.push(Read::Present(payload));
+                    work.push(Read::Value(json, payload));
+                }
+                (Json::Object(object), ValueType::Composite(key)) => {
+                    let declaration = types.composite(key.clone())?;
+                    let CompositeShape::Record(fields) = declaration.shape() else {
+                        return None;
+                    };
+                    if object
+                        .keys()
+                        .any(|name| !fields.iter().any(|field| field.name() == name))
+                    {
+                        return None;
+                    }
+                    let supplied: Vec<_> = fields
+                        .iter()
+                        .filter_map(|field| object.get(field.name()).map(|json| (field, json)))
+                        .collect();
+                    work.push(Read::Record(
+                        key,
+                        supplied.iter().map(|(field, _)| field.name()).collect(),
+                    ));
+                    for (field, json) in supplied.into_iter().rev() {
+                        work.push(Read::Value(json, field.value_type()));
+                    }
+                }
+                _ => return None,
+            },
+            Read::Present(payload) => {
+                let value = values.pop()?;
+                values.push(filament_exact::OptionValue::present(payload.clone(), value).ok()?);
+            }
+            Read::Record(key, names) => {
+                let start = values.len().checked_sub(names.len())?;
+                let fields = names
+                    .into_iter()
+                    .zip(values.split_off(start))
+                    .map(|(name, value)| (name, FieldValue::Present(value)))
+                    .collect();
+                values.push(types.record(key.clone(), fields).ok()?);
+            }
+        }
+    }
+    if values.len() != 1 {
+        return None;
+    }
+    values.pop()
 }
