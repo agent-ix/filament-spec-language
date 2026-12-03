@@ -423,9 +423,15 @@ fuzz-format_idempotent:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" format_idempotent -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
 
+
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -s none deep_input -- -runs=$(FUZZ_RUNS) -max_len=64
+
+.PHONY: fuzz-package_read
+fuzz-package_read:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -s none package_read -- -max_total_time=$(FUZZ_SECONDS)
 
 fuzz-snapshot_json:
 	cp Cargo.lock fuzz/Cargo.lock

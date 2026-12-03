@@ -31,6 +31,14 @@ doc = false
 bench = false
 
 [[bin]]
+name = "package_read"
+path = "fuzz_targets/package_read.rs"
+
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "grammar_generated"
 path = "fuzz_targets/grammar_generated.rs"
 test = false
