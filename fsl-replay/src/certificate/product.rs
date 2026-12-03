@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::PropertyAutomaton;
-use fsl_eval::fairness::{Constraint, EdgeLabel, Graph, Identity, Strength};
+use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Strength};
 use fsl_eval::hyper::{
     BodySense, CheckedStepMatch, ComponentStep, CopySwapInputs, HyperFinding, HyperInputs,
     HyperKey, HyperProduct, HyperState, HyperTransition, ParameterBinding, ProjectedInputs,
@@ -782,38 +782,13 @@ fn check(
     if let Some(key) = undefined {
         return Ok(rejected(CertificateRule::UndefinedMember, key));
     }
-    let refs = retained
-        .iter()
-        .map(|(key, _, _)| key.clone())
-        .collect::<Vec<_>>();
-    let (graph, constraints) = fairness_graph(
+    let (checked, constraints) = fairness_graph(
         clause,
         &variable_systems,
         &retained,
         &edges,
         &product.automaton(),
     )?;
-    let mut checked = ProductGraph::new();
-    for (key, vertex) in refs.iter().zip(graph.vertices()) {
-        let enabled = graph
-            .enabled(vertex)
-            .ok_or(ProductClosureRefusal::Recompute("checker-enabled"))?;
-        checked
-            .add_state(key.clone(), enabled.iter().copied())
-            .map_err(|_| ProductClosureRefusal::Recompute("checker-vertex"))?;
-    }
-    for source in graph.vertices() {
-        for edge in graph.edges_from(source) {
-            checked
-                .add_edge(source, edge.target, edge.label)
-                .map_err(|_| ProductClosureRefusal::Recompute("checker-edge"))?;
-        }
-    }
-    for accepting in graph.acceptance_sets() {
-        checked
-            .add_acceptance_set(accepting.iter().copied())
-            .map_err(|_| ProductClosureRefusal::Recompute("checker-acceptance"))?;
-    }
     if let Some(components) = &certificate.components {
         let result = check_partition(&checked, components, &constraints, cancel)
             .map_err(|_| ProductClosureRefusal::Recompute("empty-product"))?;
@@ -1135,7 +1110,7 @@ fn fairness_graph(
     members: &[HyperProductMember],
     edges: &[(usize, usize, HyperTransition)],
     automaton: &PropertyAutomaton,
-) -> Result<(Graph, Vec<Constraint>), ProductClosureRefusal> {
+) -> Result<(ProductGraph<ProductStateKey>, Vec<Constraint>), ProductClosureRefusal> {
     use filament_semantic_value::fairness::FairnessGranularity;
     use filament_semantic_value::model_transition::ModelTransition;
     let joints: BTreeSet<&HyperTransition> = edges.iter().map(|(_, _, edge)| edge).collect();
@@ -1185,9 +1160,9 @@ fn fairness_graph(
             ))
         })
         .collect::<Result<_, ProductClosureRefusal>>()?;
-    let mut graph = Graph::new();
+    let mut graph = ProductGraph::new();
     let mut vertices = Vec::new();
-    for (_, _, findings) in members {
+    for (key, _, findings) in members {
         let mut enabled = Vec::new();
         for finding in findings {
             if let HyperFinding::Enabled {
@@ -1204,7 +1179,11 @@ fn fairness_graph(
                 }
             }
         }
-        vertices.push(graph.add_vertex(enabled));
+        vertices.push(
+            graph
+                .add_state(key.clone(), enabled)
+                .map_err(|_| ProductClosureRefusal::Recompute("checker-vertex"))?,
+        );
     }
     for (source, target, transition) in edges {
         let label = if !transition.0.is_empty()

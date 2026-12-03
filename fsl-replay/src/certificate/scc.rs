@@ -58,7 +58,7 @@ use std::{convert::Infallible, fmt, marker::PhantomData};
 
 use filament_exact::Cancel;
 use fsl_eval::fairness::{
-    Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
+    Constraint, Edge, EdgeLabel, FairnessError, Identity, Obligation, Strength, Vertex,
 };
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
@@ -522,7 +522,9 @@ pub(crate) enum ProductGraphError {
 /// computed between them, each state's enabled set and the acceptance sets.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ProductGraph<K = ProductStateRef> {
-    graph: Graph,
+    edges: Vec<Vec<Edge>>,
+    enabled: Vec<BTreeSet<Identity>>,
+    acceptance: Vec<BTreeSet<Vertex>>,
     states: Vec<K>,
     vertices: BTreeMap<K, Vertex>,
 }
@@ -531,7 +533,9 @@ impl<K: Clone + Ord> ProductGraph<K> {
     /// An empty product graph.
     pub(crate) fn new() -> Self {
         Self {
-            graph: Graph::new(),
+            edges: Vec::new(),
+            enabled: Vec::new(),
+            acceptance: Vec::new(),
             states: Vec::new(),
             vertices: BTreeMap::new(),
         }
@@ -548,7 +552,9 @@ impl<K: Clone + Ord> ProductGraph<K> {
         if self.vertices.contains_key(&state) {
             return Err(ProductGraphError::DuplicateState);
         }
-        let vertex = self.graph.add_vertex(enabled);
+        let vertex = Vertex::new(self.states.len());
+        self.edges.push(Vec::new());
+        self.enabled.push(enabled.into_iter().collect());
         self.vertices.insert(state.clone(), vertex);
         self.states.push(state);
         Ok(vertex)
@@ -562,7 +568,12 @@ impl<K: Clone + Ord> ProductGraph<K> {
         to: Vertex,
         label: EdgeLabel,
     ) -> Result<(), ProductGraphError> {
-        Ok(self.graph.add_edge(from, to, label)?)
+        self.require_vertex(to)?;
+        self.require_vertex(from)?;
+        if let Some(out) = self.edges.get_mut(from.index()) {
+            out.push(Edge { target: to, label });
+        }
+        Ok(())
     }
 
     /// Add the next acceptance set of the negated formula's automaton, in
@@ -571,7 +582,12 @@ impl<K: Clone + Ord> ProductGraph<K> {
         &mut self,
         members: impl IntoIterator<Item = Vertex>,
     ) -> Result<(), ProductGraphError> {
-        Ok(self.graph.add_acceptance_set(members)?)
+        let members = members.into_iter().collect::<BTreeSet<_>>();
+        for vertex in &members {
+            self.require_vertex(*vertex)?;
+        }
+        self.acceptance.push(members);
+        Ok(())
     }
 
     pub(crate) fn is_empty(&self) -> bool {
@@ -580,6 +596,18 @@ impl<K: Clone + Ord> ProductGraph<K> {
 
     fn state(&self, vertex: Vertex) -> Option<&K> {
         self.states.get(vertex.index())
+    }
+
+    fn require_vertex(&self, vertex: Vertex) -> Result<(), ProductGraphError> {
+        if vertex.index() < self.states.len() {
+            Ok(())
+        } else {
+            Err(FairnessError::UnknownVertex { vertex }.into())
+        }
+    }
+
+    fn edges_from(&self, vertex: Vertex) -> &[Edge] {
+        self.edges.get(vertex.index()).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -635,7 +663,7 @@ pub(crate) fn check_partition<K: CertificateState>(
         cancel,
     };
     let mut stack = vec![Level {
-        scope: product.graph.vertices().collect(),
+        scope: (0..product.states.len()).map(Vertex::new).collect(),
         removed: BTreeSet::new(),
         components,
         fallback: least,
@@ -739,7 +767,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
     ) -> Step<()> {
         for (index, (component, vertices)) in level.components.iter().zip(members).enumerate() {
             for (state, vertex) in component.states.iter().zip(vertices) {
-                for edge in self.product.graph.edges_from(*vertex) {
+                for edge in self.product.edges_from(*vertex) {
                     self.poll()?;
                     if edge_is_live(edge, &level.removed)
                         && owner
@@ -775,7 +803,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                 inside.len() == 1 && !self.taken_inside(&inside, removed, |_| true)?
             }
             ComponentWitness::MissingAcceptance { set } => index(*set)
-                .and_then(|set| self.product.graph.acceptance_sets().get(set))
+                .and_then(|set| self.product.acceptance.get(set))
                 .is_some_and(|accepting| accepting.is_disjoint(&inside)),
             ComponentWitness::UnfairWeak { constraint } => match self.constraint(*constraint) {
                 Some(constraint)
@@ -836,7 +864,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                 let mut scope = BTreeSet::new();
                 for vertex in &inside {
                     self.poll()?;
-                    let enabled = self.product.graph.enabled(*vertex);
+                    let enabled = self.product.enabled.get(vertex.index());
                     let quiet = !failing.iter().any(|constraint| {
                         enabled.and_then(|enabled| is_enabled_in(constraint, enabled)) == Some(true)
                     });
@@ -867,7 +895,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
     fn enabled_everywhere(&self, inside: &BTreeSet<Vertex>, constraint: &Constraint) -> Step<bool> {
         for vertex in inside {
             self.poll()?;
-            let enabled = self.product.graph.enabled(*vertex);
+            let enabled = self.product.enabled.get(vertex.index());
             if enabled.and_then(|enabled| is_enabled_in(constraint, enabled)) != Some(true) {
                 return Ok(false);
             }
@@ -885,7 +913,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
         takes: impl Fn(EdgeLabel) -> bool,
     ) -> Step<bool> {
         for vertex in inside {
-            for edge in self.product.graph.edges_from(*vertex) {
+            for edge in self.product.edges_from(*vertex) {
                 self.poll()?;
                 if inside.contains(&edge.target) && edge_is_live(edge, removed) && takes(edge.label)
                 {
@@ -1061,6 +1089,67 @@ mod tests {
         assert_eq!(
             product.add_state(product_state([0, 0], "q0"), [UPD_A, UPD_B]),
             Err(ProductGraphError::DuplicateState)
+        );
+    }
+
+    #[trace("FR-339-AC-2")]
+    #[test]
+    fn repeated_edges_and_refused_members_keep_the_self_edge_witness_failure() {
+        let p = product_state([0, 0], "q0");
+        let q = product_state([1, 0], "q0");
+        let mut product = ProductGraph::new();
+        let vp = product
+            .add_state(p.clone(), [UPD_A, UPD_A])
+            .expect("a new state");
+        let vq = product.add_state(q.clone(), []).expect("a new state");
+        let forward = Edge {
+            target: vq,
+            label: EdgeLabel::Transition(UPD_A),
+        };
+        let stutter = Edge {
+            target: vp,
+            label: EdgeLabel::Stutter,
+        };
+        for edge in [forward, stutter, forward] {
+            product
+                .add_edge(vp, edge.target, edge.label)
+                .expect("known vertices");
+        }
+        let unknown = Vertex::new(2);
+        assert_eq!(
+            product.add_edge(Vertex::new(3), unknown, EdgeLabel::Stutter),
+            Err(ProductGraphError::Fairness(FairnessError::UnknownVertex {
+                vertex: unknown,
+            }))
+        );
+        assert_eq!(product.edges_from(vp), &[forward, stutter, forward]);
+        assert_eq!(product.enabled[vp.index()], BTreeSet::from([UPD_A]));
+        product
+            .add_acceptance_set([vp, vp])
+            .expect("known vertices");
+        assert_eq!(
+            product.add_acceptance_set([vq, unknown]),
+            Err(ProductGraphError::Fairness(FairnessError::UnknownVertex {
+                vertex: unknown,
+            }))
+        );
+        assert_eq!(product.acceptance, vec![BTreeSet::from([vp])]);
+        assert_eq!(
+            check(
+                &product,
+                &[
+                    Component {
+                        states: vec![p.clone()],
+                        witness: ComponentWitness::Trivial,
+                    },
+                    Component {
+                        states: vec![q],
+                        witness: ComponentWitness::Trivial,
+                    },
+                ],
+                &[],
+            ),
+            rejected(CertificateRule::WitnessFails, p)
         );
     }
 
@@ -1632,7 +1721,7 @@ mod tests {
                 !left.iter().any(|&other| {
                     other != candidate
                         && analyses[other].vertices().iter().any(|vertex| {
-                            product.graph.edges_from(*vertex).iter().any(|edge| {
+                            product.edges_from(*vertex).iter().any(|edge| {
                                 live(edge) && owner.get(&edge.target) == Some(&candidate)
                             })
                         })
@@ -1687,13 +1776,18 @@ mod tests {
     #[trace("TC-673", "FR-228-AC-8")]
     #[test]
     fn a_pair_failing_only_after_a_strong_removal_certifies_once() {
+        use fsl_eval::fairness::Graph;
+
         const STRONG: Identity = Identity::new(9);
         const STALE: Identity = Identity::new(10);
         const FRESH: Identity = Identity::new(11);
         let mut product = ProductGraph::new();
+        let mut native = Graph::new();
+        let mut native_ends = Vec::new();
         let ends: Vec<Vertex> = (0..3_u8)
             .map(|index| {
                 let enabled = if index == 0 { vec![STRONG] } else { vec![] };
+                native_ends.push(native.add_vertex(enabled.iter().copied()));
                 product
                     .add_state(product_state([index, 0], "q1"), enabled)
                     .expect("a new state")
@@ -1705,6 +1799,13 @@ mod tests {
             (1, 2, STALE),
             (2, 1, Identity::new(21)),
         ] {
+            native
+                .add_edge(
+                    native_ends[from],
+                    native_ends[to],
+                    EdgeLabel::Transition(label),
+                )
+                .expect("known native vertices");
             product
                 .add_edge(ends[from], ends[to], EdgeLabel::Transition(label))
                 .expect("known vertices");
@@ -1712,14 +1813,16 @@ mod tests {
         product
             .add_acceptance_set([ends[1], ends[2]])
             .expect("known vertices");
+        native
+            .add_acceptance_set([native_ends[1], native_ends[2]])
+            .expect("known native vertices");
         let constraints = [
             Constraint::strong([STRONG]),
             Constraint::visibility([STALE, FRESH], [FRESH]),
         ];
-        let all: BTreeSet<Vertex> = product.graph.vertices().collect();
-        let analyses =
-            fsl_eval::fairness::analyze(&product.graph, &all, &constraints, &Cancel::new())
-                .expect("the filter runs");
+        let all: BTreeSet<Vertex> = native.vertices().collect();
+        let analyses = fsl_eval::fairness::analyze(&native, &all, &constraints, &Cancel::new())
+            .expect("the filter runs");
         assert!(fsl_eval::fairness::Analysis::first_fair_in(&analyses).is_none());
         let certificate = certificate_of(&product, &analyses).expect("no fair component");
         assert_eq!(
