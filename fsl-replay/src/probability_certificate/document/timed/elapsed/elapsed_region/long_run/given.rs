@@ -10,7 +10,6 @@ use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{GuardedStep, ScheduledIdentity, TimedState, TimedSystem};
 use ix_trace_rs::implements;
 use num_traits::ToPrimitive;
-use std::borrow::Borrow;
 
 pub(super) struct Racer {
     pub(super) schedule: Schedule,
@@ -1154,13 +1153,26 @@ fn ordered_trees_with(
         original,
         true,
     ));
+    let ready_projection = match symbolic {
+        Some((ready, _, _)) => {
+            let Some(fixed) = cell.ready_projection(ready.clocks(), None, scale, budget)? else {
+                return Ok(Vec::new());
+            };
+            Some(fixed)
+        }
+        None => None,
+    };
     let mut candidates = budget.vector(1)?;
     candidates.push((cell, pending));
     let mut complete = Vec::new();
+    let mut symbolic_branches = Vec::new();
     while let Some((cell, mut pending)) = candidates.pop() {
         let Some((frame, actual, before, remaining, initial)) = pending.pop() else {
-            if let Some((ready, _, _)) = symbolic {
-                if !cell.contains_ready(ready.clocks(), scale, budget)? {
+            if symbolic.is_some() {
+                if !cell.contains_ready_with_projection(
+                    ready_projection.as_deref().ok_or_else(unavailable)?,
+                    budget,
+                )? {
                     continue;
                 }
             }
@@ -1169,18 +1181,31 @@ fn ordered_trees_with(
             continue;
         };
         budget.work(1)?;
-        if let Some((ready, inventory, scheduler)) = symbolic {
-            if !cell.contains_ready(ready.clocks(), scale, budget)? {
+        if let Some((_, inventory, scheduler)) = symbolic {
+            if !cell.contains_ready_with_projection(
+                ready_projection.as_deref().ok_or_else(unavailable)?,
+                budget,
+            )? {
                 continue;
             }
-            for branch in symbolic_node(
-                cell, &frame, &before, &remaining, initial, pending, inventory, scheduler, source,
+            symbolic_node(
+                cell,
+                &frame,
+                &before,
+                &remaining,
+                initial,
+                pending,
+                inventory,
+                scheduler,
+                source,
+                &mut symbolic_branches,
                 budget,
-            )?
-            .into_iter()
-            .rev()
-            {
-                if branch.0.contains_ready(ready.clocks(), scale, budget)? {
+            )?;
+            for branch in symbolic_branches.drain(..).rev() {
+                if branch.0.contains_ready_with_projection(
+                    ready_projection.as_deref().ok_or_else(unavailable)?,
+                    budget,
+                )? {
                     budget.reserve_vector(&mut candidates, 1)?;
                     candidates.push(branch);
                 }
@@ -1604,13 +1629,14 @@ fn symbolic_node(
     inventory: &[PhysicalChoice],
     scheduler: &fsl_semantics::check::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
+    result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
-) -> Result<Vec<(LawCell, Vec<PendingTree>)>, Error> {
+) -> Result<(), Error> {
     let pre_live = budget.live_places(source.timed, &frame.state)?;
     if initial {
         return symbolic_node_with_templates(
             cell, frame, before, remaining, initial, pending, inventory, inventory, &pre_live,
-            scheduler, source, budget,
+            scheduler, source, result, budget,
         );
     }
     let expansion = super::physical_expansion(frame, source.timed, budget)?;
@@ -1623,7 +1649,7 @@ fn symbolic_node(
     )?;
     symbolic_node_with_templates(
         cell, frame, before, remaining, initial, pending, inventory, &templates, &pre_live,
-        scheduler, source, budget,
+        scheduler, source, result, budget,
     )
 }
 
@@ -1647,14 +1673,15 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     pre_live: &[bool],
     scheduler: &fsl_semantics::check::ProbScheduler,
     source: &super::SourceContext<'_, '_, '_>,
+    result: &mut Vec<(LawCell, Vec<PendingTree>)>,
     budget: &mut Budget<'_>,
-) -> Result<Vec<(LawCell, Vec<PendingTree>)>, Error> {
+) -> Result<(), Error> {
     use fsl_semantics::check::ProbScheduler;
     let workload = match scheduler {
         ProbScheduler::Every => None,
         ProbScheduler::Workload(name) => Some(name.as_str()),
     };
-    let mut result = Vec::new();
+    result.clear();
     let mut cases = symbolic_choices(cell, pre_live, before, remaining, templates, source, budget)?;
     if initial {
         cases.retain(|(_, choices)| {
@@ -1695,7 +1722,7 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                             source,
                             budget,
                         )?;
-                        budget.reserve_vector(&mut result, 1)?;
+                        budget.reserve_vector(result, 1)?;
                         result.push((cell, next));
                     }
                 } else {
@@ -1710,7 +1737,7 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                             source,
                             budget,
                         )?;
-                        budget.reserve_vector(&mut result, 1)?;
+                        budget.reserve_vector(result, 1)?;
                         result.push((cell.fork(budget)?, next));
                     }
                 }
@@ -1772,23 +1799,16 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                     selected.push((cell, next));
                 }
             }
+            let mut alternatives = Vec::new();
             for draw in &choice.draws {
                 if draw.probability.is_zero() {
                     continue;
                 }
-                let mut alternatives = Vec::new();
-                for (cell, pending) in selected {
+                alternatives.clear();
+                for (cell, pending) in selected.drain(..) {
                     let mut cell = Some(cell);
                     let mut pending = Some(pending);
                     for (index, post) in draw.posts.iter().enumerate() {
-                        let after = law_cell::post_ages(
-                            source.timed,
-                            pre_live,
-                            before,
-                            post,
-                            source.scale,
-                            budget,
-                        )?;
                         let last = index + 1 == draw.posts.len();
                         let branch = if last {
                             cell.take().ok_or_else(unavailable)?
@@ -1807,7 +1827,16 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                         let next = queue_symbolic_post(
                             frame,
                             Some(post),
-                            |_| Ok(after),
+                            |budget| {
+                                law_cell::post_ages(
+                                    source.timed,
+                                    pre_live,
+                                    before,
+                                    post,
+                                    source.scale,
+                                    budget,
+                                )
+                            },
                             remaining,
                             choice.schedule,
                             next_pending,
@@ -1818,30 +1847,30 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
                         alternatives.push((branch, next));
                     }
                 }
-                selected = alternatives;
+                std::mem::swap(&mut selected, &mut alternatives);
             }
             if workload.is_some() {
                 branches = selected;
             } else {
                 for branch in selected {
-                    budget.reserve_vector(&mut result, 1)?;
+                    budget.reserve_vector(result, 1)?;
                     result.push(branch);
                 }
             }
         }
         if workload.is_some() && !choices.is_empty() {
             for branch in branches {
-                budget.reserve_vector(&mut result, 1)?;
+                budget.reserve_vector(result, 1)?;
                 result.push(branch);
             }
         } else if remaining.is_empty() {
             for branch in branches {
-                budget.reserve_vector(&mut result, 1)?;
+                budget.reserve_vector(result, 1)?;
                 result.push(branch);
             }
         }
     }
-    Ok(result)
+    Ok(())
 }
 
 #[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]

@@ -2841,14 +2841,22 @@ mod tests {
         let expansion = physical_expansion(&frame, &timed, &mut budget).unwrap();
         assert!(!expansion.steps.is_empty());
         let spent = *budget.storage;
-        budget.limits.storage_bytes = spent;
-        assert!(matches!(physical_expansion(&frame, &timed, &mut budget),
-            Err(Error::Limit { limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual })
-                if bound == spent && actual > spent));
-        assert_eq!(
-            *budget.storage, spent,
-            "native first allocation denial retains the spent prefix"
+        let repeated = physical_expansion(&frame, &timed, &mut budget)
+            .expect("the repeated native pulse remains defined");
+        assert_eq!(repeated.steps.len(), expansion.steps.len());
+        for (original, repeated) in expansion.steps.iter().zip(&repeated.steps) {
+            assert_eq!(repeated.transition(), original.transition());
+            assert_eq!(repeated.parts(), original.parts());
+            assert_eq!(repeated.resets(), original.resets());
+            assert_eq!(repeated.carries(), original.carries());
+            assert_eq!(repeated.post().reached_by(), original.post().reached_by());
+        }
+        assert!(
+            *budget.storage >= spent,
+            "the repeated native query preserves its consumed prefix"
         );
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
         cancel.cancel(filament_exact::CancelCause::Deadline);
         cancel.cancel(filament_exact::CancelCause::Requested);
         assert!(matches!(
@@ -2857,8 +2865,92 @@ mod tests {
         ));
         assert_eq!(
             *budget.storage, spent,
-            "the original cancellation precedes a later storage refusal"
+            "the original query cancellation retains its cause and spent prefix"
         );
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn native_undefined_post_candidate_key_keeps_first_storage_stop_and_cancel() {
+        let document = crate::timed_world::document(&["x"], &[("pulse", &[])]);
+        let body = format!(
+            "{}\n\
+            function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+            pre Pulse using v on M::Call::pulse {{ true }}\n\
+            post Ratio using v on M::Call::pulse {{ quotient(self.phase) > 0 }}\n\
+            probabilistic Q using inf on M under every scheduler on origin {{\n\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let profiles = format!(
+            "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            crate::timed_hand_models::PROFILES
+        );
+        let world = crate::timed_world::world_with_mode(
+            &document,
+            &profiles,
+            &body,
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let frame = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+        let finding = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            timed
+                .guarded_expansion_with_budget(
+                    &frame.state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    budget.cancel,
+                )
+                .unwrap()
+                .unwrap()
+        };
+        assert!(
+            finding.undefined.is_some(),
+            "real undefined post reaches the native contract candidate-key writer"
+        );
+        assert!(finding.refused.is_none());
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
+        let error = match physical_expansion(&frame, &timed, &mut budget) {
+            Err(error) => error,
+            Ok(_) => panic!("candidate-key acquisition must stop at its original spent ceiling"),
+        };
+        assert!(
+            matches!(&error, Error::Limit {
+            limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual
+        } if *bound == spent && *actual > spent),
+            "native candidate-key first stop: {error:?}"
+        );
+        assert_eq!(*budget.storage, spent, "denied key buffer is not retained");
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            physical_expansion(&frame, &timed, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(*budget.storage, spent);
     }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]

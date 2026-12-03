@@ -2,7 +2,6 @@
 //! Independent PM-2 shares at original Ready; no probability over free proposals.
 
 use super::*;
-use std::borrow::Borrow;
 
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn arithmetic(

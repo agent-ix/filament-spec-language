@@ -1437,12 +1437,28 @@ impl LawCell {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
+        let Some(fixed) = self.ready_projection(ready, elapsed, scale, budget)? else {
+            return Ok(false);
+        };
+        self.contains_projection_bounds(&fixed, budget)
+    }
+
+    /// Derive the existing fixed Ready coordinates once for a causal episode.
+    /// Reuse is confined to this cell lineage's immutable source mapping,
+    /// original physical Ready clocks and scale, never a later post frame.
+    pub(super) fn ready_projection(
+        &self,
+        ready: &ClockValuation,
+        elapsed: Option<&Rational>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<Vec<(usize, Rational)>>, Error> {
         budget.work(1)?;
         if self.relation.is_empty()
             || (elapsed.is_some() && self.original_tie.is_empty())
             || scale == 0
         {
-            return Ok(false);
+            return Ok(None);
         }
         if ready.values().len() != self.source_ages.len() {
             return Err(unavailable());
@@ -1450,7 +1466,7 @@ impl LawCell {
         if let Some(elapsed) = elapsed {
             crate::probability_certificate::document::check_scalar(elapsed, budget.limits)?;
             if elapsed.numerator().is_negative() {
-                return Ok(false);
+                return Ok(None);
             }
         }
         let first_proposal = self.proposals.first().copied().unwrap_or(self.winner);
@@ -1472,7 +1488,7 @@ impl LawCell {
             }
             crate::probability_certificate::document::check_scalar(value, budget.limits)?;
             if value.numerator().is_negative() {
-                return Ok(false);
+                return Ok(None);
             }
             let scaled = Self::membership_arithmetic(
                 filament_exact::RationalArithmetic::Multiply(value, &scale),
@@ -1497,7 +1513,7 @@ impl LawCell {
                         budget,
                     )?;
                     if difference.numerator().is_negative() || difference.is_zero() {
-                        return Ok(false);
+                        return Ok(None);
                     }
                 }
                 // Only the original Ready mapping is retained here; tied
@@ -1519,8 +1535,30 @@ impl LawCell {
             )?;
             fixed.push((self.winner, winner));
         }
-        for (left, left_value) in &fixed {
-            for (right, right_value) in &fixed {
+        Ok(Some(fixed))
+    }
+
+    /// Check a current strict relation against its own episode's fixed Ready
+    /// coordinates. All relation-specific bounds are read again for each cell.
+    pub(super) fn contains_ready_with_projection(
+        &self,
+        fixed: &[(usize, Rational)],
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        budget.work(1)?;
+        if self.relation.is_empty() {
+            return Ok(false);
+        }
+        self.contains_projection_bounds(fixed, budget)
+    }
+
+    fn contains_projection_bounds(
+        &self,
+        fixed: &[(usize, Rational)],
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        for (left, left_value) in fixed {
+            for (right, right_value) in fixed {
                 budget.work(1)?;
                 let Some((bound, strict)) = budget.bound(&self.relation, *left, *right)? else {
                     continue;
@@ -1800,6 +1838,194 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn reused_ready_coordinates_keep_strict_cross_origin_and_saturated_branch_membership() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let cases = [
+            (
+                vec![
+                    ClockPlace::Open {
+                        integer: 0,
+                        class: 1,
+                    },
+                    ClockPlace::Open {
+                        integer: 0,
+                        class: 2,
+                    },
+                ],
+                vec![
+                    (
+                        ClockValuation::new(vec![fraction(1, 4), fraction(3, 4)]),
+                        Some(false),
+                    ),
+                    (
+                        ClockValuation::new(vec![fraction(3, 4), fraction(1, 4)]),
+                        None,
+                    ),
+                ],
+                false,
+            ),
+            (
+                vec![ClockPlace::Saturated, ClockPlace::Saturated],
+                vec![
+                    (
+                        ClockValuation::new(vec![fraction(1001, 4), fraction(1001, 4)]),
+                        Some(true),
+                    ),
+                    (
+                        ClockValuation::new(vec![fraction(1001, 4), fraction(1003, 4)]),
+                        Some(false),
+                    ),
+                    (
+                        ClockValuation::new(vec![fraction(1003, 4), fraction(1001, 4)]),
+                        Some(false),
+                    ),
+                ],
+                true,
+            ),
+        ];
+        for (places, points, saturated) in cases {
+            let region = CheckerRegion::from_places(&[2, 2], &places).unwrap();
+            let (mut cell, ages) =
+                LawCell::new_for_actual_ready(&region, &[0, 1], &[2, 2], 2, 1, &mut budget)
+                    .unwrap();
+            cell.minimum(&[0], &mut budget).unwrap();
+            let branches = cell
+                .split_age_equality(&ages[0], &ages[1], &mut budget)
+                .unwrap();
+            if saturated {
+                assert_eq!(branches.len(), 3);
+            }
+            for (ready, expected) in points {
+                let fixed = cell
+                    .ready_projection(&ready, None, 1, &mut budget)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    fixed.len(),
+                    3,
+                    "zero and both original source origins remain fixed"
+                );
+                if saturated {
+                    assert!(
+                        fixed
+                            .iter()
+                            .skip(1)
+                            .all(|(_, value)| value.numerator().is_negative()),
+                        "large native saturated ages retain negative origins without clamping"
+                    );
+                }
+                let mut matching = Vec::new();
+                for (truth, branch) in &branches {
+                    let ordinary = branch.contains_ready(&ready, 1, &mut budget).unwrap();
+                    let reused = branch
+                        .contains_ready_with_projection(&fixed, &mut budget)
+                        .unwrap();
+                    assert_eq!(reused, ordinary);
+                    if reused {
+                        matching.push(*truth);
+                    }
+                }
+                assert_eq!(matching, expected.into_iter().collect::<Vec<_>>(),
+                    "the same fixed Ready must still satisfy EACH current strict cross-origin relation");
+            }
+        }
+        let saturated = CheckerRegion::from_places(&[2], &[ClockPlace::Saturated]).unwrap();
+        let (mut legacy, _) = LawCell::new(&saturated, &[0], &[2], 1, 1, &mut budget).unwrap();
+        legacy.minimum(&[0], &mut budget).unwrap();
+        let boundary = ClockValuation::new(vec![fraction(1, 1)]);
+        assert!(
+            legacy
+                .ready_projection(&boundary, None, 1, &mut budget)
+                .unwrap()
+                .is_none(),
+            "the legacy Above mapping keeps the strict saturation boundary"
+        );
+        let above = ClockValuation::new(vec![fraction(3, 2)]);
+        let fixed = legacy
+            .ready_projection(&above, None, 1, &mut budget)
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fixed.len(),
+            1,
+            "a forgotten Above value does not acquire a source origin"
+        );
+        assert!(legacy.contains_ready(&above, 1, &mut budget).unwrap());
+        assert!(legacy
+            .contains_ready_with_projection(&fixed, &mut budget)
+            .unwrap());
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn reused_ready_owner_preserves_original_vector_denial_empty_cell_and_cancel() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, _) =
+            LawCell::new_for_actual_ready(&region, &[0], &[2], 1, 1, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let ready = ClockValuation::new(vec![fraction(0, 1)]);
+        let fixed = cell
+            .ready_projection(&ready, None, 1, &mut budget)
+            .unwrap()
+            .unwrap();
+        let mut empty = cell.fork(&mut budget).unwrap();
+        empty
+            .bound(0, 0, &Integer::from(-1_i64), false, &mut budget)
+            .unwrap();
+        assert!(empty.relation.is_empty());
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
+        let bytes =
+            u64::try_from(cell.proposals[0] * std::mem::size_of::<(usize, Rational)>()).unwrap();
+        assert!(
+            matches!(cell.ready_projection(&ready, None, 1, &mut budget),
+            Err(Error::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
+                if bound == spent && actual == spent + bytes)
+        );
+        assert_eq!(
+            *budget.storage, spent,
+            "the original fixed-coordinate vector stops before allocation"
+        );
+        assert!(!empty
+            .contains_ready_with_projection(&fixed, &mut budget)
+            .unwrap());
+        assert_eq!(*budget.storage, spent);
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        for branch in [&cell, &empty] {
+            assert!(matches!(
+                branch.contains_ready_with_projection(&fixed, &mut budget),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+        }
+        assert!(matches!(
+            cell.ready_projection(&ready, None, 1, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(*budget.storage, spent);
     }
 
     #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
