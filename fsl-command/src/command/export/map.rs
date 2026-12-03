@@ -20,6 +20,8 @@ use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod hybrid;
+
 /// One authored clause of the program an obligation name may resolve to.
 pub(super) struct ClauseFact {
     pub(super) name: String,
@@ -677,8 +679,14 @@ pub(super) fn run(
             request.target,
             &module,
         )? {
-            Some((text, name_map, definitions)) => (text, name_map, definitions),
-            None => (
+            hybrid::Skeleton::Assembled(text, name_map, definitions) => {
+                (text, name_map, definitions)
+            }
+            hybrid::Skeleton::Unlowered(refusal) => {
+                unlowered = Some(refusal);
+                (String::new(), Vec::new(), 0)
+            }
+            hybrid::Skeleton::Absent => (
                 match request.target {
                     Target::Tla => format!("---- MODULE {module} ----\n====\n"),
                     Target::Lean => format!("namespace {module}\nend {module}\n"),
@@ -698,8 +706,8 @@ pub(super) fn run(
     })
 }
 
-/// Keep a hybrid model's declared mode space in a TLA+ export even when the
-/// selected claim depends on flow equations this mapper cannot state.
+/// Keep the selected hybrid's discrete model when its flow-dependent claim
+/// is unrepresented.
 #[implements("FSpec-FR-811-AC-7")]
 fn hybrid_mode_skeleton(
     graph: &Graph<'_>,
@@ -707,9 +715,9 @@ fn hybrid_mode_skeleton(
     requested: &[String],
     target: Target,
     module: &str,
-) -> Result<Option<(String, Vec<Value>, u64)>> {
+) -> Result<hybrid::Skeleton> {
     if target != Target::Tla {
-        return Ok(None);
+        return Ok(hybrid::Skeleton::Absent);
     }
     let selected: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
     let model_positions: BTreeSet<usize> = clauses
@@ -724,57 +732,12 @@ fn hybrid_mode_skeleton(
         })
         .collect();
     if model_positions.len() != 1 {
-        return Ok(None);
+        return Ok(hybrid::Skeleton::Absent);
     }
     let Some(&model_position) = model_positions.iter().next() else {
-        return Ok(None);
+        return Ok(hybrid::Skeleton::Absent);
     };
-    let model_node = graph.node(model_position);
-    let body = serde_json::to_value(&model_node.body)
-        .map_err(|_| internal("a hybrid model does not serialize"))?;
-    let references = body["members"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|member| member["name"] == "modes")
-        .and_then(|member| member["value"]["members"].as_array())
-        .ok_or_else(|| internal("a hybrid model has no mode list"))?;
-    let mut modes = Vec::new();
-    for reference in references {
-        let position = graph
-            .position_of(&reference["target"])
-            .ok_or_else(|| internal("a hybrid model mode names no node"))?;
-        let node = graph.node(position);
-        let declaration = serde_json::to_value(&node.declaration)
-            .map_err(|_| internal("a hybrid mode declaration does not serialize"))?;
-        let name = declaration["qualified_name"]
-            .as_array()
-            .and_then(|names| names.last())
-            .and_then(Value::as_str)
-            .ok_or_else(|| internal("a hybrid mode has no name"))?;
-        let (node_id, locus) = graph.locate(position)?;
-        modes.push((name.to_owned(), position, node_id, locus));
-    }
-    if modes.is_empty() {
-        return Err(internal("a hybrid model has no modes"));
-    }
-    let values = modes
-        .iter()
-        .map(|(name, _, _, _)| format!("\"{name}\""))
-        .collect::<Vec<_>>();
-    let mut name_map = Vec::with_capacity(modes.len());
-    let mut comments = Vec::with_capacity(modes.len());
-    for (name, _, node, locus) in &modes {
-        name_map.push(json!({"name": mangle("mode_", name), "node": node,
-            "region": [locus["start"], locus["end"]]}));
-        comments.push(format!("\\* fsl: {node} {}", locus));
-    }
-    let text = format!(
-        "---- MODULE {module} ----\n\n{}\nModes == {{{}}}\n\n====\n",
-        comments.join("\n"),
-        values.join(", ")
-    );
-    Ok(Some((text, name_map, 1)))
+    hybrid::lower(graph, model_position, requested, module)
 }
 
 /// Ensure a protocol-required temporal subject has the static role bindings

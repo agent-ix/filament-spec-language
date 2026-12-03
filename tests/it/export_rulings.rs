@@ -690,7 +690,18 @@ fn a_shared_closure_node_is_charged_once() {
                 let mut member = tla(obligations.clone());
                 member["limits"] = json!({"export.nodes": nodes});
                 let (exit, value) = export(&unit, true, member);
-                assert!(exit == 22 || exit == 21, "{exit}: {value}");
+                if exit == 22 {
+                    assert_eq!(value["export"]["status"], "incomplete", "{value}");
+                    assert_eq!(
+                        value["export"]["cause"],
+                        json!({"type": "limit-reached", "limit": "nodes",
+                            "value": nodes, "setting": "export.nodes"}),
+                        "{value}"
+                    );
+                } else {
+                    assert_eq!(exit, 0, "{value}");
+                    assert_eq!(value["export"]["status"], "assembled", "{value}");
+                }
                 exit != 22
             })
             .expect("the export assembles under some export.nodes")
@@ -757,11 +768,41 @@ fn an_unrepresented_claim_still_exports_its_model() {
         "{module}"
     );
     assert!(module.contains("Stopped"), "{module}");
-    for invented in ["Init ==", "Next ==", "Spec ==", "TypeOK =="] {
+    assert!(
+        module.contains("Init == (mode_Braking = \"Moving\" /\\ TRUE)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("VARIABLES mode_Braking, v_Braking_N_v, v_Braking_N_a"),
+        "{module}"
+    );
+    assert!(module.contains("jump_Braking_N_Moving_N_0 =="), "{module}");
+    assert!(module.contains("mode_Braking' = \"Stopped\""), "{module}");
+    assert!(module.contains("v_Braking_N_v' = (0)"), "{module}");
+    assert!(module.contains("UNCHANGED <<v_Braking_N_a>>"), "{module}");
+    assert!(
+        module.contains("CONSTANT flow_Braking_N_Moving_N_v(_, _, _)"),
+        "{module}"
+    );
+    for invented in ["Next ==", "Spec ==", "TypeOK =="] {
         assert!(!module.contains(invented), "{invented}: {module}");
     }
     let entries = value["export"]["name_map"].as_array().expect("a name map");
     assert!(entries.len() >= 2, "{value}");
+    for name in [
+        "Init",
+        "jump_Braking_N_Moving_N_0",
+        "flow_Braking_N_Moving_N_v",
+    ] {
+        assert!(
+            entries.iter().any(|entry| entry["name"] == name
+                && entry["node"].is_string()
+                && entry["region"]
+                    .as_array()
+                    .is_some_and(|region| region.len() == 2)),
+            "{name}: {value}"
+        );
+    }
 
     let with_unrelated = format!(
         "{BRAKING}hybrid Other using p {{ mode Hidden invariant {{ x >= 0 }} flow {{ x' = 0; }} }}\n"
@@ -774,4 +815,142 @@ fn an_unrepresented_claim_still_exports_its_model() {
         "{module}"
     );
     assert!(!module.contains("Hidden"), "{module}");
+}
+
+#[test]
+#[trace("FSpec-FR-811-AC-7", "FSpec-FR-812-AC-7", "FR-1035-AC-2")]
+fn a_hybrid_skeleton_preserves_initial_choices_guards_and_relational_resets() {
+    let unit = BRAKING
+        .replace(
+            "hybrid Braking using p {",
+            "hybrid Braking using p {\ninitial {\n\
+             mode Stopped when { v = 0 and a = 1 };\n\
+             mode Moving when { v = 8 and a = 2 };\n}\n",
+        )
+        .replace("reset { v = 0 }", "reset { v = 0 and a >= 1 }");
+    let mut member = tla(json!(["SlowEnough"]));
+    member["minimum_fidelity"] = json!("any");
+    let (exit, value) = export(&unit, false, member);
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        value["export"]["records"][0]["disposition"], "unrepresented",
+        "{value}"
+    );
+    assert_eq!(
+        value["export"]["records"][0]["regions"],
+        json!([]),
+        "{value}"
+    );
+    let module = text(&value);
+    let initial = module
+        .split("\n\n")
+        .find(|part| part.contains("Init =="))
+        .expect("Init");
+    assert!(initial.contains("mode_Braking = \"Stopped\""), "{initial}");
+    assert!(initial.contains("v_Braking_N_a = (1)"), "{initial}");
+    assert!(
+        initial.contains(" \\/ (mode_Braking = \"Moving\""),
+        "{initial}"
+    );
+    assert!(initial.contains("v_Braking_N_v = (8)"), "{initial}");
+    let jump = module
+        .split("\n\n")
+        .find(|part| part.contains("jump_Braking_N_Moving_N_0 =="))
+        .expect("the jump");
+    assert!(jump.contains("(v_Braking_N_v = (0))"), "{jump}");
+    assert!(jump.contains("v_Braking_N_v' = (0)"), "{jump}");
+    assert!(jump.contains("v_Braking_N_a' >= (1)"), "{jump}");
+    assert!(!jump.contains("UNCHANGED"), "{jump}");
+    assert!(!module.contains("Spec =="), "{module}");
+
+    let repeated = unit.replace(
+        "v >= 0 and v <= 20 and a >= 1 and a <= 2",
+        &format!("v >= 0{}", " and v >= 0".repeat(64)),
+    );
+    let run = |nodes: u64, work: Option<u64>| {
+        let mut member = tla(json!(["SlowEnough"]));
+        member["minimum_fidelity"] = json!("any");
+        member["limits"] = json!({"export.nodes": nodes});
+        if let Some(work) = work {
+            member["limits"]["export.work_units"] = json!(work);
+        }
+        export(&repeated, false, member)
+    };
+    let (exit, value) = run(4096, None);
+    assert_eq!(exit, 0, "{value}");
+    let definitions = u64::try_from(
+        text(&value)
+            .split("\n\n")
+            .filter(|part| !part.is_empty())
+            .count()
+            - 2,
+    )
+    .unwrap();
+    let (mut below, mut admitted) = (0_u64, 4096_u64);
+    while admitted - below > 1 {
+        let middle = below + (admitted - below) / 2;
+        let (exit, value) = run(middle, None);
+        match exit {
+            22 => below = middle,
+            0 => admitted = middle,
+            _ => panic!("unexpected classification outcome: {value}"),
+        }
+    }
+    let exact = admitted + definitions;
+    let (exit, value) = run(admitted, Some(exact));
+    assert_eq!(
+        exit, 0,
+        "the exact classification-plus-definition tariff: {value}"
+    );
+    let (exit, value) = run(admitted, Some(exact - 1));
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(
+        value["export"]["cause"],
+        json!({"type": "limit-reached",
+        "limit": "work_units", "value": exact - 1, "setting": "export.work_units"}),
+        "{value}"
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-817-AC-16")]
+fn an_unlowered_hybrid_predicate_has_a_typed_capability_refusal() {
+    let unit = BRAKING.replace("when { v = 0 }", "when { v / a = 0 }");
+    let mut member = tla(json!(["SlowEnough"]));
+    member["minimum_fidelity"] = json!("any");
+    let (exit, value) = export(&unit, false, member);
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(
+        value["export"]["refusal"]["code"], "unimplemented_capability",
+        "{value}"
+    );
+    assert_eq!(
+        value["export"]["refusal"]["cause"], "unimplemented-meaning",
+        "{value}"
+    );
+    assert_eq!(
+        value["export"]["refusal"]["construct"], "expression/binary",
+        "{value}"
+    );
+    assert!(value["export"]["refusal"]["node"].is_string(), "{value}");
+    assert!(value["export"]["refusal"]["locus"].is_object(), "{value}");
+    let locus = &value["export"]["refusal"]["locus"];
+    let start = usize::try_from(locus["start"].as_u64().unwrap()).unwrap();
+    let end = usize::try_from(locus["end"].as_u64().unwrap()).unwrap();
+    assert!(unit[start..end].contains("v / a"), "{value}");
+    assert_eq!(
+        locus["source"]["identity"], "test:w53:unit.native",
+        "{value}"
+    );
+    let node: Value =
+        serde_json::from_str(value["export"]["refusal"]["node"].as_str().unwrap()).unwrap();
+    assert!(
+        node["path"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|part| part == "filament.op.rational.div"),
+        "{node}"
+    );
+    assert!(value["export"]["target_text"].is_null(), "{value}");
 }
