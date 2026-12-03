@@ -208,6 +208,79 @@ fn through_decides_a_deadline_and_resumes_with_the_same_counted_call() {
 }
 
 #[test]
+#[trace("FR-643-AC-4", "FR-643-AC-10")]
+fn through_decided_checkpoint_keeps_its_original_reading() {
+    let world = world_source(SOURCE);
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 1)
+        .unwrap();
+    feed(&mut session, true, false, stamp(0, 1)).unwrap();
+    let step = session
+        .assert_through(stamp(250, 1), &Cancel::new())
+        .unwrap();
+    let settlement = step.statuses[0].1.settlement().unwrap().clone();
+    let reading = settlement.reading.as_ref().unwrap();
+    assert_eq!(settlement.step, 2);
+    assert_eq!(reading.horizon, MonitorStamp::Exact(stamp(250, 1)));
+    assert_eq!(reading.through, Some(stamp(250, 1)));
+    let saved = session.checkpoint().unwrap();
+    let open = || MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let restored = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        open(),
+        &limits(1),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), saved);
+    let mut altered: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    altered["clauses"][0]["reading"]
+        .as_object_mut()
+        .unwrap()
+        .remove("through");
+    altered["clauses"][0]["reading"]["horizon"] = serde_json::json!("0");
+    let invalid = MonitorState::from_bytes(serde_json::to_vec(&altered).unwrap());
+    assert!(matches!(
+        MonitorSession::resume(
+            world.unit.package(),
+            &invalid,
+            open(),
+            &limits(1),
+            &Cancel::new(),
+        ),
+        Err(StageFailure::Refused(MonitorRefusal::State { .. }))
+    ));
+    feed(&mut session, false, false, stamp(301, 1)).unwrap();
+    let later = session.checkpoint().unwrap();
+    let mut restored = MonitorSession::resume(
+        world.unit.package(),
+        &later,
+        open(),
+        &limits(1),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), later);
+    let continued = feed(&mut restored, false, false, stamp(302, 1)).unwrap();
+    assert_eq!(continued.statuses[0].1.settlement(), Some(&settlement));
+    assert_eq!(
+        continued.statuses[0].1.record().verdict,
+        MonitorVerdict::Violated
+    );
+}
+
+#[test]
 #[trace("FR-643-AC-10", "FR-642-AC-4")]
 fn timed_success_waits_for_finish_and_exact_fractional_stamps_are_retained() {
     let world = world_source(SOURCE);
@@ -339,7 +412,41 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
     feed(&mut session, true, false, stamp(0, 1)).unwrap();
     let saved = session.checkpoint().unwrap();
     let original: serde_json::Value = serde_json::from_slice(saved.as_bytes()).unwrap();
+    let open = || MonitorOpen {
+        clauses: clauses(&["Ack"]),
+        kind: MonitorTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &world.packages,
+        sources: &world.sources,
+        temporal_selections: &world.selections,
+    };
+    let restored = MonitorSession::resume(
+        world.unit.package(),
+        &saved,
+        open(),
+        &limits(1),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(restored.checkpoint().unwrap(), saved);
     for altered in [
+        {
+            let mut v = original.clone();
+            v["timed"] = serde_json::json!([v["timed"]["newest"], v["timed"]["through"]]);
+            v
+        },
+        {
+            let mut v = original.clone();
+            let mut clause: serde_json::Value =
+                serde_json::from_str(v["clauses"][0]["state"].as_str().unwrap()).unwrap();
+            clause["timed"] =
+                serde_json::json!([clause["timed"]["stamps"], clause["timed"]["through"]]);
+            v["clauses"][0]["state"] = serde_json::json!(serde_json::to_string(&clause).unwrap());
+            v
+        },
         {
             let mut v = original.clone();
             v.as_object_mut().unwrap().remove("timed");
@@ -372,23 +479,12 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
             v
         },
     ] {
-        let open = MonitorOpen {
-            clauses: clauses(&["Ack"]),
-            kind: MonitorTraceKind::Timed,
-            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
-            binding: None,
-            cover: None,
-            ledger: None,
-            packages: &world.packages,
-            sources: &world.sources,
-            temporal_selections: &world.selections,
-        };
         let state = MonitorState::from_bytes(serde_json::to_vec(&altered).unwrap());
         assert!(matches!(
             MonitorSession::resume(
                 world.unit.package(),
                 &state,
-                open,
+                open(),
                 &limits(1),
                 &Cancel::new()
             ),

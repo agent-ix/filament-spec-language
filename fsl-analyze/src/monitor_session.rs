@@ -17,6 +17,7 @@ use filament_exact::{Cancel, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure};
 use fsl_foundation::node_wire::node_key_to_text;
+use fsl_foundation::serde_object::Object;
 use fsl_foundation::setting::Setting;
 use fsl_package::number::ExactRational;
 use fsl_package::CheckedPackage;
@@ -1656,7 +1657,7 @@ impl<'a> MonitorSession<'a> {
         }
         session.seen = object["seen"].as_u64().ok_or_else(state_mismatch)?;
         if timed {
-            let timing: TimedCheckpoint =
+            let Object(timing): Object<TimedCheckpoint> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| state_mismatch())?;
             session.timed_newest = timing.newest;
             session.through = timing.through;
@@ -1794,10 +1795,10 @@ impl<'a> MonitorSession<'a> {
                     let reading = reading_from(&saved["reading"], session.request.kind)?;
                     if timed {
                         let (last, through) = decided.timed_bounds().ok_or_else(state_mismatch)?;
-                        let horizon = reading.through.or(last).ok_or_else(state_mismatch)?;
+                        let horizon = through.or(last).ok_or_else(state_mismatch)?;
                         if decided.cited() > session.seen
                             || reading.horizon != MonitorStamp::Exact(horizon)
-                            || reading.through.is_some_and(|value| through != Some(value))
+                            || reading.through != through
                             || last.is_some_and(|last| {
                                 session
                                     .timed_newest

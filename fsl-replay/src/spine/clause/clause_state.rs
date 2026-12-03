@@ -38,6 +38,7 @@ use fsl_eval::temporal::{
     InsufficientData, LetterTape, ObservedRun, StreamStop, TapeEntry, TapeLetter, TapeReading,
     TemporalOutcome,
 };
+use fsl_foundation::serde_object::Object;
 use fsl_foundation::source::Source;
 use fsl_package::number::ExactRational;
 use fsl_semantics::check::{AggregateWindow, FormulaNode, TemporalClauseNode, TemporalProfile};
@@ -2154,7 +2155,7 @@ impl<'a> ClauseState<'a> {
             return Err(mismatch());
         }
         if timed {
-            let timing: TimedCheckpoint<Vec<ExactRational>> =
+            let Object(timing): Object<TimedCheckpoint<Vec<ExactRational>>> =
                 serde_json::from_value(object["timed"].clone()).map_err(|_| mismatch())?;
             state.timed_stamps = timing.stamps;
             state.through = timing.through;
