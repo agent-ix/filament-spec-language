@@ -3303,7 +3303,11 @@ mod tests {
     }
 
     fn package_request(directory: &Path) -> PathBuf {
-        std::fs::write(directory.join("unit.native"), UNIT).expect("fixture source");
+        package_request_unit(directory, UNIT)
+    }
+
+    fn package_request_unit(directory: &Path, unit: &str) -> PathBuf {
+        std::fs::write(directory.join("unit.native"), unit).expect("fixture source");
         let compile_request = json!({"format":"native-compile/1","request":{
             "models":[],
             "program":{"source":{"file":"unit.native","authority":"agent-ix",
@@ -4987,16 +4991,11 @@ mod tests {
                     .unwrap();
                 let claim = package.requirement_rows().claim_context("Unused").unwrap();
                 let subject = package.subject().clone();
-                let error = if let Some(limit) = self.hybrid_limit {
-                    // Invoke the actual owner reader: this temporal fixture
-                    // has no hybrid model, so route_context correctly avoids
-                    // an unnecessary hybrid read.
-                    GeneratePackageItemError::HybridRead(fsl_package::read_hybrids(package.package(), limit)
-                        .err().expect("the real package reader must exhaust its visit bound"))
-                } else {
-                    package.route_context(row, 0, &subject, package.limits().read.work)
-                        .err().expect("the real retained allowance must stop projection")
-                };
+                if self.hybrid_limit.is_some() {
+                    assert!(package.requirement_rows().requires_hybrid_read(row).unwrap(), "the hybrid control must reach the actual hybrid owner");
+                }
+                let error = package.route_context(row, 0, &subject, self.hybrid_limit.unwrap_or(package.limits().read.work))
+                    .err().expect("the real retained allowance must stop projection");
                 if let Some(denied) = package.native_join_budget().first_unpaid() {
                     let budget = package.native_join_budget();
                     self.expected = Some(match denied.kind {
@@ -5102,6 +5101,23 @@ mod tests {
             assert_eq!(details["bound"], bound.to_string());
             assert_eq!(details["actual"], original_actual.to_string());
         }
+        // Reuse the Braking model of FR-447's package-owner fixture.
+        // A plain record temporal clause correctly performs no hybrid read.
+        let hybrid_directory = tempfile::tempdir().unwrap();
+        let hybrid_unit = format!("{UNIT}\n{}", r#"
+profile v = "filament.value.complete/v1";
+profile p = "filament.temporal.infinite-trace/v1";
+dimension Time;
+unit s : Time = rational(1, 1);
+hybrid Braking using p {
+  mode Moving invariant { v >= 0 and v <= 20 and a >= 1 and a <= 2 }
+    flow { v' = -a; a' = 0; t' = 1; }
+    transition to Stopped when { v = 0 } reset { v = 0 };
+  mode Stopped invariant { v = 0 }
+    flow { v' = 0; a' = 0; t' = 1; }
+}
+"#);
+        let hybrid_request = package_request_unit(hybrid_directory.path(), &hybrid_unit);
         let mut executor = LedgerProjection {
             project: true,
             work: 0,
@@ -5110,7 +5126,7 @@ mod tests {
             hybrid_limit: Some(0),
         };
         let result = generate_from_path(
-            &request,
+            &hybrid_request,
             None,
             &mut executor,
             &super::super::CommandLimits::generate(),
