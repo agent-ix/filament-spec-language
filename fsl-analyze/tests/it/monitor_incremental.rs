@@ -794,7 +794,7 @@ fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {
 }
 
 #[test]
-#[trace("FR-194-AC-2", "FR-820-AC-2", "FR-643-AC-8")]
+#[trace("FR-194-AC-2", "FR-820-AC-2", "FR-643-AC-8", "FR-504-AC-2")]
 fn a_progressed_aggregate_session_holds_only_its_position_window() {
     let source = UNIT.replace(
         "always[0,9] (count where holds(r.level = 2)",
@@ -831,7 +831,7 @@ fn a_progressed_aggregate_session_holds_only_its_position_window() {
     assert!(
         matches!(
             batch.disposition,
-            spine::ClauseDisposition::Temporal(spine::TemporalVerdict::PendingWindow { .. })
+            spine::ClauseDisposition::Temporal(spine::TemporalVerdict::PendingNextEvent { at: 0 })
         ),
         "{:?}",
         batch.disposition
