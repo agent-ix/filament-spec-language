@@ -4729,6 +4729,7 @@ fn settle_run_for_operation<'a>(
 /// # Errors
 /// Returns the original admission or negotiation refusal before visiting the operation.
 #[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-19", "FR-620-AC-20")]
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
@@ -4757,6 +4758,7 @@ pub fn with_admitted_analyze<'a, R>(
 }
 
 #[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-19")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,

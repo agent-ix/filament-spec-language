@@ -482,6 +482,7 @@ fn run_package(
 }
 
 #[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-19")]
 fn run_package_with<R>(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -1330,6 +1331,7 @@ pub fn analyze_with_providers_and_limits(
     clippy::too_many_arguments,
     reason = "The established analyze command arguments plus one scoped visitor preserve direct ownership and call-site parity."
 )]
+#[implements("FR-620-AC-20")]
 pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
@@ -1480,6 +1482,7 @@ impl<'a> AnalyzeExecution<'a> {
     clippy::too_many_arguments,
     reason = "The shared legacy command arguments include the operation identity needed by the Prove sibling route."
 )]
+#[implements("FSpec-FR-833-AC-2")]
 pub(super) fn run_with_operation(
     path: &Path,
     limits: RunLimits,
@@ -1583,6 +1586,7 @@ fn run_input(
     clippy::too_many_arguments,
     reason = "The existing source-intake arguments plus a scoped visitor retain the original stack-owned native context."
 )]
+#[implements("FR-620-AC-19", "FR-620-AC-20")]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1720,6 +1724,7 @@ pub(super) fn settle_items<'u>(
     clippy::too_many_arguments,
     reason = "The existing source-settlement arguments plus a scoped visitor retain the original native owners."
 )]
+#[implements("FR-620-AC-19")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,

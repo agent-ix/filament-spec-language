@@ -187,6 +187,7 @@ impl<'a> AnalyzeCompute<'a> {
     /// # Errors
     /// A stop retains the original operation error; the value must belong to `reader`.
     #[implements("FR-620-AC-21")]
+    #[implements("FR-620-AC-20", "FR-621-AC-33")]
     pub fn finish(
         self,
         reader: &AnalyzeReadContext<'_>,
@@ -310,6 +311,7 @@ impl<'a> AnalyzeReadContext<'a> {
     /// # Errors
     /// Preserves malformed, quota, context, unsupported-form and native evidence refusals.
     #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-33", "FR-621-AC-35")]
     pub fn read(
         &self,
         bytes: &[u8],
@@ -335,6 +337,7 @@ impl<'a> AnalyzeReadContext<'a> {
     /// # Errors
     /// Unsupported evidence and original native refusals leave `result` unchanged.
     #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-35", "FR-621-AC-36")]
     pub fn validate_fresh(
         &self,
         result: &RunResult,
@@ -356,6 +359,7 @@ impl<'a> AnalyzeReadContext<'a> {
     /// # Errors
     /// Preserves the reader/encoder's original typed refusal.
     #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-35")]
     pub fn encode(
         &self,
         result: &RunResult,
@@ -390,6 +394,7 @@ impl<'a> AnalyzeReadContext<'a> {
 
     #[ix_trace_rs::string_edge]
     #[implements("FR-621-AC-34")]
+    #[implements("FR-621-AC-33", "FR-621-AC-36")]
     fn validate(
         &self,
         bytes: &[u8],
