@@ -434,7 +434,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
 
 /// M06 run 7 (FR-103-AC-7): `self.placed` is kept and bound as the
 /// postcondition of `place`, with its source identity.
-#[trace("FR-103-AC-7", "FR-103-AC-13", "TC-993")]
+#[trace("FR-103-AC-7", "FR-103-AC-13", "TC-993", "FSpec-FR-154-AC-54")]
 #[test]
 fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let document = mutate_k2(|document| {
