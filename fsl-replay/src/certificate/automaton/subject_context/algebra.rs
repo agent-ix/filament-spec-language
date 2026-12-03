@@ -13,6 +13,7 @@ pub(super) use fsl_eval::automaton::{
 use quire_canonical::{Limits, Node, NodeRef};
 use serde_json::Value as Enc;
 use std::collections::BTreeMap;
+use ix_trace_rs::implements;
 const MAX_PATHS: usize = 1 << 16;
 
 pub(super) trait PolarityOps {
@@ -252,6 +253,7 @@ pub(super) trait ConfigurationOps {
     fn checker_enc(&self, max_bytes: u64) -> Result<Enc, KeyRefusal>;
 }
 impl ConfigurationOps for Configuration {
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     fn checker_enc(&self, max_bytes: u64) -> Result<Enc, KeyRefusal> {
         let obligations = self
             .obligations
@@ -281,6 +283,7 @@ impl ConfigurationOps for Configuration {
         ]))
     }
 }
+#[implements("FR-338-AC-4", "FR-338-AC-7")]
 pub(super) fn safety_enc(branches: &[Configuration], max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let branches = normal(branches, max_bytes)?
         .iter()
@@ -368,6 +371,7 @@ enum PastClass {
 impl FormulaShape {
     /// The shape of `formula`, or `None` when it holds a timed interval or
     /// more occurrences than the path bound.
+    #[implements("FR-338-AC-5", "FR-338-AC-7")]
     pub(super) fn of(formula: &CheckedFormula, root: Polarity) -> Option<Self> {
         struct Entry {
             path: Vec<u64>,
@@ -639,6 +643,7 @@ fn same_facts(
 /// occurrence merged to the one retained counter (the earliest deadline, the
 /// furthest extent, the union of offsets), and every branch an obligation-free
 /// branch subsumes removed.
+#[implements("FR-338-AC-4", "FR-338-AC-7")]
 pub(super) fn normal(
     branches: &[Configuration],
     max_bytes: u64,
@@ -698,6 +703,7 @@ pub(super) struct Reader<'s> {
 
 impl Reader<'_> {
     /// The configurations of a `["safety", branches]` state's `branches`.
+    #[implements("FR-338-AC-5", "FR-338-AC-7")]
     pub(super) fn branches(&self, branches: NodeRef<'_>) -> Result<Vec<Configuration>, KeyRefusal> {
         let parsed = set(branches, self.max_bytes, |branch| {
             self.configuration(branch)
@@ -723,6 +729,7 @@ impl Reader<'_> {
         Ok((Occurrence { path, polarity }, node))
     }
 
+    #[implements("FR-338-AC-5", "FR-338-AC-7")]
     pub(super) fn configuration(&self, branch: NodeRef<'_>) -> Result<Configuration, KeyRefusal> {
         let [obligations, past, windows, acceptance] =
             exactly(members(branch)?.into_iter()).ok_or(KeyRefusal::Members)?;
@@ -739,6 +746,7 @@ impl Reader<'_> {
     /// The cross-member rules of one configuration: one window per signed
     /// occurrence, no interval debt stored in both obligations and windows,
     /// and past memory for exactly the formula's past occurrences.
+    #[implements("FR-338-AC-5", "FR-338-AC-7")]
     fn coherent(&self, configuration: &Configuration) -> Result<(), KeyRefusal> {
         let mut windowed: Vec<&Occurrence> = Vec::new();
         for window in &configuration.windows {
@@ -803,6 +811,7 @@ impl Reader<'_> {
 
     /// A branch belongs to a least-fixed-point occurrence's acceptance set
     /// exactly when that occurrence is not carried from this position.
+    #[implements("FR-338-AC-5", "FR-338-AC-7")]
     fn membership(&self, configuration: &Configuration) -> Result<(), KeyRefusal> {
         for (path, node) in &self.shape.nodes {
             if !self.has_acceptance(node) {

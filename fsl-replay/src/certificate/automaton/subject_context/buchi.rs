@@ -10,6 +10,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 pub(super) use fsl_eval::automaton::{BuchiPhase, BuchiState};
 use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
+use ix_trace_rs::implements;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BuchiForm {
@@ -53,6 +54,7 @@ impl BuchiKeys {
     /// path bound, or `context` names another profile or an activation the
     /// clause does not have (`"origin"` is the bounded monitor's);
     /// [`TranslationRefusal::Key`] when the context does not encode.
+    #[implements("FR-338-AC-5")]
     pub fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -107,6 +109,7 @@ impl BuchiKeys {
     /// context's; [`KeyRefusal::Encoding`] when the key exceeds the identity
     /// byte budget; any other [`KeyRefusal`] when the facts, normalized as
     /// for a safety branch, are a state this context would refuse.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn key(&self, state: &BuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
         let (form, phase, branch) = match state {
             BuchiState::Elementary(branch) => (BuchiForm::Origin, None, branch),
@@ -140,6 +143,7 @@ impl BuchiKeys {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-338-AC-5")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
@@ -149,6 +153,7 @@ impl BuchiKeys {
     /// The Büchi state `body` encodes. `#[string_edge]`: reads an imported
     /// key's state tag and phase by their wire spelling.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-338-AC-5")]
     fn state(&self, body: NodeRef<'_>) -> Result<BuchiState, KeyRefusal> {
         let Node::Array(mut items) = body.node() else {
             return Err(KeyRefusal::Members);

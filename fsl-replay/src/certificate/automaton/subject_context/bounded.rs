@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned bounded recurrence, counted steps and canonical admission.
 use super::super::shape::closure_shape;
+use ix_trace_rs::implements;
 use super::context::{
     self, ascending, canonical, canonical_state_key, decimal, exactly, text, AutomatonStateKey,
     ContextActivation, KeyRefusal, NotTranslated, StateContext, TranslationRefusal,
@@ -20,6 +21,7 @@ pub(super) trait BoundedKindOps {
     fn checker_window(self) -> &'static str;
 }
 impl BoundedKindOps for BoundedKind {
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     fn checker_decide(self, remaining: u64, holds: bool) -> BoundedState {
         match (self, holds) {
             (BoundedKind::Eventually, true) => BoundedState::Accept,
@@ -29,6 +31,7 @@ impl BoundedKindOps for BoundedKind {
             }
         }
     }
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     fn checker_step(self, before: BoundedState, counted: bool, holds: bool) -> BoundedState {
         let BoundedState::Open { remaining } = before else {
             return before;
@@ -110,6 +113,7 @@ impl Bounded {
     /// a step-measured bounded profile or the infinite-trace one, or `on
     /// each` under a bounded profile, or `context` is not its own;
     /// [`TranslationRefusal::Key`] when the context does not encode.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -152,6 +156,7 @@ impl Bounded {
     }
 
     /// The state after position 0, whose atom is `holds`.
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     pub fn start(&self, holds: bool) -> BoundedState {
         self.decide(self.upper, holds)
     }
@@ -159,6 +164,7 @@ impl Bounded {
     /// The state after one more position from `before`, reached by a step
     /// that `counted` or not, whose atom is `holds`. A step that counts out
     /// of an exhausted window reads no letter, so `holds` is ignored there.
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     pub fn step(&self, before: BoundedState, counted: bool, holds: bool) -> BoundedState {
         self.kind.checker_step(before, counted, holds)
     }
@@ -172,6 +178,7 @@ impl Bounded {
     /// The state of an `on each` clause after position 0, whose atom is
     /// `holds` and which `activates` when its `when` condition holds (always
     /// when unguarded).
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     pub fn start_each(&self, holds: bool, activates: bool) -> BoundedState {
         self.read_each(None, holds, activates)
     }
@@ -184,6 +191,7 @@ impl Bounded {
     /// against the entry that survives, and only afterwards does an
     /// activation at this position add its own window, which includes it
     /// (FR-338 "Guarded `on each` activation").
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     pub fn step_each(
         &self,
         before: BoundedState,
@@ -237,6 +245,7 @@ impl Bounded {
     /// the closed boundary. An `on each` clause adds no activation at a
     /// false-extension position, so a surviving `always` extent discharges
     /// at its boundary into [`BoundedState::Idle`].
+    #[implements("FR-338-AC-6", "FR-338-AC-7")]
     pub fn terminal(&self, before: BoundedState) -> BoundedState {
         match (before, self.kind) {
             (BoundedState::Open { remaining: 0 }, BoundedKind::Always) if self.each => {
@@ -261,6 +270,7 @@ impl Bounded {
     /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
     /// budget; no truncated key is produced. [`KeyRefusal::Unreachable`] for
     /// [`BoundedState::Idle`] of a clause that is not `on each`.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn key(&self, state: BoundedState) -> Result<AutomatonStateKey, KeyRefusal> {
         if state == BoundedState::Idle && !self.each {
             return Err(KeyRefusal::Unreachable);
@@ -314,6 +324,7 @@ impl Bounded {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-338-AC-5")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
         let document =
             quire_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;

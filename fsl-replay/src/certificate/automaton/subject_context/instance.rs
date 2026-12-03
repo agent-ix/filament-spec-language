@@ -2,6 +2,7 @@
 //! Checker instancing over resolved checked declarations and the admitted model.
 
 use filament_exact::{Cancel, NodeKey, ValueType};
+use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -36,6 +37,7 @@ pub(crate) enum Translation {
 
 impl Translation {
     /// Resolve a carried native key before it participates in membership.
+    #[implements("FR-338-AC-25")]
     pub(crate) fn admits(&self, octets: &[u8]) -> bool {
         match self {
             Self::Safety(translation) => translation.admit(octets).is_ok(),
@@ -53,6 +55,7 @@ impl Translation {
 /// handling. Neither is a producer translation or a producer-selected identity.
 /// The model and input are the checker's admitted values, with the invocation's
 /// original reference ledger; this function creates no input, system or ledger.
+#[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-25", "FR-951-AC-1")]
 pub(crate) fn instances_for(
     item: &CheckItem<'_>,
     clause: Option<&CheckedTemporalClause>,

@@ -12,11 +12,13 @@ pub(super) use fsl_eval::automaton::{
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use quire_canonical::{Limits, Node, NodeRef};
 use serde_json::Value as Enc;
+use ix_trace_rs::implements;
 
 pub(super) fn text(value: impl Into<String>) -> Enc {
     Enc::String(value.into())
 }
 
+#[implements("FR-338-AC-4", "FR-338-AC-5")]
 pub(super) fn derived(root: ContextRoot) -> StateContext {
     StateContext {
         root,
@@ -41,6 +43,7 @@ pub(super) fn loop_termination(repeat: ProtocolNodeId) -> StateContext {
     derived(ContextRoot::LoopTermination(repeat))
 }
 
+#[implements("FR-338-AC-4", "FR-338-AC-5")]
 pub(crate) fn clause(
     clause: &CheckedTemporalClause,
     occurrence: OccurrenceKey,
@@ -49,6 +52,7 @@ pub(crate) fn clause(
     clause_with_property_form(clause, occurrence, binding, None)
 }
 
+#[implements("FR-338-AC-4", "FR-338-AC-5")]
 pub(crate) fn clause_from_source(
     node: &TemporalClauseNode,
     occurrence: OccurrenceKey,
@@ -63,6 +67,7 @@ pub(crate) fn clause_from_source(
     )
 }
 
+#[implements("FR-338-AC-4", "FR-338-AC-5")]
 pub(super) fn clause_with_property_form(
     clause: &CheckedTemporalClause,
     occurrence: OccurrenceKey,
@@ -110,6 +115,7 @@ pub(super) fn encoded(
     Ok((value, octets))
 }
 
+#[implements("FR-338-AC-4", "FR-338-AC-7")]
 pub(super) fn canonical_state_key(
     context: &quire_canonical::Document,
     state: Enc,
@@ -142,6 +148,7 @@ pub(super) fn canonical_state_key(
     .map(AutomatonStateKey::imported)
 }
 
+#[implements("FR-338-AC-5")]
 pub(super) fn admit_envelope<T>(
     context_octets: &[u8],
     max_bytes: u64,

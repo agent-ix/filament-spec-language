@@ -15,6 +15,7 @@ pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
 use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
+use ix_trace_rs::implements;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Safety {
@@ -78,6 +79,7 @@ impl Safety {
     /// [`TranslationRefusal::NotTranslated`] when the clause is not `always
     /// holds(A)` under infinite-trace or `context` names another profile;
     /// [`TranslationRefusal::Key`] when the context does not encode.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn reachable_invariant(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -122,6 +124,7 @@ impl Safety {
     ///
     /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
     /// budget; no truncated key is produced.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
         canonical_state_key(&self.context, state_encoding(state), self.max_bytes)
             .map_err(|_| KeyRefusal::Encoding)
@@ -133,6 +136,7 @@ impl Safety {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-338-AC-5")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
@@ -371,6 +375,7 @@ impl SafetyKeys {
     /// facts, after the earliest-deadline, furthest-extent, offset-union and
     /// obligation-free-subsumption normalization, are a state this context
     /// would refuse.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
         let key = canonical_state_key(
             &self.context,
@@ -389,6 +394,7 @@ impl SafetyKeys {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-338-AC-5")]
     pub fn admit(
         &self,
         octets: &[u8],
