@@ -4980,7 +4980,11 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
                         return Ok(Err(QuotientStop::Meter(incomplete.limit_kind)));
                     }
-                    let image = match self.system.permute_transition(&identity, generator) {
+                    let image = match self.system.permute_transition_with_identity(
+                        &identity,
+                        generator,
+                        run.product.identity,
+                    ) {
                         Ok(image) => image,
                         Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
                     };
