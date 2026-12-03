@@ -217,3 +217,7 @@ pub(super) fn execute(
         partition: Partition::Result,
     })
 }
+
+#[cfg(test)]
+#[path = "runtime_authority_component_tests.rs"]
+mod component_tests;

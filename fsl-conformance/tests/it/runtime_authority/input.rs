@@ -39,7 +39,7 @@ fn hex(digest: &[u8; 32]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-pub(super) fn fixture() -> Fixture {
+pub(super) fn assets() -> (Vec<u8>, &'static str) {
     let mut model: Value = serde_json::from_slice(include_bytes!(
         "../../../../examples/config-version/model.semantic-ir.json"
     ))
@@ -49,8 +49,6 @@ pub(super) fn fixture() -> Fixture {
     let field = frame["modifies"][0].clone();
     *frame = json!({"modifies":[],"modifies_receiver":[field],"creates":[],"deletes":[]});
     let model_bytes = serde_json::to_vec(&model).unwrap();
-    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()]).unwrap();
-    let source = SourceIdentity::new("agent-ix", "monitor-root");
     let text = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
         "profile v = \"filament.value.complete/v1\";\n",
@@ -65,6 +63,13 @@ pub(super) fn fixture() -> Fixture {
         "temporal C using t over (c: M::ConfigVersion) clock \"model-time\" on origin { ",
         "always (holds(c.versionNumber = 2) implies eventually[0 ms, 3 ms] holds(c.versionNumber = 3)) }\n"
     );
+    (model_bytes, text)
+}
+
+pub(super) fn fixture() -> Fixture {
+    let (model_bytes, text) = assets();
+    let packages = fsl_semantics::model::intake::package_input([model_bytes.as_slice()]).unwrap();
+    let source = SourceIdentity::new("agent-ix", "monitor-root");
     let target = MonitorTarget {
         counter: "counter".to_owned(),
         unit: "us".to_owned(),
