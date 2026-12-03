@@ -4414,18 +4414,15 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         if let filament_contract_model::CheckedLiteralValue::Rational {
             numerator,
             denominator,
-        } = literal.value
+        } = &literal.value
         {
             if self
                 .index
                 .node(literal.type_id)
                 .is_some_and(|node| has_form(node, WireTag::ScalarType, WireForm::Rational))
             {
-                let value = filament_exact::Rational::new(
-                    numerator.to_string().parse().map_err(|_| unsupported())?,
-                    denominator.to_string().parse().map_err(|_| unsupported())?,
-                )
-                .map_err(|_| unsupported())?;
+                let value = filament_exact::Rational::new(numerator.clone(), denominator.clone())
+                    .map_err(|_| unsupported())?;
                 let point = |value: &filament_exact::Integer| {
                     filament_exact::IntegerInterval::new(value.clone(), value.clone())
                         .map_err(|_| unsupported())
