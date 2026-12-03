@@ -304,7 +304,7 @@ impl PackageDeclarations {
             let source = match self.body_source(&key) {
                 Ok(source) => source,
                 Err(cause) => {
-                    refusals.push(dispatch_link(cause));
+                    refusals.push(dispatch_link(*cause));
                     continue;
                 }
             };
@@ -333,7 +333,7 @@ impl PackageDeclarations {
                 }
                 Ok(None) => {}
                 Err(cause) => {
-                    refusals.push(dispatch_link(cause));
+                    refusals.push(dispatch_link(*cause));
                     continue;
                 }
             }
@@ -567,11 +567,10 @@ impl PackageDeclarations {
             };
             let source = match clause {
                 Some(clause) if clause.kind == DeclaredClauseKind::Body => {
-                    self.body_source(&clause.declaration).map_err(Box::new)?
+                    self.body_source(&clause.declaration)?
                 }
                 Some(clause) => self
-                    .precondition_site(&clause.declaration)
-                    .map_err(Box::new)?
+                    .precondition_site(&clause.declaration)?
                     .and_then(|(_, source)| source),
                 None => None,
             };
@@ -580,16 +579,14 @@ impl PackageDeclarations {
             if let Some((span, _)) = clause
                 .filter(|clause| clause.kind == DeclaredClauseKind::Precondition)
                 .map(|clause| self.precondition_site(&clause.declaration))
-                .transpose()
-                .map_err(Box::new)?
+                .transpose()?
                 .flatten()
             {
                 self.synthesized_spans.insert(index, span);
             }
             if let Some(span) = clause
                 .map(|clause| self.clause_declaration_span(clause))
-                .transpose()
-                .map_err(Box::new)?
+                .transpose()?
                 .flatten()
             {
                 self.clause_declaration_spans.insert(index, span);
@@ -687,12 +684,15 @@ impl PackageDeclarations {
     /// Original authoring source of this exact resolved body, independent
     /// of labels shared by different source units.
     #[implements("FR-096-AC-1", "FR-302-AC-7")]
-    fn body_source(&self, key: &DeclarationKey) -> Result<Option<RawSourceRef>, DispatchLinkCause> {
+    fn body_source(
+        &self,
+        key: &DeclarationKey,
+    ) -> Result<Option<RawSourceRef>, Box<DispatchLinkCause>> {
         if let Some(source) = self.operation_body_sources.get(key) {
             return Ok(Some(source.clone()));
         }
         if self.operation_body(key).is_some() && self.sources.len() > 1 {
-            return Err(invariant(key.clone()));
+            return Err(Box::new(invariant(key.clone())));
         }
         // Legacy hand-built single-unit bodies have this genuine sole owner.
         Ok((self.operation_body(key).is_some()).then(|| self.source.clone()))
@@ -704,7 +704,7 @@ impl PackageDeclarations {
     fn precondition_site(
         &self,
         key: &DeclarationKey,
-    ) -> Result<Option<(Span, Option<RawSourceRef>)>, DispatchLinkCause> {
+    ) -> Result<Option<(Span, Option<RawSourceRef>)>, Box<DispatchLinkCause>> {
         let Some(clause) = self
             .unit_clauses_for(key)
             .into_iter()
@@ -715,7 +715,7 @@ impl PackageDeclarations {
         let source = match &clause.source_owner {
             Some(source) => Some(source.clone()),
             None if self.sources.len() <= 1 => Some(self.source.clone()),
-            None => return Err(invariant(key.clone())),
+            None => return Err(Box::new(invariant(key.clone()))),
         };
         Ok(Some((clause.spans.declaration, source)))
     }
@@ -727,7 +727,7 @@ impl PackageDeclarations {
     fn clause_declaration_span(
         &self,
         clause: &ModelClause,
-    ) -> Result<Option<(Span, Option<RawSourceRef>)>, DispatchLinkCause> {
+    ) -> Result<Option<(Span, Option<RawSourceRef>)>, Box<DispatchLinkCause>> {
         let Some(path) = clause.source_declaration.as_ref() else {
             return Ok(None);
         };
@@ -753,7 +753,7 @@ impl PackageDeclarations {
                 if matches!(site.as_ref(), Some((_, None)))
                     || (site.is_none() && self.sources.len() > 1)
                 {
-                    return Err(invariant(clause.declaration.clone()));
+                    return Err(Box::new(invariant(clause.declaration.clone())));
                 }
                 Ok(site)
             }
