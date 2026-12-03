@@ -2967,7 +2967,7 @@ fn recording_replay_keeps_its_real_byte_bound_and_admission_refusal() {
         replay_counterexample, ConformanceCounterexample, ConformanceReplay,
     };
     let world = World::new(
-        &unit(ORIGIN, "", "", "sequence Main { event First by w as (first: Boolean) { true }; event Work by w as (worked: Boolean) { true }; }"),
+        &unit(ORIGIN, "", "", "sequence Main { event First by w as (firstValue: Boolean) { true }; event Work by w as (worked: Boolean) { true }; }"),
         &["c"], &[0],
     );
     let subject = world.subject();
