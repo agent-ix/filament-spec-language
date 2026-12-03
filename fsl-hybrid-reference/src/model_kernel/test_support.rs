@@ -1,40 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Original checked empty-package fixture for direct term controls.
+//! Original checked source fixture for direct term controls.
 
-use filament_exact::{Meter, Value};
-use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_foundation::source::{Source, SourceIdentity};
-use fsl_semantics::check::{PackageDeclarations, Reward, RewardEvaluationFailure, RewardEvaluator};
+use filament_exact::Cancel;
+use fsl_foundation::source::SourceIdentity;
 use fsl_semantics::CheckedGraph;
 
-struct NoRewards;
-
-impl RewardEvaluator for NoRewards {
-    fn evaluate(
-        &self,
-        _: &CheckedGraph,
-        _: &Reward,
-        _: Vec<Value>,
-        _: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        panic!("the empty source fixture declares no reward");
-    }
-}
-
 pub(super) fn graph() -> CheckedGraph {
-    let source = Source::read_typed(
-        SourceIdentity::new("test", "direct-hybrid-source"),
-        "direct.native",
-        b"",
-        1,
+    let source = SourceIdentity::new("test", "direct-hybrid-source");
+    let bytes = br#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+record Anchor { value: Boolean; }
+"#;
+    let cancel = Cancel::new();
+    let limits = fsl_replay::spine::SpineLimits::default();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
+    let dependencies = fsl_replay::spine::DependencyInput::default();
+    let parsed = fsl_replay::spine::parse(
+        &fsl_replay::spine::ParseRequest {
+            source: &source,
+            path: "direct.native",
+            bytes,
+        },
+        limits.source,
+        &cancel,
     )
-    .unwrap_or_else(|_| panic!("original source bytes"));
-    PackageDeclarations::new(
-        source.reference().clone(),
-        "direct-hybrid-source",
-        IdentityLimits::default(),
+    .expect("the authored source parses")
+    .into_value();
+    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
+        .expect("the source has no model inputs")
+        .into_value();
+    fsl_replay::spine::check(
+        &parsed,
+        "direct-hybrid-source".to_owned(),
+        &models,
+        &dependencies,
+        limits,
+        &cancel,
     )
-    .check(CheckMode::Linked, CheckingLimits::default(), &NoRewards)
-    .expect("empty original package checks")
+    .expect("the authored record checks")
+    .into_value()
+    .package()
+    .graph()
+    .clone()
 }
