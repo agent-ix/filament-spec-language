@@ -109,6 +109,7 @@ impl Tri {
 
 /// Why evaluation stopped before a value.
 pub(super) enum Stop {
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
     Incomplete(Incomplete),
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// A condition the clause reads was refused at this position.
@@ -123,6 +124,7 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::NativeConstruction(outcome) => Self::NativeConstruction(outcome),
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
@@ -403,6 +405,8 @@ pub struct DecisiveAtom {
 /// Why the descent to the decisive atom stopped before it found one.
 #[derive(Debug)]
 pub enum DecisiveStop {
+    /// The original native failure encountered by the actual descent.
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
     /// The descent's visits exhausted the run's meter.
     Incomplete(Incomplete),
     /// The atom returned a semantic family incomplete result.
@@ -508,6 +512,7 @@ fn run_goal<L: TemporalLetters>(
         Err(Stop::ConditionRefused(at)) => Err(TemporalRefusal::ConditionRefused { at }),
         Err(Stop::WindowLimit(limit)) => Ok(TemporalOutcome::WindowLimitReached(limit)),
         Err(Stop::Window(refusal)) => Err(TemporalRefusal::Window(refusal)),
+        Err(Stop::NativeConstruction(outcome)) => Err(TemporalRefusal::NativeConstruction(outcome)),
         Err(Stop::Encoding(error)) => Err(TemporalRefusal::Encoding(error)),
         Err(Stop::Fault(internal)) => Err(TemporalRefusal::Fault(internal)),
     }
@@ -1192,6 +1197,7 @@ impl<'a> Evaluator<'a> {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn descend(&mut self, at: i128) -> DecisiveSearch {
         self.descend_from(at).map_err(|stop| match stop {
+            Stop::NativeConstruction(outcome) => DecisiveStop::NativeConstruction(outcome),
             Stop::Incomplete(incomplete) => DecisiveStop::Incomplete(incomplete),
             Stop::FamilyIncomplete(cause) => DecisiveStop::FamilyIncomplete(cause),
             Stop::Encoding(error) => DecisiveStop::Encoding(error),

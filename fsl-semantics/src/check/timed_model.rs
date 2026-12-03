@@ -4454,6 +4454,8 @@ struct ResetCut {
     requires: Vec<(ClockId, bool)>,
     /// Each requirement's span, beside `requires`.
     require_spans: Vec<Span>,
+    // Captured by the original conjunct classifier, never reconstructed at S4.
+    presence_only: bool,
 }
 
 /// FR-230 "Selection": each literal slot a reset names keeps its own
@@ -4568,6 +4570,7 @@ fn post_presence(located: &Located<'_>, id: ExprId) -> Option<(ClockId, bool)> {
 /// and unions").
 #[implements("FR-230-AC-11")]
 #[implements("FR-230-AC-67")]
+#[implements("FSpec-FR-322-AC-267")]
 fn resets(
     located: &Located<'_>,
     clause: &StateClauseDeclaration,
@@ -4581,6 +4584,7 @@ fn resets(
     // A quantifier reading its elements' presences in a form this slice
     // does not read: a requirement, never a write (FSpec FR-415-AC-21).
     let top = conjuncts(located);
+    let conjunct_count = top.len();
     if let Some(query) = located
         .form
         .expression
@@ -4825,6 +4829,7 @@ fn resets(
         cut.leaves.insert(conjunct, ExprNode::Boolean(true));
         cut.resets.push(ResetDraft::single(clock, value, span));
     }
+    cut.presence_only = !cut.requires.is_empty() && cut.requires.len() == conjunct_count;
     Ok(cut)
 }
 
@@ -5332,6 +5337,7 @@ fn unchecked_selector(
 /// One state clause, its clocks read out: a precondition's guard parts or a
 /// postcondition's resets, and the clause body with each clock constraint
 /// and reset replaced by the Boolean it contributes to the data reading.
+#[implements("FSpec-FR-322-AC-267")]
 fn read_clause(
     clause: &mut StateClauseDeclaration,
     clocks: &Clocks<'_>,
@@ -5423,8 +5429,11 @@ fn read_clause(
     clause.spans.body = rewritten.spans;
     // A postcondition's presence requirement stays in its body, read
     // through its place (FSpec FR-322 `CW-05`).
-    if matches!(&read, ClauseClocks::Resets(cut) if !cut.requires.is_empty()) {
-        clause.presence_places = presence_places(&clocks.fields);
+    if let ClauseClocks::Resets(cut) = &read {
+        clause.presence_only_postcondition = cut.presence_only;
+        if !cut.requires.is_empty() {
+            clause.presence_places = presence_places(&clocks.fields);
+        }
     }
     Ok(read)
 }

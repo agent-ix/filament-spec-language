@@ -354,6 +354,12 @@ impl Refusal {
 /// Why no script was written (FR-315 Outputs).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum SmtEncodingRefusal {
+    /// The original native constructor could not allocate these bytes.
+    #[error("resource_exhausted/allocation-failed: {requested} bytes")]
+    Allocation {
+        /// Bytes requested by the original physical allocation.
+        requested: usize,
+    },
     /// The item or the subject uses a construct the encoding has no form
     /// for, or a size limit passed.
     #[error("{0}")]
@@ -390,6 +396,13 @@ impl From<Refusal> for SmtEncodingRefusal {
 }
 
 impl SmtEncodingRefusal {
+    pub(crate) fn native_construction(stop: crate::simulation::ExpansionStop) -> Self {
+        match stop.allocation_requested {
+            Some(requested) => Self::Allocation { requested },
+            None => Self::fault("ordinary-native-reservation-never-denies"),
+        }
+    }
+
     /// A broken invariant of a well-formed request, named by `invariant`.
     pub const fn fault(invariant: &'static str) -> Self {
         Self::Fault(InternalFault::new("smt-encoding", invariant))
@@ -399,6 +412,7 @@ impl SmtEncodingRefusal {
     pub const fn code(&self) -> Option<&'static str> {
         match self {
             Self::Refused(refusal) => Some(refusal.code()),
+            Self::Allocation { .. } => Some("resource_exhausted"),
             Self::Fault(_) => None,
         }
     }
@@ -408,6 +422,7 @@ impl SmtEncodingRefusal {
     pub const fn row(&self) -> u8 {
         match self {
             Self::Refused(refusal) => refusal.row(),
+            Self::Allocation { .. } => 0,
             Self::Fault(_) => 0,
         }
     }

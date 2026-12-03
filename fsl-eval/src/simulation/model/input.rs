@@ -1481,6 +1481,25 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// route, the package route through [`CheckedPackageEvaluation`] over the
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
+    /// Read an aggregate consuming component through the existing expression evaluator.
+    /// An absent optional filter is `None`.
+    ///
+    /// # Errors
+    /// The original expression call, exact-use or native allowance refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure>;
     /// Evaluate an exact eventuality's predicate at its authenticated claim
     /// occurrence, reading a source body or an admitted package projection.
     ///
@@ -2423,6 +2442,24 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    #[implements("FR-531-AC-76")]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_aggregate_component(
+            self, clause, slot, over, captures, objects, meter, context,
+        )
+    }
     fn evaluate_probability_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -3162,6 +3199,24 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
 };
 
 impl ModelEvaluator for BarePackage<'_> {
+    #[implements("FR-531-AC-76")]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_aggregate_component(
+            self, clause, slot, over, captures, objects, meter, context,
+        )
+    }
     #[implements("FR-940-AC-39")]
     fn evaluate_probability_predicate(
         &self,
@@ -4750,18 +4805,36 @@ mod tests {
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         assert_eq!(
             source
-                .state_key(&source.initial_states()[0], identity)
+                .state_key(
+                    &source
+                        .initial_states()
+                        .expect("the fixture native initial domain constructs")[0],
+                    identity
+                )
                 .unwrap(),
             admitted
-                .state_key(&admitted.initial_states()[0], identity)
+                .state_key(
+                    &admitted
+                        .initial_states()
+                        .expect("the fixture native initial domain constructs")[0],
+                    identity
+                )
                 .unwrap()
         );
         assert!(source
-            .invariant_findings_at(&source.initial_states()[0])
+            .invariant_findings_at(
+                &source
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .is_empty());
         assert!(admitted
-            .invariant_findings_at(&admitted.initial_states()[0])
+            .invariant_findings_at(
+                &admitted
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .is_empty());
         let mut mixed = prepared.input();
@@ -4811,7 +4884,11 @@ mod tests {
         assert_runtime_catalog_owner(&system, &catalog);
         assert!(system.input().source_read.is_none());
         assert!(system
-            .invariant_findings_at(&system.initial_states()[0])
+            .invariant_findings_at(
+                &system
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .is_empty());
         assert_eq!(graph.graph().keys(), original_nodes);
@@ -4847,7 +4924,14 @@ mod tests {
             &owners,
             second.input().normalized_models().unwrap()
         ));
-        let observed = first.observe(first.initial_states()[0].state()).unwrap();
+        let observed = first
+            .observe(
+                first
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+                    .state(),
+            )
+            .unwrap();
         assert!(std::ptr::eq(
             first.observation_environment(&observed).unwrap(),
             observed.environment()

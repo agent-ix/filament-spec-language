@@ -165,6 +165,7 @@ fn the_state_at_the_horizon_is_evaluated_without_expanding_it() {
 #[test]
 fn a_stopped_or_cancelled_horizon_evaluation_is_reported_undetermined() {
     let broken = ExpansionStop {
+        allocation_requested: None,
         cause: filament_semantic_value::catalog::CatalogCode::new(
             "runtime_invariant",
             "established-invariant-broken",

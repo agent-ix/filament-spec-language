@@ -17,6 +17,8 @@ use num_integer::Integer as _;
 /// A limit that stopped integer-clock graph expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DigitalGraphLimit {
+    /// The original native construction failed physically, rather than reaching a limit.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// Maximum number of states.
     States(u64),
     /// Maximum number of transitions, including one-unit delay edges.
@@ -99,7 +101,10 @@ pub fn explore_digital_state_graph(
     };
     let mut indices = StateKeyMap::<usize>::default();
     let mut queue = VecDeque::new();
-    for initial in timed.initial() {
+    for initial in timed
+        .initial()
+        .map_err(DigitalGraphLimit::NativeConstruction)?
+    {
         let state = capped(initial, &cap);
         let index = insert_state(
             timed,
@@ -302,6 +307,9 @@ fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rational> {
 
 fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
     match stop {
+        TimedStop::Expansion(stop) if stop.allocation_requested.is_some() => {
+            DigitalGraphLimit::NativeConstruction(stop)
+        }
         TimedStop::MaxClocks { max_clocks } => DigitalGraphLimit::Clocks(max_clocks),
         TimedStop::Undefined(_) => DigitalGraphLimit::UndefinedGuard,
         TimedStop::Undecided(reading)

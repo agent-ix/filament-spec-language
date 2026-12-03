@@ -134,7 +134,10 @@ pub(crate) fn allocation_refusal(record: &AdmissionRecord) -> super::super::Refu
         .and_then(|value| value.parse().ok())
     {
         Some(requested) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
-            super::super::Refusal::Allocation(requested)
+            super::super::Refusal::Allocation {
+                requested,
+                location: None,
+            }
         }
         _ => super::super::Refusal::Failed(super::super::items::BROKEN),
     }
@@ -859,11 +862,14 @@ mod tests {
         assert_eq!(replay.code().as_str(), "resource_exhausted");
         assert_eq!(replay.cause(), Some("allocation-failed"));
         let refusal = super::super::super::items::model_refusal(
-            &crate::model_check::ModelCheckRefusal::Admission(Box::new(allocation_failure(422))),
+            crate::model_check::ModelCheckRefusal::Admission(Box::new(allocation_failure(422))),
         );
         assert!(matches!(
             refusal,
-            super::super::super::Refusal::Allocation(422)
+            super::super::super::Refusal::Allocation {
+                requested: 422,
+                location: None
+            }
         ));
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal(&replay);
         assert_eq!(outcome.category().exit_code(), 22);

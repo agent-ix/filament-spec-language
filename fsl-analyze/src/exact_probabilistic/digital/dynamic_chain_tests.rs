@@ -17,7 +17,10 @@ fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
         .claim(name)
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let fire = timed.delay(&initial, &one()).unwrap().unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(

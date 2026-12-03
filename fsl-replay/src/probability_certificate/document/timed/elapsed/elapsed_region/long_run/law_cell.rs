@@ -73,7 +73,7 @@ impl Budget<'_> {
                 &mut admission,
                 self.cancel,
             )
-            .map_err(|error| admission.refusal(error))
+            .map_err(|error| admission.expansion_refusal(error))
     }
 
     #[implements("FR-204-AC-45")]

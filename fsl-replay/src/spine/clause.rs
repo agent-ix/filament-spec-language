@@ -903,6 +903,27 @@ impl ClauseDisposition {
         }
     }
 
+    /// Move a native construction failure out before discarding this disposition.
+    /// The hollow replacement is destroyed only; it is never a semantic output.
+    #[implements("FR-356-AC-14", "FR-643-AC-12")]
+    pub(crate) fn take_native_construction(
+        &mut self,
+    ) -> Option<fsl_eval::simulation::model::ClauseOutcome> {
+        let mut current = self;
+        while let Self::ConsumingSlot { original, .. } = current {
+            current = original.as_mut();
+        }
+        match current {
+            Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
+                Some(core::mem::replace(
+                    outcome,
+                    fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// Move an admission failure out before this disposition is discarded or
     /// replaced. The hollow fault is never an emitted result.
     #[implements("FR-356-AC-14")]
@@ -1380,6 +1401,9 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// The original physical allocation failure, with its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// Canonical identity encoding preserved the selected caller allowance.
     #[error(transparent)]
     Encoding(fsl_eval::simulation::EncodingRefusal),
@@ -1455,6 +1479,7 @@ impl TemporalTraceRefusal {
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
+            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::SameStampOrderUnavailable { .. }

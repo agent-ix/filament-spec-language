@@ -114,7 +114,16 @@ pub fn check_state_graph(
     let simulation = request.subject.simulation();
     let budgets = Budgets::of(&simulation);
     let system = admit(simulation, &request.subject.proof_bounds)?;
-    if request.claim.over().is_none() && system.initial().is_empty() {
+    if request.claim.over().is_none()
+        && system
+            .try_initial()
+            .map_err(|stop| {
+                ClosureRefusal::from_not_simulated(
+                    fsl_eval::simulation::NotSimulated::native_construction(stop),
+                )
+            })?
+            .is_empty()
+    {
         return Err(ClosureRefusal::NoInitialState);
     }
     // FR-125 Instancing orders these refusals through `claim_instances`:
@@ -323,7 +332,9 @@ impl Check<'_, '_> {
     fn run(&self, form: &StateGraphForm) -> Step<()> {
         self.poll()?;
         let mut initial = StateKeyMap::default();
-        for state in self.system.initial() {
+        for state in self.system.try_initial().map_err(|stop| {
+            super::check::expansion_halt(&stop, self.budgets, Checker::StateGraph)
+        })? {
             let (bytes, _) = self.system.state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),

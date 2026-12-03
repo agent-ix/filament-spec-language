@@ -153,7 +153,7 @@ impl Context<'_, '_, '_> {
             }
         }
         let system = self.system;
-        let [initial] = system.initial_states() else {
+        let [initial] = system.initial_states()? else {
             return Err(Error::Unsupported);
         };
         self.fixed(initial)?;
@@ -169,7 +169,7 @@ impl Context<'_, '_, '_> {
                 &mut admission,
                 self.cancel,
             )
-            .map_err(|error| admission.refusal(error))
+            .map_err(|error| admission.expansion_refusal(error))
     }
 
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
@@ -976,7 +976,11 @@ pub(super) mod tests {
                 bounded,
                 true,
                 |timed, original, limits, cancel, meter, storage| {
-                    let initial = timed.initial().pop().unwrap();
+                    let initial = timed
+                        .initial()
+                        .expect("the fixture initial domain constructs")
+                        .pop()
+                        .unwrap();
                     let caps = place_caps(timed, 1).unwrap();
                     let region =
                         CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
@@ -1068,7 +1072,11 @@ pub(super) mod tests {
         );
         let mut meter = limits.accounting_meter(&cancel);
         let mut storage = 0;
-        let initial = timed.initial().pop().unwrap();
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .pop()
+            .unwrap();
         let caps = place_caps(&timed, 1).unwrap();
         let region = CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();
         assert_eq!(memberships(&timed, original, 1, &caps, &[(initial.discrete(), &region)], limits, &cancel, &mut meter, &mut storage).unwrap(), Some(vec![false]),
@@ -1082,7 +1090,11 @@ pub(super) mod tests {
             true,
             true,
             |timed, original, mut limits, cancel, meter, storage| {
-                let initial = timed.initial().pop().unwrap();
+                let initial = timed
+                    .initial()
+                    .expect("the fixture initial domain constructs")
+                    .pop()
+                    .unwrap();
                 let caps = place_caps(timed, 1).unwrap();
                 let region =
                     CheckerRegion::from_valuation(initial.clocks().values(), &caps, 1).unwrap();

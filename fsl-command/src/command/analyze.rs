@@ -55,6 +55,7 @@ fn receipt_failure(
     match error.into_analyze_error() {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -630,6 +631,9 @@ fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
         }
         PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
             reference_output_cause(error)
+        }
+        PackageRunError::Document(AnalyzeDocumentError::NativeConstruction(outcome)) => {
+            native_construction_cause(outcome)
         }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
         PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
@@ -1804,6 +1808,7 @@ pub(super) fn settle_items<'u>(
     reason = "The existing source-settlement arguments plus a scoped visitor retain the original native owners."
 )]
 #[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-17")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1852,6 +1857,16 @@ fn with_settled_items<'u, R>(
         &binding,
         &routed.limits,
     );
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     if resolved.iter().any(|resolved| match resolved {
         ResolvedItem::Claim(claim) => {
             fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
@@ -1866,16 +1881,6 @@ fn with_settled_items<'u, R>(
             "a selected function-target replay requires the caller-selected invocation DocumentRef",
         ));
     }
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -1931,6 +1936,7 @@ fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
         AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
             RunCause::AnalyzeFault
         }
@@ -2755,5 +2761,20 @@ mod diagnostic_grant_intake_tests {
                 );
             }
         }
+    }
+}
+
+pub(super) fn native_construction_cause(
+    outcome: fsl_eval::simulation::model::ClauseOutcome,
+) -> RunCause {
+    match outcome {
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        } => RunCause::NativeConstruction {
+            requested,
+            location,
+        },
+        _ => RunCause::AnalyzeFault,
     }
 }

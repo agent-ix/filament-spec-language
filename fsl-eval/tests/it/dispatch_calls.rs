@@ -30,7 +30,6 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
-use filament_semantic_value::temporal::StateClauseKind;
 use fsl_eval::value::{CheckedPackageEvaluation, QualifiedName};
 use fsl_forms::{
     BinaryOperator, ClauseKind, DeclarationSpans, DeclaredClauseKind, Expression, ExpressionSpans,
@@ -47,7 +46,7 @@ use fsl_semantics::check::{
 use fsl_semantics::check::{
     AdmittedModel, CheckCause, DispatchCandidate, DispatchFunctionRole, DispatchOperation,
     DispatchTable, InvalidDispatchDeclaration, ModelClause, PackageDeclarations,
-    SemanticCheckRefusal, StateClauseDeclaration,
+    SemanticCheckRefusal,
 };
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -2502,29 +2501,47 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
     let profile_identity = fsl_semantics::value::DefinitionRole::Root
         .identity()
         .to_owned();
-    let add_invariant = |name: &str, body: Expression| StateClauseDeclaration {
-        kind: StateClauseKind::Invariant,
-        name: name.to_owned(),
-        source_owner: None,
-        name_span: Span { start: 0, end: 0 },
-        authored_operation: None,
-        selection: AuthoredProfileSelection {
-            selection: filament_semantic_value::selection::ProfileSelection {
-                alias: "v".to_owned(),
-                identity: profile_identity.clone(),
-            },
-            span: Span { start: 0, end: 0 },
-            identity_span: Span { start: 0, end: 0 },
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "d01-invariant"),
+        "dispatch-invariant.native",
+        br#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+object A {}
+invariant I using v on A at current { true }
+"#,
+        fsl_cst::Limits::default(),
+    )
+    .expect("the invariant source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let mut invariant_template = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        fsl_forms::build_unit(&parsed).expect("the invariant forms build"),
+        fsl_semantics::model::intake::SelectedModels::default(),
+        Vec::new(),
+    )
+    .expect("the original assembler creates the invariant")
+    .state_clauses
+    .pop()
+    .expect("the invariant is retained");
+    invariant_template.source_owner = None;
+    invariant_template.name_span = Span { start: 0, end: 0 };
+    invariant_template.context = a_type.clone();
+    invariant_template.selection = AuthoredProfileSelection {
+        selection: filament_semantic_value::selection::ProfileSelection {
+            alias: "v".to_owned(),
+            identity: profile_identity.clone(),
         },
-        context: a_type.clone(),
-        operation: None,
-        operation_key: None,
-        execution_point: None,
-        context_population: None,
-        frame_population: None,
-        spans: expression_spans(&body),
-        presence_places: Vec::new(),
-        body,
+        span: Span { start: 0, end: 0 },
+        identity_span: Span { start: 0, end: 0 },
+    };
+    let add_invariant = |name: &str, body: Expression| {
+        let mut clause = invariant_template.clone();
+        clause.name = name.to_owned();
+        clause.spans = expression_spans(&body);
+        clause.body = body;
+        clause
     };
     declarations_a.state_clauses.extend([
         add_invariant("D01Invariant", invariant),

@@ -105,7 +105,10 @@ fn with_rich_step(
             release.task().to_owned(),
             release.operation().key().clone(),
         )]);
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let step = timed
         .guarded_steps(initial.discrete())
         .unwrap()
@@ -545,7 +548,10 @@ fn paid_step_copy_keeps_opaque_transition_arguments_and_collection_carries() {
     )
     .unwrap();
     let timed = TimedSystem::new(&held, "M").unwrap();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let step = timed.guarded_steps(initial.discrete()).unwrap().remove(0);
     assert!(
         !step.transition().arguments().is_empty(),
@@ -577,7 +583,10 @@ fn paid_step_copy_keeps_opaque_transition_arguments_and_collection_carries() {
     )
     .unwrap();
     let timed = TimedSystem::new(&held, "M").unwrap();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let step = timed.guarded_steps(initial.discrete()).unwrap().remove(0);
     assert!(
         !step.carries().is_empty(),
@@ -640,7 +649,10 @@ fn with_native_drawn_steps(
     )
     .unwrap();
     let timed = TimedSystem::new(&held, "M").unwrap();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let steps = timed.guarded_steps(initial.discrete()).unwrap();
     let actions = held.actions(initial.discrete()).unwrap().unwrap();
     assert_eq!(

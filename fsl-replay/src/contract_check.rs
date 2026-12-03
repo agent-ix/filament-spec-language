@@ -1087,22 +1087,23 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// The initial-state cases the form reads: every initial state of the
     /// subject for an invariant and a simulation's initial-state rule, none
     /// otherwise.
-    pub fn initial_cases(&self) -> Vec<ContractCase> {
+    pub fn initial_cases(&self) -> Result<Vec<ContractCase>, ContractCheckError> {
         let reads = match &self.claim.target {
             Target::Invariant { .. } => true,
             Target::Simulation { row, .. } => row.is_none(),
             _ => false,
         };
         if !reads {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        self.concrete
-            .initial_states()
+        Ok(self
+            .concrete
+            .initial_states()?
             .iter()
             .cloned()
             .enumerate()
             .map(|(index, state)| ContractCase::Initial(index, state))
-            .collect()
+            .collect())
     }
 
     /// The pre-states of the declared types the form reads; `None` when it
@@ -1139,11 +1140,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     pub fn evaluate(&self, case: &ContractCase) -> Result<CaseVerdict, InternalFault> {
         let evaluated = match self.violations(case, None) {
             Ok(evaluated) => evaluated,
-            Err(Stop::Expansion(stop)) if stop.is_internal_failure() => {
+            Err(ContractCheckError::Expansion(stop)) if stop.is_internal_failure() => {
                 return Err(fault("contract-evaluation-invariant"));
             }
-            Err(Stop::Expansion(stop)) => return Ok(CaseVerdict::Stopped(stop)),
-            Err(Stop::Fault(fault)) => return Err(fault),
+            Err(ContractCheckError::Expansion(stop)) => return Ok(CaseVerdict::Stopped(stop)),
+            Err(ContractCheckError::Fault(fault)) => return Err(fault),
         };
         let Evaluated {
             mut violations,
@@ -1172,7 +1173,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     pub fn replay(
         &self,
         counterexample: &ContractCounterexample,
-    ) -> Result<Option<ReproducedContractViolation>, InternalFault> {
+    ) -> Result<Option<ReproducedContractViolation>, ContractCheckError> {
         if counterexample.bound || counterexample.violated != self.claim.claim {
             return Ok(None);
         }
@@ -1184,7 +1185,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 let Some(index) = self.initial_index(&execution.pre_state)? else {
                     return Ok(None);
                 };
-                ContractCase::Initial(index, self.concrete.initial_states()[index].clone())
+                ContractCase::Initial(index, self.concrete.initial_states()?[index].clone())
             }
             ContractObligation::Preservation
             | ContractObligation::Definedness
@@ -1200,8 +1201,14 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         };
         let evaluated = match self.violations(&case, Some(&recorded)) {
             Ok(evaluated) => evaluated,
-            Err(Stop::Expansion(_)) => return Ok(None),
-            Err(Stop::Fault(fault)) => return Err(fault),
+            Err(
+                error @ ContractCheckError::Expansion(ExpansionStop {
+                    allocation_requested: Some(_),
+                    ..
+                }),
+            ) => return Err(error),
+            Err(ContractCheckError::Expansion(_)) => return Ok(None),
+            Err(ContractCheckError::Fault(fault)) => return Err(fault.into()),
         };
         for found in evaluated.violations {
             if self.same(&found, counterexample)? {
@@ -1239,7 +1246,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     pub fn read_document(
         &self,
         document: &ContractCounterexampleDocument,
-    ) -> Result<ReadDocument, InternalFault> {
+    ) -> Result<ReadDocument, ContractCheckError> {
         if document.bound {
             return Ok(ReadDocument::ReplayRefused);
         }
@@ -1254,7 +1261,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             return Ok(ReadDocument::NotReproduced(None));
         };
         let Some(shape) = self.concrete.contract_state_shape(&context) else {
-            return Err(fault("a-context-has-a-state-record-shape"));
+            return Err(fault("a-context-has-a-state-record-shape").into());
         };
         let mut read = Vec::with_capacity(2);
         for record in std::iter::once(&recorded.pre_state).chain(recorded.post_state.as_ref()) {
@@ -1277,7 +1284,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     },
                     None => None,
                 };
-                let initial = self.concrete.initial_states().iter().position(|initial| {
+                let initial = self.concrete.initial_states()?.iter().position(|initial| {
                     self.state_record(initial.state(), &context, receiver.as_ref())
                         .is_some_and(|record| record == recorded.pre_state)
                 });
@@ -1320,8 +1327,14 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         let wanted = serde_json::to_value(document).map_err(|_| fault("a-document-serializes"))?;
         let evaluated = match self.violations(&case, Some(&application)) {
             Ok(evaluated) => evaluated,
-            Err(Stop::Expansion(_)) => return Ok(ReadDocument::NotReproduced(None)),
-            Err(Stop::Fault(fault)) => return Err(fault),
+            Err(
+                error @ ContractCheckError::Expansion(ExpansionStop {
+                    allocation_requested: Some(_),
+                    ..
+                }),
+            ) => return Err(error),
+            Err(ContractCheckError::Expansion(_)) => return Ok(ReadDocument::NotReproduced(None)),
+            Err(ContractCheckError::Fault(fault)) => return Err(fault.into()),
         };
         for found in evaluated.violations {
             if found.obligation != document.obligation {
@@ -1348,9 +1361,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         &self,
         obligation: ContractObligation,
     ) -> Result<Option<DeclarationKey>, InternalFault> {
-        let stop = |stop: Stop| match stop {
-            Stop::Fault(fault) => fault,
-            Stop::Expansion(_) => fault("a-context-key-reads-no-budget"),
+        let stop = |stop: ContractCheckError| match stop {
+            ContractCheckError::Fault(fault) => fault,
+            ContractCheckError::Expansion(_) => fault("a-context-key-reads-no-budget"),
         };
         Ok(match (&self.claim.target, obligation) {
             (
@@ -1394,9 +1407,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
 
     /// The index of the subject's initial state equal to `state`, by state
     /// key.
-    fn initial_index(&self, state: &ModelState) -> Result<Option<usize>, InternalFault> {
+    fn initial_index(&self, state: &ModelState) -> Result<Option<usize>, ContractCheckError> {
         let key = self.key(state)?;
-        for (index, initial) in self.concrete.initial_states().iter().enumerate() {
+        for (index, initial) in self.concrete.initial_states()?.iter().enumerate() {
             if self.key(initial.state())? == key {
                 return Ok(Some(index));
             }
@@ -1457,7 +1470,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         &self,
         case: &ContractCase,
         recorded: Option<&Recorded>,
-    ) -> Result<Evaluated, Stop> {
+    ) -> Result<Evaluated, ContractCheckError> {
         match &self.claim.target {
             Target::Invariant { clause, context } => {
                 self.invariant(case, clause.clone(), context.clone(), recorded)
@@ -1476,13 +1489,13 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 operation,
                 recorded,
             ),
-            Target::Frame | Target::NotStepSimulable | Target::StepRelation => {
-                Err(Stop::Fault(fault("an-unsupported-item-is-not-evaluated")))
-            }
+            Target::Frame | Target::NotStepSimulable | Target::StepRelation => Err(
+                ContractCheckError::Fault(fault("an-unsupported-item-is-not-evaluated")),
+            ),
             Target::Simulation { row } => {
                 let refinement = self
                     .simulation
-                    .ok_or_else(|| Stop::Fault(fault("simulation-input-exists")))?
+                    .ok_or_else(|| ContractCheckError::Fault(fault("simulation-input-exists")))?
                     .refinement();
                 match (row, case) {
                     (None, ContractCase::Initial(index, state)) => {
@@ -1516,7 +1529,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         receiver: EffectiveId,
         recorded: Option<&Recorded>,
         select: &dyn Fn(NodeKey) -> bool,
-    ) -> Result<OperationCases, Stop> {
+    ) -> Result<OperationCases, ContractCheckError> {
         let Some(recorded) = recorded else {
             return Ok(self.concrete.operation_cases(
                 state,
@@ -1570,12 +1583,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         })
     }
 
-    fn clause(&self, identity: NodeKey) -> Result<ContractClause, Stop> {
+    fn clause(&self, identity: NodeKey) -> Result<ContractClause, ContractCheckError> {
         self.concrete
             .contract_clauses()
             .into_iter()
             .find(|clause| clause.identity == identity)
-            .ok_or_else(|| Stop::Fault(fault("the-claim-clause-is-evaluated")))
+            .ok_or_else(|| ContractCheckError::Fault(fault("the-claim-clause-is-evaluated")))
     }
 
     /// FSpec FR-485 "Common premises" 1 and 3 at `state`: every unit bound
@@ -1586,7 +1599,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         &self,
         state: &ModelSimState,
         holds_for: impl Fn(&ContractClause) -> bool,
-    ) -> Result<Option<bool>, Stop> {
+    ) -> Result<Option<bool>, ContractCheckError> {
         let clauses = self.concrete.contract_clauses();
         let mut open = false;
         for finding in self.concrete.invariant_findings_at(state)? {
@@ -1614,10 +1627,10 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         Ok(if open { None } else { Some(true) })
     }
 
-    fn context_key(&self, context: &EffectiveId) -> Result<DeclarationKey, Stop> {
+    fn context_key(&self, context: &EffectiveId) -> Result<DeclarationKey, ContractCheckError> {
         self.concrete
             .declaration_key_of_type(context)
-            .ok_or_else(|| Stop::Fault(fault("a-context-type-has-a-declaration-key")))
+            .ok_or_else(|| ContractCheckError::Fault(fault("a-context-type-has-a-declaration-key")))
     }
 
     fn execution(
@@ -1681,7 +1694,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// context: `Ok(Some((None, object)))` false for `object`,
     /// `Ok(Some((Some(cause), object)))` undefined for it, `Ok(None)` true,
     /// `Err(())` decided nothing.
-    fn goal(&self, state: &ModelSimState, name: &str) -> Result<GoalReading, Stop> {
+    fn goal(&self, state: &ModelSimState, name: &str) -> Result<GoalReading, ContractCheckError> {
         Ok(self
             .goals(state, name)?
             .map(|failing| failing.into_iter().next()))
@@ -1691,7 +1704,11 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
     /// `state`: each object it is false (`None`) or undefined for, in the
     /// order the evaluator finds them; `Err(())` when it fails for none and
     /// decided nothing at one.
-    fn goals(&self, state: &ModelSimState, name: &str) -> Result<Result<Vec<Failing>, ()>, Stop> {
+    fn goals(
+        &self,
+        state: &ModelSimState,
+        name: &str,
+    ) -> Result<Result<Vec<Failing>, ()>, ContractCheckError> {
         let mut open = false;
         let mut failing = Vec::new();
         for finding in self.concrete.invariant_findings_at(state)? {
@@ -1726,7 +1743,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         clause: NodeKey,
         context: EffectiveId,
         recorded: Option<&Recorded>,
-    ) -> Result<Evaluated, Stop> {
+    ) -> Result<Evaluated, ContractCheckError> {
         let name = self.clause(clause)?.name;
         let mut evaluated = Evaluated::default();
         match case {
@@ -1808,7 +1825,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         clause: NodeKey,
         context: EffectiveId,
         recorded: Option<&Recorded>,
-    ) -> Result<Evaluated, Stop> {
+    ) -> Result<Evaluated, ContractCheckError> {
         let mut evaluated = Evaluated::default();
         match self.premises(state, |premise| premise.context == context)? {
             Some(true) => {}
@@ -1875,7 +1892,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         context: EffectiveId,
         (declaring, operation): &(EffectiveId, String),
         recorded: Option<&Recorded>,
-    ) -> Result<Evaluated, Stop> {
+    ) -> Result<Evaluated, ContractCheckError> {
         let mut evaluated = Evaluated::default();
         match self.premises(state, |premise| premise.context == context)? {
             Some(true) => {}
@@ -1930,9 +1947,10 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         Ok(evaluated)
     }
 
-    fn systems(&self) -> Result<&'s ModelSystem<'a>, Stop> {
-        self.abstract_system
-            .ok_or_else(|| Stop::Fault(fault("a-simulation-item-has-its-abstract-system")))
+    fn systems(&self) -> Result<&'s ModelSystem<'a>, ContractCheckError> {
+        self.abstract_system.ok_or_else(|| {
+            ContractCheckError::Fault(fault("a-simulation-item-has-its-abstract-system"))
+        })
     }
 
     #[implements("FSpec-FR-485-AC-16")]
@@ -1941,7 +1959,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         refinement: &dyn RefinementRead,
         index: usize,
         state: &ModelSimState,
-    ) -> Result<Evaluated, Stop> {
+    ) -> Result<Evaluated, ContractCheckError> {
         let abstract_system = self.systems()?;
         let mut evaluated = Evaluated::default();
         match self.premises(state, |_| true)? {
@@ -1953,10 +1971,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             }
         }
         evaluated.checks = 1;
-        let initial_context = self
-            .concrete
-            .simulation_initial_context()
-            .ok_or_else(|| Stop::Fault(fault("a-simulation-initial-has-a-context")))?;
+        let initial_context = self.concrete.simulation_initial_context().ok_or_else(|| {
+            ContractCheckError::Fault(fault("a-simulation-initial-has-a-context"))
+        })?;
         let verdict = check_initial(
             refinement,
             self.concrete,
@@ -1987,13 +2004,15 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         source: usize,
         state: &ModelSimState,
         recorded: Option<&Recorded>,
-    ) -> Result<Evaluated, Stop> {
+    ) -> Result<Evaluated, ContractCheckError> {
         let abstract_system = self.systems()?;
         let mut evaluated = Evaluated::default();
         let operation = self
             .simulation
             .and_then(|simulation| simulation.operation(source))
-            .ok_or_else(|| Stop::Fault(fault("a-simulation-row-is-an-operation-row")))?;
+            .ok_or_else(|| {
+                ContractCheckError::Fault(fault("a-simulation-row-is-an-operation-row"))
+            })?;
         match self.premises(state, |_| true)? {
             Some(true) => {}
             Some(false) => return Ok(evaluated),
@@ -2040,7 +2059,9 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     MappingFailure::Undefined { cause, .. } => Some(*cause),
                     MappingFailure::Undetermined(_) => None,
                     MappingFailure::WrongSystem(_) | MappingFailure::Fault(_) => {
-                        return Err(Stop::Fault(fault("the-refinements-own-systems-map")));
+                        return Err(ContractCheckError::Fault(fault(
+                            "the-refinements-own-systems-map",
+                        )));
                     }
                 };
                 let unmapped = RefinementPosition {
@@ -2149,7 +2170,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
         obligation: ContractObligation,
         execution: impl FnOnce() -> ContractExecution,
         evaluated: &mut Evaluated,
-    ) -> Result<(), Stop> {
+    ) -> Result<(), ContractCheckError> {
         match verdict {
             StepVerdict::Passes { .. } => {}
             StepVerdict::Fails(_) | StepVerdict::Undetermined(Undetermined::Mapping(_)) => {
@@ -2173,8 +2194,12 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
             StepVerdict::ProtocolContractUndetermined { .. } => {
                 evaluated.undecided = true;
             }
+            StepVerdict::NativeConstruction(stop) => {
+                return Err(ContractCheckError::Expansion(stop))
+            }
             StepVerdict::Stopped(_) => {
-                return Err(Stop::Expansion(ExpansionStop {
+                return Err(ContractCheckError::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: filament_semantic_value::catalog::CatalogCode::new(
                         "resource_exhausted",
                         "insufficient-next-charge",
@@ -2182,7 +2207,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     limit: None,
                 }));
             }
-            StepVerdict::Fault(fault) => return Err(Stop::Fault(fault)),
+            StepVerdict::Fault(fault) => return Err(ContractCheckError::Fault(fault)),
         }
         Ok(())
     }
@@ -2220,12 +2245,25 @@ fn open_contracts(cases: &OperationCases, evaluated: &mut Evaluated) {
 }
 
 /// Why an evaluation stopped before a verdict.
-enum Stop {
+/// The original contract walk stopped before producing a case or verdict.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum ContractCheckError {
+    /// Preserve the complete original expansion stop, including physical
+    /// allocation metadata when no configured limit was involved.
+    #[error("contract construction stopped: {0:?}")]
     Expansion(ExpansionStop),
+    /// The original evaluator or contract-walk invariant failed.
+    #[error("internal fault: {0:?}")]
     Fault(InternalFault),
 }
 
-impl From<ExpansionStop> for Stop {
+impl From<InternalFault> for ContractCheckError {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<ExpansionStop> for ContractCheckError {
     fn from(stop: ExpansionStop) -> Self {
         Self::Expansion(stop)
     }

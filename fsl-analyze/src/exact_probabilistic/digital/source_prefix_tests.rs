@@ -157,7 +157,9 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix() {
         .claim("Q")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     let actions = timed
         .actions_with_cancel(initial[0].discrete(), &Cancel::new())
         .expect("defined original actions")
@@ -198,7 +200,9 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling()
         .claim("Q")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     let constraints = timed
         .invariants(initial[0].discrete())
         .expect("actual invariant bounds");
@@ -347,7 +351,11 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue() {
     let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
     let limits = ExactProbLimits::default();
     let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(true)).unwrap();
-    let initial = builder.timed.initial().remove(0);
+    let initial = builder
+        .timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let (model, clocks) = initial.into_parts();
     let state = DState {
         model,

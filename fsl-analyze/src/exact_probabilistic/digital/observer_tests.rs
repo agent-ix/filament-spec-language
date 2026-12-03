@@ -24,7 +24,11 @@ fn world_with_post(activation: &str, predicate: &str, post: &str) -> crate::time
 }
 
 fn initial(builder: &mut Builder<'_, '_, '_>, activation: Option<ActivationPhase>) -> DState {
-    let initial = builder.timed.initial().remove(0);
+    let initial = builder
+        .timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     DState {
         model: initial.discrete().clone(),
         clocks: builder

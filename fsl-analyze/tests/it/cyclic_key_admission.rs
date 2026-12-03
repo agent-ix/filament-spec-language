@@ -113,7 +113,9 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     );
     let raw = system
         .state_key(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
@@ -230,7 +232,9 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
         );
         let raw = system
             .state_key_bytes_with_budget(
-                &system.initial()[0],
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
                 IdentityLimits::default(),
                 &mut budget,
                 &cancel,

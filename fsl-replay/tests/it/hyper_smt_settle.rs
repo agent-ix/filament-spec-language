@@ -24,7 +24,8 @@ fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::Hype
     let subject = world.subject();
     let system = ModelSystem::new(subject.simulation.clone()).expect("the model admits");
     let state = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .nth(initial)
         .expect("initial index");

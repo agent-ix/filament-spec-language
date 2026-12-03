@@ -358,7 +358,14 @@ fn path(
 ) -> Result<ModelPath, ReplayRefusal> {
     let member = format!("{pointer}/initial");
     let initial = decimal(&written.initial, &member)?;
-    let count = u64::try_from(subject.system.initial().len()).map_err(|_| invalid(&member))?;
+    let count = u64::try_from(
+        subject
+            .system
+            .try_initial()
+            .map_err(crate::model_check::replay::native_construction)?
+            .len(),
+    )
+    .map_err(|_| invalid(&member))?;
     if initial >= count {
         return Err(invalid(member));
     }
@@ -374,7 +381,13 @@ fn witnesses(
     written: &[GraphWitnessDocument],
     subject: &EvidenceSubject<'_, '_>,
 ) -> Result<Vec<(WitnessPath, WitnessSourceWire)>, ReplayRefusal> {
-    if written.len() != subject.system.initial().len() {
+    if written.len()
+        != subject
+            .system
+            .try_initial()
+            .map_err(crate::model_check::replay::native_construction)?
+            .len()
+    {
         return Err(invalid("/paths"));
     }
     let lasso = matches!(

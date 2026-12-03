@@ -4523,6 +4523,9 @@ pub struct AnalyzeRun<'a> {
 /// Why no FR-621 document could be written.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeDocumentError {
+    /// Original native physical failure, retaining its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
@@ -4810,6 +4813,7 @@ fn settle_run_for_operation<'a>(
 /// Returns the original admission or negotiation refusal before visiting the operation.
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-620-AC-17")]
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
@@ -4840,6 +4844,7 @@ pub fn with_admitted_analyze<'a, R>(
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
 #[implements("FR-286-AC-40", "FR-940-AC-61")]
+#[implements("FR-620-AC-17")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -4866,27 +4871,6 @@ fn with_settlement<'a, R>(
         selections,
         invocation,
     } = run;
-    let requires_function_invocation = items.iter().any(|item| match item {
-        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
-        ResolvedItem::Simulation(_)
-        | ResolvedItem::Composition(_)
-        | ResolvedItem::Settled { .. } => false,
-    });
-    if requires_function_invocation {
-        match invocation.as_ref() {
-            None => {
-                return Err(AnalyzeDocumentError::Refused(
-                    super::AnalyzeRefusal::InvocationRequired,
-                ));
-            }
-            Some(reference) if !reference.is_named() => {
-                return Err(AnalyzeDocumentError::Refused(
-                    super::AnalyzeRefusal::InvocationInvalid,
-                ));
-            }
-            _ => {}
-        }
-    }
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
@@ -4926,6 +4910,27 @@ fn with_settlement<'a, R>(
         .map_err(|failure| {
             AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
         })?;
+    let requires_function_invocation = items.iter().any(|item| match item {
+        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    });
+    if requires_function_invocation {
+        match invocation.as_ref() {
+            None => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationRequired,
+                ));
+            }
+            Some(reference) if !reference.is_named() => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationInvalid,
+                ));
+            }
+            _ => {}
+        }
+    }
     let Negotiation {
         components,
         gates,
@@ -5335,6 +5340,11 @@ fn with_settlement<'a, R>(
                         cancel,
                     ) {
                         Ok(written) => simulated.push(written),
+                        Err(super::simulation_item::SimulationFault::NativeConstruction(
+                            outcome,
+                        )) => {
+                            return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                        }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
                             return Err(AnalyzeDocumentError::Refused(
                                 super::AnalyzeRefusal::Binding(failure),

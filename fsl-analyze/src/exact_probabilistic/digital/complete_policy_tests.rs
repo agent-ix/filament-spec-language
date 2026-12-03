@@ -31,7 +31,10 @@ fn native_ready_with_bound(
         .claim("Law")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let fire = timed.delay(&initial, &one()).unwrap().unwrap();
     let cancel = Cancel::new();
     let work = WorkScope::new(system.meter_limits());
@@ -304,7 +307,10 @@ fn native_undefined_policy_from(
         .claim("Q")
         .unwrap();
     let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,

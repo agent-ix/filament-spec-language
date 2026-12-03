@@ -337,24 +337,29 @@ impl ModelSystem<'_> {
 ///
 /// `resource_exhausted` naming the evaluation meter when it was exhausted.
 fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
-    Ok(match verdict(&evaluation.outcome) {
-        Verdict::True => PredicateReading::True,
-        Verdict::False => PredicateReading::False,
-        Verdict::Undecided(outcome) => {
-            if let Some(cause) = outcome.undefined_cause() {
-                PredicateReading::Undefined {
-                    cause,
-                    location: evaluation.location,
+    Ok(
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+            Verdict::True => PredicateReading::True,
+            Verdict::False => PredicateReading::False,
+            Verdict::Undecided(outcome) => {
+                if let Some(stop) = outcome.allocation_stop() {
+                    return Err(stop);
                 }
-            } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    incomplete.limit_kind,
-                )));
-            } else {
-                PredicateReading::Refused(outcome)
+                if let Some(cause) = outcome.undefined_cause() {
+                    PredicateReading::Undefined {
+                        cause,
+                        location: evaluation.location,
+                    }
+                } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
+                    return Err(exhausted(ExpansionLimit::EvaluationMeter(
+                        incomplete.limit_kind,
+                    )));
+                } else {
+                    PredicateReading::Refused(outcome)
+                }
             }
-        }
-    })
+        },
+    )
 }
 
 /// Copy only evaluator-owned argument payloads, using the existing copy owner.

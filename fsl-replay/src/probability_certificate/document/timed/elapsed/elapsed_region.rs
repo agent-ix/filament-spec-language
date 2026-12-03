@@ -582,7 +582,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         let initials = if self.query.is_none() {
             self.source_initial()?
         } else {
-            self.timed.initial()
+            self.timed.initial()?
         };
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
@@ -1217,7 +1217,7 @@ impl<'a, 'm, 's> Context<'a, 'm, 's> {
         source: bool,
         locks: &BTreeSet<Vec<u8>>,
     ) -> Result<Network, Error> {
-        let initials = self.timed.initial();
+        let initials = self.timed.initial()?;
         if initials.is_empty() {
             return Err(ExactProbabilityGraphError::NoInitialState.into());
         }

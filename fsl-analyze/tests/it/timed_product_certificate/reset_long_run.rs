@@ -1210,7 +1210,9 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
     );
     let system = world.system();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M").expect("timed");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     assert!(!initial.is_empty());
     let mut saw_absent = false;
     for state in &initial {
@@ -1528,7 +1530,10 @@ fn original_guard_and_action_evaluations_share_work_and_cancellation() {
             .scoped_probability_worker(warm_scope.clone(), &cancel)
             .expect("worker");
         let warm_timed = TimedSystem::new(&warm, "M").expect("timed worker");
-        let warm_state = warm_timed.initial().remove(0);
+        let warm_state = warm_timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let before = warm_scope.consumed_work();
         if guard {
             let expanded = warm_timed
@@ -1554,7 +1559,10 @@ fn original_guard_and_action_evaluations_share_work_and_cancellation() {
             .scoped_probability_worker(scope.clone(), &Cancel::new())
             .expect("bounded worker");
         let timed = TimedSystem::new(&worker, "M").expect("timed");
-        let state = timed.initial().remove(0);
+        let state = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let mut stopped = false;
         for _ in 0..8 {
             if guard {

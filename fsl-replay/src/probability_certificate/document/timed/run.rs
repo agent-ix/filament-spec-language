@@ -1734,6 +1734,10 @@ pub(super) fn paths_run_clocks(
     meter: &mut filament_exact::Meter,
     mut finals: Option<&mut Vec<Vec<Rational>>>,
 ) -> Result<bool, ProbabilityDocumentError> {
+    let initial = subject.timed.initial()?;
+    if initial.is_empty() {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let Some(key) = Keyed::read(&witness.initial_key) else {
         return Ok(false);
     };
@@ -1746,7 +1750,7 @@ pub(super) fn paths_run_clocks(
     let stated = &witness.initial;
     let stated_discrete = discrete_of(subject.system, stated, cancel, meter)?;
     let mut selected = None;
-    for initial in subject.timed.initial() {
+    for initial in initial {
         charge_work(meter, cancel, 1)?;
         if stated.anchor() != initial.discrete().anchor()
             || stated.reached_by() != initial.discrete().reached_by()

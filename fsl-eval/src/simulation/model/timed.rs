@@ -1872,12 +1872,8 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The initial timed states: each initial model state with every clock 0.
     #[implements("FR-230-AC-48")]
-    pub fn initial(&self) -> Vec<TimedState> {
-        // No policy is present on this established infallible API. The same
-        // algorithm only produces admission errors when a caller supplies one.
-        self.initial_in_scope(None).unwrap_or_else(|_| {
-            unreachable!("unmetered initial construction has no admission refusal")
-        })
+    pub fn initial(&self) -> Result<Vec<TimedState>, ExpansionStop> {
+        self.initial_in_scope(None)
     }
 
     /// Original timed initial construction with cumulative caller admission.
@@ -1891,14 +1887,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
         budget: &mut dyn super::ModelKeyBudget,
         cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<TimedState>, super::ModelKeyError> {
+    ) -> Result<Vec<TimedState>, super::ModelKeyExpansionError> {
         let scope = super::key_budget::KeyScope {
             identity,
             budget: std::cell::RefCell::new(budget),
             cancel,
             refused: std::cell::RefCell::new(None),
         };
-        scope.finish_key(self.initial_in_scope(Some(&scope)))
+        scope.finish(self.initial_in_scope(Some(&scope)))
     }
 
     #[implements("FR-204-AC-45", "FR-230-AC-48")]
@@ -1906,9 +1902,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         &self,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<TimedState>, ExpansionStop> {
+        let initial = self.system.initial_states()?;
         let mut result = Vec::new();
         if self.free_delay {
-            for state in self.system.initial_states() {
+            for state in initial {
                 if let Some(policy) = policy {
                     policy.work(1)?;
                 }
@@ -1935,7 +1932,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         clocks.resize(self.places.len(), zero());
         let zero = ClockValuation(clocks);
         let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
-        for state in self.system.initial_states() {
+        for state in initial {
             if let Some(policy) = policy {
                 policy.work(1)?;
             }

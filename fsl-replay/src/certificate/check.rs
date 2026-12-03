@@ -161,6 +161,11 @@ pub(super) fn poll(cancel: &Cancel) -> Step<()> {
 /// check naming the budget's value, any other stop stops it with no named
 /// limit, and a broken invariant is `checker`'s fault.
 pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
+    if stop.allocation_requested.is_some() {
+        return Halt::Refusal(ClosureRefusal::from_not_simulated(
+            fsl_eval::simulation::NotSimulated::native_construction(*stop),
+        ));
+    }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => stopped(
             ModelCheckLimit::EvaluationMeter { counter },

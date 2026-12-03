@@ -509,6 +509,11 @@ fn expansion_end(
     meter: &filament_exact::ScalarLimits,
     max_candidates: u64,
 ) -> End {
+    if let Some(requested) = stop.allocation_requested {
+        return End::Refusal(ModelCheckRefusal::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ));
+    }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => Run::stopped(
             ModelCheckLimit::EvaluationMeter { counter },
@@ -2676,6 +2681,7 @@ impl Run<'_, '_> {
             StepVerdict::ProtocolContractUndetermined { .. } => Err(End::Undecided(
                 SafetyUndecided::Undetermined(Undetermined::UndecidedSuccessor),
             )),
+            StepVerdict::NativeConstruction(stop) => Err(self.expansion_stop(stop)),
             StepVerdict::Stopped(reached) => Err(End::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(reached),
@@ -4062,7 +4068,11 @@ mod tests {
         )
         .expect("the compensating protocol opens");
         let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
-        let state = systems.concrete.initial_states()[0].clone();
+        let state = systems
+            .concrete
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         let StepVerdict::Passes { post: position, .. } = check_protocol_initial(
             world.refinement(),
             &systems.concrete,

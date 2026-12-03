@@ -699,6 +699,7 @@ fn a_pending_clause_run_reports_its_pending_disposition() {
         {"claim": "Reaches", "kind": "finite-replay",
          "trace": {"authority": "test", "identity": "recorded"}}
     ])));
+    request["invocation"] = function_invocation();
     request["documents"]
         .as_array_mut()
         .expect("documents")

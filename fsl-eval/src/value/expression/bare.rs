@@ -822,6 +822,7 @@ pub(crate) fn evaluate_state_clause_with_types(
 }
 
 #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+#[implements("FR-1040-AC-13", "FR-262-AC-14")]
 fn evaluate_state_clause_observed(
     package: &BarePackage<'_>,
     name: &QualifiedName,
@@ -829,6 +830,29 @@ fn evaluate_state_clause_observed(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     meter: &mut Meter,
     limits: Option<super::ConsequentObservationLimits>,
+) -> Result<ClauseEvaluation, CallFailure> {
+    evaluate_state_clause_observed_using_allocation(
+        package,
+        name,
+        observations,
+        types,
+        meter,
+        limits,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+/// Original strict-package projection, admission and raw result adapter
+/// under the explicitly lent ordinary native allocation capability.
+#[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
+pub(super) fn evaluate_state_clause_observed_using_allocation(
+    package: &BarePackage<'_>,
+    name: &QualifiedName,
+    observations: &fsl_semantics::model::observation::AdmittedObservations,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    limits: Option<super::ConsequentObservationLimits>,
+    allocation: &mut dyn filament_exact::Reservation,
 ) -> Result<ClauseEvaluation, CallFailure> {
     use fsl_semantics::model::clause_observation::Observation;
     let clause = state_clause(package, name, observations)?;
@@ -882,6 +906,7 @@ fn evaluate_state_clause_observed(
         &[],
     )
     .with_clock_declarations(clock_declarations(package)?)
+    .with_ordinary_allocation(allocation)
     .with_reference_origins(reference_origins)
     .with_trail(trail)
     .run_traced(
@@ -1152,6 +1177,65 @@ const SOURCE_CHECKED_FORM: &str = "needs-source-checked-form";
 const OPERATION_TABLE: &str = "needs-operation-table";
 
 impl CheckedPackageEvaluation for BarePackage<'_> {
+    #[implements("FR-531-AC-76")]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, super::TemporalUseFailure> {
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = match context {
+            Some((claim, budget)) => {
+                if claim.node() != clause {
+                    return Err(CallFailure::Fault(InternalFault::new(
+                        "FR-940",
+                        "consuming-claim-matches-clause",
+                    ))
+                    .into());
+                }
+                self.project_aggregate_component_for_use(claim, slot, budget)
+                    .map_err(|failure| match failure {
+                        fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                            super::TemporalUseFailure::Call(refusal(self, failure))
+                        }
+                        fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                            super::TemporalUseFailure::Use(failure)
+                        }
+                    })?
+            }
+            None => self
+                .project_aggregate_component(clause, slot)
+                .map_err(|failure| refusal(self, failure))?,
+        };
+        let Some(term) = term else {
+            return Ok(None);
+        };
+        let arguments = clause_arguments(&term, &over, captures)?;
+        let reads = std::collections::BTreeMap::new();
+        Machine::with_world(
+            World::Bytes(&world),
+            objects,
+            None,
+            Some(&reads),
+            meter,
+            &[],
+        )
+        .run(
+            ReaderNode::root(term.projection()),
+            term.projection().frame_slots(),
+            arguments,
+        )
+        .map(Some)
+        .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+    }
     fn call(
         &self,
         function: &QualifiedName,
@@ -1834,6 +1918,7 @@ impl CheckedPackageEvaluation for BarePackage<'_> {
     }
 
     #[implements("FR-107-AC-21", "FR-107-AC-22", "FR-107-AC-23")]
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     fn evaluate_clause_with_observation(
         &self,
         clause: &QualifiedName,

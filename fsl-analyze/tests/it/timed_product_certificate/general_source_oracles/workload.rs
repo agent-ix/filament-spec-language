@@ -333,6 +333,7 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
         TimedSystem::new(&world.system(), "M")
             .unwrap()
             .initial()
+            .expect("the fixture initial domain constructs")
             .len(),
         1
     );

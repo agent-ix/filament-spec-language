@@ -548,7 +548,10 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
         );
         let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
             .expect("the subject admits");
-        let mut states = vec![system.initial_states()[0].clone()];
+        let mut states = vec![system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone()];
         loop {
             let expansion = system
                 .successors(&states[states.len() - 1])
@@ -685,7 +688,9 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
         ["z"],
     );
 
-    let start = &system.initial_states()[0];
+    let start = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
     let reachable_created_value_one = system
         .successors(start)
         .expect("the initial state expands")
@@ -744,7 +749,11 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("the clause has letters");
     let (transition, _) = system
-        .successors(&system.initial()[0])
+        .successors(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the initial state expands")
         .successors
         .into_iter()
@@ -1179,7 +1188,10 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
             population: world.domain.key(world.domain.population),
             key: "c".to_owned(),
         };
-        let start = system.initial_states()[0].clone();
+        let start = system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         let reading = letters
             .activation(&instance, &start, &mut Meter::new(UNLIMITED))
             .expect("the guard reads");
@@ -1346,7 +1358,10 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         None,
     )
     .expect("the production footprints derive");
-    let start = system.initial_states()[0].clone();
+    let start = system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let inc = system
         .successors(&start)
         .expect("the initial state expands")
@@ -1772,7 +1787,8 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Proved {
@@ -1919,7 +1935,10 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
 
     // The counterexample read from the query's satisfiable model (FR-315 rules
     // 4b and 4c): `inc` on `d` twice, bound over `d`.
-    let mut state = system.initial()[0].clone();
+    let mut state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut prefix = Vec::new();
     for raised in [1, 2] {
         let (transition, next) = system

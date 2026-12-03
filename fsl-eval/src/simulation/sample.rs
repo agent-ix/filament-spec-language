@@ -225,7 +225,7 @@ enum InitialSelection {
     Uniform,
 }
 
-type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, EncodingRefusal>;
+type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, NotSimulated>;
 
 /// Draw one sampled run from `system`, starting at trace `trace_index mod m`
 /// among `system`'s `m` distinct initial states, or drawing that start for
@@ -242,10 +242,7 @@ type SampleResult<T, F> = Result<Option<ObservedSample<T, F>>, EncodingRefusal>;
 /// [`EncodingRefusal`] when a state or transition identity reached during
 /// the run has no RFC 8785 encoding.
 #[implements("FR-752-AC-12", "FR-101-AC-3", "FR-101-AC-4", "FR-101-AC-10")]
-fn sample<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
-    E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
->(
+fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>>(
     system: &S,
     plan: SamplePlan,
     mut end: impl FnMut(&S::State, &StateKey) -> bool,
@@ -306,6 +303,9 @@ fn sample<
                 successors
             }
             Expanded::Stopped(stop) => {
+                if stop.allocation_requested.is_some() {
+                    return Err(NotSimulated::native_construction(*stop));
+                }
                 let state_findings = system.findings_at_stop(&current);
                 if !state_findings.is_empty() {
                     findings.push(StateFindings {
@@ -424,7 +424,7 @@ pub(crate) fn is_pinned_sampler(sampler: &DefinitionRef) -> bool {
     clippy::too_many_arguments,
     reason = "FR-101 pins this exact signature; the parameters are the request's own fields, not an accretion of unrelated flags"
 )]
-pub fn sample_request<S: TransitionSystem<InitialError = std::convert::Infallible>, R: Root>(
+pub fn sample_request<S: TransitionSystem, R: Root>(
     system: &S,
     domains: &[R],
     types: &TypeEnvironment,
@@ -481,10 +481,7 @@ pub struct SampleRequest<'r, R: Root = (NodeKey, &'r ValueType)> {
 /// # Errors
 ///
 /// As [`sample_request`].
-pub fn sample_request_until<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
-    R: Root,
->(
+pub fn sample_request_until<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
     mut end: impl FnMut(&S::State) -> bool,
@@ -509,10 +506,7 @@ pub fn sample_request_until<
 /// # Errors
 ///
 /// The same admission and encoding refusals as [`sample_request`].
-pub fn sample_request_observed<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
-    R: Root,
->(
+pub fn sample_request_observed<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
     observer: impl FnMut(
@@ -531,7 +525,7 @@ pub fn sample_request_observed<
 /// The same admitted sampler with caller-supplied canonical expansions.
 /// The model walk uses its request-local memo without changing draw order.
 pub(crate) fn sample_request_using<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
+    S: TransitionSystem,
     R: Root,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
 >(
@@ -549,7 +543,7 @@ pub(crate) fn sample_request_using<
 /// called at every state, a stopped expansion included, and must continue.
 #[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_using_observed<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
+    S: TransitionSystem,
     R: Root,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
 >(
@@ -574,10 +568,7 @@ pub(crate) fn sample_request_using_observed<
 /// FR-752: the first draw selects an initial state uniformly; transition
 /// draws continue at the next step of that same pinned generator.
 #[implements("FR-752-AC-12")]
-pub(crate) fn sample_request_from_initial_domain<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
-    R: Root,
->(
+pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
@@ -594,7 +585,7 @@ pub(crate) fn sample_request_from_initial_domain<
 
 #[implements("FR-752-AC-12", "FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 fn sample_request_using_initial<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
+    S: TransitionSystem,
     R: Root,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
 >(
@@ -641,7 +632,7 @@ fn sample_request_using_initial<
 /// expansion without changing draw order.
 #[implements("FR-101-AC-4", "FR-101-AC-8", "FR-101-AC-10")]
 pub(crate) fn sample_request_observed_using<
-    S: TransitionSystem<InitialError = std::convert::Infallible>,
+    S: TransitionSystem,
     R: Root,
     E: SampleExpansionSource<S::TransitionId, S::State, S::Finding>,
 >(

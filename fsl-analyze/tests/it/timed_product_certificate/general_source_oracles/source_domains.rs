@@ -202,7 +202,9 @@ fn general_timed_context_distinguishes_bounded_source_from_divergence() {
         let world = context_source(divergent);
         let system = world.system();
         let timed = TimedSystem::new(&system, "M").expect("the timed-context source admits");
-        let initial = timed.initial();
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs");
         assert_eq!(
             initial.len(),
             2,

@@ -331,7 +331,7 @@ fn materialize_inner(
             None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let initial_index =
         usize::try_from(path.initial).map_err(|_| ProbabilityWitnessError::Refused)?;
     let initial = initials
@@ -476,7 +476,11 @@ fn materialize_inner(
     } else {
         None
     };
-    let mut timed_state = timed_system.as_ref().and_then(|timed| {
+    let timed_initials = timed_system
+        .as_ref()
+        .map(|timed| timed.initial())
+        .transpose()?;
+    let mut timed_state = timed_initials.and_then(|initials| {
         let initial_key = system
             .state_key(
                 initial,
@@ -484,19 +488,15 @@ fn materialize_inner(
             )
             .ok()?
             .0;
-        timed
-            .initial()
-            .into_iter()
-            .nth(initial_index)
-            .filter(|candidate| {
-                system
-                    .state_key(
-                        candidate.discrete(),
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    )
-                    .ok()
-                    .is_some_and(|(candidate, _)| candidate == initial_key)
-            })
+        initials.into_iter().nth(initial_index).filter(|candidate| {
+            system
+                .state_key(
+                    candidate.discrete(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                )
+                .ok()
+                .is_some_and(|(candidate, _)| candidate == initial_key)
+        })
     });
     let timed_time = path
         .key
@@ -1087,7 +1087,10 @@ mod receipt_tests {
             &format!("{}\nprobabilistic Q using inf on M under every scheduler on origin {{ long_run_fraction holds(true) weighted by delay >= rational(1,2) }}", crate::timed_world::DENSE),
         );
         let system = world.system();
-        let initial = system.initial().remove(0);
+        let initial = system
+            .try_initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
         let cancel = Cancel::new();
         let (raw, _) = system

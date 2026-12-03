@@ -2484,7 +2484,7 @@ where
     };
     let initial_states = timed
         .initial_with_budget(IdentityLimits::default(), &mut builder.admission, cancel)
-        .map_err(|error| Error::Document(builder.admission.refusal(error)))?;
+        .map_err(|error| Error::Document(builder.admission.expansion_refusal(error)))?;
     for (ordinal, initial) in initial_states.into_iter().enumerate() {
         builder.work(1)?;
         builder.work(u64::try_from(timed.places().len()).unwrap_or(u64::MAX))?;
@@ -2663,7 +2663,10 @@ mod tests {
             &cancel,
         )
         .unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let places = vec![fsl_replay::ClockPlace::Integer(0); timed.places().len()];
         let region =
             super::super::super::super::super::region::Region::of(&grid.caps, &places).unwrap();
@@ -3169,7 +3172,10 @@ mod tests {
             &cancel,
         )
         .unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         assert!(initial.clocks().values().iter().all(Rational::is_zero));
         let places = vec![fsl_replay::ClockPlace::Integer(0); timed.places().len()];
         let region =
@@ -3421,7 +3427,10 @@ mod tests {
                 ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel)
                     .unwrap();
             let timed = TimedSystem::new(&system, "M").unwrap();
-            let initial = timed.initial().remove(0);
+            let initial = timed
+                .initial()
+                .expect("the fixture initial domain constructs")
+                .remove(0);
             let step = timed.guarded_steps(initial.discrete()).unwrap().remove(0);
             let selected = ModelTransition::new(
                 step.transition().operation().to_owned(),
@@ -3791,7 +3800,11 @@ mod tests {
             .into_instances()
             .pop()
             .expect("one original bound object");
-        let initial = timed.initial().pop().expect("one initial state");
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .pop()
+            .expect("one initial state");
         let original_raw = system
             .state_key(initial.discrete(), IdentityLimits::default())
             .unwrap()
@@ -4257,7 +4270,10 @@ mod potential_law_tests {
             &cancel,
         )
         .unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let ticks = if matches!(case, 1 | 2 | 3) { 1 } else { 0 };
         let physical = timed
             .delay(&initial, &Rational::from_integer(Integer::from(ticks)))

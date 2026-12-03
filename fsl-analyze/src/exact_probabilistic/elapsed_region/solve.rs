@@ -281,6 +281,7 @@ impl PathStorage {
 #[implements("FR-877-AC-10")]
 fn allocation_refusal() -> ProductRefusal {
     ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+        allocation_requested: None,
         cause: filament_semantic_value::catalog::CatalogCode::new(
             "resource_exhausted",
             "allocation-failed",

@@ -336,7 +336,10 @@ fn fair_limit() -> World {
 }
 
 fn initial(timed: &TimedSystem<'_, '_>) -> TimedState {
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one original initial state");
     };
     assert!(initial.clocks().values().iter().all(Rational::is_zero));
@@ -441,7 +444,9 @@ fn general_proof(world: &World, name: &str, expected: &Rational) -> Value {
     // admit before a missing numerical route can be the intended failure.
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("the original timed source admits");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     assert!(!initial.is_empty(), "original initial states");
     assert!(initial
         .iter()
@@ -1774,7 +1779,9 @@ fn general_each_waiting_lock_can_end_or_continue_before_activation() {
     let world = timed_world::general_waiting_lock_world(">= rational(3,4)", "<= rational(3,4)");
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").unwrap();
-    let initials = timed.initial();
+    let initials = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     assert_eq!(
         initials.len(),
         1,

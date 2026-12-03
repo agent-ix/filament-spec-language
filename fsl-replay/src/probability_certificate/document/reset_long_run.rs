@@ -1921,7 +1921,7 @@ fn source_graph(
     };
     let mut queue = VecDeque::new();
     let mut scheduled = BTreeSet::new();
-    for (position, state) in timed.initial().into_iter().enumerate() {
+    for (position, state) in timed.initial()?.into_iter().enumerate() {
         for binding in &bindings {
             cx.work(1)?;
             for (place, value) in timed.places().iter().zip(state.clocks().values()) {
@@ -2940,11 +2940,21 @@ pub(super) fn worker_failure(
     failure: fsl_eval::simulation::model::ProbabilityAdmissionFailure,
     cancel: &Cancel,
 ) -> ProbabilityDocumentError {
+    if let fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) =
+        &failure
+    {
+        return ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
+            *stop,
+        )));
+    }
     cancel.poll();
     if let Some(cause) = cancel.tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
     }
     match failure {
+        fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+        }
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
             ProbabilityDocumentError::Subject(Box::new(failure))
         }

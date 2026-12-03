@@ -571,6 +571,12 @@ pub enum ProbabilityDocumentError {
     ReferenceOutput(Box<crate::ReferenceOutputError>),
 }
 
+impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityDocumentError {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+    }
+}
+
 impl ProbabilityDocumentError {
     /// Retain a native NotMarkov error's reference spelling before its actual
     /// runtime ends. Native callers without backend policy keep the original

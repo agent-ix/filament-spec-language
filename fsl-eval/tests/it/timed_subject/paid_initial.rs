@@ -4,7 +4,7 @@
 use super::*;
 use filament_exact::{Cancel, CancelCause, ReservationDenied, Value};
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError, ModelKeyExpansionError};
 
 struct Budget {
     storage: usize,
@@ -81,7 +81,9 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
     let held = system(&world);
     let timed = TimedSystem::with_max_clocks(&held, "M", std::num::NonZeroU64::new(5).unwrap())
         .expect("the two unbounded clock counts share the original bound");
-    let legacy = timed.initial();
+    let legacy = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     let mut paid = Budget::admitting();
     let admitted = timed
         .initial_with_budget(IdentityLimits::default(), &mut paid, &Cancel::new())
@@ -107,7 +109,7 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
     };
     assert!(matches!(
         timed.initial_with_budget(IdentityLimits::default(), &mut denied, &Cancel::new()),
-        Err(ModelKeyError::Denied)
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
     ));
     assert_eq!(denied.storage, 0);
     let mut denied = Budget {
@@ -116,7 +118,7 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
     };
     assert!(matches!(
         timed.initial_with_budget(IdentityLimits::default(), &mut denied, &Cancel::new()),
-        Err(ModelKeyError::Denied)
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
     ));
     assert_eq!((denied.storage, denied.work), (0, 0));
     let mut denied = Budget {
@@ -125,7 +127,7 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
     };
     assert!(matches!(
         timed.initial_with_budget(IdentityLimits::default(), &mut denied, &Cancel::new()),
-        Err(ModelKeyError::Denied)
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
     ));
     assert_eq!(
         denied.storage, 0,
@@ -138,7 +140,9 @@ fn paid_timed_initial_preserves_count_distribution_order_and_bound_sentinel() {
     };
     assert!(matches!(
         timed.initial_with_budget(IdentityLimits::default(), &mut denied, &cancel),
-        Err(ModelKeyError::Cancelled(CancelCause::Deadline))
+        Err(ModelKeyExpansionError::Key(ModelKeyError::Cancelled(
+            CancelCause::Deadline
+        )))
     ));
     assert_eq!(denied.storage, 0);
 }
@@ -149,7 +153,9 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
     let world = world_over(option_clock_document(), "", &only(&["work"], ""));
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").unwrap();
-    let legacy = timed.initial();
+    let legacy = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     let initial = timed
         .initial_with_budget(
             IdentityLimits::default(),
@@ -185,7 +191,7 @@ fn paid_timed_initial_and_state_copy_preserve_optional_presence_and_provenance()
                 &mut denied,
                 &Cancel::new()
             ),
-            Err(ModelKeyError::Denied)
+            Err(ModelKeyExpansionError::Key(ModelKeyError::Denied))
         ));
     }
 }

@@ -2738,6 +2738,7 @@ fn composition_term(
     };
     Ok(CheckedTerm::ComponentComposition {
         rule: composition.rule().as_str().into(),
+        composition_profile: None,
         components: composition
             .components()
             .iter()
@@ -3591,6 +3592,7 @@ fn owner_is_locked(node: &SemanticNode, source: &RawSourceRef, models: &BTreeSet
 /// share, is omitted only once every record of it has an omitted owner, so a
 /// written application always keeps a written record. Any other record's
 /// claim node is omitted with a node the record names.
+#[implements("FSpec-FR-322-AC-267")]
 fn omissions(
     ids: &StructuralIds,
     candidates: &Candidates<'_>,
@@ -3608,7 +3610,9 @@ fn omissions(
 ) -> Result<Vec<(usize, OmittedNode)>, EmitRefusal> {
     let mut omitted: Vec<Option<OmissionCause>> = vec![None; candidates.order.len()];
     for (position, candidate) in candidates.values().enumerate() {
-        omitted[position] = if !candidate.form_is_supported(decodes) {
+        omitted[position] = if candidates.unwritten_clauses.contains(&candidate.key) {
+            Some(OmissionCause::NoClauseNode)
+        } else if !candidate.form_is_supported(decodes) {
             Some(OmissionCause::UnsupportedForm {
                 node_tag: candidate.node.node_tag(),
                 semantic_form: candidate.node.semantic_form(),
@@ -7997,6 +8001,23 @@ fn order_dependencies(
     Ok(())
 }
 
+/// The key `key` has now: the timed writer gives a `clock_constraint`, the
+/// `clock_predicate` holding it and the claim naming that one new ids after
+/// S3 keyed them (`renamed`, oldest first).
+#[implements("FR-254-AC-14")]
+fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
+    renamed.iter().fold(
+        key,
+        |current, (old, new)| {
+            if current == old {
+                new
+            } else {
+                current
+            }
+        },
+    )
+}
+
 /// Resolve original producer keys only through the timed substitutions the
 /// writer actually applied. The shared index keeps its one key per final node
 /// so consumers that reverse it never choose between identity aliases.
@@ -8779,6 +8800,8 @@ fn ir_decodes(tag: CheckedNodeTag, semantic_form: &str) -> bool {
 struct Candidates<'g> {
     order: Vec<Candidate<'g>>,
     index: HashMap<NodeKey, usize>,
+    // Original CW-05 compiler facts, consumed by the same omission closure.
+    unwritten_clauses: HashSet<NodeKey>,
 }
 
 struct InternedNode<'g> {
@@ -8793,12 +8816,17 @@ struct InternedNode<'g> {
 }
 
 impl<'g> Candidates<'g> {
+    #[implements("FSpec-FR-322-AC-267")]
     fn new(order: Vec<Candidate<'g>>) -> Self {
         let index = (0..)
             .zip(&order)
             .map(|(position, candidate)| (candidate.key.clone(), position))
             .collect();
-        Self { order, index }
+        Self {
+            order,
+            index,
+            unwritten_clauses: HashSet::new(),
+        }
     }
 
     fn contains(&self, key: &NodeKey) -> bool {
@@ -8816,6 +8844,7 @@ impl<'g> Candidates<'g> {
 
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-322-AC-137")]
+#[implements("FSpec-FR-322-AC-267")]
 fn candidates_of<'g>(
     ids: &StructuralIds,
     foreign: &ForeignNodes,
@@ -8825,6 +8854,14 @@ fn candidates_of<'g>(
     interned: &[InternedNode<'g>],
 ) -> Result<Candidates<'g>, EmitRefusal> {
     let mut recorded = recorded_occurrences(graph)?;
+    // CW-05 is an original compiler product: keep the presence expression,
+    // without publishing its declaration as a separate clause node.
+    let unwritten_clauses: HashSet<NodeKey> = graph
+        .state_clauses()
+        .iter()
+        .filter(|clause| !clause.has_package_clause_node())
+        .map(|clause| clause.identity())
+        .collect();
     let local: HashSet<NodeKey> = graph
         .semantic_graph()
         .nodes()
@@ -8960,7 +8997,9 @@ fn candidates_of<'g>(
         let at = candidates.partition_point(|existing| existing.key < candidate.key);
         candidates.insert(at, candidate);
     }
-    Ok(Candidates::new(candidates))
+    let mut candidates = Candidates::new(candidates);
+    candidates.unwritten_clauses = unwritten_clauses;
+    Ok(candidates)
 }
 
 /// The temporal profile the lock selects for the clock-reading control nodes
@@ -9834,6 +9873,7 @@ fn emit_package_nodes(
         &mut source_map,
         &value_validity_region,
         &omitted_causes,
+        &timed_substitutions,
     )?;
     omitted.extend(value_validity.omitted.iter().cloned());
     omitted.sort_by(|left, right| left.node.cmp(&right.node));
@@ -10157,6 +10197,7 @@ fn emit_package_nodes(
         &value_validity,
         &relation_rows,
         &omitted_causes,
+        &timed_substitutions,
     )?;
     value_validity_requirements::renumber_records(&requirement_rows, &mut nodes, &mut source_map)?;
     meter.charge(&requirement_rows)?;
@@ -13754,19 +13795,23 @@ fn write_index_segments(
         let holder = node.node_id.clone();
         let target_packages = component_target_packages(&mut keys, node)?;
         if repeated_reference {
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             {
                 let mut seen: HashSet<NodeKey> = HashSet::new();
                 let mut changes: Vec<(CheckedNodeId, CheckedNodeId)> = Vec::new();
                 for id in reachable_ids(node) {
-                    diagnostics.linear_work_units = diagnostics
-                        .linear_work_units
-                        .saturating_add(1 + id.path.len());
+                    #[cfg(feature = "test-support")]
+                    {
+                        diagnostics.linear_work_units = diagnostics
+                            .linear_work_units
+                            .saturating_add(1 + id.path.len());
+                    }
                     if is_preindexed_foreign(id, &holder) {
                         continue;
                     }
                     let id_key = keys.key(id).map_err(invariant)?;
                     if holds_segment(id, is_operand) || interned_aliases.contains_key(&id_key) {
+                        #[cfg(feature = "test-support")]
                         for operand in id.path.iter().filter_map(|segment| match segment {
                             Segment::Node(operand) => Some(operand),
                             _ => None,
@@ -13795,23 +13840,26 @@ fn write_index_segments(
                 for (old, new) in &changes {
                     node.replace_node_id(old, new);
                 }
-                let mut node_id_slots = 0_usize;
-                let mut node_path_units = 0_usize;
-                node.map_node_ids(|id| {
-                    node_id_slots = node_id_slots.saturating_add(1);
-                    node_path_units = node_path_units.saturating_add(id.path.len());
-                    None
-                });
-                diagnostics.one_pass_id_slots =
-                    diagnostics.one_pass_id_slots.saturating_add(node_id_slots);
-                let one_pass_slot_work = node_id_slots.saturating_add(node_path_units);
-                diagnostics.linear_work_units = diagnostics
-                    .linear_work_units
-                    .saturating_add(one_pass_slot_work);
-                diagnostics.repeated_scan_work_units = diagnostics
-                    .repeated_scan_work_units
-                    .saturating_add(one_pass_slot_work.saturating_mul(changes.len()));
-                diagnostics.changed_ids = diagnostics.changed_ids.saturating_add(changes.len());
+                #[cfg(feature = "test-support")]
+                {
+                    let mut node_id_slots = 0_usize;
+                    let mut node_path_units = 0_usize;
+                    node.map_node_ids(|id| {
+                        node_id_slots = node_id_slots.saturating_add(1);
+                        node_path_units = node_path_units.saturating_add(id.path.len());
+                        None
+                    });
+                    diagnostics.one_pass_id_slots =
+                        diagnostics.one_pass_id_slots.saturating_add(node_id_slots);
+                    let one_pass_slot_work = node_id_slots.saturating_add(node_path_units);
+                    diagnostics.linear_work_units = diagnostics
+                        .linear_work_units
+                        .saturating_add(one_pass_slot_work);
+                    diagnostics.repeated_scan_work_units = diagnostics
+                        .repeated_scan_work_units
+                        .saturating_add(one_pass_slot_work.saturating_mul(changes.len()));
+                    diagnostics.changed_ids = diagnostics.changed_ids.saturating_add(changes.len());
+                }
             }
         } else {
             #[cfg(feature = "test-support")]

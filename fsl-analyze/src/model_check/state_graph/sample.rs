@@ -576,6 +576,7 @@ mod tests {
         {
             if *state == 1 {
                 return Err(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: None,
                 });

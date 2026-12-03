@@ -93,7 +93,10 @@ use ix_trace_rs::implements;
 
 pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
-pub(crate) use clause_item::{replay_protocol_over, ProtocolReplayInputs, ReplayShape};
+pub(crate) use clause_item::{
+    read_package, replay_protocol_over, request_and_envelope, ProtocolReplayInputs, ReplayShape,
+    WireParts,
+};
 pub use clause_item::{
     ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
 };
@@ -1818,11 +1821,14 @@ pub enum AnalyzeRefusal {
 /// Whether an admitted claim form can emit a function-target replay request.
 #[implements("FR-620-AC-17")]
 pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
-    item.kind == Capability::TemporalSatisfaction
-        && matches!(
+    item.kind == Capability::FiniteReplay
+        || matches!(
+            item.kind,
+            Capability::TemporalSatisfaction | Capability::GlobalConformance
+        ) && matches!(
             item.form.as_ref(),
             Some(request::ItemForm::Temporal(form))
-                if matches!(
+                if form.protocol.is_some() && matches!(
                     form.item_kind,
                     fsl_route::request::ItemKind::DeadlockFreedom
                         | fsl_route::request::ItemKind::TimeLockFreedom
@@ -2773,8 +2779,13 @@ pub(crate) enum Refusal {
     Identity(fsl_eval::simulation::EncodingRefusal),
     /// Original typed catalog/codec output refusal, retained through settlement.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
-    /// A replay-document allocator stopped this item before replay settlement.
-    Allocation(usize),
+    /// Original physical allocation evidence, with its producer-owned point when available.
+    Allocation {
+        /// Original physical request in bytes.
+        requested: usize,
+        /// Original native point, absent when its producer owned none.
+        location: Option<filament_semantic_value::location::ExpressionLocation>,
+    },
     /// `declined`, with the refusal's cause, `DeclineCode` and full
     /// diagnostic.
     Declined(ProofRefusalCause, DeclineCode, CatalogCode),
@@ -4134,6 +4145,7 @@ fn claim_terminal(
 /// (`AnalyzeItem::new` takes the adapter's own `BackendId`); a future
 /// `Engine` trait must report the backend from the engine that ran, not from
 /// the item.
+#[implements("FR-286-AC-43")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -4608,8 +4620,16 @@ fn settle(
             terminal(TerminalRecord::incomplete(index, backend, cause)),
             None,
         ),
-        EngineReport::Refused(Refusal::Allocation(requested)) => record(
-            terminal(TerminalRecord::allocation_failed(index, backend, requested)),
+        EngineReport::Refused(Refusal::Allocation {
+            requested,
+            location,
+        }) => record(
+            terminal(TerminalRecord::allocation_failed_with_location(
+                index,
+                backend,
+                requested,
+                location.as_ref(),
+            )),
             None,
         ),
         EngineReport::Refused(Refusal::Failed(code)) => record(
@@ -4729,6 +4749,86 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    /// Routed supplied-record regression: the point comes from the real checked
+    /// graph; this is not an injected allocator or full CLI execution control.
+    #[trace("FR-286-AC-43")]
+    #[test]
+    fn native_item_allocation_keeps_the_original_expression_location_through_outcome() {
+        use fsl_eval::simulation::model::ClauseOutcome;
+
+        let checked = crate::native_allocation_location_fixture::checked(
+            "function marker using v(): Boolean pure { true }",
+        );
+        let graph = &checked.graph;
+        let function = graph
+            .function_by_identity(
+                graph
+                    .function_identity("marker")
+                    .expect("original function identity"),
+            )
+            .expect("the original checked function");
+        let point = function.body.evaluator_node().location().clone();
+        let path = serde_json::to_value(point.path()).expect("native point path");
+        let engine = Engine::model_check().expect("the original EN-1 manifest registers");
+        for atom in [false, true] {
+            for location in [None, Some(point.clone())] {
+                let located = location.is_some();
+                let original = ClauseOutcome::Allocation {
+                    requested: 9191,
+                    location,
+                };
+                let refusal = if atom {
+                    items::model_refusal(crate::model_check::ModelCheckRefusal::AtomRefused(
+                        original,
+                    ))
+                } else {
+                    items::native_evaluation(original)
+                };
+                let record = settle(
+                    RequestIndex::new(0),
+                    Capability::TemporalSatisfaction,
+                    &engine,
+                    EngineReport::Refused(refusal),
+                );
+                let terminal = record
+                    .terminal()
+                    .expect("allocation settles its actual item");
+                assert!(matches!(
+                    terminal.value(),
+                    fsl_replay::TerminalValue::Incomplete(IncompleteCause::ResourceExhausted)
+                ));
+                let document = fsl_replay::OutcomeDocument::new(
+                    Operation::Analyze,
+                    None,
+                    Category::Incomplete,
+                )
+                .with_items(vec![fsl_replay::OutcomeItem::from_terminal(terminal)]);
+                let wire: serde_json::Value = serde_json::from_slice(
+                    &document
+                        .to_bytes()
+                        .expect("the original outcome writer serializes"),
+                )
+                .expect("actual outcome JSON");
+                let diagnostic = &wire["items"][0]["diagnostic"];
+                assert_eq!(diagnostic["code"], "resource_exhausted");
+                assert_eq!(diagnostic["cause"], "allocation-failed");
+                let detail = diagnostic["detail"]
+                    .as_object()
+                    .expect("native allocation details");
+                assert_eq!(detail["requested"], "9191");
+                assert!(!detail.contains_key("setting"));
+                assert!(!detail.contains_key("bound"));
+                if located {
+                    assert_eq!(detail["location"]["declaration"]["kind"], "body");
+                    assert_eq!(detail["location"]["declaration"]["function"], "marker");
+                    assert_eq!(detail["location"]["path"], path);
+                } else {
+                    assert!(!detail.contains_key("location"));
+                }
+            }
+        }
+    }
 
     /// FR-285-AC-1: an admission refusal carrying an unsupported code
     /// (`unknown_required_feature`, `unsupported_construct`) is category
@@ -6271,7 +6371,6 @@ mod host_allocation_tests {
     use super::{AnalyzeRefusal, EngineBounds, Setting};
     use filament_contract_model::{
         CheckedPackageHostAllocationFailed, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadStage,
     };
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
@@ -6281,23 +6380,44 @@ mod host_allocation_tests {
     #[trace("FR-096-AC-24")]
     #[test]
     fn host_allocation_failure_is_an_internal_analyze_outcome() {
-        let refusal = AnalyzeRefusal::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::Envelope,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-                form: "package_bytes",
-            },
-            requested: 32,
-            consumed: 64,
-        });
+        // Supplied native payloads: transport controls, not allocator injection.
+        for (stage, ordinal, form, requested, consumed, stage_name) in [
+            (
+                filament_contract_model::PackageReadStage::Envelope,
+                0,
+                "package_bytes",
+                32,
+                64,
+                "Envelope",
+            ),
+            (
+                filament_contract_model::PackageReadStage::Graph,
+                7,
+                "model_correspondence_node_ref_order",
+                128,
+                512,
+                "Graph",
+            ),
+        ] {
+            let refusal =
+                AnalyzeRefusal::HostAllocationFailed(CheckedPackageHostAllocationFailed {
+                    stage,
+                    locus: NativeJoinLocus {
+                        source: NativeJoinLocusSource::PackageRead(stage, ordinal),
+                        form,
+                    },
+                    requested,
+                    consumed,
+                });
 
-        let document = refusal.document();
-        assert_eq!(document.category(), Category::InternalFailure);
-        let diagnostic = &document.diagnostics()[0];
-        assert_eq!(diagnostic.code(), "runtime_invariant");
-        assert!(diagnostic.message().contains("Envelope"));
-        assert!(diagnostic.message().contains("32 bytes"));
-        assert_eq!(diagnostic.locus(), None);
+            let document = refusal.document();
+            assert_eq!(document.category(), Category::InternalFailure);
+            let diagnostic = &document.diagnostics()[0];
+            assert_eq!(diagnostic.code(), "runtime_invariant");
+            assert!(diagnostic.message().contains(stage_name));
+            assert!(diagnostic.message().contains(&format!("{requested} bytes")));
+            assert_eq!(diagnostic.locus(), None);
+        }
     }
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     #[test]

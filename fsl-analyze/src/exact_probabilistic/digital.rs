@@ -228,6 +228,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
     let initial = builder
         .timed
         .initial()
+        .map_err(ProductRefusal::Expansion)?
         .into_iter()
         .next()
         .ok_or_else(|| fault("a-key-probe-has-an-initial-state"))?;
@@ -5613,9 +5614,11 @@ impl<'c> Builder<'_, '_, 'c> {
                             &mut *admission,
                             self.cancel,
                         )
-                        .map_err(|error| Self::admission_error(admission.refusal(error)))?
+                        .map_err(|error| {
+                            Self::admission_error(admission.expansion_refusal(error))
+                        })?
                 }
-                None => self.timed.initial(),
+                None => self.timed.initial().map_err(ProductRefusal::Expansion)?,
             },
         };
         for (position, initial) in initial_states.into_iter().enumerate() {
@@ -10296,7 +10299,10 @@ mod current_ready_tests {
                 .claim("Q")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-            let initial = timed.initial().remove(0);
+            let initial = timed
+                .initial()
+                .expect("the fixture initial domain constructs")
+                .remove(0);
             let cancel = Cancel::new();
             let mut builder = configured(
                 &system,
@@ -10380,7 +10386,10 @@ mod current_ready_tests {
             .claim("Q")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let cancel = Cancel::new();
         let mut builder = configured(
             &system,
@@ -10474,7 +10483,10 @@ mod current_ready_tests {
             .claim("Q")
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let cancel = Cancel::new();
         let mut builder = configured(
             &system,
@@ -10521,7 +10533,10 @@ mod current_ready_tests {
                 .claim("Q")
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-            let initial = timed.initial().remove(0);
+            let initial = timed
+                .initial()
+                .expect("the fixture initial domain constructs")
+                .remove(0);
             let cancel = Cancel::new();
             let mut builder = configured(
                 &system,
@@ -10647,7 +10662,10 @@ mod potential_enabled_tests {
                 .first()
                 .unwrap();
             let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-            let initial = timed.initial().remove(0);
+            let initial = timed
+                .initial()
+                .expect("the fixture initial domain constructs")
+                .remove(0);
             let fire = timed.delay(&initial, &one()).unwrap().unwrap();
             let cancel = Cancel::new();
             let mut builder = configured(
@@ -10758,7 +10776,10 @@ mod potential_enabled_tests {
             .first()
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let fire = timed.delay(&initial, &one()).unwrap().unwrap();
         let cancel = Cancel::new();
         let mut builder = configured(
@@ -10857,7 +10878,10 @@ mod potential_enabled_tests {
             .first()
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0);
         let cancel = Cancel::new();
         let mut builder = configured(
             &system,
@@ -10919,7 +10943,10 @@ mod potential_enabled_tests {
                     .first()
                     .unwrap();
                 let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-                let initial = timed.initial().remove(0);
+                let initial = timed
+                    .initial()
+                    .expect("the fixture initial domain constructs")
+                    .remove(0);
                 let cancel = Cancel::new();
                 let mut builder = configured(
                     &system,

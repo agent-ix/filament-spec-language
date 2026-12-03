@@ -433,7 +433,8 @@ pub use model_check::refinement_settle::{
 pub use model_check::replay::replay_timed_counterexample;
 pub use model_check::replay::{
     behaviour_valuations, evaluate_model_trace, evaluate_protocol_trace,
-    replay_checked_source_model_trace, replay_model_trace, replay_model_trace_from_package,
+    replay_checked_source_model_trace, replay_model_subject, replay_model_subject_from_package,
+    replay_model_trace, replay_model_trace_from_package,
     replay_model_trace_with_temporal_selections, replay_protocol_trace,
     replay_protocol_trace_from_package, replay_protocol_trace_with_temporal_selections,
     BehaviourValuationEnd, BehaviourValuations, ClosureRule, DelayBar, HandoffSupply,
@@ -724,8 +725,9 @@ pub use result::{
 pub use supplied_limits::{read_supplied_limits, SuppliedLimitsRefusal};
 // FSpec FR-323: the replay target a packet, envelope and request each carry.
 pub use target::{
-    NamedKind, ReplayEntry, ReplayOverBinding, ReplayTarget, ReplayTargetMembers,
-    RequestTargetWire, TargetMember, TargetSelectionRefusal,
+    ModelSubjectTarget, NamedKind, ReplayEntry, ReplayOverBinding, ReplayTarget,
+    ReplayTargetConversionRefusal, ReplayTargetMembers, RequestTargetWire, TargetMember,
+    TargetSelectionRefusal,
 };
 // FR-265 and FR-268: the separation-check step and the FSpec FR-207 value
 // path a separating witness record carries, re-exported so CG names them

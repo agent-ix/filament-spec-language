@@ -67,7 +67,9 @@ fn paid_local_loops_preserve_all_seven_optional_sequence_presence_cases() {
     )
     .expect("the worker uses the one original scope");
     let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs");
     assert_eq!(
         initial.len(),
         7,
@@ -197,7 +199,11 @@ fn paid_local_loops_honor_spent_storage_work_and_cancellation_prefixes() {
         )
         .expect("setup under the original scope");
         let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
-        let state = timed.initial().pop().expect("a nonempty real q");
+        let state = timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .pop()
+            .expect("a nonempty real q");
         let mut budget = Budget::new(&scope);
         budget.storage = 17;
         if mode == 0 {
@@ -312,7 +318,12 @@ fn paid_urgency_reuses_complete_steps_and_preserves_rpc_waiting_urgency() {
     )
     .expect("original scoped worker");
     let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture initial domain constructs")
+            .remove(0),
+    );
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -383,7 +394,10 @@ fn paid_urgency_retains_the_original_undefined_predicate_stop() {
     )
     .expect("original scoped worker");
     let timed = TimedSystem::new(&held, "M").expect("the predicate is checked, not evaluated");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     let original = timed
         .is_urgent(initial.discrete())
         .expect_err("phase zero is an undefined integer divisor");
@@ -417,7 +431,10 @@ fn paid_quiescence_keeps_the_invariant_short_circuit_before_undefined_urgency() 
     )
     .expect("original scoped worker");
     let timed = TimedSystem::new(&held, "M").expect("checked timed subject");
-    let state = timed.initial().remove(0);
+    let state = timed
+        .initial()
+        .expect("the fixture initial domain constructs")
+        .remove(0);
     assert!(
         matches!(
             timed.is_urgent(state.discrete()),

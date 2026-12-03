@@ -189,7 +189,9 @@ fn with_deep_state<R>(
         .with_document_bytes(1 << 30)
         .with_values_per_document(10_000_000);
     let system = ModelSystem::new(request).expect("the system admits the deep snapshot");
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1);
     run(&system, &initial[0], &world)
 }

@@ -844,7 +844,7 @@ fn enumerate(
     if limits.states == 0 {
         return Err(exceeded(ProbabilityDocumentLimit::States, 0, 1));
     }
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     if initial.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -2881,7 +2881,7 @@ impl MeasurePayoffKind {
         }
         let binding = claim_binding(system, claim)?;
         let reference = binding.as_ref().map(|binding| &binding.reference);
-        let initial = system.initial();
+        let initial = system.try_initial()?;
         let [initial] = initial.as_slice() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };
