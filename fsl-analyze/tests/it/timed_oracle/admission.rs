@@ -257,7 +257,11 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
         "under W",
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
-    let run = |simulation, cancel: &Cancel| {
+    fn run<'a>(
+        world: &'a World,
+        simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+        cancel: &Cancel,
+    ) -> AnalyzeRecord {
         analyze_items(
             &Engines::fsl().expect("engines"),
             vec![exact_probabilistic_item(
@@ -280,10 +284,10 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
             fsl_replay::CertificationPolicy::AdmitAny,
         )
         .remove(0)
-    };
+    }
     let mut empty_initial = world.request();
     empty_initial.initial.clear();
-    let record = run(empty_initial, &Cancel::new());
+    let record = run(&world, empty_initial, &Cancel::new());
     assert_eq!(
         record.terminal().expect("no initial record").value(),
         &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
@@ -292,7 +296,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     let mut missing_universe = world.request();
     missing_universe.initial.clear();
     missing_universe.universes.clear();
-    let record = run(missing_universe, &Cancel::new());
+    let record = run(&world, missing_universe, &Cancel::new());
     assert!(
         matches!(record.settlement,
         fsl_analyze::analyze::Settlement::Disposed(ref disposed)
@@ -302,7 +306,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Deadline);
-    let record = run(world.request(), &cancel);
+    let record = run(&world, world.request(), &cancel);
     assert_eq!(
         record.terminal().expect("cancellation record").value(),
         &TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -318,7 +322,7 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
     }
     let mut simulation = world.request();
     simulation.universes[0].keys.clear();
-    let record = run(simulation, &Cancel::new());
+    let record = run(&world, simulation, &Cancel::new());
     assert_eq!(
         record.terminal().expect("no instance record").value(),
         &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
