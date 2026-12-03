@@ -1453,7 +1453,8 @@ impl<'a> AnalyzeExecution<'a> {
         &self,
         max_bytes: u64,
     ) -> std::result::Result<String, AnalyzeMeaningError> {
-        self.inputs.package_identity(max_bytes)
+        self.inputs
+            .package_identity(self.admitted.selection(), max_bytes)
     }
 }
 

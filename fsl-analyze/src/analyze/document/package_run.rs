@@ -1290,6 +1290,7 @@ fn with_package_settlement<R>(
     });
     Ok(visit(super::AdmittedAnalyze::new(
         &registry,
+        None,
         selected,
         requests,
         claim_names,

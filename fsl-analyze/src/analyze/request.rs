@@ -634,7 +634,7 @@ pub(crate) fn analyze_bound<'a>(
         requested,
         components,
         execution,
-        |execute| execute(),
+        |_, execute| execute(),
     )?
 }
 
@@ -646,6 +646,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
     execution: AnalyzeExecution<'_>,
     visit: impl FnOnce(
+        Option<&fsl_package::Emission>,
         Box<
             dyn FnOnce() -> Result<
                     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
@@ -871,7 +872,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             },
         }))
     });
-    Ok(visit(execute))
+    Ok(visit(read.as_ref().map(|read| read.emission()), execute))
 }
 
 pub(crate) struct AnalyzeExecution<'a> {

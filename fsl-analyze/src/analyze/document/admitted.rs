@@ -12,6 +12,7 @@ use super::SettledRun;
 /// The original admitted registry and the request items selected for execution.
 pub struct AnalyzeSelection<'a> {
     registry: &'a Registry,
+    emission: Option<&'a fsl_package::Emission>,
     selected: Vec<BackendId>,
     requests: Vec<Value>,
     claim_names: Vec<String>,
@@ -22,6 +23,11 @@ impl AnalyzeSelection<'_> {
     /// The same registry that resolved the operation's items.
     pub fn registry(&self) -> &Registry {
         self.registry
+    }
+
+    /// The original source emission admitted by native preparation, when available.
+    pub fn source_emission(&self) -> Option<&fsl_package::Emission> {
+        self.emission
     }
 
     /// The selected descriptors, in negotiated item order, preserving origins.
@@ -61,6 +67,7 @@ pub struct AdmittedAnalyze<'a, E> {
 impl<'a, E> AdmittedAnalyze<'a, E> {
     pub(super) fn new(
         registry: &'a Registry,
+        emission: Option<&'a fsl_package::Emission>,
         selected: Vec<BackendId>,
         requests: Vec<Value>,
         claim_names: Vec<String>,
@@ -70,6 +77,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         Self {
             selection: AnalyzeSelection {
                 registry,
+                emission,
                 selected,
                 requests,
                 claim_names,
@@ -98,6 +106,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     pub fn completed(registry: &'a Registry, result: SettledRun) -> Self {
         Self::new(
             registry,
+            None,
             Vec::new(),
             Vec::new(),
             Vec::new(),

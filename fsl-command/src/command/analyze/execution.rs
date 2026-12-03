@@ -127,11 +127,14 @@ impl<'a> AnalyzeInputs<'a> {
         Ok(())
     }
 
-    pub(super) fn wire_graph(&self) -> Result<fsl_semantics::check::wire_id::WireGraph, String> {
+    pub(super) fn wire_graph(
+        &self,
+        selected: &AnalyzeSelection<'_>,
+    ) -> Result<fsl_semantics::check::wire_id::WireGraph, String> {
         match &self.package {
-            Package::Source(package) => {
-                let emission = package
-                    .remembered_emission()
+            Package::Source(_) => {
+                let emission = selected
+                    .source_emission()
                     .ok_or_else(|| "no complete emission".to_owned())?;
                 fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
                     emission.package().bytes(),
@@ -143,10 +146,14 @@ impl<'a> AnalyzeInputs<'a> {
         }
     }
 
-    pub(super) fn package_identity(&self, max_bytes: u64) -> Result<String, AnalyzeMeaningError> {
+    pub(super) fn package_identity(
+        &self,
+        selected: &AnalyzeSelection<'_>,
+        max_bytes: u64,
+    ) -> Result<String, AnalyzeMeaningError> {
         let identity = match &self.package {
-            Package::Source(package) => package
-                .remembered_emission()
+            Package::Source(_) => selected
+                .source_emission()
                 .ok_or(AnalyzeMeaningError::Unavailable)?
                 .package()
                 .identity()
@@ -177,9 +184,9 @@ impl<'a> AnalyzeInputs<'a> {
             return Err(AnalyzeMeaningError::Unavailable);
         }
         let emission = match self.package {
-            Package::Source(package) => Some(
-                package
-                    .remembered_emission()
+            Package::Source(_) => Some(
+                selected
+                    .source_emission()
                     .ok_or(AnalyzeMeaningError::Unavailable)?,
             ),
             Package::Admitted(_, _, _, _) => None,

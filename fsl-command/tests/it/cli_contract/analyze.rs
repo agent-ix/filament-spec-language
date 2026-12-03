@@ -496,7 +496,8 @@ mod persisted_analyze {
         .expect("linked provider")
     }
 
-    fn paths(item: Value) -> (Case, Vec<std::path::PathBuf>) {
+    fn paths(mut item: Value) -> (Case, Vec<std::path::PathBuf>) {
+        item["kind"] = "value-validity".into();
         let source = format!("{SOURCE}{FUNCTIONS}");
         let input = request(json!([item]));
         let (case, source_path) = counter(source.as_bytes(), &input);
@@ -895,8 +896,7 @@ mod persisted_analyze {
         for path in paths {
             let calls = Arc::new(AtomicUsize::new(0));
             let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            input["request"]["items"] =
-                json!([{"claim":"Yes","backend":BACKEND},{"claim":"NeverFull"}]);
+            input["request"]["items"] = json!([{"claim":"Yes","kind":"value-validity","backend":BACKEND},{"claim":"NeverFull"}]);
             std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
             let mixed = command::with_analyze_execution(
                 &path,

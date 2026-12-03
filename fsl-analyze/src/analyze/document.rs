@@ -4714,7 +4714,7 @@ fn settle_run_for_operation<'a>(
         cancel,
         evidence,
         operation,
-        |_, _, _, _, execute| execute(),
+        |_, _, _, _, _, execute| execute(),
     )?
 }
 
@@ -4739,9 +4739,10 @@ pub fn with_admitted_analyze<'a, R>(
         cancel,
         &[],
         fsl_replay::Operation::Analyze,
-        |selected, requests, claim_names, routes, execute| {
+        |selected, requests, claim_names, routes, emission, execute| {
             visit(AdmittedAnalyze::new(
                 registry,
+                emission,
                 selected,
                 requests,
                 claim_names,
@@ -4763,6 +4764,7 @@ fn with_settlement<'a, R>(
         Vec<Value>,
         Vec<String>,
         BTreeMap<RequestIndex, super::ItemRoute>,
+        Option<&fsl_package::Emission>,
         Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
@@ -4935,7 +4937,7 @@ fn with_settlement<'a, R>(
             cancel,
             certification,
         },
-        |analyze| {
+        |emission, analyze| {
             let execute = Box::new(move || {
                 let mut outcome = analyze().map_err(analysis_failure)?.into_value();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
@@ -5254,7 +5256,14 @@ fn with_settlement<'a, R>(
                     operation,
                 )
             });
-            visit(selected, requests, claim_names, admitted_routes, execute)
+            visit(
+                selected,
+                requests,
+                claim_names,
+                admitted_routes,
+                emission,
+                execute,
+            )
         },
     )
     .map_err(analysis_failure)

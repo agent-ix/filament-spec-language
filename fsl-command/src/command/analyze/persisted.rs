@@ -35,7 +35,12 @@ pub enum AnalyzeReadError {
     Cancelled(CancelCause),
     /// An encoded-byte or item bound was exceeded.
     #[error("analyze result exceeds {resource} limit {limit}")]
-    Limit { resource: &'static str, limit: u64 },
+    Limit {
+        /// The explicit ceiling that stopped admission.
+        resource: &'static str,
+        /// The caller-supplied ceiling value.
+        limit: u64,
+    },
     /// Native value replay exhausted the read's cumulative work allowance.
     #[error("analyze result replay exceeded its case allowance")]
     ReplayLimit,
