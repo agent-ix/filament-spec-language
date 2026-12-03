@@ -5999,6 +5999,7 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     })
 }
 
+#[implements("FR-296-AC-4")]
 fn execute_prepared(
     prepared: PreparedRun,
     settle: &settle::Settle<'_>,
