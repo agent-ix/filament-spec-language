@@ -93,6 +93,18 @@ pub enum HybridReadError {
     },
 }
 
+impl HybridReadError {
+    /// The I2 reader's original first refused visit, when its work bound was reached.
+    /// The reader stops at its first visit beyond this bound.
+    pub fn limit_exceeded(&self) -> Option<fsl_foundation::diagnostic::LimitExceeded> {
+        match self {
+            Self::Limit {limit} => Some(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::I2WorkUnits, *limit, u128::from(*limit) + 1)),
+            Self::Fault(_) | Self::CaptureTypeNotCarried {..} => None,
+        }
+    }
+}
+
 /// A broken invariant between IR's admission and this read.
 const SHAPE: InternalFault = InternalFault::new("I2", "admitted-hybrid-shape");
 

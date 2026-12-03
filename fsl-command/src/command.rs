@@ -47,7 +47,7 @@ pub use generate::{
     GenerateDispositionError, GenerateExecution, GenerateExecutor, GenerateItemResult,
     GenerateKaniContext, GenerateLibrarySource, GenerateLimits, GenerateModelSource,
     GeneratePackageInputs, GeneratePackageItemError, GeneratePackageRequirementRows,
-    GeneratePrepared, GenerateRequest, GenerateRequestItem, GenerateResult, GenerateRunFailure,
+    GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequest, GenerateRequestItem, GenerateResult, GenerateRouteInputs, GenerateRunFailure,
     GenerateSelection, GenerateSettlement, GenerateSettlementError, GenerateSourceInputs,
     GenerateSourceMapEntry, GenerateTarget, GenerateTerminal, GenerateValueValidityRecord,
 };

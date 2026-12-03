@@ -518,7 +518,7 @@ impl GeneratePackageInputs {
 
 /// The checked package row could not be represented by the supplied route
 /// item parts, or the strict package did not contain a referenced node.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum GeneratePackageItemError {
     /// The strict package carries no unique row for the requested claim name.
     #[error("the requested claim `{claim}` is absent or ambiguous in the strict package")]
@@ -558,6 +558,22 @@ pub enum GeneratePackageItemError {
         /// The requirement row whose schedulability root was absent.
         row_index: usize,
     },
+    /// The original native admission refusal, including its original ledger diagnostic.
+    #[error("native package projection at row {row_index} ({field}): {failure}")]
+    NativeJoin {
+        /// The requirement row being projected.
+        row_index: usize,
+        /// The original reader being invoked.
+        field: &'static str,
+        /// The unchanged typed owner failure with its original budget attached.
+        failure: Box<fsl_package::NativeJoinFailure>,
+    },
+    /// A physical reservation refused by the original composition owner.
+    #[error(transparent)]
+    CompositionAllocation(fsl_package::CompositionViewRefusal),
+    /// A physical reservation refused by the original fairness owner.
+    #[error(transparent)]
+    FairnessAllocation(Box<fsl_package::BareFairnessRefusal>),
     /// A canonical package reader refused the exact route context.
     #[error("strict package route context at row {row_index} was refused: {field}")]
     RouteContextRefused {
@@ -587,6 +603,26 @@ pub enum GeneratePackageItemError {
 }
 
 impl GeneratePackageItemError {
+    fn native_join(row_index: usize, field: &'static str, failure: fsl_package::NativeJoinFailure, budget: &filament_contract_model::NativeJoinBudget) -> Self {
+        Self::NativeJoin {row_index, field, failure: Box::new(failure.with_budget(budget))}
+    }
+
+    fn composition(row_index: usize, field: &'static str, error: fsl_package::CompositionViewRefusal, budget: &filament_contract_model::NativeJoinBudget) -> Self {
+        match error {
+            fsl_package::CompositionViewRefusal::Native(native) => Self::native_join(row_index, field, native.into(), budget),
+            allocation @ fsl_package::CompositionViewRefusal::Allocation => Self::CompositionAllocation(allocation),
+            _ => Self::RouteContextRefused {row_index, field},
+        }
+    }
+
+    fn fairness(row_index: usize, field: &'static str, error: fsl_package::BareFairnessRefusal, budget: &filament_contract_model::NativeJoinBudget) -> Self {
+        match error {
+            fsl_package::BareFairnessRefusal::Native(native) => Self::native_join(row_index, field, native.into(), budget),
+            allocation @ fsl_package::BareFairnessRefusal::Allocation(_) => Self::FairnessAllocation(Box::new(allocation)),
+            _ => Self::RouteContextRefused {row_index, field},
+        }
+    }
+
     /// Preserve an unavailable strict-package route projection as a typed
     /// per-item refusal. The request index, requested capability, target,
     /// and admitted occurrence stay attached to the failure; this method is
@@ -598,6 +634,30 @@ impl GeneratePackageItemError {
         item: &GenerateRequestItem,
         claim: Option<&GenerateClaimContext>,
     ) -> GenerateSettlement {
+        let limit = match self {
+            Self::NativeJoin {failure, ..} => failure.limit().cloned(),
+            Self::HybridRead(error) => error.limit_exceeded(),
+            _ => None,
+        };
+        if let Some(limit) = limit {
+            let original = super::RunError {
+                cause: super::RunCause::PackageReadLimit {limit: Box::new(limit), pointer: None, message: self.to_string()},
+                sources: crate::Sources::default(),
+            }.outcome_document(fsl_replay::Operation::Generate);
+            return match GenerateSettlement::from_diagnostics(GenerateTerminal::Incomplete, original.diagnostics().to_vec()) {
+                Ok(settlement) => settlement,
+                Err(_) => internal_invariant_settlement("the native limit owner returned no diagnostic"),
+            };
+        }
+        let allocation = matches!(self, Self::CompositionAllocation(_) | Self::FairnessAllocation(_))
+            || matches!(self, Self::NativeJoin {failure, ..} if matches!(failure.native(), fsl_package::NativeJoinFailure::SourceEnum(fsl_package::SourceEnumCatalogError::Allocation)));
+        if allocation {
+            // These existing owners retain no requested-byte amount. Keep
+            // their typed refusal and resource class without inventing the
+            // native-allocation payload's requested field or cause.
+            return GenerateSettlement::from_diagnostic(GenerateTerminal::Incomplete,
+                fsl_replay::outcome::OutcomeDiagnostic::new(None, fsl_foundation::Code::ResourceExhausted.as_str(), None, self.to_string()));
+        }
         let (code, cause, message, mut detail) = match self {
             Self::ClaimNameUnresolved { claim } | Self::ClaimKindUnresolved { claim, .. } => (
                 "invalid-request",
@@ -606,7 +666,8 @@ impl GeneratePackageItemError {
                 serde_json::Map::from_iter([("claim".to_owned(), json!(claim))]),
             ),
             Self::RouteContextUnavailable { row_index, field }
-            | Self::RouteContextRefused { row_index, field } => (
+            | Self::RouteContextRefused { row_index, field }
+            | Self::NativeJoin {row_index, field, ..} => (
                 "unsupported_projection",
                 "unsupported-requested-capability",
                 "the admitted package does not expose route context required by this request",
@@ -1165,10 +1226,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                         },
                         native_join_budget,
                     )
-                    .map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                        row_index,
-                        field: "hyper claim identity supply",
-                    })?;
+                    .map_err(|failure| GeneratePackageItemError::native_join(row_index, "hyper claim identity supply", failure, native_join_budget))?;
                 let claim = self.claim_context_for_row(row_index)?;
                 let reason = bare
                     .hyper_clause_hp4_reason(claim.occurrence())
@@ -1295,19 +1353,15 @@ impl<'a> GeneratePackageRequirementRows<'a> {
 
         match kind {
             fsl_semantics::check::Capability::Composition => {
-                let composition = package
-                    .composition_with_budget(&row.claim, budget)
-                    .map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                        row_index,
-                        field: "composition declaration",
-                    })?;
-                // Consume every member through the same admission budget. A
-                // candidate is not computed from a partially readable form.
-                for member in composition.members_with_budget(budget) {
-                    member.map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                        row_index,
-                        field: "composition member context",
-                    })?;
+                let composition = package.composition_with_budget(&row.claim, budget)
+                    .map_err(|failure| GeneratePackageItemError::composition(row_index, "composition declaration", failure, budget))?;
+                // The iterator lends the original mutable ledger. Preserve
+                // the first refusal after releasing that borrow.
+                let mut members = composition.members_with_budget(budget);
+                let failure = members.find_map(Result::err);
+                drop(members);
+                if let Some(failure) = failure {
+                    return Err(GeneratePackageItemError::composition(row_index, "composition member context", failure, budget));
                 }
             }
             fsl_semantics::check::Capability::TemporalSatisfaction
@@ -1451,10 +1505,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 },
                 budget,
             )
-            .map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                row_index,
-                field: "temporal fairness identity supply",
-            })?;
+            .map_err(|failure| GeneratePackageItemError::native_join(row_index, "temporal fairness identity supply", failure, budget))?;
         let subject =
             fsl_package::AnalysisView::temporal_subject(&view, &row.claim).map_err(|_| {
                 GeneratePackageItemError::RouteContextUnavailable {
@@ -1472,10 +1523,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         let timed = profile == fsl_semantics::check::TemporalProfile::Timed;
         let fairness = view
             .temporal_clause_fairness_with_budget(&row.claim, budget)
-            .map_err(|_| GeneratePackageItemError::RouteContextRefused {
-                row_index,
-                field: "temporal fairness clause projection",
-            })?;
+            .map_err(|failure| GeneratePackageItemError::fairness(row_index, "temporal fairness clause projection", failure, budget))?;
         let claim = self.claim_context_for_row(row_index)?;
         let hybrid = hybrid_read.is_some_and(|hybrid_read| {
             hybrid_read
@@ -2577,13 +2625,20 @@ fn generate_admitted<E: GenerateExecutor>(
     let mut used_work = 0_u64;
     let mut used_bytes = 0_u64;
     let mut stopped: Option<GenerateSettlement> = None;
+    let mut incomplete_item = false;
     'items: for (index, (item, selection)) in request.items.iter().zip(selections).enumerate() {
+        if stopped.is_none() && cancel.poll() {
+            stopped = Some(stopped_settlement("incomplete", "incomplete", cancel.cause()));
+        }
         if let Some(settlement) = &stopped {
             items.push(outcome_item(index, item, settlement, &[]));
             continue;
         }
         let settlement = match selection {
-            GenerateSelection::Settled(settlement) => outcome_item(index, item, &settlement, &[]),
+            GenerateSelection::Settled(settlement) => {
+                incomplete_item |= settlement.result() == GenerateItemResult::Incomplete;
+                outcome_item(index, item, &settlement, &[])
+            },
             GenerateSelection::Selected { backend } => {
                 if cancel.poll() {
                     let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
@@ -2622,6 +2677,7 @@ fn generate_admitted<E: GenerateExecutor>(
                     items.push(outcome_item(index, item, &settlement, &[]));
                     continue 'items;
                 }
+                incomplete_item |= execution.settlement.result() == GenerateItemResult::Incomplete;
                 let successful = execution.settlement.result() == GenerateItemResult::Generated;
                 if successful != !execution.artifacts.is_empty() {
                     let settlement = internal_invariant_settlement(
@@ -2686,13 +2742,22 @@ fn generate_admitted<E: GenerateExecutor>(
         };
         items.push(settlement);
     }
-    let result = strict_result(items, registry.clone(), Vec::new())?;
+    if cancel.poll() {
+        return cancelled_result(&request, items, registry, cancel);
+    }
+    let result = strict_result(items.clone(), registry.clone(), Vec::new())?;
+    if cancel.poll() {
+        return cancelled_result(&request, items, registry, cancel);
+    }
     if let Some(path) = output {
-        if !matches!(
+        if stopped.is_none() && !incomplete_item && !matches!(
             result.outcome.category(),
             "incomplete" | "refusal" | "internal-failure"
         ) {
-            if let Err(source) = publish_artifacts(path, &output_files) {
+            if let Err(source) = publish_artifacts(path, &output_files, cancel) {
+                if cancel.poll() {
+                    return cancelled_result(&request, items, registry, cancel);
+                }
                 if source.kind() == std::io::ErrorKind::AlreadyExists {
                     return Err(GenerateRunFailure::OutputExists {
                         path: path.to_path_buf(),
@@ -2703,6 +2768,19 @@ fn generate_admitted<E: GenerateExecutor>(
         }
     }
     Ok(result)
+}
+
+fn cancelled_result(
+    request: &GenerateRequest,
+    mut items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
+    registry: Vec<GenerateRegistryEntry>,
+    cancel: &Cancel,
+) -> Result<GenerateResult, GenerateRunFailure> {
+    let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
+    if let Some(index) = items.len().checked_sub(1) {
+        items[index] = outcome_item(index, &request.items[index], &settlement, &[]);
+    }
+    strict_result_with(items, registry, settlement.diagnostics.clone())
 }
 
 /// Read, admit and settle a native-generate/1 request document.
@@ -2723,7 +2801,7 @@ pub fn generate_bytes<E: GenerateExecutor>(
         directory,
         &request.admission_document(),
         read_limits,
-        &super::limits::CommandLimits::analyze(),
+        caller_limits,
         cancel,
     ) {
         Ok(inputs) => inputs,
@@ -2794,7 +2872,11 @@ pub fn generate_from_path<E: GenerateExecutor>(
 }
 
 #[implements("FR-280-AC-12")]
-fn publish_artifacts(path: &Path, files: &[(usize, usize, Vec<u8>)]) -> std::io::Result<()> {
+fn publish_artifacts(path: &Path, files: &[(usize, usize, Vec<u8>)], cancel: &Cancel) -> std::io::Result<()> {
+    let poll = || {
+        if cancel.poll() {Err(std::io::Error::from(std::io::ErrorKind::Interrupted))} else {Ok(())}
+    };
+    poll()?;
     if fs::symlink_metadata(path).is_ok() {
         return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
     }
@@ -2808,6 +2890,7 @@ fn publish_artifacts(path: &Path, files: &[(usize, usize, Vec<u8>)]) -> std::io:
     let mut stage = PathBuf::new();
     let mut directory = false;
     for _ in 0..64 {
+        poll()?;
         let mut stage_name = std::ffi::OsString::from(".");
         stage_name.push(name);
         stage_name.push(format!(
@@ -2830,6 +2913,7 @@ fn publish_artifacts(path: &Path, files: &[(usize, usize, Vec<u8>)]) -> std::io:
     }
     let built = (|| {
         for (item, artifact, bytes) in files {
+            poll()?;
             let parent = stage.join(format!("item-{item:06}"));
             fs::create_dir_all(&parent)?;
             let target = parent.join(format!("artifact-{artifact:06}"));
@@ -2838,11 +2922,14 @@ fn publish_artifacts(path: &Path, files: &[(usize, usize, Vec<u8>)]) -> std::io:
                 .create_new(true)
                 .open(target)?;
             file.write_all(bytes)?;
+            poll()?;
             file.sync_all()?;
+            poll()?;
         }
         if fs::symlink_metadata(path).is_ok() {
             return Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
         }
+        poll()?;
         rename_directory_noreplace(&stage, path)
     })();
     if built.is_err() {
@@ -4402,4 +4489,225 @@ mod tests {
             assert!(item["artifacts"].as_array().unwrap().is_empty());
         }
     }
+    struct SourceCallerLimits {seen: Option<u64>}
+    impl GenerateExecutor for SourceCallerLimits {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, _items: &[GenerateRequestItem], _cancel: &Cancel) -> GeneratePreparation<Self::Prepared> {
+            let GenerateAdmittedInputs::Source(source) = inputs else {panic!("source fixture")};
+            self.seen = Some(u64::try_from(source.spine_limits().source.tokens).unwrap());
+            match source.take_parsed_program() {
+                Some(Err(failure)) => Err(GenerateSettlement::from_front_end_failure(fsl_replay::Operation::Check, failure).unwrap()),
+                _ => panic!("the caller's one-token bound must stop the original parse"),
+            }
+        }
+        fn generate_item(&mut self, _: &mut Self::Prepared, _: usize, _: &GenerateRequestItem, _: &str, _: &GenerateClaimContext) -> GenerateExecution {panic!("admission stop")}
+    }
+
+    #[test]
+    #[trace("FR-255-AC-16", "FR-280-AC-12")]
+    fn review_common_caller_limits_reach_source_and_package_admission() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let mut source: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        source["request"].as_object_mut().unwrap().remove("package");
+        source["request"]["program"] = json!({"source":{"file":"unit.native","authority":"agent-ix","identity":"test:requirements","document":"Requirements","formal_revision":1}});
+        let mut limits = super::super::CommandLimits::generate();
+        limits.set(fsl_foundation::SettingName::Stage(fsl_foundation::Setting::S1Tokens), 1).unwrap();
+        let mut source_executor = SourceCallerLimits {seen:None};
+        let result = generate_bytes(directory.path(), &serde_json::to_vec(&source).unwrap(), &mut source_executor, &limits, RunLimits::default(), None, &Cancel::new()).unwrap();
+        assert_eq!(source_executor.seen, Some(1));
+        assert_eq!(result.exit_code, 22);
+        for setting in [fsl_foundation::Setting::I2WorkUnits, fsl_foundation::Setting::I2NativeJoinStorage] {
+            let mut limits = super::super::CommandLimits::generate();
+            limits.set(fsl_foundation::SettingName::Stage(setting), 1).unwrap();
+            let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
+            let result = generate_from_path(&request, None, &mut executor, &limits, RunLimits::default(), &Cancel::new()).unwrap();
+            assert_eq!(result.exit_code, 22, "{setting}: {}", String::from_utf8_lossy(&result.bytes));
+            assert_eq!(executor.calls, 0);
+            assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        }
+    }
+
+    struct MixedStops {inner: FakeExecutor<'static>, settled: Vec<Option<GenerateTerminal>>, callback_stop: Option<usize>, cancel_prepare: bool}
+    impl GenerateExecutor for MixedStops {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel) -> GeneratePreparation<Self::Prepared> {
+            let (prepared, mut plan, registry) = self.inner.prepare(inputs, items, cancel)?;
+            for (selection, terminal) in plan.iter_mut().zip(&self.settled) {
+                if let Some(terminal) = terminal {
+                    let diagnostic = if *terminal == GenerateTerminal::Incomplete {
+                        fsl_replay::outcome::OutcomeDiagnostic::new(None, "resource_exhausted", None, "fixture port stopped")
+                    } else {
+                        fsl_replay::outcome::OutcomeDiagnostic::new(Some("unsupported-requested-capability"), "unsupported_projection", None, "fixture port does not emit this target")
+                    };
+                    *selection = GenerateSelection::Settled(GenerateSettlement::from_diagnostic(*terminal, diagnostic));
+                }
+            }
+            if self.cancel_prepare {cancel.cancel(CancelCause::Requested);}
+            Ok((prepared, plan, registry))
+        }
+        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem, backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
+            if self.callback_stop == Some(index) {
+                self.inner.calls += 1;
+                return GenerateExecution {settlement: GenerateSettlement::from_diagnostic(GenerateTerminal::Incomplete, fsl_replay::outcome::OutcomeDiagnostic::new(None, "resource_exhausted", None, "fixture executor stopped")), artifacts:Vec::new()};
+            }
+            self.inner.generate_item(prepared, index, item, backend, claim)
+        }
+    }
+
+    #[test]
+    #[trace("FR-280-AC-12", "FSpec-FR-834-AC-13", "FSpec-FR-834-AC-14")]
+    fn review_ranked_unsupported_never_publishes_incomplete_siblings() {
+        let directory = tempfile::tempdir().unwrap();
+        package_request(directory.path());
+        let mut request: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        let third = request["request"]["items"][1].clone();
+        request["request"]["items"].as_array_mut().unwrap().push(third);
+        for mode in 0..5 {
+            let output = directory.path().join(format!("output-{mode}"));
+            let mut executor = MixedStops {inner:FakeExecutor {cancel_in_callback:None,calls:0}, settled:vec![Some(GenerateTerminal::Unsupported),None,None], callback_stop:None, cancel_prepare:false};
+            let mut limits = super::super::CommandLimits::generate();
+            match mode {
+                0 => limits.set(fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateWorkUnits), 1).unwrap(),
+                1 => limits.set(fsl_foundation::SettingName::Stage(fsl_foundation::Setting::GenerateOutputBytes), 15).unwrap(),
+                2 => executor.settled[1] = Some(GenerateTerminal::Incomplete),
+                3 => executor.callback_stop = Some(1),
+                4 => executor.settled.fill(Some(GenerateTerminal::Unsupported)),
+                _ => unreachable!(),
+            }
+            let result = generate_bytes(directory.path(), &serde_json::to_vec(&request).unwrap(), &mut executor, &limits, RunLimits::default(), Some(&output), &Cancel::new()).unwrap();
+            assert_eq!(result.exit_code, 21);
+            if mode == 4 {
+                assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+            } else {
+                assert!(result.outcome.items().iter().any(|item| item["category"] == "incomplete"));
+                assert!(!output.exists(), "mode {mode} published an incomplete request");
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-280-AC-12")]
+    fn review_all_settled_plan_observes_cancellation() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let output = directory.path().join("output");
+        let mut executor = MixedStops {inner:FakeExecutor {cancel_in_callback:None,calls:0}, settled:vec![Some(GenerateTerminal::Unsupported);2], callback_stop:None, cancel_prepare:true};
+        let result = generate_from_path(&request, Some(&output), &mut executor, &super::super::CommandLimits::generate(), RunLimits::default(), &Cancel::new()).unwrap();
+        assert_eq!(result.exit_code, 22);
+        assert_eq!(executor.inner.calls, 0);
+        assert_eq!(result.outcome.items()[0]["diagnostics"][0]["code"], "cancelled");
+        assert!(!output.exists());
+    }
+
+    #[test]
+    #[trace("FR-280-AC-12", "FSpec-FR-834-AC-13")]
+    fn review_cancellation_at_real_staging_removes_files_and_empty_directory() {
+        use std::sync::{Arc, Mutex, atomic::{AtomicBool,Ordering}, mpsc};
+        for all_unsupported in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let request = package_request(directory.path());
+            let output_parent = tempfile::tempdir().unwrap();
+            let output = output_parent.path().join("output");
+            let parent = output_parent.path().to_owned();
+            let destination = output.clone();
+            let (phase_tx, phase_rx) = mpsc::channel();
+            let (ack_tx, ack_rx) = mpsc::channel();
+            let ack_rx = Arc::new(Mutex::new(ack_rx));
+            let triggered = AtomicBool::new(false);
+            let cancel = Cancel::observing(move || {
+                let stage = std::fs::read_dir(&parent).unwrap().filter_map(Result::ok).map(|entry| entry.path()).find(|path| {
+                    path != &destination && path.is_dir() && (all_unsupported || std::fs::read(path.join("item-000000/artifact-000000")).ok().as_deref() == Some(b"generated bytes"))
+                });
+                if let Some(stage) = stage {
+                    if !triggered.swap(true, Ordering::SeqCst) {
+                        phase_tx.send(stage).unwrap();
+                        ack_rx.lock().unwrap().recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+                    }
+                }
+            });
+            let cancellation = cancel.clone();
+            let worker = std::thread::spawn(move || {
+                let stage = phase_rx.recv_timeout(std::time::Duration::from_secs(10)).expect("the publisher must poll while its real stage exists");
+                assert!(stage.is_dir());
+                cancellation.cancel(CancelCause::Requested);
+                ack_tx.send(()).unwrap();
+            });
+            let mut executor = MixedStops {inner:FakeExecutor {cancel_in_callback:None,calls:0}, settled:vec![if all_unsupported {Some(GenerateTerminal::Unsupported)} else {None};2], callback_stop:None,cancel_prepare:false};
+            let result = generate_from_path(&request, Some(&output), &mut executor, &super::super::CommandLimits::generate(), RunLimits::default(), &cancel).unwrap();
+            worker.join().unwrap();
+            assert_eq!(result.exit_code, if all_unsupported {21} else {22});
+            assert_eq!(result.outcome.items()[1]["diagnostics"][0]["code"], "cancelled");
+            assert_eq!(std::fs::read_dir(output_parent.path()).unwrap().count(), 0);
+            if !all_unsupported {assert_eq!(result.outcome.items()[0]["result"], "generated");}
+        }
+    }
+
+    struct LedgerProjection {project: bool, work: u64, storage: u64, expected: Option<(u64,u128)>, hybrid_limit: Option<u64>}
+    impl GenerateExecutor for LedgerProjection {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel) -> GeneratePreparation<Self::Prepared> {
+            let GenerateAdmittedInputs::Package(package) = inputs else {panic!("package fixture")};
+            self.work = package.native_join_budget().consumed().work;
+            self.storage = package.native_join_budget().consumed().storage;
+            if self.project {
+                let row = package.requirement_rows().row_index_for_claim("Unused", fsl_semantics::check::Capability::TemporalSatisfaction).unwrap();
+                let claim = package.requirement_rows().claim_context("Unused").unwrap();
+                let subject = package.subject().clone();
+                let error = package.route_context(row, 0, &subject, self.hybrid_limit.unwrap_or(package.limits().read.work)).err().expect("the real retained allowance must stop projection");
+                if let Some(denied) = package.native_join_budget().first_unpaid() {
+                    let budget = package.native_join_budget();
+                    self.expected = Some(match denied.kind {
+                        filament_contract_model::NativeJoinChargeKind::Work => (budget.work_limit(), u128::from(budget.consumed().work) + denied.amount),
+                        filament_contract_model::NativeJoinChargeKind::Storage => (budget.storage_limit(), u128::from(budget.consumed().storage) + denied.amount),
+                    });
+                }
+                return Err(error.settlement_for_item(0, &items[0], Some(&claim)));
+            }
+            FakeExecutor {cancel_in_callback:None,calls:0}.prepare(inputs, items, cancel)
+        }
+        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem, backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
+            FakeExecutor {cancel_in_callback:None,calls:0}.generate_item(prepared,index,item,backend,claim)
+        }
+    }
+
+    #[test]
+    #[trace("FR-255-AC-19", "FR-280-AC-12")]
+    fn review_postadmission_native_and_hybrid_denials_keep_owner_fields() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let mut probe = LedgerProjection {project:false,work:0,storage:0,expected:None,hybrid_limit:None};
+        generate_from_path(&request,None,&mut probe,&super::super::CommandLimits::generate(),RunLimits::default(),&Cancel::new()).unwrap();
+        for (setting,bound,kind) in [(fsl_foundation::Setting::I2WorkUnits,probe.work+1,"work-budget-exceeded"),(fsl_foundation::Setting::I2NativeJoinStorage,probe.storage+1,"node-count-exceeded")] {
+            let mut caller=super::super::CommandLimits::generate();
+            caller.set(fsl_foundation::SettingName::Stage(setting),bound).unwrap();
+            let mut executor = LedgerProjection {project:true,work:0,storage:0,expected:None,hybrid_limit:None};
+            let result=generate_from_path(&request,None,&mut executor,&caller,RunLimits::default(),&Cancel::new()).unwrap();
+            assert_eq!(result.exit_code,22);
+            let (original_bound,original_actual)=executor.expected.expect("denial occurred after admission on the retained ledger");
+            assert_eq!(original_bound,bound);
+            let details=&result.outcome.items()[0]["diagnostics"][0]["details"];
+            assert_eq!(result.outcome.items()[0]["diagnostics"][0]["code"],"stage_limit_exceeded");
+            assert_eq!(details["setting"],setting.name());
+            assert_eq!(details["kind"],kind);
+            assert_eq!(details["bound"],bound.to_string());
+            assert_eq!(details["actual"],original_actual.to_string());
+        }
+        let mut executor = LedgerProjection {project:true,work:0,storage:0,expected:None,hybrid_limit:Some(0)};
+        let result=generate_from_path(&request,None,&mut executor,&super::super::CommandLimits::generate(),RunLimits::default(),&Cancel::new()).unwrap();
+        assert_eq!(result.exit_code,22);
+        let details=&result.outcome.items()[0]["diagnostics"][0]["details"];
+        assert_eq!(details["setting"],"i2.work_units");
+        assert_eq!(details["bound"],"0");
+        assert_eq!(details["actual"],"1");
+        let allocation=GeneratePackageItemError::CompositionAllocation(fsl_package::CompositionViewRefusal::Allocation);
+        let item=GenerateRequest::read(PACKAGE_REQUEST.as_bytes()).unwrap().items.remove(0);
+        let settlement=allocation.settlement_for_item(0,&item,None);
+        assert_eq!(settlement.result(),GenerateItemResult::Incomplete);
+        let diagnostic=serde_json::to_value(&settlement.diagnostics[0]).unwrap();
+        assert_eq!(diagnostic["code"],"resource_exhausted");
+        assert!(diagnostic["cause"].is_null());
+        assert!(diagnostic["details"].is_null());
+    }
+
 }
