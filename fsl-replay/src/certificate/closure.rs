@@ -720,7 +720,7 @@ type Instance = (Option<fsl_eval::model_subject::ModelInstance>, Translation);
 /// [`check_closure`] over `system`, whose model is `model` and whose memory
 /// and instance bounds are `bounds`.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-338-AC-1", "FR-339-AC-6")]
+#[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-5", "FR-339-AC-6")]
 fn check_system<S: SubjectSystem>(
     system: &S,
     model: &ModelSystem<'_>,
@@ -1129,6 +1129,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The closure of a safety item's instance: every reached model state
     /// stays under the carried root.
+    #[implements("FR-338-AC-4", "FR-338-AC-5")]
     fn run_safety(
         &mut self,
         binding: Option<&fsl_eval::model_subject::ModelInstance>,
@@ -1184,6 +1185,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The closure of a TP-4 instance's product of model states and the
     /// clause's nondeterministic Büchi states.
+    #[implements("FR-338-AC-4", "FR-338-AC-5", "FR-338-AC-7")]
     fn run_liveness(
         &mut self,
         binding: Option<&fsl_eval::model_subject::ModelInstance>,
@@ -1328,6 +1330,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// the monitor is rebuilt from the recompiled clause, each reached
     /// monitor state is keyed by its viable elementary configurations, and a
     /// terminal model state stutters until its product state repeats.
+    #[implements("FR-338-AC-4", "FR-338-AC-5", "FR-338-AC-7")]
     fn run_monitored(
         &mut self,
         binding: Option<&fsl_eval::model_subject::ModelInstance>,

@@ -11,12 +11,14 @@ use fsl_package::{
     V2ReadLimits,
 };
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 use crate::certificate::subject::{OwnClause, SubjectPackage};
 use crate::model_check::identity::ClauseRootRefusal;
 
 /// Resolve the original checked occurrence's raw `over` member, preserving
 /// the held-read, pending-reference and emission/read admission paths.
+#[implements("FR-621-AC-31", "FR-338-AC-4", "FR-338-AC-5")]
 pub(crate) fn over_for_run(
     simulation: &ModelSimulationRequest<'_>,
     package: &SubjectPackage<'_>,
