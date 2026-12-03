@@ -2,7 +2,8 @@
 //! Public proof and certificate entries over a checked, deeply nested clause.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{Cancel, LimitKind};
+use filament_exact::{Cancel, LimitKind, NodeKey, NodePathIter, ValueType};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
     checked_model_subject, AnalyzeLimits, ClaimItem, DeadlineSupply, Engines, ItemForm,
@@ -11,17 +12,18 @@ use fsl_analyze::analyze::{
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::{BackendId, RequestIndex};
+use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
+use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::{CheckedPackage, V2ReadLimits};
 use fsl_replay::{
-    check_closure, check_components, CertificateRequest, CheckItem, IncompleteCause,
-    ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
-    TemporalCertificateCheck,
+    check_closure, check_components, CertificateRequest, CheckItem, ClauseIdentity,
+    IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ProofCertificate, TemporalCertificateCheck,
 };
 use fsl_route::{request::ExtentClassification, routing::Disposition, Candidate};
 use fsl_semantics::check::{
-    Capability, CheckedTemporalClause, FormulaNode, FormulaNodeId, HybridFormula, HybridTerm,
-    TemporalClauseNode,
+    Activation, Capability, CheckedTemporalClause, FormulaNode, FormulaNodeId, HybridFormula,
+    HybridTerm, TemporalClauseNode, UnaryTemporal,
 };
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
@@ -38,6 +40,134 @@ const CHECKER_RESULTS: u64 = DEPTH as u64 - 1;
 // acceptance. The default 16 MiB storage refused at a use-location record.
 const USE_LOCATION_WORK: u64 = 2 * 1024 * 1024 * 1024;
 const USE_LOCATION_STORAGE: u64 = 128 * 1024 * 1024;
+
+#[derive(Default)]
+struct IdentityByteBound(u64);
+
+impl IdentityByteBound {
+    fn add(&mut self, bytes: u64) {
+        self.0 = self
+            .0
+            .checked_add(bytes)
+            .expect("finite identity byte bound");
+    }
+
+    fn text_bound(text: &str) -> u64 {
+        u64::try_from(text.len())
+            .expect("text length fits u64")
+            .checked_mul(6)
+            .and_then(|bytes| bytes.checked_add(4))
+            .expect("finite escaped JSON string, quotes and separator bound")
+    }
+
+    fn node_bound(node: &NodeKey) -> u64 {
+        let mut bound = Self::default();
+        project_node_key(node, &mut bound).expect("the complete node projection succeeds");
+        bound.0
+    }
+}
+
+impl NodeIdentitySink for IdentityByteBound {
+    type Error = std::convert::Infallible;
+
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn begin_object(&mut self) -> Result<(), Self::Error> {
+        self.add(4);
+        Ok(())
+    }
+
+    fn name(&mut self, name: &'static str) -> Result<(), Self::Error> {
+        self.text(name)
+    }
+
+    fn ordinal(&mut self, _: u64) -> Result<(), Self::Error> {
+        self.add(24); // At most twenty decimal digits, plus separator slack.
+        Ok(())
+    }
+
+    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.add(Self::text_bound(text));
+        Ok(())
+    }
+
+    fn begin_array(&mut self) -> Result<(), Self::Error> {
+        self.add(4);
+        Ok(())
+    }
+
+    fn end_array(&mut self) -> Result<(), Self::Error> {
+        self.add(4);
+        Ok(())
+    }
+
+    fn end_object(&mut self) -> Result<(), Self::Error> {
+        self.add(4);
+        Ok(())
+    }
+
+    fn push_path<'a>(
+        &mut self,
+        stack: &mut Vec<NodePathIter<'a>>,
+        path: NodePathIter<'a>,
+    ) -> Result<(), Self::Error> {
+        stack.push(path);
+        Ok(())
+    }
+}
+
+fn assert_identity_state_bound(clause: &CheckedTemporalClause) {
+    assert_eq!(
+        clause.profile().identity(),
+        "filament.temporal.infinite-trace/v1"
+    );
+    assert_eq!(clause.activation(), Activation::Origin);
+    let formula = clause.formula();
+    let nodes = formula.nodes();
+    let FormulaNode::Unary {
+        operator: UnaryTemporal::Always,
+        interval: None,
+        operand,
+    } = &nodes[formula.root().index()]
+    else {
+        panic!("the fixed key envelope bound requires G holds or G F holds")
+    };
+    match &nodes[operand.index()] {
+        FormulaNode::Holds { .. } => assert_eq!(nodes.len(), 2),
+        FormulaNode::Unary {
+            operator: UnaryTemporal::Eventually,
+            interval: None,
+            operand,
+        } => {
+            assert_eq!(nodes.len(), 3);
+            assert!(matches!(nodes[operand.index()], FormulaNode::Holds { .. }));
+        }
+        _ => panic!("no other operator, interval or past-memory shape is budgeted"),
+    }
+    // key_state::Configuration encodes four sets. These shapes have no past
+    // or windows, at most six signed occurrences, and paths of length <= 2.
+    // A signed occurrence costs <= 112 bytes (two quoted u64s and polarity);
+    // obligations + acceptance cost <= 12 * 112, with < 704 bytes of array,
+    // tag and separator slack. Safety has one branch; Buchi stores one branch.
+    // Thus 2048 bounds either state. The remaining context/envelope has at
+    // most 64 delimiter events and these four literal strings. Dynamic node,
+    // role, ordinal and instance-key bytes are counted separately below.
+    let mut fixed = IdentityByteBound(2048 + 64 * 4);
+    for text in [
+        "filament.automaton-state-key/v1",
+        clause.profile().identity(),
+        "infinite",
+        "instance",
+    ] {
+        fixed.add(IdentityByteBound::text_bound(text));
+    }
+    assert!(
+        fixed.0 <= 4096,
+        "the checked fixed envelope fits 4096 bytes"
+    );
+}
 
 // The emitted 100,000-node fixture is 194,368,489 bytes. Its explicit finite
 // read profile admits that artifact and its generated graph/metadata rows;
@@ -147,7 +277,48 @@ impl Counter {
         ModelSystem::new(self.subject().simulation).expect("the source model admits")
     }
 
-    fn proof(&self, letters: &dyn ModelLetters) -> ProofCertificate {
+    fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
+        assert_identity_state_bound(&self.clause);
+        let identity = ClauseIdentity::resolve_for_run(
+            &self.subject().simulation,
+            &self.package,
+            &self.clause,
+            &[],
+            &Cancel::new(),
+        )
+        .expect("the same finite source emission and readback resolve the complete identity");
+        let occurrence = identity.occurrence();
+        let mut context = IdentityByteBound(4096);
+        context.add(IdentityByteBound::node_bound(occurrence.node()));
+        context.add(IdentityByteBound::text_bound(
+            occurrence.origin().role().as_str(),
+        ));
+        context.add(IdentityByteBound::text_bound(
+            &occurrence.origin().ordinal().to_string(),
+        ));
+        let bindings = system
+            .claim_bindings(&self.clause.over().1)
+            .expect("the actual model instances admit")
+            .into_instances();
+        assert!(!bindings.is_empty(), "a real binding must be qualified");
+        let mut bytes = 0;
+        for instance in bindings {
+            let mut bound = IdentityByteBound(context.0);
+            if let Some(parameter) = identity.over() {
+                assert!(matches!(self.clause.over().1, ValueType::Reference(_)));
+                bound.add(IdentityByteBound::node_bound(&parameter));
+                bound.add(IdentityByteBound::text_bound(&instance.key));
+            }
+            bytes = bytes.max(bound.0);
+        }
+        eprintln!("deep Counter identity byte allowance: {bytes}");
+        ModelCheckLimits {
+            identity: IdentityLimits { input_bytes: bytes },
+            ..ModelCheckLimits::default()
+        }
+    }
+
+    fn proof(&self, letters: &dyn ModelLetters, limits: ModelCheckLimits) -> ProofCertificate {
         let outcome = check_model(
             ModelCheckRequest {
                 workers: 1,
@@ -158,7 +329,7 @@ impl Counter {
                     letters,
                 },
                 max_depth: None,
-                limits: ModelCheckLimits::default(),
+                limits,
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 smt_encoding: Default::default(),
@@ -218,11 +389,12 @@ fn stack_safe_closure_certificate_deep() {
         let system = world.system();
         let site = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(site).expect("source atom letters");
+        let limits = world.identity_limits(&system);
         eprintln!(
             "closure deep: proof production started at {:?}",
             started.elapsed()
         );
-        let ProofCertificate::Closure(certificate) = world.proof(&letters) else {
+        let ProofCertificate::Closure(certificate) = world.proof(&letters, limits) else {
             panic!("the safety clause produces a closure certificate")
         };
         eprintln!(
@@ -238,7 +410,7 @@ fn stack_safe_closure_certificate_deep() {
             check_closure(
                 &world.result_limited_request(),
                 &certificate,
-                &ModelCheckLimits::default(),
+                &limits,
                 &Cancel::new(),
             )
             .expect("the result-limited closure checker returns its typed stop"),
@@ -248,13 +420,8 @@ fn stack_safe_closure_certificate_deep() {
             started.elapsed()
         );
         assert_eq!(
-            check_closure(
-                &world.request(),
-                &certificate,
-                &ModelCheckLimits::default(),
-                &Cancel::new()
-            )
-            .expect("the closure checker completes"),
+            check_closure(&world.request(), &certificate, &limits, &Cancel::new())
+                .expect("the closure checker completes"),
             TemporalCertificateCheck::Accepted,
         );
         eprintln!(
@@ -272,7 +439,8 @@ fn stack_safe_component_certificate_deep() {
         let system = world.system();
         let site = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(site).expect("source atom letters");
-        let ProofCertificate::Component(certificate) = world.proof(&letters) else {
+        let limits = world.identity_limits(&system);
+        let ProofCertificate::Component(certificate) = world.proof(&letters, limits) else {
             panic!("the liveness clause produces a component certificate")
         };
         assert!(
@@ -284,19 +452,14 @@ fn stack_safe_component_certificate_deep() {
             check_components(
                 &world.result_limited_request(),
                 &certificate,
-                &ModelCheckLimits::default(),
+                &limits,
                 &Cancel::new(),
             )
             .expect("the result-limited component checker returns its typed stop"),
         );
         assert_eq!(
-            check_components(
-                &world.request(),
-                &certificate,
-                &ModelCheckLimits::default(),
-                &Cancel::new()
-            )
-            .expect("the component checker completes"),
+            check_components(&world.request(), &certificate, &limits, &Cancel::new())
+                .expect("the component checker completes"),
             TemporalCertificateCheck::Accepted,
         );
     });
@@ -324,6 +487,10 @@ fn stack_safe_prove_provider_deep() {
         item.options.required = true;
         let subject = world.subject();
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let identity = world.identity_limits(&world.system()).identity;
+        assert!(limits
+            .engines
+            .set(Setting::IdentityInputBytes, identity.input_bytes));
         limits.emit.use_location_work_units = USE_LOCATION_WORK;
         limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
