@@ -467,11 +467,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or(ProtocolFootprintError::UnknownStep)?;
         // An attempt that settles its enclosing branch writes the shared
         // parallel disposition. Keep it dependent with every protocol step.
-        if self
+        let after_attempt = self
             .program
-            .settle_walk(super::program::Cursor::Exit(node))?
-            .ends
-        {
+            .settle_walk(super::program::Cursor::Exit(node))?;
+        if after_attempt.ends && !after_attempt.stops {
             return Ok(global_footprint());
         }
         let model = self
