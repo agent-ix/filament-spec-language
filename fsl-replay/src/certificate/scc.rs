@@ -57,9 +57,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Cancel;
 use fsl_eval::fairness::{
-    is_live, Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
+    Constraint, EdgeLabel, FairnessError, Graph, Identity, Obligation, Strength, Vertex,
 };
 use ix_trace_rs::implements;
+
+use crate::certificate::fairness::{edge_is_live, is_enabled_in, is_owed_by, is_taken_by};
 
 use crate::certificate::closure::{
     CertificateRejection, ClosureCertificate, ProductStateRef, TemporalCertificateCheck,
@@ -404,7 +406,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
             for (state, vertex) in component.states.iter().zip(vertices) {
                 for edge in self.product.graph.edges_from(*vertex) {
                     self.poll()?;
-                    if is_live(edge, &level.removed)
+                    if edge_is_live(edge, &level.removed)
                         && owner
                             .get(&edge.target)
                             .is_some_and(|target| *target < index)
@@ -441,11 +443,12 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                 .is_some_and(|accepting| accepting.is_disjoint(&inside)),
             ComponentWitness::UnfairWeak { constraint } => match self.constraint(*constraint) {
                 Some(constraint)
-                    if constraint.obligation() == &Obligation::Enablement(Strength::Weak) =>
+                    if constraint.obligation == Obligation::Enablement(Strength::Weak) =>
                 {
                     self.enabled_everywhere(&inside, constraint)?
-                        && !self
-                            .taken_inside(&inside, removed, |label| constraint.is_taken_by(label))?
+                        && !self.taken_inside(&inside, removed, |label| {
+                            is_taken_by(constraint, label)
+                        })?
                 }
                 Some(_) | None => false,
             },
@@ -455,13 +458,13 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                     let Some(constraint) = self.constraint(*constraint) else {
                         return Err(fails());
                     };
-                    let Obligation::Visibility { loads } = constraint.obligation() else {
+                    let Obligation::Visibility { loads } = &constraint.obligation else {
                         return Err(fails());
                     };
                     let owed =
-                        self.taken_inside(&inside, removed, |label| constraint.is_owed_by(label))?;
-                    let taken =
-                        self.taken_inside(&inside, removed, |label| constraint.is_taken_by(label))?;
+                        self.taken_inside(&inside, removed, |label| is_owed_by(constraint, label))?;
+                    let taken = self
+                        .taken_inside(&inside, removed, |label| is_taken_by(constraint, label))?;
                     if !owed || taken {
                         return Err(fails());
                     }
@@ -479,8 +482,8 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                 for constraint in constraints {
                     match self.constraint(*constraint) {
                         Some(constraint)
-                            if constraint.obligation()
-                                == &Obligation::Enablement(Strength::Strong) =>
+                            if constraint.obligation
+                                == Obligation::Enablement(Strength::Strong) =>
                         {
                             failing.push(constraint);
                         }
@@ -488,7 +491,9 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                     }
                 }
                 for constraint in &failing {
-                    if self.taken_inside(&inside, removed, |label| constraint.is_taken_by(label))? {
+                    if self
+                        .taken_inside(&inside, removed, |label| is_taken_by(constraint, label))?
+                    {
                         return Err(fails());
                     }
                 }
@@ -497,7 +502,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
                     self.poll()?;
                     let enabled = self.product.graph.enabled(*vertex);
                     let quiet = !failing.iter().any(|constraint| {
-                        enabled.and_then(|enabled| constraint.is_enabled_in(enabled)) == Some(true)
+                        enabled.and_then(|enabled| is_enabled_in(constraint, enabled)) == Some(true)
                     });
                     if quiet {
                         scope.insert(*vertex);
@@ -526,7 +531,7 @@ impl<'p, K: CertificateState> Checker<'p, K> {
         for vertex in inside {
             self.poll()?;
             let enabled = self.product.graph.enabled(*vertex);
-            if enabled.and_then(|enabled| constraint.is_enabled_in(enabled)) != Some(true) {
+            if enabled.and_then(|enabled| is_enabled_in(constraint, enabled)) != Some(true) {
                 return Ok(false);
             }
         }
@@ -544,7 +549,8 @@ impl<'p, K: CertificateState> Checker<'p, K> {
         for vertex in inside {
             for edge in self.product.graph.edges_from(*vertex) {
                 self.poll()?;
-                if inside.contains(&edge.target) && is_live(edge, removed) && takes(edge.label) {
+                if inside.contains(&edge.target) && edge_is_live(edge, removed) && takes(edge.label)
+                {
                     return Ok(true);
                 }
             }

@@ -14,6 +14,7 @@
 //! implementation.
 
 pub use filament_contract_model::CertificateMember;
+pub(crate) mod fairness;
 pub(crate) mod resources;
 use ix_trace_rs::implements;
 use serde::{ser::SerializeStruct, Serialize, Serializer};

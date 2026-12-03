@@ -302,6 +302,51 @@ pub fn probe() {
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn native_fairness_data_does_not_admit_loop_or_graph_judgments() {
+    const FAIRNESS_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::fairness::constraint::Constraint",
+            "fsl_eval::fairness::lasso::LoopStep",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod fairness {
+pub mod constraint { pub struct Constraint; impl Constraint { pub fn is_taken_by() {} } }
+pub mod lasso { pub struct LoopStep; pub fn check_loop() {} }
+pub mod refine { pub fn analyze() {} }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::fairness::constraint::Constraint;
+use fsl_eval::fairness::lasso::LoopStep;
+pub fn probe() {
+    Constraint::is_taken_by();
+    fsl_eval::fairness::lasso::check_loop();
+    fsl_eval::fairness::refine::analyze();
+}",
+    );
+    let outcome = fixture.run(&Policy {
+        base: FAIRNESS_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:4",
+        "checker code names fsl_eval::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:5",
+        "checker code names fsl_eval::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:6",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn native_deadline_data_does_not_admit_monitor_progression() {
     const DEADLINE_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",

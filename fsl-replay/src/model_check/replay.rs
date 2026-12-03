@@ -34,6 +34,7 @@
 use filament_exact::NodeKey;
 use std::collections::BTreeMap;
 
+use crate::certificate::fairness::check_loop;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_contract_model::CheckedSchedulabilityKind;
 use filament_exact::{Meter, Rational, ScalarLimits, ValueType};
@@ -41,9 +42,7 @@ use filament_semantic_value::catalog::{Category, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::fairness::{
-    check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
-};
+use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength};
 use fsl_eval::model_subject::{
     CapacityBinding, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject, RoleBinding,
 };

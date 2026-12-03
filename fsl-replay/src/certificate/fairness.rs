@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Independent checker fairness over already computed native graph data.
+//!
+//! The caller owns transition numbering, whole/each membership, graph
+//! construction and resource admission. These predicates and the finite-loop
+//! judgement borrow that data without allocation or another resource scope.
+
+use fsl_eval::fairness::{
+    Constraint, Edge, EdgeLabel, FairnessError, Identity, LassoFairness, LoopStep, Obligation,
+    Strength,
+};
+use std::collections::BTreeSet;
+
+/// Membership in the constraint's actual stored transition set.
+pub(crate) fn covers(constraint: &Constraint, identity: Identity) -> bool {
+    constraint.members.contains(&identity)
+}
+
+/// Terminal stutter never discharges a fairness constraint.
+pub(crate) fn is_taken_by(constraint: &Constraint, label: EdgeLabel) -> bool {
+    match label {
+        EdgeLabel::Transition(identity) => covers(constraint, identity),
+        EdgeLabel::Stutter => false,
+    }
+}
+
+/// A visibility pair is owed by a load at any depth. Enablement fairness
+/// derives its obligation from vertices, so no edge alone owes it.
+pub(crate) fn is_owed_by(constraint: &Constraint, label: EdgeLabel) -> bool {
+    match (&constraint.obligation, label) {
+        (Obligation::Visibility { loads }, EdgeLabel::Transition(identity)) => {
+            loads.contains(&identity)
+        }
+        (Obligation::Visibility { .. }, EdgeLabel::Stutter) | (Obligation::Enablement(_), _) => {
+            false
+        }
+    }
+}
+
+/// Whole constraints are enabled by any of their members; each constraints
+/// carry their one selected member. Visibility has no enablement predicate.
+pub(crate) fn is_enabled_in(constraint: &Constraint, enabled: &BTreeSet<Identity>) -> Option<bool> {
+    match &constraint.obligation {
+        Obligation::Enablement(_) => {
+            for identity in &constraint.members {
+                if enabled.contains(identity) {
+                    return Some(true);
+                }
+            }
+            Some(false)
+        }
+        Obligation::Visibility { .. } => None,
+    }
+}
+
+/// Preserve stutter edges and remove exactly the selected transition labels
+/// from a visibility refinement's graph.
+pub(crate) fn edge_is_live(edge: &Edge, removed: &BTreeSet<Identity>) -> bool {
+    match edge.label {
+        EdgeLabel::Stutter => true,
+        EdgeLabel::Transition(identity) => !removed.contains(&identity),
+    }
+}
+
+/// Judge the actual repeating steps, selecting the first failing constraint.
+/// A continuously enabled weak member must be taken; a strong member enabled
+/// anywhere must be taken. A visibility pair loaded anywhere must take a
+/// fresh load somewhere. The caller retains any loop-closure and settlement
+/// checks; this leaf derives neither a graph nor a proof.
+pub(crate) fn check_loop(
+    steps: &[LoopStep],
+    constraints: &[Constraint],
+) -> Result<LassoFairness, FairnessError> {
+    if steps.is_empty() {
+        return Err(FairnessError::EmptyLoop);
+    }
+    for (index, constraint) in constraints.iter().enumerate() {
+        let mut discharged = false;
+        for step in steps {
+            if is_taken_by(constraint, step.label) {
+                discharged = true;
+                break;
+            }
+        }
+        if discharged {
+            continue;
+        }
+        let mut owes = match &constraint.obligation {
+            Obligation::Enablement(Strength::Weak) => true,
+            Obligation::Enablement(Strength::Strong) | Obligation::Visibility { .. } => false,
+        };
+        match &constraint.obligation {
+            Obligation::Enablement(Strength::Weak) => {
+                for step in steps {
+                    if is_enabled_in(constraint, &step.enabled) != Some(true) {
+                        owes = false;
+                        break;
+                    }
+                }
+            }
+            Obligation::Enablement(Strength::Strong) => {
+                for step in steps {
+                    if is_enabled_in(constraint, &step.enabled) == Some(true) {
+                        owes = true;
+                        break;
+                    }
+                }
+            }
+            Obligation::Visibility { .. } => {
+                for step in steps {
+                    if is_owed_by(constraint, step.label) {
+                        owes = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if owes {
+            return Ok(LassoFairness::Unfair { constraint: index });
+        }
+    }
+    Ok(LassoFairness::Fair)
+}
+
+#[cfg(test)]
+mod tests;
