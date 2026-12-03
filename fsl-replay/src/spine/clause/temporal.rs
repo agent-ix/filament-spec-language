@@ -1442,7 +1442,14 @@ pub fn run_package_temporal_bounded(
     covered_positions: u64,
     max_window_values: u64,
 ) -> ClauseRunReport {
-    run_package_temporal_over(request, None, covered_positions, max_window_values)
+    let mut meter = Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    run_package_temporal_over(
+        request,
+        None,
+        covered_positions,
+        max_window_values,
+        &mut meter,
+    )
 }
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the
@@ -1453,6 +1460,7 @@ pub(crate) fn run_package_temporal_over(
     tape: Option<TapeInput<'_>>,
     covered_positions: u64,
     max_window_values: u64,
+    meter: &mut Meter,
 ) -> ClauseRunReport {
     let provisions = Provisions {
         snapshots: request.snapshots,
@@ -1473,7 +1481,7 @@ pub(crate) fn run_package_temporal_over(
         progress_capacity: covered_positions,
         emit: crate::spine::PackageLimits::default().emit(),
     };
-    run_temporal(
+    run_temporal_meter(
         &run,
         &TemporalRun {
             max_window_values,
@@ -1486,6 +1494,7 @@ pub(crate) fn run_package_temporal_over(
             valuation: false,
             tape,
         },
+        meter,
     )
 }
 
@@ -2153,6 +2162,20 @@ fn empty_trace_refusal(
 /// FR-330: run the temporal clause `name` over `trace`.
 #[implements("FR-330-AC-18", "FR-194-AC-2", "FR-194-AC-3")]
 pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> ClauseRunReport {
+    let mut meter = Meter::new(run.accounting);
+    if let Some(cancel) = request.cancel {
+        meter = meter.with_cancel(cancel.clone());
+    }
+    run_temporal_meter(run, request, &mut meter)
+}
+
+/// Evaluate with the caller's meter, shared with carried-state work.
+#[implements("FR-330-AC-18", "FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-3")]
+fn run_temporal_meter(
+    run: &CompiledRun<'_>,
+    request: &TemporalRun<'_>,
+    mut meter: &mut Meter,
+) -> ClauseRunReport {
     let TemporalRun {
         max_window_values,
         name,
@@ -2321,10 +2344,6 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
 
     // FR-504 "Consistency": an assertion the trace contradicts is refused at
     // admit before any snapshot is read, and is never shortened.
-    let mut meter = Meter::new(run.accounting);
-    if let Some(cancel) = cancel {
-        meter = meter.with_cancel(cancel.clone());
-    }
     // FR-820: the positions this run admitted into its trace and its ledger.
     let mut trace_positions = 0usize;
     let mut ledger_positions = 0usize;

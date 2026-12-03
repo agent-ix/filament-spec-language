@@ -2901,6 +2901,8 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// window holding such a member, or an anchor missing an atom, reads no
 /// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
 /// applies when reducing an anchor to its letter.
+/// Meter denial is returned to the caller; other non-letter readings keep
+/// their sample for the clause's ordinary evaluation.
 #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-2")]
 pub fn read_anchor_letter(
     package: &CheckedPackage,
@@ -2910,39 +2912,57 @@ pub fn read_anchor_letter(
     at: u64,
     valuations: WindowValuations<'_>,
     meter: &mut Meter,
-) -> Option<TapeLetter> {
+) -> Result<Option<TapeLetter>, filament_exact::Incomplete> {
     let checked = clause.clause().evaluator_view();
     if !checked.captures().is_empty()
         || matches!(checked.activation(), Activation::Each { guarded: true })
     {
-        return None;
+        return Ok(None);
     }
+    let (Ok(len), Ok(windows)) = (
+        u64::try_from(trace.len()),
+        aggregate_window_trace(clause, trace),
+    ) else {
+        return Ok(None);
+    };
     let mut letters = ObservedLetters::over(
         package,
         clause,
         ObservedPositions::Tape(tape),
-        TemporalTrace::Finite {
-            len: u64::try_from(trace.len()).ok()?,
-        },
+        TemporalTrace::Finite { len },
     );
     letters.absent = valuations.absent;
     letters.max_window_values = valuations.max_window_values;
-    letters.windows = Some(aggregate_window_trace(clause, trace).ok()?);
+    letters.windows = Some(windows);
     let evaluator_clause = clause.clause().evaluator_view();
     let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
         if matches!(node, FormulaNode::Holds | FormulaNode::Aggregate) {
-            let id = formula.node_id(index)?;
-            if valuations
-                .absent
-                .contains(&(at, u64::try_from(index).ok()?))
-            {
-                return None;
+            let (Some(id), Ok(atom)) = (formula.node_id(index), u64::try_from(index)) else {
+                return Ok(None);
+            };
+            if valuations.absent.contains(&(at, atom)) {
+                return Ok(None);
             }
-            let reading = letters.atom(id, TemporalPosition::new(at), meter).ok()?;
-            atoms.push((index, super::tape::TapeReading::of(&reading)?));
+            let reading = match letters.atom(id, TemporalPosition::new(at), meter) {
+                Ok(reading) => reading,
+                Err(LetterStop::Incomplete(incomplete)) => {
+                    return Err(incomplete);
+                }
+                Err(
+                    LetterStop::FamilyIncomplete(_)
+                    | LetterStop::WindowLimit(_)
+                    | LetterStop::Window(_)
+                    | LetterStop::Fault(_)
+                    | LetterStop::Refused,
+                ) => return Ok(None),
+            };
+            let Some(reading) = super::tape::TapeReading::of(&reading) else {
+                return Ok(None);
+            };
+            atoms.push((index, reading));
         }
     }
-    Some(TapeLetter::new(atoms, None, false))
+    Ok(Some(TapeLetter::new(atoms, None, false)))
 }

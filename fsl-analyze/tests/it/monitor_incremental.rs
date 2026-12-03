@@ -2672,7 +2672,7 @@ fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
 }
 
 #[test]
-#[trace("FR-643-AC-12", "FR-820-AC-2")]
+#[trace("FR-643-AC-12", "FR-820-AC-2", "FR-820-AC-3")]
 fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
     let world = world();
     for name in ["Recent", "Counted"] {
@@ -2736,6 +2736,39 @@ fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
             "{name}: the denied call decides nothing"
         );
         assert!(work(&stopped.report.usage) <= limit, "{name}");
+        let bytes = limited.to_bytes().unwrap();
+        let mut open = clause_open(
+            &world,
+            if name == "Counted" {
+                ClauseTraceKind::Timestamped
+            } else {
+                ClauseTraceKind::Progressed
+            },
+            Some(if name == "Counted" {
+                stamped_binding()
+            } else {
+                events_binding()
+            }),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        open.limits.accounting = filament_exact::ScalarLimits {
+            work_units: limit,
+            ..UNLIMITED
+        };
+        let restored = ClauseState::from_bytes(
+            world.unit.package(),
+            clause_node(&world, name),
+            &open,
+            &bytes,
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            members(&restored.report()),
+            members(&stopped.report),
+            "{name}: cache denial survives the checkpoint"
+        );
+        assert_eq!(restored.to_bytes().unwrap(), bytes, "{name}");
     }
 }
 
