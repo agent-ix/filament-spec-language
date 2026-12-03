@@ -194,6 +194,9 @@ pub(super) fn analyze_size_limits() -> command::CommandLimits {
         (Setting::ReplayInputBytes, 1_073_741_824),
         (Setting::ObservationInputBytes, 1_073_741_824),
         (Setting::EmitOutputBytes, 1_073_741_824),
+        // Fund both independent producer scopes to isolate the request-byte bound.
+        (Setting::EmitUseLocationWorkUnits, 100_000_000),
+        (Setting::EmitUseLocationStorage, 100_000_000),
     ] {
         limits
             .set(SettingName::Stage(setting), bound)

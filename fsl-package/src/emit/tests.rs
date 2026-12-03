@@ -40,6 +40,52 @@ use super::*;
 )]
 mod tc235_k2;
 
+/// Assemble real authored units while preserving their explicit source references.
+fn assemble_units_with_models(
+    sources: &[(&str, &str)],
+    filename: &str,
+    inputs: &fsl_semantics::model::intake::PackageInput,
+) -> PackageDeclarations {
+    let units = sources
+        .iter()
+        .map(|(identity, text)| {
+            let parsed = fsl_cst::parse(
+                &fsl_cst::ParserContext::new(),
+                fsl_foundation::SourceIdentity::new("agent-ix", *identity),
+                filename,
+                text.as_bytes(),
+                fsl_cst::Limits::default(),
+            )
+            .expect("original unit parses");
+            assert!(parsed.diagnostics().is_empty());
+            (
+                parsed.source().reference().clone(),
+                fsl_forms::build_unit(&parsed).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let selections = units
+        .iter()
+        .map(|(_, unit)| unit.selections().models.as_slice())
+        .collect::<Vec<_>>();
+    let selected = fsl_semantics::model::intake::admit_units_with_cancel(
+        &selections,
+        inputs,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    PackageDeclarations::assemble_units(
+        "pkg".into(),
+        units,
+        selected,
+        Vec::new(),
+        fsl_semantics::check::AssemblyLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap()
+}
+
 /// [`super::node_id`] for a test's one id.
 fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
     fsl_semantics::check::wire_id::structural_id(key.borrow())
@@ -1373,6 +1419,7 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
             foreign: &ForeignNodes::default(),
         },
         &mut NoopEmitProbe,
+        None,
     )
     .expect("every operand is written");
     nodes

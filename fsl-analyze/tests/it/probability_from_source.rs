@@ -2691,21 +2691,20 @@ fn a_verdict_spells_its_bindings_and_instances() {
     }
 }
 
-/// FR-621 "Item notes": an `analyze` item names each kept witness its verdict
-/// does not write, as an item member beside `record`. Within one step a
-/// message is delivered or the `steps` measure is censored, and a censored
-/// measure has no horizon on the record, so every violating sample is left
-/// out for `/value`.
-#[trace("TC-3136", "FR-621-AC-15")]
-#[test]
-fn an_item_notes_each_witness_its_verdict_omits() {
-    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
+const CENSORED_LATE_CLAIM: &str =
+    "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
         with alpha 0.01, beta 0.01, indifference 0.01 \
         { quantile 0.95 of (steps from holds(m.attempts = 0) \
         until holds(m.delivered) within 1) <= 1 }";
+
+/// A source item's censored samples keep their declared one-step horizon and
+/// remain spellable witnesses; the item reports only the actual retention cap.
+#[trace("TC-3136", "FR-621-AC-15", "FSpec-FR-410-AC-7")]
+#[test]
+fn an_item_keeps_censored_witnesses_with_their_declared_horizon() {
     let document = run(
         "witness-omitted",
-        late,
+        CENSORED_LATE_CLAIM,
         json!([{"claim": "Late", "probabilistic": {
             "evidence": "statistical", "method": {"type": "okamoto"},
             "seed": "7", "max_witnesses": 2}}]),
@@ -2713,15 +2712,174 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     let item = &document["items"][0];
     assert!(item.is_object(), "{document}");
     assert_eq!(label(item), "measured", "{item}");
-    assert_eq!(item["verdict"]["witnesses"], json!([]), "{item}");
+    let witnesses = item["verdict"]["witnesses"].as_array().expect("witnesses");
+    assert_eq!(witnesses.len(), 2, "{item}");
+    let mut traces = Vec::new();
+    for witness in witnesses {
+        assert_eq!(witness["test"], 0, "{witness}");
+        assert_eq!(
+            witness["value"],
+            json!({"type": "censored", "horizon": {
+                "value": {"numerator": "1", "denominator": "1"}}}),
+            "{witness}"
+        );
+        crate::statistical_witness_wire::assert_schema_admits(witness);
+        traces.push(
+            witness["trace_index"]
+                .as_str()
+                .expect("a decimal trace index")
+                .parse::<u64>()
+                .expect("an unsigned trace index"),
+        );
+    }
+    assert!(traces[0] < traces[1], "{item}");
     assert!(item["record"].get("notes").is_none(), "{item}");
     let notes = item["notes"].as_array().expect("notes");
-    assert_eq!(notes.len(), 2, "{item}");
-    for note in notes {
-        assert_eq!(note["code"], "witness-omitted", "{item}");
-        assert_eq!(note["details"]["test"], "0", "{item}");
-        assert_eq!(note["details"]["at"], "/value", "{item}");
+    assert_eq!(notes.len(), 1, "{item}");
+    assert_eq!(notes[0]["code"], "witnesses-beyond-limit", "{item}");
+    assert_eq!(notes[0]["details"]["kept"], "2", "{item}");
+    assert!(
+        notes[0]["details"]["found"]
+            .as_str()
+            .expect("a decimal witness count")
+            .parse::<u64>()
+            .expect("an unsigned witness count")
+            > 2,
+        "{item}"
+    );
+}
+
+/// Component boundary: real sampled witnesses cannot spell their scheduled
+/// operation against a different model's catalog. The original writer omits
+/// those witnesses and names each missing member, retaining the measured
+/// settlement. The source route itself supplies the matching catalog.
+#[trace("TC-3136", "FR-621-AC-15")]
+#[test]
+fn an_item_notes_each_witness_its_verdict_omits() {
+    use filament_semantic_value::catalog::Category;
+    use filament_semantic_value::selection::DefinitionRef;
+    use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
+    use fsl_replay::statistical::{
+        settle_statistical, StatisticalLimits, StatisticalMethod, StatisticalOutcome, SubjectLimits,
+    };
+
+    let world = World::new(&prob_world::link(CENSORED_LATE_CLAIM));
+    let mut outcome = check_statistical(
+        StatisticalRequest {
+            workers: 1,
+            subject: world.subject(),
+            claim: world.claim("Late"),
+            method: StatisticalMethod::Okamoto,
+            seed: 7,
+            sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").unwrap(),
+            limits: StatisticalLimits::default(),
+            max_witnesses: 2,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+    )
+    .expect("the original native producer samples the claim");
+    let write = |outcome: &StatisticalOutcome| {
+        let subject = world.subject();
+        let settled = settle_statistical(
+            outcome,
+            SubjectLimits {
+                expansion: subject.simulation.expansion,
+                meter: &subject.simulation.meter,
+            },
+        );
+        let category = settled.category();
+        let terminal =
+            settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
+        let wire = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&terminal))
+            .expect("the native measured item serializes");
+        (category, wire)
+    };
+    let (original_category, mut original) = write(&outcome);
+    assert_eq!(original_category, Category::Violation);
+    assert_eq!(original["result"], "measured", "{original}");
+    assert_eq!(
+        original["verdict"]["witnesses"]
+            .as_array()
+            .expect("the native producer's written witnesses")
+            .len(),
+        2,
+        "{original}"
+    );
+
+    let matching = ModelSystem::new(world.subject().simulation).expect("the sampled model");
+    let matching_spelling = fsl_replay::SampledSpelling::new(&matching);
+    let other = World::new(&prob_world::health(
+        "self.healthy = not fault",
+        "true: 1, false: 1",
+        false,
+        "",
+    ));
+    let missing = ModelSystem::new(other.subject().simulation).expect("the other model");
+    let missing_spelling = fsl_replay::SampledSpelling::new(&missing);
+    let StatisticalOutcome::Completed(verdict) = &mut outcome else {
+        panic!("the original native run completed: {outcome:?}");
+    };
+    assert_eq!(verdict.witnesses.len(), 2);
+    let mut expected_notes = Vec::new();
+    for witness in &mut verdict.witnesses {
+        let held = witness
+            .wire
+            .as_ref()
+            .expect("the native producer spells its witness")
+            .as_ref()
+            .expect("the matching native catalog supplies every member");
+        assert_eq!(
+            &fsl_replay::sampled_witness_wire(witness, &matching_spelling)
+                .expect("the matching catalog spells the unchanged native witness"),
+            held
+        );
+        let unspelled = fsl_replay::sampled_witness_wire(witness, &missing_spelling)
+            .expect_err("the other catalog has no sampled send operation");
+        assert_eq!(unspelled.at, "/steps/0/scheduled");
+        expected_notes.push(json!({
+            "code": "witness-omitted",
+            "details": {"test": witness.test.to_string(),
+                "trace": witness.trace.to_string(), "at": "/steps/0/scheduled"},
+        }));
+        witness.wire = Some(Err(unspelled));
     }
+    let (omitted_category, mut omitted) = write(&outcome);
+    assert_eq!(omitted_category, original_category);
+    assert_eq!(omitted_category.exit_code(), original_category.exit_code());
+    assert_eq!(omitted["result"], "measured", "{omitted}");
+    assert_eq!(omitted["verdict"]["witnesses"], json!([]), "{omitted}");
+    let notes = omitted["notes"].as_array().expect("omission notes");
+    let omissions: Vec<_> = notes
+        .iter()
+        .filter(|note| note["code"] == "witness-omitted")
+        .cloned()
+        .collect();
+    assert_eq!(omissions, expected_notes);
+    assert_eq!(omissions.len(), 2);
+    let retained_notes = original["notes"].as_array().expect("the original cap note");
+    assert_eq!(retained_notes.len(), 1, "{original}");
+    assert_eq!(retained_notes[0]["code"], "witnesses-beyond-limit");
+    let mut all_notes = expected_notes;
+    all_notes.extend(retained_notes.iter().cloned());
+    assert_eq!(
+        notes, &all_notes,
+        "only genuine omission and cap notes are written"
+    );
+    for item in [&mut original, &mut omitted] {
+        item.as_object_mut()
+            .expect("an outcome item")
+            .remove("notes");
+        item["verdict"]
+            .as_object_mut()
+            .expect("the measured verdict")
+            .remove("witnesses");
+    }
+    assert_eq!(
+        omitted, original,
+        "all other record and identity members stay intact"
+    );
 }
 
 /// FR-741 request members and FR-203 budgets: an exact item's
