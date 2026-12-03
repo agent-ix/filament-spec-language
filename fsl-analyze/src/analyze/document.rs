@@ -2365,6 +2365,7 @@ fn resolve_one(
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+#[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3182,6 +3183,7 @@ fn resolve_schedule_claim(
 
 /// A request member the item cannot read: the item settles `declined`
 /// `invalid-input` `invalid_runtime_input`/`invalid-value` naming `member`.
+#[implements("FR-636-AC-9")]
 fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem {
     let mut detail = Map::new();
     detail.insert("member".to_owned(), json!(member));
@@ -3201,6 +3203,9 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
 
 /// A required protocol-analysis request member was absent.
 /// The protocol-analysis members admitted identically by both intake routes.
+#[implements("FR-636-AC-8")]
+#[implements("FR-636-AC-9")]
+#[implements("FR-636-AC-10")]
 fn protocol_analysis_selection(
     index: RequestIndex,
     name: &str,
@@ -3317,6 +3322,7 @@ fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem
     invalid_member_cause(index, name, member, "missing-member")
 }
 
+#[implements("FR-636-AC-9", "FR-636-AC-10")]
 fn invalid_member_cause(
     index: RequestIndex,
     name: &str,

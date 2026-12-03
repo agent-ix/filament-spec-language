@@ -2754,6 +2754,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// A native projection or realizability item over an admitted protocol declaration.
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
     fn protocol_analysis(
         &self,
         index: RequestIndex,

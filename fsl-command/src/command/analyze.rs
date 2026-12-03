@@ -961,6 +961,8 @@ mod package_intake_tests {
 
 /// The request's inputs and the intake that read them, which still charges
 /// the libraries and domain packages compilation reads.
+#[implements("FR-636-AC-10")]
+#[implements("FR-636-AC-11")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -1060,6 +1062,8 @@ fn read<'d>(
 }
 
 /// Validate the outer realizability carrier before typed item deserialization.
+#[implements("FR-636-AC-10")]
+#[implements("FR-636-AC-11")]
 fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
     let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
