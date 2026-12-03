@@ -35,7 +35,9 @@ use fsl_foundation::budget::Budget;
 use super::items::model_refusal;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalItem};
 use crate::model_check::manifest as en1;
-use crate::model_check::{check_refinement, ModelCheckRefusal, RefinementCheckRequest};
+use crate::model_check::{
+    check_refinement_with_accounting, ModelCheckRefusal, RefinementCheckRequest,
+};
 
 /// The checked refinement whose requirement record `claim` keys, when the
 /// package declares one.
@@ -158,7 +160,7 @@ fn run(
         Ok(())
     });
     let report = (|| {
-        let checked = check_refinement(
+        let checked = check_refinement_with_accounting(
             RefinementCheckRequest {
                 fingerprint: search.fingerprint,
                 spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -175,6 +177,7 @@ fn run(
                 retained: Some(retained),
             },
             cancel,
+            &mut accounting,
         );
         let outcome = match checked {
             Ok(outcome) => outcome,

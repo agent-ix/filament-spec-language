@@ -231,6 +231,7 @@ impl<'a> PackageHyperSubject<'a> {
                 },
                 cancel,
                 &used_reductions,
+                &mut accounting,
             ) {
                 Ok(outcome) => outcome,
                 Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),

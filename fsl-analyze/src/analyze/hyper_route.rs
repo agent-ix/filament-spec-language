@@ -193,6 +193,7 @@ pub(super) fn hyper_item<'a>(
                         },
                         cancel,
                         &used_reductions,
+                        &mut accounting,
                     ) {
                         Ok(outcome) => outcome,
                         Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
@@ -635,7 +636,7 @@ fn run_relation(
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     search_parameters(&mut accounting, &simulation, None);
     let report = (|| {
-        let outcome = match crate::model_check::check_model_relation_input(
+        let outcome = match crate::model_check::check_model_relation_input_with_accounting(
             crate::model_check::ModelRelationInput {
                 fingerprint: limits.model_check_search.fingerprint,
                 spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
@@ -653,6 +654,7 @@ fn run_relation(
                 meter: limits.accounting,
             },
             cancel,
+            Some(&mut accounting),
         ) {
             Ok(outcome) => outcome,
             Err(ModelRelationRefusal::Model(refusal)) => {
@@ -668,6 +670,15 @@ fn run_relation(
             ModelRelationOutcome::Stopped { stats, limit, .. } => (*stats, *limit),
         };
         super::accounting::update(&mut accounting, |core| {
+            if let ModelRelationOutcome::FingerprintComplete {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+                ..
+            } = &outcome
+            {
+                core.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
+            }
             core.set_method(
                 fsl_replay::outcome::accounting::AccountingMethod::Exploration,
                 form.max_depth
