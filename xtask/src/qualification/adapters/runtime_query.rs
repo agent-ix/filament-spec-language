@@ -112,6 +112,10 @@ fn admission_diagnostic(outcome: &AdmissionOutcome) -> String {
                         "missing relationship {}",
                         required_relationship_diagnostic(required)
                     ),
+                    IncompleteReason::IncompleteRelationshipExtent { required } => format!(
+                        "explicitly incomplete relationship extent {}",
+                        required_relationship_diagnostic(required)
+                    ),
                     IncompleteReason::MissingClosure => "missing closure".to_owned(),
                 })
                 .collect::<Vec<_>>();
