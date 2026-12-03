@@ -9,6 +9,7 @@ use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock, HybridHorizon,
 };
+use ix_trace_rs::implements;
 
 use super::super::expand::Exp;
 use super::super::interval::{Interval, Tri};
@@ -462,6 +463,7 @@ pub(super) fn check(
     claim_rule(machine, mx, claim, &lay, &ends)
 }
 
+#[implements("FSpec-FR-652-AC-5", "FSpec-FR-819-AC-1")]
 fn claim_rule(
     machine: &mut Machine<'_, '_>,
     mx: &ModelX,
@@ -504,6 +506,7 @@ fn claim_rule(
     }
     // may-end flags
     let mut may_end = vec![false; lay.st.len()];
+    let mut mandatory_jump = vec![false; lay.st.len()];
     for (k, step) in lay.st.iter().enumerate() {
         let at = step_pointer(k);
         let mode = &mx.modes[step.mode];
@@ -512,7 +515,46 @@ fn claim_rule(
         let inside = machine.tri(&mode.invariant, &region).at(&at)? == Tri::True;
         let last_of = lay.dw.iter().position(|d| d.last == k);
         let ending = last_of.is_some_and(|d| ends[d].empties || ends[d].closes);
-        may_end[k] = !inside || ending;
+        let reaches = last_of.is_some_and(|d| ends[d].reaches);
+        let is_last_of_dwell = last_of.is_some_and(|d| lay.dw[d].last == k);
+        let has_jump_child_at_endpoint = if let Some(dwell) = last_of.filter(|_| is_last_of_dwell) {
+            let endpoint = lay.s[k].0.add(&step.h);
+            let source_end_is_exact = lay.s[k].0 == lay.s[k].1;
+            lay.jump_dwell.get(&(dwell, 0)).is_some_and(|child_index| {
+                let child = &lay.dw[*child_index];
+                let (child_low, child_high) = &lay.s[child.first];
+                source_end_is_exact && *child_low == endpoint && *child_high == endpoint
+            })
+        } else {
+            false
+        };
+        let has_mandatory_successor = if (ending || reaches)
+            && inside
+            && is_last_of_dwell
+            && mode.transitions.len() == 1
+            && has_jump_child_at_endpoint
+        {
+            let endpoint = next_box(machine, mx, lay, k).at(&at)?;
+            if let Some(endpoint) = endpoint {
+                let transition = &mode.transitions[0];
+                let target = &mx.modes[transition.target];
+                machine
+                    .definitely_enabled(transition, &endpoint, &target.invariant)
+                    .at(&at)?
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        // FR-193 reads finite maximal behaviours by repeating their last
+        // state. A reaching or closing dwell whose sole transition is
+        // definitely enabled for every endpoint state is not maximal; its
+        // whole reset image has also been shown to satisfy the next-mode
+        // invariant above. The matching child must start at this exact
+        // endpoint before its reading can own the shared instant.
+        mandatory_jump[k] = has_mandatory_successor;
+        may_end[k] = !inside || (ending && !has_mandatory_successor);
     }
     let mut readings: Vec<Reading> = Vec::new();
     let region_end: Rational;
@@ -527,12 +569,13 @@ fn claim_rule(
                     .iter()
                     .position(|d| d.first <= k && k <= d.last)
                     .unwrap_or(0);
-                let (lo, hi) = lay.covered(k, closing[d]);
+                let (lo, hi) = lay.covered(k, closing[d] && !mandatory_jump[k]);
                 readings.push(Reading {
                     step: k,
                     segment: 0,
                     lo,
                     hi: if may_end[k] { None } else { hi },
+                    hi_closed: !mandatory_jump[k],
                     vals,
                 });
             }
@@ -584,6 +627,7 @@ fn claim_rule(
                             segment: p,
                             lo: point(p),
                             hi: Some(point(p)),
+                            hi_closed: true,
                             vals,
                         });
                     }

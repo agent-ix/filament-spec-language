@@ -544,12 +544,23 @@ impl<'g, 'w> Machine<'g, 'w> {
 
     /// The post image `Post(G)` of the guarded part `g` by the resets
     /// `transition`, contracted by the target invariant.
+    #[implements("FSpec-FR-652-AC-5")]
     pub(super) fn post(
         &mut self,
         transition: &TransX,
         g: &Bx,
         target_invariant: &Exp,
     ) -> Result<Option<Bx>, Stop> {
+        let Some(image) = self.reset_image(transition, g)? else {
+            return Ok(None);
+        };
+        self.contract(&[target_invariant], image)
+    }
+
+    /// The uncontracted interval reset image. It encloses every post-state
+    /// admitted by the reset relation for some pre-state in `g`.
+    #[implements("FSpec-FR-652-AC-5")]
+    pub(super) fn reset_image(&mut self, transition: &TransX, g: &Bx) -> Result<Option<Bx>, Stop> {
         let mut image = g.clone();
         for (i, slot) in image.iter_mut().enumerate() {
             let mut value: Option<Interval> = None;
@@ -582,7 +593,31 @@ impl<'g, 'w> Machine<'g, 'w> {
                 *slot = value;
             }
         }
-        self.contract(&[target_invariant], image)
+        Ok(Some(image))
+    }
+
+    /// Whether every state in `x` is definitely able to take this transition
+    /// into a target-invariant state. This is deliberately stronger than
+    /// `fire`, which only proves that some part of `x` can jump.
+    #[implements("FSpec-FR-652-AC-5", "FSpec-FR-819-AC-1")]
+    pub(super) fn definitely_enabled(
+        &mut self,
+        transition: &TransX,
+        x: &Bx,
+        target_invariant: &Exp,
+    ) -> Result<bool, Stop> {
+        if self.tri(&transition.guard, x)? != Tri::True {
+            return Ok(false);
+        }
+        for (_, _, reset) in &transition.resets {
+            if !self.defined(reset, x)?.is_yes() {
+                return Ok(false);
+            }
+        }
+        let Some(image) = self.reset_image(transition, x)? else {
+            return Ok(false);
+        };
+        Ok(self.tri(target_invariant, &image)? == Tri::True)
     }
 
     /// The guarded part and post image of `transition` from `x`, when it can

@@ -311,16 +311,16 @@ pub use execute::{
 #[cfg(feature = "bench-counters")]
 pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
 pub use hybrid::{
-    exact_hybrid_plan_initial_state, hybrid_locus_site, hybrid_locus_wire,
-    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
-    BoundDimension, BudgetRefusal, CertificateRecord, CertificateStatus, ClaimHorizon,
-    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
-    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
-    HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
-    HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
-    HybridSettlement, HybridSolveRequest, HybridVerdict, NegativeHorizon, OptionRefusal,
-    SolverBudget, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome, SolverResult,
-    SolverStop, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
+    check_exact_hybrid_plan_certificate, exact_hybrid_plan_initial_state, hybrid_locus_site,
+    hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
+    AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
+    CertificateStatus, ClaimHorizon, HybridAnswer, HybridEntryRefusal, HybridPlanAnswer,
+    HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest, HybridPlanVerdict,
+    HybridProcessDependency, HybridProcessDependencyPackage, HybridProcessItem,
+    HybridProcessPackageContext, HybridProcessRequest, HybridProcessRequestRefusal,
+    HybridProcessStage, HybridProvider, HybridSettlement, HybridSolveRequest, HybridVerdict,
+    NegativeHorizon, OptionRefusal, SolverBudget, SolverCoverage, SolverHorizon, SolverMethod,
+    SolverOutcome, SolverResult, SolverStop, UnsupportedConstruct, HYBRID_CERTIFICATE_CHECKER,
 };
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, box_advance, box_hull, box_tube, box_within,
