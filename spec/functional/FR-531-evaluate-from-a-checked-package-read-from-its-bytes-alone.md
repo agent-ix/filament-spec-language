@@ -195,6 +195,8 @@ entry defines no result type of its own.
 | profile, and the evaluator profile it names | the lock's `profile_selections` row of the clause's `temporal_profile` law | the same row, and the source clause's profile |
 | bounded probability-event formula, atom predicates, owning occurrence/binder and step horizon (FR-940 "Bounded probability-event package form") | the typed `probabilistic_claims` form's formula reference; the admitted temporal formula nodes, their intervals/operand edges and `holds` expression nodes; the `claim_names` occurrence and declaration region, admitted `over` parameter, and the lock's temporal `profile_selections` | the checked probabilistic claim's formula arena, predicate map, occurrence, binder, horizon and selected profile |
 | exact `on each` reachability activation, its trigger's name, type and binder level, and its optional guard | the admitted probabilistic claim's `activation`, its referenced trigger parameter and guard expression, with the occurrence's admitted `over` parameter when present | the checked claim's activation and the same guard evaluator used for source predicates |
+| a bounded probability formula's unique compatible temporal profile | the lock's `temporal_profile` selections, restricted to the profile admitted for the formula's closed step intervals | the formula claim's selected event-position false-extension profile |
+| a probabilistic measure's unique compatible temporal profile | the lock's `temporal_profile` selections, restricted to the existing evaluator's admitted profiles for that measure form | the measure claim's selected temporal profile |
 | clock configuration and clock name | the `temporal_bindings` row keyed `{ declaration, role, ordinal }` | the same row, and the source clause's clock name |
 | activation map | `activation_relation(package)` (FR-449 rows) | the same |
 | package identity of a progress binding and of a result identity | the package's `name()` | the source identity labels |
@@ -225,6 +227,13 @@ predicate evaluator with the same bound values and accounting as source.
 This projection SHALL NOT replace `on each` with origin activation, construct a
 source body, invent a work allowance, or change the existing exact evaluator's
 claim-form admission.
+
+**Unique compatible probability profile.** A package probability reader SHALL
+consider only temporal-profile selections admitted for the selected form by
+its existing evaluator. A single compatible selection SHALL remain readable
+when the lock also contains profiles used by unrelated declarations. Multiple
+compatible selections SHALL NOT be resolved by lock order, source spelling,
+an unrelated declaration or an assumed infinite-trace profile.
 
 **Requirement records in the bytes.** S4 SHALL write every source requirement
 record FR-825 requires from `CheckedGraph::requirements()` (FR-062 "Records")
@@ -1451,6 +1460,8 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-71 | The checked-source and rooted package routes for TC-840's conditional/let/authored-connective quantifier-through-branches corpus retain the same truth, decisive quantifier, index, binding and source span. A projected rowless `if` records and retrieves its actual runtime decision, and decision-free derivation steps do not fault merely because their node has no source row. Rowless controls retain `None` for admitted source location and selected region, and retain their original node-carried occurrence where one is available; their runtime control position is not serialized as a source or native AST coordinate. Callee-body and atomic-location controls retain their existing source facts or absence. The same original caller ledger pays any runtime-position traversal/storage, with its typed first-unpaid denial and no replacement allowance. | Test (TC-840), Inspection |
 | FR-531-AC-72 | The Counter clause `eventually[1,3] holds(c.value = 3)` settles proved with equal complete source/package records. Both public clause-form readers and both run-form readers retain its closed endpoints 1 and 3; neither public clause-form reader returns `Pending(interval)`. An original native ledger that already denied a charge retains that charge and its locus when passed to the consuming-use entry, with no replacement allowance. | Test |
 | FR-531-AC-73 | Link's exact `on each (m: M::Msg) when (not m.delivered)` eventual-delivery claim under `Even` settles from its source and its source-free handoff with the same full item, conditional certificate or reproduced witness, exit and guard charges. Threshold 9/10 proves and threshold 99/100 refutes at the hand value 391/400. The unguarded counterpart retains its trigger binder and the same source result; package projection never substitutes origin activation or returns `Pending(probabilistic-exact-eventual-form)` for these source-decided cases. | Test |
+| FR-531-AC-74 | A Link package carrying an unrelated infinite-trace temporal clause and the event-position `eventually[0,2] holds(m.delivered)` probability claim retains the latter's uniquely compatible event-position profile. Source and source-free package requests return the same complete item, exact certificate and exit, without `Pending(probabilistic-bounded-profile)`. | Test |
+| FR-531-AC-75 | A Link package carrying an unrelated infinite-trace temporal clause and an event-position mean-of-fraction claim over `[0,2]` retains the mean's uniquely compatible event-position profile. Source and source-free package requests return the same complete item, exact certificate and exit, without `Pending(probabilistic-measure-profile)`. A lock with two compatible profiles supplies no authority to select the first one. | Test |
 
 ## Dependencies
 
