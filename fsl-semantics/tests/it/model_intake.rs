@@ -115,7 +115,7 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     assert_eq!(errors[0].cause.as_str(), "missing-name");
 }
 
-#[trace("NFR-141-AC-28")]
+#[trace("NFR-141-AC-30")]
 #[test]
 fn package_input_and_admission_parse_each_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
@@ -138,7 +138,7 @@ fn package_input_and_admission_parse_each_document_once() {
     assert_eq!(document.tree()["package"]["identity"], "acme/orders");
 }
 
-#[trace("NFR-141-AC-28")]
+#[trace("NFR-141-AC-30")]
 #[test]
 fn concurrent_admission_parses_each_package_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");

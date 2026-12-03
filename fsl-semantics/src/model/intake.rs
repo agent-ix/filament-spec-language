@@ -44,7 +44,7 @@ use std::convert::Infallible;
 use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 
 use agent_ix_extraction_frontend::lift::{lift, LiftOutcome, LiftRequest};
 pub use agent_ix_extraction_frontend::ArtifactInput;
@@ -1709,7 +1709,8 @@ pub struct PackageInput {
 
 struct CachedPackageDocument {
     bundle: Option<Arc<Json>>,
-    document: Option<Weak<PackageDocument>>,
+    // Keep the request's parsed document alive so later admissions can reuse it.
+    document: Option<Arc<PackageDocument>>,
 }
 
 impl PackageInput {
@@ -1756,7 +1757,7 @@ impl PackageInput {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(cached) = parsed.get(identity) {
-            if let Some(document) = cached.document.as_ref().and_then(Weak::upgrade) {
+            if let Some(document) = cached.document.as_ref().map(Arc::clone) {
                 drop(parsed);
                 document.check_collection_maxima(limits.sequence_maximum)?;
                 return Ok(document);
@@ -1770,7 +1771,7 @@ impl PackageInput {
             let document = Arc::new(PackageDocument::from_bundle(bundle, limits)?);
             if let Some(cached) = parsed.get_mut(identity) {
                 cached.bundle = None;
-                cached.document = Some(Arc::downgrade(&document));
+                cached.document = Some(Arc::clone(&document));
             }
             document
         } else {
@@ -1780,7 +1781,7 @@ impl PackageInput {
                 identity.to_owned(),
                 CachedPackageDocument {
                     bundle: None,
-                    document: Some(Arc::downgrade(&document)),
+                    document: Some(Arc::clone(&document)),
                 },
             );
             document
@@ -1841,7 +1842,7 @@ impl Clone for PackageInput {
                             key.clone(),
                             CachedPackageDocument {
                                 bundle: value.bundle.as_ref().map(Arc::clone),
-                                document: value.document.clone(),
+                                document: value.document.as_ref().map(Arc::clone),
                             },
                         )
                     })
