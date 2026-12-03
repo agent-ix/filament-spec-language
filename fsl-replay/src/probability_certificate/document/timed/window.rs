@@ -30,6 +30,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{Integer, Rational};
+use fsl_eval::probabilistic::MeasureComparison;
 use fsl_eval::simulation::model::{WindowLock, WindowLockValue, LOCKED_WINDOW_MEASURE};
 use fsl_semantics::check::Bound;
 use ix_trace_rs::implements;
@@ -47,9 +48,9 @@ pub(super) struct WindowQuery {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum WindowKind {
     /// `steps from holds(A) until holds(B) within h`, compared `op c`.
-    Steps(Bound),
+    Steps(MeasureComparison, Rational),
     /// `accumulate R from holds(A) until holds(B) within h`, compared `op c`.
-    Accumulate(Bound),
+    Accumulate(MeasureComparison, Rational),
     /// `fraction holds(P) over [0, h]`.
     Fraction {
         /// The authored weighting, independently derived from the claim.
@@ -236,8 +237,7 @@ impl WindowQuery {
 
     fn threshold(&self) -> Option<&Rational> {
         match &self.kind {
-            WindowKind::Steps(Bound::AtMost(c) | Bound::AtLeast(c))
-            | WindowKind::Accumulate(Bound::AtMost(c) | Bound::AtLeast(c)) => Some(c),
+            WindowKind::Steps(_, c) | WindowKind::Accumulate(_, c) => Some(c),
             WindowKind::Fraction { .. } => None,
         }
     }
@@ -256,7 +256,7 @@ impl WindowQuery {
     #[implements("FR-196-AC-32", "FR-921-AC-38")]
     pub(super) fn initial(&self, seen: Observed) -> Window {
         let monitor = match &self.kind {
-            WindowKind::Steps(_) | WindowKind::Accumulate(_) => {
+            WindowKind::Steps(..) | WindowKind::Accumulate(..) => {
                 Self::read_interval(Monitor::Waiting, seen)
             }
             WindowKind::Fraction {
@@ -389,7 +389,7 @@ impl WindowQuery {
             (kind, Monitor::Counting(count)) => {
                 let grown = count.and_then(|amount| {
                     let amount = match kind {
-                        WindowKind::Steps(_) => amount.add(&int(1)),
+                        WindowKind::Steps(..) => amount.add(&int(1)),
                         _ => amount.add(reward),
                     };
                     match self.threshold() {
@@ -451,14 +451,18 @@ impl WindowQuery {
                 | Monitor::DelayClosed { .. },
             ) => None,
             (_, Monitor::Unactivated) => Some(Payoff::Value(int(0))),
-            (WindowKind::Steps(bound) | WindowKind::Accumulate(bound), Monitor::Censored(_))
-            | (WindowKind::Steps(bound) | WindowKind::Accumulate(bound), Monitor::Reached(None)) => {
-                Some(Payoff::Value(truth(matches!(bound, Bound::AtLeast(_)))))
+            (WindowKind::Steps(op, _) | WindowKind::Accumulate(op, _), Monitor::Censored(_))
+            | (WindowKind::Steps(op, _) | WindowKind::Accumulate(op, _), Monitor::Reached(None)) => {
+                Some(Payoff::Value(truth(matches!(op, MeasureComparison::Ge))))
             }
             (
-                WindowKind::Steps(bound) | WindowKind::Accumulate(bound),
+                WindowKind::Steps(op, threshold) | WindowKind::Accumulate(op, threshold),
                 Monitor::Reached(Some(amount)),
-            ) => Some(Payoff::Value(truth(satisfies(amount, bound)))),
+            ) => Some(Payoff::Value(truth(match op {
+                MeasureComparison::Le => amount <= threshold,
+                MeasureComparison::Lt => amount < threshold,
+                MeasureComparison::Ge => amount >= threshold,
+            }))),
             (WindowKind::Fraction { compare, .. }, Monitor::Closed { t, total }) => {
                 Some(match t.div(total) {
                     None => Payoff::Undefined,
@@ -466,7 +470,7 @@ impl WindowQuery {
                 })
             }
             (WindowKind::Fraction { .. }, Monitor::Censored(_) | Monitor::Reached(_))
-            | (WindowKind::Steps(_) | WindowKind::Accumulate(_), Monitor::Closed { .. }) => {
+            | (WindowKind::Steps(..) | WindowKind::Accumulate(..), Monitor::Closed { .. }) => {
                 Some(Payoff::Value(int(0)))
             }
         }
@@ -683,6 +687,11 @@ pub(super) fn claim_measure(
             _ => None,
         }
     }
+    let compared = |bound: &Bound, quantile: bool| match bound {
+        Bound::AtMost(c) => (MeasureComparison::Le, c.clone()),
+        Bound::AtLeast(c) if quantile => (MeasureComparison::Lt, c.clone()),
+        Bound::AtLeast(c) => (MeasureComparison::Ge, c.clone()),
+    };
     match &claim.form {
         ProbForm::Quantile {
             measure:
@@ -696,7 +705,10 @@ pub(super) fn claim_measure(
             q,
         } => Some((
             h,
-            WindowKind::Steps(threshold.clone()),
+            {
+                let (op, c) = compared(threshold, true);
+                WindowKind::Steps(op, c)
+            },
             MeasureReads {
                 from: Some(from),
                 until: Some(until),
@@ -719,7 +731,10 @@ pub(super) fn claim_measure(
             q,
         } => Some((
             h,
-            WindowKind::Accumulate(threshold.clone()),
+            {
+                let (op, c) = compared(threshold, true);
+                WindowKind::Accumulate(op, c)
+            },
             MeasureReads {
                 from: Some(from),
                 until: Some(until),
@@ -740,7 +755,10 @@ pub(super) fn claim_measure(
                 ..
             } => Some((
                 h,
-                WindowKind::Steps(c.clone()),
+                {
+                    let (op, c) = compared(c, false);
+                    WindowKind::Steps(op, c)
+                },
                 MeasureReads {
                     from: Some(from),
                     until: Some(until),
@@ -758,7 +776,10 @@ pub(super) fn claim_measure(
                 ..
             } => Some((
                 h,
-                WindowKind::Accumulate(c.clone()),
+                {
+                    let (op, c) = compared(c, false);
+                    WindowKind::Accumulate(op, c)
+                },
                 MeasureReads {
                     from: Some(from),
                     until: Some(until),
@@ -1160,12 +1181,12 @@ impl Keyed {
         };
         let above = json!(["above-bound"]);
         match &self.query.kind {
-            WindowKind::Steps(_) => Ok(json!([
+            WindowKind::Steps(..) => Ok(json!([
                 "steps",
                 activated,
                 count.map_or(above, |count| json!(decimal(count.numerator())))
             ])),
-            WindowKind::Accumulate(_) => {
+            WindowKind::Accumulate(..) => {
                 let reward = self
                     .reward
                     .as_ref()
@@ -2673,14 +2694,14 @@ mod tests {
     fn steps(horizon: u64, c: i64) -> WindowQuery {
         WindowQuery {
             horizon,
-            kind: WindowKind::Steps(Bound::AtMost(int(c))),
+            kind: WindowKind::Steps(MeasureComparison::Le, int(c)),
         }
     }
 
     fn accumulate(horizon: u64, c: i64) -> WindowQuery {
         WindowQuery {
             horizon,
-            kind: WindowKind::Accumulate(Bound::AtMost(int(c))),
+            kind: WindowKind::Accumulate(MeasureComparison::Le, int(c)),
         }
     }
 
@@ -3079,7 +3100,7 @@ mod tests {
         let at_most = steps(5, 5);
         let at_least = WindowQuery {
             horizon: 5,
-            kind: WindowKind::Steps(Bound::AtLeast(int(5))),
+            kind: WindowKind::Steps(MeasureComparison::Ge, int(5)),
         };
         let waiting = at_most.initial(ab(false, false));
         assert_eq!(at_most.locked(&waiting), Payoff::Value(int(0)));
