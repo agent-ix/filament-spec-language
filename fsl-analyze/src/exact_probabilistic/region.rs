@@ -130,19 +130,40 @@ impl Region {
 
     /// The places of the clocks, in clock order.
     pub(super) fn places(&self) -> Vec<ClockPlace> {
-        let mut places = vec![ClockPlace::Saturated; self.caps.len()];
+        match self.places_with(
+            &mut (),
+            |_, count, seed| Ok::<_, std::convert::Infallible>(vec![seed; count]),
+            |_| Ok(()),
+        ) {
+            Ok(places) => places,
+            Err(never) => match never {},
+        }
+    }
+
+    /// The initializer supplies exactly `caps.len()` Saturated slots. Visits
+    /// precede each partition body and each clock access or output overwrite.
+    pub(super) fn places_with<C, E>(
+        &self,
+        context: &mut C,
+        initialize: impl FnOnce(&mut C, usize, ClockPlace) -> Result<Vec<ClockPlace>, E>,
+        mut visit: impl FnMut(&mut C) -> Result<(), E>,
+    ) -> Result<Vec<ClockPlace>, E> {
+        let mut places = initialize(context, self.caps.len(), ClockPlace::Saturated)?;
         for clock in &self.zero {
+            visit(context)?;
             places[*clock] = ClockPlace::Integer(self.integer[*clock]);
         }
         for (position, class) in self.open.iter().enumerate() {
+            visit(context)?;
             for clock in class {
+                visit(context)?;
                 places[*clock] = ClockPlace::Open {
                     integer: self.integer[*clock],
                     class: u32::try_from(position + 1).unwrap_or(u32::MAX),
                 };
             }
         }
-        places
+        Ok(places)
     }
 
     /// Whether a delay reaching this region lands on one instant (some clock
@@ -686,5 +707,61 @@ mod tests {
         )
         .is_none());
         assert!(Region::of(&[3], &[ClockPlace::Integer(3)]).is_none());
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn caller_initialized_projection_preserves_literal_whole_region_shapes() {
+        use ClockPlace::{Integer, Open, Saturated};
+        let cases = [
+            (vec![], vec![]),
+            (vec![2, 3], vec![Saturated, Saturated]),
+            (vec![2, 3], vec![Integer(0), Integer(2)]),
+            (
+                vec![4, 4, 4, 4, 4],
+                vec![
+                    Open {
+                        integer: 1,
+                        class: 2,
+                    },
+                    Integer(3),
+                    Open {
+                        integer: 0,
+                        class: 1,
+                    },
+                    Saturated,
+                    Open {
+                        integer: 2,
+                        class: 2,
+                    },
+                ],
+            ),
+        ];
+        for (caps, expected) in cases {
+            let region = Region::of(&caps, &expected).expect("literal native region");
+            let before = region.clone();
+            let projected = region
+                .places_with(
+                    &mut (),
+                    |_, count, seed| {
+                        assert_eq!(count, expected.len());
+                        assert_eq!(seed, Saturated);
+                        Ok::<_, std::convert::Infallible>(vec![seed; count])
+                    },
+                    |_| Ok(()),
+                )
+                .unwrap();
+            assert_eq!(projected, expected);
+            assert_eq!(
+                region.places(),
+                expected,
+                "legacy delegates the same projection"
+            );
+            assert_eq!(region, before);
+            let with_timer = region.with_timer(2).expect("native appended COMMIT");
+            let mut complete = expected;
+            complete.push(Integer(0));
+            assert_eq!(with_timer.places(), complete);
+        }
     }
 }
