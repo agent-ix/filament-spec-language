@@ -918,14 +918,53 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     }
 }
 
-/// The final request carries the raised evaluation allowance into the real
-/// rollout search; more allowance permits further exploration or completion.
+/// The published rollout completes under its original request and defaults.
+#[test]
+#[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
+fn the_reference_rollout_plans_with_its_published_default_request() {
+    let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+    std::fs::write(
+        &path,
+        include_bytes!("../../examples/planning/o1-rollout/request.json"),
+    )
+    .unwrap();
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert!(
+        request["request"]["synthesis"].get("accounting").is_none(),
+        "the published rollout uses the default evaluation allowance"
+    );
+    let (exit, value) = run_plan_path(&path);
+    let outcome = &value["synthesis"];
+    eprintln!(
+        "published rollout: exit={exit}; status: {}; objective: {}; length: {}; \
+         certification: {}; replay: {}; explored: {}",
+        outcome["status"],
+        outcome["objective"]["value"],
+        outcome["plan"]["length"],
+        outcome["certification"],
+        outcome["replay"],
+        outcome["explored"]
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["plan"]["length"], 15, "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type": "integer", "value": "15"}),
+        "{value}"
+    );
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+}
+
+/// The final request carries its explicit evaluation allowance into the real
+/// rollout search, with an effective low bound and larger caller allowances.
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
 fn a_rollout_request_uses_work_bounds_above_the_default() {
     let mut explored = Vec::new();
-    for bound in [1_000_001_u64, 10_000_000] {
+    for bound in [1_u64, 1_000_001, 10_000_000] {
         let (_directory, path) = fixture_request(
             "o1-rollout",
             &|unit| unit,
@@ -942,6 +981,9 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
             "effective request: {request}; exit: {exit}; status: {}; cause: {}; explored: {}",
             outcome["status"], outcome["cause"], outcome["explored"]
         );
+        if bound == 1 {
+            assert_eq!(outcome["status"], "incomplete", "{value}");
+        }
         match outcome["status"].as_str() {
             Some("incomplete") => {
                 assert_eq!(exit, 22, "{value}");
@@ -951,7 +993,6 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
                         "setting": "accounting.work_units"}),
                     "{value}"
                 );
-                assert!(outcome["plan"].is_null(), "{value}");
             }
             Some("optimal") => {
                 assert_eq!(exit, 0, "{value}");
@@ -972,7 +1013,7 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
         ));
     }
     assert!(
-        explored[1].0 > explored[0].0 || explored[1].1,
+        explored[2].0 > explored[1].0 || explored[2].1,
         "the larger evaluation allowance advances or completes the rollout: {explored:?}"
     );
 }
