@@ -5692,6 +5692,7 @@ fn checked_term_data(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    omitted_keys: &HashSet<NodeKey>,
     selected_model_members: &[(
         NodeKey,
         NodeKey,
@@ -5736,6 +5737,7 @@ fn checked_term_data(
     term_data.use_locations = Some(use_locations::checked_use_locations(
         graph,
         producer_node_ids,
+        omitted_keys,
         use_locations::UseGraph {
             nodes,
             canonical_keys,
@@ -9945,6 +9947,7 @@ fn emit_package_nodes(
         graph,
         &emitted_node_ids,
         &producer_node_ids,
+        &omitted_keys,
         &selected_model_enum_member_rows,
         &equality_producer_identity_rows,
         &clock_union_reset_projection.use_regions,

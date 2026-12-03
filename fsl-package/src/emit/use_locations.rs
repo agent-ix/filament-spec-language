@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Consuming-use rows from original compiler captures, without occurrence joins.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use filament_contract_model::{
@@ -49,6 +49,7 @@ pub(super) struct UseGraph<'a> {
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
+    omitted_keys: &HashSet<NodeKey>,
     graph_rows: UseGraph<'_>,
     regions: &impl Fn(&Location) -> Option<SourceRegion>,
     output: &mut OutputMeter,
@@ -159,6 +160,10 @@ pub(super) fn checked_use_locations(
     while let Some(root) = next_root {
         let locus = root.locus();
         budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        if omitted_keys.contains(root.declaration) {
+            next_root = roots.next_root(budget).map_err(super::source_use_refusal)?;
+            continue;
+        }
         let declaration = producer_node_ids
             .get(root.declaration)
             .ok_or(EmitRefusal::SourceMapInvariant)?;
