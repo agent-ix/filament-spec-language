@@ -246,6 +246,17 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
+            Self::Encoding(error) => match error {
+                crate::simulation::EncodingRefusal::Limit(limit) => {
+                    filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)
+                }
+                crate::simulation::EncodingRefusal::Allocation { .. } => {
+                    CatalogCode::new("resource_exhausted", "allocation-failed")
+                }
+                crate::simulation::EncodingRefusal::NoEncoding(_) => {
+                    CatalogCode::new("invalid_runtime_input", "invalid-value")
+                }
+            },
             Self::Fault(fault) => fault.catalog_code(),
         }
     }

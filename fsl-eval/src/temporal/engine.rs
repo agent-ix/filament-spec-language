@@ -114,6 +114,7 @@ pub(super) enum Stop {
     ConditionRefused(TemporalPosition),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
+    Encoding(crate::simulation::EncodingRefusal),
     Fault(InternalFault),
 }
 
@@ -124,6 +125,7 @@ impl From<LetterStop> for Stop {
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Window(refusal),
+            LetterStop::Encoding(error) => Self::Encoding(error),
             LetterStop::Fault(fault) => Self::Fault(fault),
             // Only `read_letters`, which knows the position, receives a
             // refused condition; any other read of a letter is a fault.
@@ -404,6 +406,7 @@ pub enum DecisiveStop {
     /// The atom returned a semantic family incomplete result.
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The descent broke an evaluator invariant.
+    Encoding(crate::simulation::EncodingRefusal),
     Fault(InternalFault),
 }
 
@@ -501,6 +504,7 @@ fn run_goal<L: TemporalLetters>(
         Err(Stop::ConditionRefused(at)) => Err(TemporalRefusal::ConditionRefused { at }),
         Err(Stop::WindowLimit(limit)) => Ok(TemporalOutcome::WindowLimitReached(limit)),
         Err(Stop::Window(refusal)) => Err(TemporalRefusal::Window(refusal)),
+        Err(Stop::Encoding(error)) => Err(TemporalRefusal::Encoding(error)),
         Err(Stop::Fault(internal)) => Err(TemporalRefusal::Fault(internal)),
     }
 }
@@ -1185,6 +1189,7 @@ impl<'a> Evaluator<'a> {
         self.descend_from(at).map_err(|stop| match stop {
             Stop::Incomplete(incomplete) => DecisiveStop::Incomplete(incomplete),
             Stop::FamilyIncomplete(cause) => DecisiveStop::FamilyIncomplete(cause),
+            Stop::Encoding(error) => DecisiveStop::Encoding(error),
             Stop::Fault(internal) => DecisiveStop::Fault(internal),
             Stop::ConditionRefused(_) | Stop::WindowLimit(_) | Stop::Window(_) => {
                 DecisiveStop::Fault(fault("decisive-descent-reads-no-letter"))

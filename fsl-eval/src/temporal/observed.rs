@@ -276,6 +276,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -307,6 +310,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -321,6 +327,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             }
             if !clause.captures().is_empty() {
                 letters.select_activation(at).map_err(|stop| match stop {
+                    LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
                         "temporal.timed",

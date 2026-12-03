@@ -2311,6 +2311,27 @@ fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String
         pair("profile", profile.identity().to_string())
     };
     match refused {
+        TemporalRefusal::Encoding(error) => match error {
+            crate::simulation::EncodingRefusal::Limit(limit) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                (
+                    "identity-limit",
+                    limit
+                        .catalog_fields()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(key, value)| (key.to_owned(), value))
+                        .collect(),
+                )
+            }
+            crate::simulation::EncodingRefusal::Allocation { requested } => (
+                "allocation-failed",
+                pair("requested", requested.to_string()),
+            ),
+            crate::simulation::EncodingRefusal::NoEncoding(reason) => {
+                ("no-encoding", pair("reason", reason.clone()))
+            }
+        },
         TemporalRefusal::EmptyTrace => ("empty-trace", Vec::new()),
         TemporalRefusal::TupleArity { expected, found } => (
             "tuple-arity",

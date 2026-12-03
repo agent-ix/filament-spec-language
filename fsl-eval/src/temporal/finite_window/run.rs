@@ -111,6 +111,7 @@ impl From<LetterStop> for Stop {
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),
+            LetterStop::Encoding(error) => Self::Refused(TemporalRefusal::Encoding(error)),
             LetterStop::Fault(internal) => Self::Refused(TemporalRefusal::Fault(internal)),
             // Every read of a letter goes through `Stop::at`, which knows
             // the position the refusal is returned at.
