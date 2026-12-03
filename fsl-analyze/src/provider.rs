@@ -52,11 +52,6 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
-    /// Admitted provider accounting, keyed by the native request indices.
-    pub accounting: Vec<(
-        RequestIndex,
-        fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
-    )>,
 }
 
 impl ProviderResults {
@@ -109,7 +104,6 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
-                accounting: outcome.provider_accounting,
             }
         }
         Err(failure) => {
@@ -166,7 +160,6 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
-                accounting: Vec::new(),
             }
         }
     }

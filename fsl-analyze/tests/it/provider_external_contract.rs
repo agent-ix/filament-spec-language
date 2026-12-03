@@ -22,6 +22,7 @@ use fsl_analyze::provider::{
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingRecord, AccountingSettlement};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
     Certification, CertificationPolicy, DeclineCode, IncompleteCause, InconclusiveCause,
@@ -145,6 +146,29 @@ struct RecordingProvider {
     verdict: ProviderVerdict,
     calls: Arc<AtomicUsize>,
     cancel_during_check: bool,
+}
+
+#[derive(Debug)]
+struct AccountingProvider;
+
+impl ExternalProvider for AccountingProvider {
+    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderAnswer> {
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                let mut accounting =
+                    AccountingRecord::new(item.index(), AccountingSettlement::Result)
+                        .expect("a test request index is an FR-331-safe count");
+                accounting
+                    .set_limit("max_states", 37)
+                    .expect("a native model-checking accounting limit");
+                ProviderAnswer::new(item.index(), ProviderVerdict::Proved)
+                    .expect("a test request index is an FR-331-safe count")
+                    .with_accounting(accounting)
+            })
+            .collect()
+    }
 }
 
 impl ExternalProvider for RecordingProvider {
@@ -613,6 +637,31 @@ fn an_external_provider_decline_preserves_native_code_and_diagnostic() {
     assert_eq!(document["diagnostics"][0]["code"], "invalid_runtime_input");
     assert_eq!(document["diagnostics"][0]["cause"], "invalid-value");
     assert_eq!(document["diagnostics"][0]["message"], diagnostic.message());
+}
+
+/// FR-281-AC-27: provider accounting joins the existing per-item accounting
+/// core and keeps the native request identity after provider-local rebinding.
+#[trace("FR-281-AC-27")]
+#[test]
+fn external_provider_accounting_is_captured_by_item_detail() {
+    let fixture = Fixture::new(UNBOUNDED);
+    let engines = engines_for(Box::new(AccountingProvider), false, ProviderOrigin::Process);
+    let (outcome, _) = both_entries(
+        &fixture,
+        &engines,
+        ExtentClassification::Unbounded {
+            finite_bound_available: false,
+        },
+        false,
+    );
+    let detail = outcome
+        .details
+        .iter()
+        .find(|detail| detail.request_index == RequestIndex::new(7))
+        .expect("the provider item's detail");
+    let accounting = detail.accounting.as_ref().expect("provider accounting");
+    assert_eq!(accounting.request_index(), 7);
+    assert_eq!(accounting.configured_limit("max_states"), Some(37));
 }
 
 /// FR-281-AC-27: a request-body refusal carries a distinct diagnostic for

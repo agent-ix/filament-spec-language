@@ -809,7 +809,7 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let mut settled = super::analyze_items(engines, items, cancel, certification);
+    let settled = super::analyze_items(engines, items, cancel, certification);
     let aggregate = super::aggregate(&requirements, &settled);
     let details = settled.iter().map(super::ItemDetail::of).collect();
     let protocol_conformance = settled
@@ -839,21 +839,11 @@ pub(crate) fn analyze_bound<'a>(
                 .map(|d| (record.request_index, d))
         })
         .collect();
-    let provider_accounting = settled
-        .iter_mut()
-        .filter_map(|record| {
-            record
-                .provider_accounting
-                .take()
-                .map(|accounting| (record.request_index, accounting))
-        })
-        .collect();
     let (records, counterexamples) = super::split_records(settled, package);
     Ok(Staged::new(super::AnalyzeOutcome {
         records,
         counterexamples,
         diagnostics,
-        provider_accounting,
         aggregate,
         details,
         protocol_conformance,

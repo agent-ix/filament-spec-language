@@ -1412,11 +1412,6 @@ pub struct AnalyzeOutcome {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics associated with individual provider-settled items.
     pub diagnostics: Vec<(RequestIndex, OutcomeDiagnostic)>,
-    /// Admitted provider accounting, keyed by the native request indices.
-    pub provider_accounting: Vec<(
-        RequestIndex,
-        fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
-    )>,
     /// Aggregate availability joined from the settled records to the
     /// request's required indices (FR-507-AC-5); a gap when the request
     /// repeats an index.
@@ -3316,9 +3311,6 @@ pub struct AnalyzeRecord {
     pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
     /// Item-associated provider diagnostic retained for the outcome document.
     pub provider_diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
-    /// The admitted external-provider accounting record, moved with the item.
-    pub provider_accounting:
-        Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
 }
 
 /// How an item settled.
@@ -3385,7 +3377,6 @@ impl AnalyzeRecord {
             state_graph: None,
             unusable_counterexample: None,
             provider_diagnostic: None,
-            provider_accounting: None,
         }
     }
 
@@ -4323,7 +4314,9 @@ fn settle(
                 crate::provider::settle_report(*report, index, backend, engine.descriptor.origin());
             let mut settled = record(terminal(provider.record), None);
             settled.provider_diagnostic = provider.diagnostic;
-            settled.provider_accounting = provider.accounting;
+            if let Some(accounting) = provider.accounting {
+                settled.accounting = Ok(accounting);
+            }
             match provider.counterexample {
                 Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
                     settled.value_check = Some(found)
