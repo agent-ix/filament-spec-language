@@ -395,9 +395,10 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
     );
 }
 
-#[trace("FR-850-AC-2", "FR-194-AC-7")]
+#[trace("FR-531-AC-76", "FR-850-AC-2", "FR-194-AC-7")]
 #[test]
 fn clause_fact_inventory_aggregate_record_trace() {
+    let mut failures = Vec::new();
     for (name, trace) in [
         (
             "finite",
@@ -436,6 +437,34 @@ fn clause_fact_inventory_aggregate_record_trace() {
             "aggregate-record-{name}: source={} {}; package={} {}",
             source.0, source.1, package.0, package.1
         );
-        assert_eq!(source.0, package.0, "{name}: original route verdict");
+        if name == "finite" {
+            assert_eq!(source.0, 0, "{}", source.1);
+            let route_free = |mut document: Value| {
+                for member in ["package", "program", "source"] {
+                    document
+                        .as_object_mut()
+                        .expect("run document")
+                        .remove(member);
+                }
+                document
+            };
+            if package.0 != source.0 || route_free(package.1) != route_free(source.1) {
+                failures.push(name);
+            }
+        } else {
+            assert_eq!(source.0, 20, "{}", source.1);
+            assert!(
+                source
+                    .1
+                    .to_string()
+                    .contains("unsupported-window-aggregate"),
+                "{}",
+                source.1
+            );
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "source-supported aggregate parity: {failures:?}"
+    );
 }
