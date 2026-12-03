@@ -2008,6 +2008,7 @@ pub(crate) fn recording_output(
 }
 
 /// The wire results of a recording's obligations.
+#[implements("FR-990-AC-7")]
 fn obligation_outputs(
     obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
