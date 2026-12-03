@@ -17,6 +17,7 @@ use fsl_analyze::analyze::document::{
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
+use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -960,6 +961,8 @@ mod package_intake_tests {
 
 /// The request's inputs and the intake that read them, which still charges
 /// the libraries and domain packages compilation reads.
+#[implements("FR-636-AC-10")]
+#[implements("FR-636-AC-11")]
 fn read<'d>(
     directory: &'d Path,
     bytes: &[u8],
@@ -975,6 +978,10 @@ fn read<'d>(
         _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     };
     super::request_shape::admit(family, bytes)?;
+    validate_protocol_options(bytes).map_err(|cause| match cause {
+        RunCause::Json(error) => invalid("request", error.to_string()),
+        cause => cause,
+    })?;
     let mut request: wire::AnalyzeRequest =
         super::request_with_format(bytes, format).map_err(|cause| match cause {
             RunCause::Json(error) => invalid("request", error.to_string()),
@@ -1052,6 +1059,58 @@ fn read<'d>(
         }),
         intake,
     ))
+}
+
+/// Validate the outer realizability carrier before typed item deserialization.
+#[implements("FR-636-AC-10")]
+#[implements("FR-636-AC-11")]
+fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
+    let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
+    let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+        serde_json::from_str(envelope.request.get())?;
+    let Some(items) = request.get("items") else {
+        return Ok(());
+    };
+    let items: Option<Vec<&serde_json::value::RawValue>> = serde_json::from_str(items.get())?;
+    let Some(items) = items else { return Ok(()) };
+    for (position, item) in items.iter().enumerate() {
+        let item: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
+            serde_json::from_str(item.get())?;
+        let kind = item
+            .get("kind")
+            .and_then(|kind| serde_json::from_str::<String>(kind.get()).ok())
+            .and_then(|kind| fsl_semantics::check::Capability::from_wire(&kind).ok());
+        if kind == Some(fsl_semantics::check::Capability::Realizability) {
+            for member in ["premises", "assumptions"] {
+                if item.contains_key(member) {
+                    return Err(invalid(
+                        &format!("/items/{position}/{member}"),
+                        "composition member is not valid on a realizability item",
+                    ));
+                }
+            }
+        }
+        let Some(options) = item.get("options") else {
+            continue;
+        };
+        let Ok(options) = serde_json::from_str::<
+            std::collections::BTreeMap<String, &serde_json::value::RawValue>,
+        >(options.get()) else {
+            continue;
+        };
+        for member in ["role_knowledge", "environment"] {
+            if options
+                .get(member)
+                .is_some_and(|value| serde_json::from_str::<String>(value.get()).is_err())
+            {
+                return Err(invalid(
+                    &format!("/items/{position}/options/{member}"),
+                    "premise option must be a string",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// FR-620 "Reading": `require_certified` selects the certification policy.

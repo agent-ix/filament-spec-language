@@ -181,10 +181,12 @@ be accepted while changing nothing.
   and the diagnostic cause `invalid-value`. Whole-request refusals use
   FR-624's empty `items` document and document diagnostic code
   `invalid-request`, identifying the affected request member. The
-  inconclusive protocol wire cause remains the bare
-  `{"type":"premise-not-stated"}` of FR-573 and FSpec FR-331; its typed
-  cause identifies the unstated member, and its structural key preserves
-  that member's `None` value. No member payload is added to the wire cause.
+  native FR-621 `record.cause` remains the bare
+  `{"kind":"premise-not-stated"}`. The separate FR-573 and FSpec FR-331
+  protocol-analysis wire cause, at `analysis.settlement.cause` in
+  `native-run-result/2`, remains the bare `{"type":"premise-not-stated"}`.
+  The typed cause identifies the unstated member, and its structural key
+  preserves that member's `None` value. Neither cause encoding adds a member payload.
 - **Composition premise ownership.** A realizability item SHALL carry
   neither a `premises` member nor an `assumptions` member. FSpec FR-331
   reserves those members for composition arrays, so either member on a
@@ -231,7 +233,7 @@ then a choice by `Seller` between `Ship` and `Cancel`.
 | FR-636-AC-5 | Over the order fixture, a `realizability` item with `temporal.profile` `bounded-static`, `temporal.max_depth` 16 and `temporal.max_history` 16, and a `local-projection` item onto `Seller` with the same profile and `max_depth` and no `max_history`, each settle `proved`; the same items with profile `bounded` settle `proved`; the request exits 0. | Test (TC-2988) |
 | FR-636-AC-6 | Over the order fixture, a `realizability` item lacking `temporal.max_history`, one lacking `temporal.profile`, one lacking `temporal.max_depth`, and a `local-projection` item lacking `temporal.profile` each settle `invalid-request` with `invalid_runtime_input`/`missing-member` naming that member, with no verdict and no derived default; a complete `realizability` item in the same request still settles `proved`, and the request exits 20. | Test (TC-2988) |
 | FR-636-AC-7 | Over the order fixture, a `realizability` item with `temporal.profile` `static`, one with `temporal.max_history` 0 and one with `temporal.max_depth` 0 each settle `invalid-request` with `invalid_runtime_input`/`invalid-value` naming that member, and a `local-projection` item carrying `temporal.max_history` 16 settles `invalid-request` with `invalid_runtime_input`/`unknown-member` naming it; the request exits 20. | Test (TC-2988) |
-| FR-636-AC-8 | The admitted request below preserves the two `"[]"` options as present empty sets and settles item 0 `proved`. Items 1 and 2 preserve their `"null"` options as present unstated premises, settle `inconclusive` with typed `premise-not-stated` causes identifying `role_knowledge` and `environment` respectively, and carry keys unequal to item 0's key. Their wire causes are bare `{"type":"premise-not-stated"}`. The request exits 22. | Test |
+| FR-636-AC-8 | The admitted request below preserves the two `"[]"` options as present empty sets and settles item 0 `proved`. Items 1 and 2 preserve their `"null"` options as present unstated premises, settle `inconclusive` with typed `premise-not-stated` causes identifying `role_knowledge` and `environment` respectively, and carry keys unequal to item 0's key. Their native FR-621 `record.cause` values are bare `{"kind":"premise-not-stated"}`; their FR-573 protocol-analysis wire causes are bare `{"type":"premise-not-stated"}`. The request exits 22. | Test |
 | FR-636-AC-9 | The adverse request below settles its invalid items `invalid-request`, runs no analysis for those items and exits 20. An omitted option names `missing-member`; malformed encoded JSON, encoded booleans, numbers, objects, strings, arrays with non-string elements, duplicate strings and trailing non-whitespace name `invalid-value`. A well-formed nonempty string set instead settles `declined`/`invalid-input` with `invalid_runtime_input`/`invalid-value` and no result, as FR-571 and FR-573 require. Each diagnostic names the affected option and its item locus; replacing one option leaves the other option's presence unchanged. A valid item still runs. | Test |
 | FR-636-AC-10 | Supplying an outer JSON null, array, boolean, number or object for either premise option refuses the whole request `invalid-request`, exit 20, at that option's locus before any item runs. Supplying either option on a local-projection item settles that item `invalid-request`/`unknown-member`. | Test |
 | FR-636-AC-11 | The admitted request's items use only FSpec FR-331's existing members and string-valued `options`. A realizability item with an item-level `premises` object, array or null, or any `assumptions` member, refuses the whole request at that member before any item runs. An otherwise valid composition item retains its array-valued `premises` and `assumptions` and round-trips without conversion to either realizability option. | Test |

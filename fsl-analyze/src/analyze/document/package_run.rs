@@ -2754,6 +2754,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// A native projection or realizability item over an admitted protocol declaration.
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
     fn protocol_analysis(
         &self,
         index: RequestIndex,
@@ -2778,12 +2779,17 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let role = (kind == Capability::LocalProjection)
             .then(|| backend_options.remove("role"))
             .flatten();
+        let published_options = backend_options
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "role_knowledge" | "environment"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            &published_options,
         ) {
             return Ok(Resolution::Settled(refused));
         }
