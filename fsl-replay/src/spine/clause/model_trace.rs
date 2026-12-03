@@ -157,6 +157,7 @@ pub(super) fn behaviour_payload(
 
 /// FR-330 "Admit" and "Evaluate" for `TraceInput::Model`.
 #[implements("FR-330-AC-20")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn run_model(
     run: &CompiledRun<'_>,
     node: &TemporalClauseNode,

@@ -4083,6 +4083,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         self.blocked_threads_with_identity(state, prefix, identity)
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reported_with_identity(
         &self,
         transition: ProtocolTransition,
@@ -4126,6 +4127,7 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
             .collect())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn clause_constraints(
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],

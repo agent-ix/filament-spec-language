@@ -8,6 +8,7 @@
 //! `trigger` names under the finite-window evaluator (FR-501) and chains the
 //! result to its predecessor (FR-526).
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{Activation as ClauseActivation, TemporalProfile};
@@ -2303,6 +2304,7 @@ fn conclude(facts: &Facts<'_>, outcome: Outcome, _meter: &Meter) -> EvidenceResu
 
 /// The stable kebab-case kind of an evaluation refusal and its fields as
 /// ordered name/value pairs (FR-516). `Fault` is not a refusal result.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn refusal_kind(refused: &TemporalRefusal) -> (&'static str, Vec<(String, String)>) {
     use crate::temporal::position::PositionRefusal;
     let pair = |name: &str, value: String| vec![(name.to_owned(), value)];

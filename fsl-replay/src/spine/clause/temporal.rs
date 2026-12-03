@@ -3534,6 +3534,7 @@ impl WindowRun {
 /// The decisive search of a progressed violation's finite-trace run. A run
 /// that stopped before it reached its own violation is that stop, never a
 /// violation without a record.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn progressed_search(observed: fsl_eval::temporal::ObservedRun) -> DecisiveSearch {
     if let Some(search) = observed.decisive {
         return search;
@@ -3598,6 +3599,7 @@ fn with_decisive(
 /// [`with_decisive`] reading the decisive record of the atom the search
 /// found through `record` (FR-820: a carried snapshot state reads it from the
 /// snapshot it holds).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(crate) fn with_decisive_by<C>(
     search: Option<DecisiveSearch>,
     disposition: ClauseDisposition,
@@ -4433,6 +4435,7 @@ pub(crate) fn verdict(outcome: TemporalOutcome) -> TemporalVerdict {
 }
 
 /// The spine's own form of the evaluator's trace refusal (FR-100-AC-8).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(crate) fn trace_refusal(refusal: TemporalRefusal) -> TemporalTraceRefusal {
     match refusal {
         TemporalRefusal::Encoding(error) => TemporalTraceRefusal::Encoding(error),

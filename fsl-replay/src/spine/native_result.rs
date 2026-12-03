@@ -2618,6 +2618,7 @@ mod family_incomplete_call_wire_tests {
 impl Disposition {
     #[implements("FR-531-AC-69")]
     #[implements("FR-267-AC-14")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,

@@ -454,6 +454,7 @@ impl SubjectSystem for ModelSystem<'_> {
         ModelSystem::terminal_class(self, state, !expansion.successors.is_empty())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn clause_constraints(
         &self,
         authored: &[FairnessConstraint],

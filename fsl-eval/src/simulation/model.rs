@@ -2681,6 +2681,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FR-262-AC-2")]
     #[implements("FR-259-AC-3")]
     #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn state_key(
         &self,
         state: &ModelSimState,
@@ -2746,6 +2747,7 @@ impl<'a> ModelSystem<'a> {
     }
 
     #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encode_state_key(
         &self,
         state: &fsl_semantics::model::state::ModelState,
@@ -2911,6 +2913,7 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// The same identity refusal as [`Self::transition_key`].
     #[implements("FR-101-AC-1")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn shared_transition_key(
         &self,
         transition: &ModelTransition,
@@ -4485,6 +4488,7 @@ impl TransitionSystem for ModelSystem<'_> {
     }
 
     #[implements("FR-101-AC-2")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encoded_state_key(
         &self,
         state: &Self::State,
@@ -4495,6 +4499,7 @@ impl TransitionSystem for ModelSystem<'_> {
     }
 
     #[implements("FR-101-AC-1")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn encoded_transition_key(
         &self,
         transition: &Self::TransitionId,

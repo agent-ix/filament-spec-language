@@ -709,6 +709,7 @@ impl ReplayRefusal {
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
             Self::FamilyIncomplete(cause) => {
@@ -826,6 +827,7 @@ impl ReplayRefusal {
     /// The catalog cause tag under [`Self::code`], where the refusing stage
     /// or request check names one.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cause(&self) -> Option<&str> {
         match self {
             Self::FamilyIncomplete(cause) => Some(&cause.cause),

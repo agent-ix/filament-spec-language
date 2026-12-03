@@ -494,6 +494,7 @@ impl ClauseStream {
     ///
     /// [`StreamStop::Incomplete`] when `meter` runs out; the stream is then
     /// unchanged.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn push<L: TemporalLetters>(
         &mut self,
         clause: &CheckedTemporalClause,
@@ -887,6 +888,7 @@ impl ClauseStream {
         }
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn reading_outcome(
         &self,
         meter: &mut Meter,
@@ -1257,6 +1259,7 @@ fn slot_res(cells: &[Res], index: usize) -> Result<Res, Stop> {
         .ok_or_else(|| fault("plan-index-in-arena").into())
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn refusal(stop: Stop) -> TemporalRefusal {
     match stop {
         Stop::ConditionRefused(at) => TemporalRefusal::ConditionRefused { at },

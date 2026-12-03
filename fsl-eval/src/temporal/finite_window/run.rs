@@ -3,6 +3,7 @@
 //! visits, charging the meter and reading the letters, then lift the formula
 //! over the possibility sets and classify the result.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::temporal::facts::ClauseFacts;
@@ -105,6 +106,7 @@ impl From<InternalFault> for Stop {
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),

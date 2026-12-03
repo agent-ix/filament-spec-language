@@ -425,6 +425,7 @@ fn dimension(value: ContradictedDimension) -> &'static str {
 }
 
 /// The `variant` spelling and payload of a trace refusal other than `Fault`.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
     let wire = |variant| TemporalWire::TraceRefused {
         variant,

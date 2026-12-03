@@ -181,6 +181,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `owner`, each given to every live instance of the role as its actor
     /// (ADR-027 RR-2). With `only`, only steps of those kinds are the
     /// role's; the others are kept as they are.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn by_owner_with_identity(
         &self,
         instance: &Instance,
@@ -194,6 +195,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         self.by_owner_typed(instance, owner, only, gathered, step)
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
         &self,
         instance: &Instance,

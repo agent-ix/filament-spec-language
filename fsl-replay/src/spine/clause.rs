@@ -1450,6 +1450,7 @@ impl TemporalTraceRefusal {
     /// `unsupported_construct`/`expression-form` for a profile or trace shape
     /// the evaluator does not read, and
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {

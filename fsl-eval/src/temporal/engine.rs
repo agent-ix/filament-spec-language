@@ -26,6 +26,7 @@
 //! Evaluation keeps an explicit frame stack: a formula of any depth, and any
 //! window length, evaluates without recursion.
 
+use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
 use filament_checked::model::temporal::{
@@ -119,6 +120,7 @@ pub(super) enum Stop {
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
@@ -444,6 +446,7 @@ pub(super) fn run_seeking<L: TemporalLetters>(
     (outcome, decisive, inactive)
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn run_goal<L: TemporalLetters>(
     clause: Subject<'_>,
     trace: TemporalTrace,
@@ -1186,6 +1189,7 @@ impl<'a> Evaluator<'a> {
     /// position it is visited at, to the `holds` atom that decides it. `None`
     /// when the descent meets `not`, a constant, a position before the trace
     /// or one past a false-extended trace.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn descend(&mut self, at: i128) -> DecisiveSearch {
         self.descend_from(at).map_err(|stop| match stop {
             Stop::Incomplete(incomplete) => DecisiveStop::Incomplete(incomplete),

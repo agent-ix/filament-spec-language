@@ -384,6 +384,7 @@ pub(super) fn atom_location(
 
 #[implements("FR-090-AC-27")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn replay_undefined(
     system: &ModelSystem<'_>,
     package: Option<&fsl_package::CheckedPackage>,

@@ -224,6 +224,7 @@ pub(super) trait NoteUndefined {
 
 /// The outcome of the timed clause `clause` over the stamps of a trace, its
 /// letters read through `letters` (FR-234, FR-283).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn timed_result<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
