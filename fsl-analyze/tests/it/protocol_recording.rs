@@ -1611,3 +1611,67 @@ fn an_inactive_requirement_is_satisfied_when_closed_and_pending_when_open() {
     assert_eq!(global.cause.as_deref(), Some("open-history"));
     assert!(!global.complete);
 }
+
+#[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
+#[test]
+fn native_compensation_publication_retains_earliest_registration_and_window_occurrences() {
+    use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
+
+    let mut attempt_a = compensation_attempt("attempt-a", "successful", None);
+    attempt_a["keys"]["registration"] = json!("z-first");
+    attempt_a["clocks"] = json!({"c":130});
+    let mut effect_b = paid_effect_at("effect-b", "charge-b", 1);
+    effect_b["keys"]["registration"] = json!("a-later");
+    let mut effect_a = paid_effect_at("effect-a", "charge-a", 2);
+    effect_a["keys"]["registration"] = json!("z-first");
+    let mut attempt_b = compensation_attempt("attempt-b", "successful", None);
+    attempt_b["keys"]["registration"] = json!("a-later");
+    attempt_b["clocks"] = json!({"c":1});
+    // Effect collection sees group B before A; attempt collection must retain A's earlier position.
+    let mut recording = paid_recording(json!([
+        attempt_a,
+        effect_b,
+        effect_a.clone(),
+        attempt_b,
+        effect_a
+    ]));
+    recording["identity"] = json!({"authority":"test", "identity":"recording"});
+    let ws = Workspace::new("native-compensation-publication-order");
+    ws.write("recording.json", recording.to_string().as_bytes());
+    let body =
+        crate::protocol_compensation::pay("true").replace("within [0, 10]", "within [0, 120]");
+    let mut documents = crate::fill::Documents::new();
+    documents.start("s0", &[("c", 0)]);
+    let snapshots: Vec<_> = documents.snapshots.into_values().collect();
+    let path = request_over(
+        &ws,
+        &crate::fill::unit_text(&body),
+        &crate::fill::document(),
+        &snapshots,
+        json!({"items":[{"claim":"Pay", "kind":"global-conformance", "recording":{"authority":"test","identity":"recording"}}], "documents":[{"file":"recording.json"}]}),
+    );
+    let run = analyze(&path);
+    let item = run.item(0);
+    assert_eq!(label(&item), "refuted", "{}", run.document());
+    let rows = item["obligations"]
+        .as_array()
+        .expect("real native obligations");
+    let registrations: Vec<_> = rows
+        .iter()
+        .filter(|row| row["obligation"]["kind"] == "compensation")
+        .collect();
+    assert_eq!(registrations.len(), 2);
+    assert_eq!(registrations[0]["witness"], json!([0]));
+    assert_eq!(registrations[1]["witness"], json!([3]));
+    let windows: Vec<_> = rows
+        .iter()
+        .filter(|row| row["obligation"]["kind"] == "window")
+        .collect();
+    assert_eq!(windows.len(), 2);
+    assert_eq!(windows[0]["witness"], json!([0]));
+    assert_eq!(windows[0]["verdict"], "violated");
+    assert_eq!(windows[1]["witness"], json!([3]));
+    assert_eq!(windows[1]["verdict"], "satisfied");
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
+    assert_eq!(item["replay"]["reproduced"], true);
+}
