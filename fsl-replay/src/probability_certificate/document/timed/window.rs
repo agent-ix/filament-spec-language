@@ -857,15 +857,12 @@ pub(super) fn window_claim<'a>(
         // Rational is reduced: an integral scaled horizon requires its
         // denominator to divide scale. Native arithmetic avoids allocating
         // a temporary duration scalar during claim authentication.
-        use num_traits::ToPrimitive;
         let numerator = h
             .numerator()
-            .as_big()
             .to_u64()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         let denominator = h
             .denominator()
-            .as_big()
             .to_u64()
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         if denominator == 0 || scale % denominator != 0 {
@@ -912,7 +909,7 @@ pub(super) fn window_claim<'a>(
         }
     ) {
         // Fund the new Delay query before retaining it in this existing Rc.
-        poll(cancel)?;
+        super::super::poll(cancel)?;
         super::reserve_storage(
             storage,
             std::mem::size_of::<WindowQuery>().saturating_add(2 * std::mem::size_of::<usize>()),
