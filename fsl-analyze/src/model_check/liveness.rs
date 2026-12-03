@@ -196,7 +196,7 @@ pub enum LivenessRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it,
 /// and [`LivenessRefusal`] for a clause this engine does not decide yet.
 #[implements("FR-126-AC-34", "FR-940-AC-61")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -369,7 +369,13 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     clippy::too_many_arguments,
     reason = "protocol liveness inputs plus the explicit clock selection table"
 )]
-#[implements("FR-159-AC-2", "FR-159-AC-3", "FR-337-AC-5", "FR-286-AC-31")]
+#[implements(
+    "FR-159-AC-2",
+    "FR-159-AC-3",
+    "FR-337-AC-5",
+    "FR-286-AC-31",
+    "FR-621-AC-37"
+)]
 pub(super) fn check_protocol<M>(
     subject: &ProtocolSubject<'_>,
     system: &ProtocolSystem<'_, M>,
@@ -542,7 +548,7 @@ struct Certify<'r> {
 /// reaches: a cancelled resolution or request, no initial state, no
 /// instance.
 #[implements("FR-126-AC-26", "FR-126-AC-3")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
@@ -774,7 +780,7 @@ type ProductKeyCache = RefCell<ByteCache<ProductIdentity, Arc<[u8]>>>;
 
 /// The retained product of `product` under `group` and `ample`.
 #[implements("FR-126-AC-34")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn retained<'l, S: LiveSubject>(
     run: &Run<'_, S>,
     product: &LassoSystem<'l, S>,
@@ -3501,7 +3507,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         "FR-161-AC-5",
         "FR-126-AC-26"
     )]
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-37")]
     fn decide(
         &self,
         mut totals: Totals,
@@ -3582,7 +3588,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// One binding's verdict (FR-126 "TP-4 items"): a refutation, a proof, a
     /// stop that ends only this binding, or a run-level end.
     #[implements("FR-126-AC-30", "FR-126-AC-31", "FR-161-AC-5")]
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-37")]
     fn decide_binding(
         &self,
         binding: &'r Binding,
@@ -3886,7 +3892,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
     #[implements("FR-126-AC-26")]
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-37")]
     fn explore(
         &self,
         binding: &'r Binding,

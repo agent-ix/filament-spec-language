@@ -1025,8 +1025,7 @@ pub(crate) fn check_model_retaining_system<'a>(
 }
 
 /// Retain the original model runtime and actual search accounting through native failures.
-#[implements("FR-286-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_model_retaining_system_with_accounting<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1046,8 +1045,7 @@ pub(crate) fn check_model_retaining_system_with_accounting<'a>(
 }
 
 /// Decide a model item while retaining actual entered-search metadata on its caller's core.
-#[implements("FR-286-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_model_with_stutter_closure_with_accounting(
     request: ModelCheckRequest<'_>,
     cancel: &Cancel,
@@ -1066,7 +1064,7 @@ pub(crate) fn check_model_with_stutter_closure_with_accounting(
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-940-AC-61")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn check_model_with_probe<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1363,7 +1361,7 @@ fn restat(
 #[implements("FR-126-AC-9")]
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn check_safety<'a>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -1656,8 +1654,7 @@ pub(crate) fn check_protocol_retaining(
 }
 
 /// Decide a protocol while retaining actual entered-search metadata through native failures.
-#[implements("FR-286-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_protocol_retaining_with_accounting(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
@@ -1668,7 +1665,7 @@ pub(crate) fn check_protocol_retaining_with_accounting(
     check_protocol_retaining_inner(request, reductions, cancel, retained, Some(accounting))
 }
 
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn check_protocol_retaining_inner(
     request: ProtocolCheckRequest<'_>,
     reductions: &Reductions,
@@ -1934,7 +1931,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
 #[implements("FR-1048-AC-5")]
 #[implements("FR-126-AC-34")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
@@ -2182,7 +2179,7 @@ impl ProtocolRun<'_, '_> {
     /// model has one (ADR-025 MB-3, MB-4), and the state constraint when the
     /// request names one.
     #[implements("FR-159-AC-2", "FR-159-AC-3", "FR-225-AC-4")]
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-37")]
     fn decide<M>(
         &mut self,
         system: &ProtocolSystem<'_, M>,
@@ -2416,7 +2413,7 @@ fn sum(left: RunStats, right: RunStats) -> RunStats {
 #[implements("FR-126-AC-26")]
 #[implements("FR-126-AC-33")]
 #[implements("FR-940-AC-61")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-37")]
 fn check_reduced<'a>(
     request: &ModelCheckRequest<'a>,
     cancel: &Cancel,
@@ -4164,8 +4161,7 @@ where
         self.monitor.is_rejecting(state).map_err(Self::automaton)
     }
 
-    #[implements("FR-286-AC-31")]
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     fn capture_search_entry(&mut self) {
         if let Some(accounting) = self.accounting.as_deref_mut() {
             crate::analyze::accounting::update(accounting, |record| {
@@ -5141,8 +5137,7 @@ where
     /// or add it to the frontier. A state whose letter is undefined or whose
     /// monitor rejects is added as the run's first bad state.
     #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
-    #[implements("FR-286-AC-31")]
-    #[implements("FR-621-AC-33")]
+    #[implements("FR-621-AC-37")]
     fn create(
         &mut self,
         key: Vec<u8>,
