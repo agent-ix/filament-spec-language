@@ -25,6 +25,7 @@ mod grid;
 
 pub(crate) use grid::derive as derive_grid;
 pub(crate) use grid::Grid;
+pub(in crate::exact_probabilistic) use source::original_ready_probabilities;
 pub(crate) use source::{
     every_free_native, support_predecessors, Error as SourceError, Source, Subject as SourceSubject,
 };

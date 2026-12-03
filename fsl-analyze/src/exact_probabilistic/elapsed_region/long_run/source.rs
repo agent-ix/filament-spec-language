@@ -53,6 +53,7 @@ mod workload;
 #[path = "source/free.rs"]
 mod free;
 pub(crate) use free::support_predecessors;
+pub(in crate::exact_probabilistic) use workload::original_ready_probabilities;
 
 #[path = "source/locks.rs"]
 mod locks;

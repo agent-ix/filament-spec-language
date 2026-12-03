@@ -3575,9 +3575,10 @@ impl<'c> Builder<'_, '_, 'c> {
             return match operation {
                 RationalArithmetic::Add(left, right) => Ok(left.add(right)),
                 RationalArithmetic::Multiply(left, right) => Ok(left.mul(right)),
-                RationalArithmetic::Subtract(_, _)
-                | RationalArithmetic::Divide(_, _)
-                | RationalArithmetic::Negate(_) => {
+                RationalArithmetic::Divide(left, right) => left
+                    .div(right)
+                    .ok_or_else(|| fault("source-probability-arithmetic-is-defined").into()),
+                RationalArithmetic::Subtract(_, _) | RationalArithmetic::Negate(_) => {
                     Err(fault("source-edge-arithmetic-is-add-or-multiply").into())
                 }
             };
@@ -7814,7 +7815,109 @@ impl<'c> Builder<'_, '_, 'c> {
 
     // -- under a workload ----------------------------------------------------
 
+    /// Resolve only enabled remaining due identities using immutable Ready counts.
+    fn current_ready_probabilities(
+        &self,
+        workload: &Workload,
+        original_ready: &[ScheduledIdentity],
+        remaining_due: &[ScheduledIdentity],
+        enabled: &[Enabled<'_>],
+    ) -> Step<Vec<Rational>> {
+        self.poll()?;
+        let mut probabilities = self.source_buffer(remaining_due.len())?;
+        probabilities.resize_with(remaining_due.len(), zero);
+        let mut context = self;
+        super::elapsed_region::long_run::original_ready_probabilities(
+            &mut context,
+            &mut probabilities,
+            |builder, index| {
+                let identity = &remaining_due[index];
+                let mut active = false;
+                for candidate in enabled {
+                    builder.poll()?;
+                    if candidate.identity == *identity {
+                        active = true;
+                        break;
+                    }
+                }
+                if !active {
+                    return Ok(None);
+                }
+                let mut original = false;
+                let mut count = 0_usize;
+                for candidate in original_ready {
+                    builder.poll()?;
+                    original |= candidate == identity;
+                    if candidate.operation == identity.operation {
+                        count = count.checked_add(1).ok_or_else(|| {
+                            Halt::from(source_admission_refusal(
+                                ProbabilityDocumentError::KeySizeOverflow,
+                            ))
+                        })?;
+                    }
+                }
+                if !original {
+                    return Err(source_admission_refusal(
+                        ProbabilityDocumentError::ObjectiveMismatch,
+                    )
+                    .into());
+                }
+                Ok(Some((
+                    builder.weight_of(workload, &identity.operation)?,
+                    count,
+                )))
+            },
+            |builder, count| {
+                if count == 0 {
+                    return Err(source_admission_refusal(
+                        ProbabilityDocumentError::ObjectiveMismatch,
+                    )
+                    .into());
+                }
+                let count = Integer::from(u64::try_from(count).map_err(|_| {
+                    Halt::from(source_admission_refusal(
+                        ProbabilityDocumentError::KeySizeOverflow,
+                    ))
+                })?);
+                builder.with_key_budget(|budget| {
+                    ModelKeyBudget::integer(budget, &count).map_err(|_| ModelKeyError::Denied)?;
+                    Ok(Rational::from_integer(count))
+                })
+            },
+            |builder, operation| builder.source_arithmetic(operation),
+        )?;
+        Ok(probabilities)
+    }
+
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Rational> {
+        if self.caller_admission.is_some() {
+            return self
+                .with_key_budget(|budget| {
+                    for (weighted, weight) in workload.operations() {
+                        ModelKeyBudget::work(budget, 1).map_err(|_| ModelKeyError::Denied)?;
+                        if self.system.operation_text_with_budget(
+                            weighted.declaring(),
+                            weighted.name(),
+                            IdentityLimits::default(),
+                            budget,
+                            self.cancel,
+                        )? == Some(operation)
+                        {
+                            return self
+                                .system
+                                .clone_rational_with_budget(
+                                    weight,
+                                    IdentityLimits::default(),
+                                    budget,
+                                    self.cancel,
+                                )
+                                .map(Some);
+                        }
+                    }
+                    Ok(None)
+                })?
+                .ok_or_else(|| fault("workload-weighs-an-operation").into());
+        }
         workload
             .operations()
             .iter()
@@ -9437,5 +9540,398 @@ mod receipt_tests {
             storage > 31,
             "new receipt copies retain the original consumed storage prefix"
         );
+    }
+}
+
+#[cfg(test)]
+mod current_ready_tests {
+    use super::*;
+    use filament_exact::{CancelCause, WorkScope};
+    use ix_trace_rs::trace;
+
+    fn world() -> crate::timed_world::World {
+        let mut document: serde_json::Value =
+            serde_json::from_slice(&crate::timed_world::document(
+                &["x"],
+                &[
+                    ("a", &["late", "retried"]),
+                    ("b", &["phase"]),
+                    ("resume", &["phase"]),
+                    ("later", &[]),
+                ],
+            ))
+            .unwrap();
+        document["types"][1]["operations"][0]["params"] =
+            json!([crate::timed_world::boolean_parameter("a", "which")]);
+        let body = format!("{}\n\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post TookA using v on M::Call::a {{ self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which) }}\n\
+            pre B using v on M::Call::b {{ true }}\n\
+            post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
+            pre Resume using v on M::Call::resume {{ true }}\n\
+            post Resumed using v on M::Call::resume {{ self.phase = 0 }}\n\
+            pre Later using v on M::Call::later {{ self.x >= 0 ms }}\n\
+            post LaterSame using v on M::Call::later {{ true }}\n\
+            delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::resume ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::later ~ discrete {{ 2 ms: 1 }};\n\
+            workload Zero on M {{ weight Call::a = 0; weight Call::b = 0; weight Call::resume = 0; weight Call::later = 7; }}\n\
+            workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; weight Call::resume = 0; weight Call::later = 7; }}\n\
+            workload Mixed on M {{ weight Call::a = 0; weight Call::b = 1; weight Call::resume = 0; weight Call::later = 7; }}\n\
+            probabilistic Q using inf on M under Unit on origin {{\
+            long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+            crate::timed_world::DENSE);
+        crate::timed_world::world(
+            &serde_json::to_vec(&document).unwrap(),
+            crate::timed_hand_models::PROFILES,
+            &body,
+        )
+    }
+
+    fn fraction(numerator: u64, denominator: u64) -> Rational {
+        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    }
+
+    fn identity<'a>(enabled: &'a [Enabled<'_>], operation: &str) -> &'a ScheduledIdentity {
+        &enabled
+            .iter()
+            .find(|choice| choice.identity.operation.contains(operation))
+            .expect("the native operation is enabled")
+            .identity
+    }
+
+    fn post<'a>(enabled: &'a [Enabled<'_>], selected: &ScheduledIdentity) -> &'a EnabledPost {
+        let choice = enabled
+            .iter()
+            .find(|choice| choice.identity == *selected)
+            .expect("the selected native identity is enabled");
+        assert_eq!(choice.draws.len(), 1);
+        assert_eq!(choice.draws[0].posts.len(), 1);
+        &choice.draws[0].posts[0]
+    }
+
+    #[trace("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_post() {
+        for admitted in [false, true] {
+            let world = world();
+            let system = world.system();
+            let claim = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim("Q")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let initial = timed.initial().remove(0);
+            let cancel = Cancel::new();
+            let mut builder = configured(
+                &system,
+                timed,
+                claim,
+                &ExactProbLimits::default(),
+                &cancel,
+                Some(false),
+            )
+            .unwrap();
+            let local = builder
+                .local(initial.discrete())
+                .unwrap_or_else(|_| panic!("native local"));
+            let enabled = builder
+                .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
+                .unwrap_or_else(|_| panic!("native Ready choices"));
+            let original: Vec<_> = enabled
+                .iter()
+                .map(|choice| choice.identity.clone())
+                .collect();
+            let a: Vec<_> = original
+                .iter()
+                .filter(|id| id.operation.contains("Call/a"))
+                .cloned()
+                .collect();
+            assert_eq!(a.len(), 2, "two native scheduled parameter identities");
+            let b = identity(&enabled, "Call/b").clone();
+            assert!(original
+                .iter()
+                .any(|id| id.operation.contains("Call/later")));
+            let due = vec![a[0].clone(), a[1].clone(), b.clone()];
+            let after_a = post(&enabled, &a[0]);
+            let local_after_a = builder
+                .local(&after_a.model)
+                .unwrap_or_else(|_| panic!("native A post local"));
+            let after = builder
+                .enabled(&local_after_a, &after_a.model, &after_a.clocks)
+                .unwrap_or_else(|_| panic!("native A post choices"));
+            assert!(after.iter().any(|choice| choice.identity == a[1]));
+            let remaining = vec![a[1].clone(), b];
+            let work = WorkScope::new(system.meter_limits());
+            let mut meter = work.meter();
+            let mut storage = 23;
+            if admitted {
+                let bound = builder.max_working_bytes;
+                let admission =
+                    ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+                builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
+                builder.working_bytes = None;
+            }
+            for name in ["Zero", "Unit"] {
+                let workload = system.input().probabilistic.workload(name).unwrap();
+                assert_eq!(
+                    builder
+                        .current_ready_probabilities(workload, &original, &due, &enabled)
+                        .unwrap_or_else(|_| panic!("initial native shares")),
+                    vec![fraction(1, 4), fraction(1, 4), fraction(1, 2)]
+                );
+                assert_eq!(builder.current_ready_probabilities(workload, &original, &remaining, &after)
+                    .unwrap_or_else(|_| panic!("remaining native shares")),
+                    vec![fraction(1,3), fraction(2,3)],
+                    "remaining counts would incorrectly give halves; outside-due weight7 contributes nothing");
+            }
+            drop(builder);
+            if admitted {
+                assert!(storage > 23);
+                assert!(work.consumed_work() > 0);
+            }
+        }
+    }
+
+    #[trace("FR-204-AC-20", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_order() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let initial = timed.initial().remove(0);
+        let cancel = Cancel::new();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &ExactProbLimits::default(),
+            &cancel,
+            Some(false),
+        )
+        .unwrap();
+        let local = builder
+            .local(initial.discrete())
+            .unwrap_or_else(|_| panic!("native local"));
+        let enabled = builder
+            .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
+            .unwrap_or_else(|_| panic!("native Ready choices"));
+        let original: Vec<_> = enabled
+            .iter()
+            .map(|choice| choice.identity.clone())
+            .collect();
+        let a: Vec<_> = original
+            .iter()
+            .filter(|id| id.operation.contains("Call/a"))
+            .cloned()
+            .collect();
+        assert_eq!(a.len(), 2);
+        let b = identity(&enabled, "Call/b").clone();
+        let resume = identity(&enabled, "Call/resume").clone();
+        let due = vec![a[0].clone(), a[1].clone(), b.clone(), resume.clone()];
+        let workload = system.input().probabilistic.workload("Mixed").unwrap();
+        assert_eq!(
+            builder
+                .current_ready_probabilities(workload, &original, &due, &enabled)
+                .unwrap_or_else(|_| panic!("positive B suppresses the zeros")),
+            vec![zero(), zero(), one(), zero()]
+        );
+        let after_b = post(&enabled, &b);
+        let local_b = builder
+            .local(&after_b.model)
+            .unwrap_or_else(|_| panic!("native B post local"));
+        let disabled = builder
+            .enabled(&local_b, &after_b.model, &after_b.clocks)
+            .unwrap_or_else(|_| panic!("native B post choices"));
+        assert!(!disabled.iter().any(|choice| a.contains(&choice.identity)));
+        let rest = vec![a[0].clone(), a[1].clone(), resume.clone()];
+        assert_eq!(
+            builder
+                .current_ready_probabilities(workload, &original, &rest, &disabled)
+                .unwrap_or_else(|_| panic!("disabled due gets no fallback mass")),
+            vec![zero(), zero(), one()]
+        );
+        assert_eq!(
+            builder
+                .current_ready_probabilities(workload, &original, &a, &disabled)
+                .unwrap_or_else(|_| panic!("all disabled due")),
+            vec![zero(), zero()]
+        );
+        let after_resume = post(&disabled, &resume);
+        let local_resume = builder
+            .local(&after_resume.model)
+            .unwrap_or_else(|_| panic!("native resume post local"));
+        let reenabled = builder
+            .enabled(&local_resume, &after_resume.model, &after_resume.clocks)
+            .unwrap_or_else(|_| panic!("native resume post choices"));
+        assert!(a
+            .iter()
+            .all(|id| reenabled.iter().any(|choice| choice.identity == *id)));
+        assert_eq!(
+            builder
+                .current_ready_probabilities(workload, &original, &a, &reenabled)
+                .unwrap_or_else(|_| panic!("positive due exhausted; zero due resumes")),
+            vec![fraction(1, 2), fraction(1, 2)]
+        );
+        assert_eq!(
+            builder
+                .current_ready_probabilities(workload, &original, &a[1..], &reenabled)
+                .unwrap_or_else(|_| panic!("one remaining zero identity")),
+            vec![one()]
+        );
+    }
+
+    #[trace("FR-204-AC-20")]
+    #[test]
+    fn current_ready_rejects_enabled_foreign_parameter_identity_of_the_same_operation() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let initial = timed.initial().remove(0);
+        let cancel = Cancel::new();
+        let mut builder = configured(
+            &system,
+            timed,
+            claim,
+            &ExactProbLimits::default(),
+            &cancel,
+            Some(false),
+        )
+        .unwrap();
+        let local = builder
+            .local(initial.discrete())
+            .unwrap_or_else(|_| panic!("native local"));
+        let enabled = builder
+            .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
+            .unwrap_or_else(|_| panic!("native Ready choices"));
+        let a: Vec<_> = enabled
+            .iter()
+            .filter(|choice| choice.identity.operation.contains("Call/a"))
+            .map(|choice| choice.identity.clone())
+            .collect();
+        assert_eq!(a.len(), 2);
+        assert_ne!(
+            a[0], a[1],
+            "native full identities differ while the operation is the same"
+        );
+        let workload = system.input().probabilistic.workload("Unit").unwrap();
+        assert!(matches!(
+            builder.current_ready_probabilities(workload, &a[..1], &a[1..], &enabled),
+            Err(Halt::Refusal(ProductRefusal::Internal(_)))
+        ));
+    }
+
+    #[trace("FR-204-AC-45", "FR-877-AC-10")]
+    #[test]
+    fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes() {
+        for case in 0..3 {
+            let world = world();
+            let system = world.system();
+            let claim = world
+                .package
+                .graph()
+                .probabilistic_model()
+                .claim("Q")
+                .unwrap();
+            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+            let initial = timed.initial().remove(0);
+            let cancel = Cancel::new();
+            let mut builder = configured(
+                &system,
+                timed,
+                claim,
+                &ExactProbLimits::default(),
+                &cancel,
+                Some(false),
+            )
+            .unwrap();
+            let local = builder
+                .local(initial.discrete())
+                .unwrap_or_else(|_| panic!("native local"));
+            let enabled = builder
+                .enabled(&local, initial.discrete(), &vec![0; builder.caps.len()])
+                .unwrap_or_else(|_| panic!("native Ready choices"));
+            let original: Vec<_> = enabled
+                .iter()
+                .map(|choice| choice.identity.clone())
+                .collect();
+            let due = vec![identity(&enabled, "Call/b").clone()];
+            let workload = system.input().probabilistic.workload("Unit").unwrap();
+            let mut scalar = system.meter_limits();
+            if case == 1 {
+                scalar.work_units = 5;
+            }
+            let work = WorkScope::new(scalar);
+            if case == 1 {
+                work.meter()
+                    .charge(
+                        filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
+                            .work(Integer::from(5_u64)),
+                    )
+                    .unwrap();
+            }
+            let mut meter = work.meter();
+            let mut storage = 19;
+            let bound = if case == 0 {
+                19
+            } else {
+                builder.max_working_bytes
+            };
+            if case == 2 {
+                cancel.cancel(CancelCause::Deadline);
+                cancel.cancel(CancelCause::Requested);
+            }
+            let admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            builder.caller_admission = Some(Rc::new(RefCell::new(admission)));
+            builder.working_bytes = None;
+            let refusal = builder
+                .current_ready_probabilities(workload, &original, &due, &enabled)
+                .expect_err("the original prefix stops before a probability vector is returned");
+            match (case, refusal) {
+                (
+                    0,
+                    Halt::Refusal(ProductRefusal::Stopped(ProductStop::Limit {
+                        limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                        value: 19,
+                    })),
+                ) => {}
+                (
+                    1,
+                    Halt::Refusal(ProductRefusal::PredicateRefused(
+                        fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
+                    )),
+                ) => assert_eq!(error.limit_kind, filament_exact::LimitKind::WorkUnits),
+                (
+                    2,
+                    Halt::Refusal(ProductRefusal::Stopped(ProductStop::Cancelled(
+                        CancelCause::Deadline,
+                    ))),
+                ) => {}
+                _ => panic!("the native first cause survives"),
+            }
+            drop(builder);
+            assert_eq!(storage, 19);
+            match case {
+                0 => assert!(work.consumed_work() > 0),
+                1 => assert_eq!(work.consumed_work(), 5),
+                2 => assert_eq!(work.consumed_work(), 0),
+                _ => unreachable!(),
+            }
+        }
     }
 }
