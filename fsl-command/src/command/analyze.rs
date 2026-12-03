@@ -10,7 +10,7 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_package_run, settle_prove_package_run, settle_prove_run, settle_run,
+    resolve_items, settle_prove_run,
     with_admitted_analyze, with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze, AnalyzeSelection,
     AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
     ResolvedItem, SettledRun, SubjectSelection,
@@ -533,6 +533,8 @@ fn run_package_with<R>(
             .map(|form| ResolvedMemory::resolve_package(&form, entries))
     })?;
     subject.memory = memory;
+    let meaning_subject = subject.clone();
+    let meaning_invocation = invocation.clone();
     let binding = subject.binding(&supplied, &documents);
     let run = PackageRun {
         package: &package,
@@ -555,9 +557,9 @@ fn run_package_with<R>(
         ),
         invocation,
     };
-    let invoke = |admitted: AdmittedAnalyze<'_, PackageRunError>| {
+    let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
-            admitted: admitted.map_settlement(|result| {
+            admitted: execution.map_settlement(|result| {
                 let mut settled = result.map_err(|failure| {
 match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
@@ -596,6 +598,11 @@ match failure {
                 Ok(settled)
             }),
             sources: crate::Sources::default(), cancel,
+            inputs: execution::AnalyzeInputs::package(
+                &admitted, &package_bytes, &dependencies, &documents, limits,
+                certification_override, items.as_deref().unwrap_or_default(),
+                &meaning_subject, meaning_invocation.as_ref(),
+            ),
         })
     };
     with_deadline(cancel, deadline_ms, || {
@@ -1347,7 +1354,11 @@ pub struct AnalyzeExecution<'a> {
     admitted: AdmittedAnalyze<'a, RunCause>,
     sources: crate::Sources,
     cancel: &'a Cancel,
+    inputs: execution::AnalyzeInputs<'a>,
 }
+
+mod execution;
+pub use execution::AnalyzeMeaningError;
 
 impl AnalyzeExecution<'_> {
     /// The registry and selected effective request items of this operation.
@@ -1370,6 +1381,24 @@ impl AnalyzeExecution<'_> {
 
     /// The caller's original cancellation handle.
     pub fn cancel(&self) -> &Cancel { self.cancel }
+
+    /// Canonical effective request meaning, including actual admitted content.
+    /// Physical intake paths and tool inventory are absent; logical source labels remain.
+    ///
+    /// # Errors
+    /// Returns the original projection/encoding refusal or the caller's byte bound.
+    pub fn canonical_request(&self, max_bytes: u64) -> std::result::Result<Vec<u8>, AnalyzeMeaningError> {
+        self.inputs.canonical_request(self.admitted.selection(), &self.sources, max_bytes)
+    }
+
+    /// The existing nominal package identity as canonical structural JSON text.
+    /// This is the existing name/lock identity, never a content digest.
+    ///
+    /// # Errors
+    /// Returns a missing native emission or canonical projection refusal.
+    pub fn package_identity(&self, max_bytes: u64) -> std::result::Result<String, AnalyzeMeaningError> {
+        self.inputs.package_identity(max_bytes)
+    }
 }
 
 pub(super) fn run_with_operation(
@@ -1521,6 +1550,7 @@ fn run_input_with<R>(
                 |admitted| visit(AnalyzeExecution {
                     admitted, cancel,
                     sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
+                    inputs: execution::AnalyzeInputs::source(checked.package(), &routed),
                 }),
             )
         },

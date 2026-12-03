@@ -659,6 +659,14 @@ impl SubjectSelection {
         })
     }
 
+    /// Encode this admitted subject selection using the same projection as request items.
+    ///
+    /// # Errors
+    /// Returns the canonical encoder's refusal or the caller's byte limit.
+    pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, quire_canonical::Error> {
+        quire_canonical::to_vec(&self.wire(), quire_canonical::Limits::new(max_bytes))
+    }
+
     fn wire(&self) -> Value {
         let mut subject = json!({
             "initial_states": self.initial_states.iter().map(DocumentSelection::wire).collect::<Vec<_>>(),

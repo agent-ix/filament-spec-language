@@ -1,0 +1,194 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Admitted operation meaning borrowed from the original analyze owners.
+
+use std::collections::BTreeMap;
+
+use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
+use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
+use fsl_analyze::analyze::AnalyzeLimits;
+use fsl_foundation::SettingLimits;
+use fsl_package::{CheckedPackage, DependencyArtifact};
+use fsl_replay::CertificationPolicy;
+use fsl_semantics::model::observation::DocumentProvision;
+use quire_canonical::{FixedShape, Limits};
+
+use super::RoutedItems;
+
+/// Why an admitted operation could not supply bounded canonical meaning.
+#[derive(Debug, thiserror::Error)]
+pub enum AnalyzeMeaningError {
+    /// This operation has no complete admitted emission available.
+    #[error("the admitted operation has no complete package emission")]
+    Unavailable,
+    /// The canonical encoder retained its original refusal.
+    #[error(transparent)]
+    Canonical(#[from] quire_canonical::Error),
+    /// A canonical projection did not yield UTF-8.
+    #[error(transparent)]
+    Utf8(#[from] std::string::FromUtf8Error),
+}
+
+pub(super) enum Package<'a> {
+    Source(&'a CheckedPackage),
+    Admitted(&'a CheckedPackageV2, &'a [u8], &'a [DependencyArtifact]),
+}
+
+pub(super) struct AnalyzeInputs<'a> {
+    package: Package<'a>,
+    documents: &'a DocumentProvision,
+    limits: AnalyzeLimits,
+    certification: Option<CertificationPolicy>,
+    selections: &'a [ItemSelection],
+    subject: &'a SubjectSelection,
+    invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
+}
+
+impl<'a> AnalyzeInputs<'a> {
+    pub(super) fn source(package: &'a CheckedPackage, routed: &'a RoutedItems) -> Self {
+        Self { package: Package::Source(package), documents: &routed.documents,
+            limits: routed.limits, certification: routed.certification,
+            selections: routed.items.as_deref().unwrap_or_default(), subject: &routed.subject,
+            invocation: routed.invocation.as_ref() }
+    }
+
+    pub(super) fn package(
+        package: &'a CheckedPackageV2,
+        bytes: &'a [u8],
+        dependencies: &'a [DependencyArtifact],
+        documents: &'a DocumentProvision,
+        limits: AnalyzeLimits,
+        certification: Option<CertificationPolicy>,
+        selections: &'a [ItemSelection],
+        subject: &'a SubjectSelection,
+        invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
+    ) -> Self {
+        Self { package: Package::Admitted(package, bytes, dependencies), documents,
+            limits, certification, selections, subject, invocation }
+    }
+
+    pub(super) fn package_identity(&self, max_bytes: u64) -> Result<String, AnalyzeMeaningError> {
+        let identity = match &self.package {
+            Package::Source(package) => package.remembered_emission()
+                .ok_or(AnalyzeMeaningError::Unavailable)?.package().identity().clone(),
+            Package::Admitted(package, _, _) => ContractSourceV1 {
+                name: package.name().into(), lock: package.lock().clone(),
+            },
+        };
+        Ok(String::from_utf8(quire_canonical::to_vec(&identity, Limits::new(max_bytes))?)?)
+    }
+
+    pub(super) fn canonical_request(
+        &self,
+        selected: &AnalyzeSelection<'_>,
+        sources: &crate::Sources,
+        max_bytes: u64,
+    ) -> Result<Vec<u8>, AnalyzeMeaningError> {
+        let emission = match self.package {
+            Package::Source(package) => Some(package.remembered_emission().ok_or(AnalyzeMeaningError::Unavailable)?),
+            Package::Admitted(_, _, _) => None,
+        };
+        let (package, dependencies) = match &self.package {
+            Package::Source(package) => (
+                emission.as_ref().ok_or(AnalyzeMeaningError::Unavailable)?.package().bytes(),
+                package.dependencies().iter().map(|(identity, package)| {
+                    let emission = package.remembered_emission().ok_or(AnalyzeMeaningError::Unavailable)?;
+                    Ok((identity.as_str(), emission))
+                }).collect::<Result<Vec<_>, AnalyzeMeaningError>>()?,
+            ),
+            Package::Admitted(_, bytes, _) => (*bytes, Vec::new()),
+        };
+        let dependency_content = match &self.package {
+            Package::Source(_) => dependencies.iter().map(|(identity, emission)| Content {
+                authority: "", identity, bytes: emission.package().bytes(),
+            }).collect(),
+            Package::Admitted(_, _, dependencies) => dependencies.iter().map(|dependency| Content {
+                authority: "", identity: &dependency.identity, bytes: &dependency.bytes,
+            }).collect(),
+        };
+        let sources = sources.as_slice().iter().map(|source| Content {
+            authority: source.reference().authority(), identity: source.reference().identity(),
+            bytes: source.text().as_bytes(),
+        }).collect();
+        let documents = self.documents.iter().map(|(identity, bytes)| Content {
+            authority: &identity.authority, identity: &identity.identity, bytes,
+        }).collect();
+        let settings = meaning_settings(&self.limits);
+        let required = self.selections.iter().map(|selection| selection.required.unwrap_or(true)).collect();
+        let fingerprint = self.limits.model_check_search.fingerprint.map(|fingerprint| Fingerprint {
+            bits: fingerprint.bits.get(), seed: fingerprint.seed.to_hex(),
+        });
+        let subject = self.subject.canonical_subject(max_bytes)?;
+        let memory = self.subject.memory.iter().map(|selection| Memory {
+            parallel: selection.parallel.as_str(), model: selection.model.as_str(),
+        }).collect();
+        let invocation = self.invocation.map(|invocation| vec![invocation.authority.as_str(),
+            invocation.identity.as_str(), invocation.revision_namespace.as_str(), invocation.revision.as_str()]);
+        let diagnostics = self.limits.diagnostics.map(|grant| DiagnosticMeaning {
+            retained_bytes: grant.retained_bytes, max_candidates: grant.max_candidates,
+            scalar: fsl_replay::AccountingLimits(grant.scalar_limits).bounds().into_iter()
+                .map(|(setting, bound)| (setting.name(), bound)).collect(),
+        });
+        let meaning = Meaning {
+            package, dependencies: dependency_content, sources, documents,
+            requests: selected.requests(), settings,
+            required, require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
+            fingerprint, spill: self.limits.model_check_search.spill_memory_ceiling_bytes,
+            subject: &subject, memory, invocation, diagnostics,
+        };
+        Ok(quire_canonical::to_vec(&meaning, Limits::new(max_bytes))?)
+    }
+}
+
+#[derive(FixedShape)]
+struct Content<'a> { authority: &'a str, identity: &'a str, bytes: &'a [u8] }
+
+#[derive(FixedShape)]
+struct Fingerprint { bits: u8, seed: String }
+
+#[derive(FixedShape)]
+struct Memory<'a> { parallel: &'a str, model: &'a str }
+
+#[derive(FixedShape)]
+struct DiagnosticMeaning {
+    retained_bytes: u64, max_candidates: u64, scalar: BTreeMap<&'static str, u64>,
+}
+
+#[derive(FixedShape)]
+struct Meaning<'a> {
+    package: &'a [u8],
+    dependencies: Vec<Content<'a>>,
+    sources: Vec<Content<'a>>,
+    documents: Vec<Content<'a>>,
+    requests: &'a [serde_json::Value],
+    settings: BTreeMap<&'static str, u64>,
+    required: Vec<bool>,
+    require_certified: bool,
+    fingerprint: Option<Fingerprint>,
+    spill: Option<u64>,
+    subject: &'a [u8],
+    memory: Vec<Memory<'a>>,
+    invocation: Option<Vec<&'a str>>,
+    diagnostics: Option<DiagnosticMeaning>,
+}
+
+fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
+    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.accounting).bounds()
+        .into_iter().map(|(setting, bound)| (setting.name(), bound)).collect();
+    for group in [limits.observation.bounds(), limits.normalization.bounds(), limits.emit.bounds(),
+        limits.read.bounds(), limits.replay.bounds()] {
+        settings.extend(group.into_iter().map(|(setting, bound)| (setting.name(), bound)));
+    }
+    settings.extend([
+        ("expansion.max_candidates", limits.expansion.max_candidates),
+        ("explore.states", limits.simulation.max_states),
+        ("explore.transitions", limits.simulation.max_transitions),
+        ("simulation.max_steps", limits.simulation.max_steps),
+        ("position_limit", limits.position_limit),
+        ("observation.post_state_witness", u64::from(matches!(limits.observation.post_state,
+            fsl_semantics::model::observation::PostStateRange::Witness))),
+    ]);
+    for setting in fsl_analyze::analyze::ENGINE_SETTINGS {
+        if let Some(bound) = limits.engines.get(*setting) { settings.insert(setting.name(), bound); }
+    }
+    settings
+}
