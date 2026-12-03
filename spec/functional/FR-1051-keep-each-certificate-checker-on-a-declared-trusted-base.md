@@ -333,7 +333,11 @@ interface data definition:
 - `fsl_eval::simulation::model::task_product::TaskProductPlan`
 - `fsl_eval::simulation::model::task_product::TaskProductPlanRefusal`
 - `fsl_eval::simulation::model::task_product::TaskProductRelease`
+- `fsl_eval::simulation::model::task_product::TaskProductReplayRefusal`
+- `fsl_eval::simulation::model::task_product::TaskProductStateKeyRefusal`
 - `fsl_eval::simulation::model::task_product::TaskProductTask`
+- `fsl_eval::simulation::model::task_product::TaskProductTrace`
+- `fsl_eval::simulation::model::task_product::TaskProductTransition`
 - `fsl_eval::simulation::model::task_product::TaskTransitionAction`
 - `fsl_eval::simulation::model::task_product::TaskTransitionIdentity`
 - `fsl_eval::value::collections::Halt`
