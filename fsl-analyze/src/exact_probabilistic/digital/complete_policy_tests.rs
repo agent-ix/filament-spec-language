@@ -648,3 +648,47 @@ fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel() {
         .contains("Call/a"));
     assert!(path.steps[0].choice_source.is_none());
 }
+
+#[trace("FR-204-AC-20", "FR-196-AC-13")]
+#[test]
+fn automatic_given_distribution_keeps_distinct_complete_physical_chains() {
+    let world = crate::timed_world::ready_zero_share_world(false, true);
+    let system = world.system();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("ZeroLaw")
+        .unwrap();
+    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let cancel = Cancel::new();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &ExactProbLimits::default(),
+        &cancel,
+        Some(false),
+    )
+    .unwrap();
+    let initial = builder
+        .explore()
+        .unwrap_or_else(|_| panic!("original native Given graph"));
+    let root = initial[0].2;
+    let mut masses: Vec<_> = builder
+        .edges
+        .iter()
+        .filter(|edge| edge.from == root)
+        .map(|edge| edge.probability.clone())
+        .collect();
+    masses.sort();
+    assert_eq!(
+        masses,
+        vec![
+            Rational::new(1_u64.into(), 4_u64.into()).unwrap(),
+            Rational::new(1_u64.into(), 4_u64.into()).unwrap(),
+            Rational::new(1_u64.into(), 2_u64.into()).unwrap(),
+        ],
+        "the two C/A/B chains cannot merge merely because their first action and final state agree"
+    );
+}

@@ -8860,6 +8860,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     elapsed_ticks,
                     mass,
                     None,
+                    false,
                     last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?,
                     planned,
                 )
@@ -8908,6 +8909,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 elapsed_ticks,
                 mass,
                 Some(trace_mass),
+                policy.is_none(),
                 outcome,
                 planned,
             )?;
@@ -8925,6 +8927,7 @@ impl<'c> Builder<'_, '_, 'c> {
         elapsed_ticks: u64,
         mass: Rational,
         trace_mass: Option<Rational>,
+        merge_automatic: bool,
         outcome: ObservedChain,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
@@ -8992,7 +8995,56 @@ impl<'c> Builder<'_, '_, 'c> {
             chain: hops,
         };
         target.trace_step = Some(self.copy_source_trace(&taken)?);
-        let target = self.retain_arrival(target, planned, |_| false)?;
+        let mut merged = None;
+        if merge_automatic {
+            let compare_rewards = if self.caller_admission.is_some() {
+                Self::same_source_rewards
+            } else {
+                same_rewards
+            };
+            for (index, prior) in planned.iter().enumerate() {
+                self.poll()?;
+                if Self::source_bytes_compare(
+                    self.caller_admission.as_ref(),
+                    &prior.target.key.model,
+                    &target.key.model,
+                )? != std::cmp::Ordering::Equal
+                    || prior.target.key != target.key
+                    || prior.elapsed_ticks != elapsed_ticks
+                    || prior.action.as_ref() != Some(&first)
+                    || !compare_rewards(&prior.rewards, &rewards)
+                {
+                    continue;
+                }
+                let Some(prior_step) = &prior.step else {
+                    continue;
+                };
+                let same_history = if prior_step.chain.len() == 1 && taken.chain.len() == 1 {
+                    // FR-203's one-operation draw aliases share one numeric
+                    // edge. Its parent still keeps one actual draw's trace.
+                    true
+                } else {
+                    prior_step.chain.len() == taken.chain.len()
+                        && self.hop_prefix_matches(&prior_step.chain, &taken.chain)?
+                };
+                if same_history {
+                    merged = Some(index);
+                    break;
+                }
+            }
+        }
+        let target = self.retain_arrival(target, planned, |_| merged.is_some())?;
+        if let Some(index) = merged {
+            let prior = planned
+                .get_mut(index)
+                .ok_or_else(|| fault("the-automatic-history-to-merge-is-retained"))?;
+            prior.probability = self.source_arithmetic(filament_exact::RationalArithmetic::Add(
+                &prior.probability,
+                &mass,
+            ))?;
+            prior.draw = None;
+            return Ok(());
+        }
         Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
         super::observe_edge_construction();
         planned.push(Planned {
