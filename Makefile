@@ -329,8 +329,8 @@ test-deep-format:
 		formatter_identity::replay_large_source_generator_keeps_format_identity \
 		formatter_identity::dependency_chain_and_order_variants_keep_format_identity
 
-# The full-scale front-end measurements and the minimal-feature build run one
-# at a time, so no other test competes with a timing or memory-heavy case.
+# The full-scale front-end, clean-clone and release measurements and the
+# minimal-feature build run one at a time, so no other test competes with them.
 # They run in the default lane's artifact directory, like test-deep-format.
 # Each name must still select exactly one ignored test.
 test-deep-measurements:
@@ -338,6 +338,8 @@ test-deep-measurements:
 	for test in \
 		scale_and_runtime_measurements::parser_and_forms_per_declaration_time_stays_bounded_at_200k \
 		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
+		clean_clone::tests::main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources \
+		release::tests::current_release_tag_has_no_failed_release_check_steps \
 		the_native_build_requires_no_optional_feature; do \
 		listing=$$(CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked --workspace --tests -- --ignored --exact "$$test" --list); \
 		count=$$(printf '%s\n' "$$listing" | awk -v expected="$$test: test" '$$0 == expected { count++ } END { print count+0 }'); \
@@ -349,6 +351,8 @@ test-deep-measurements:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked --workspace --tests -- --ignored --exact --test-threads=1 --nocapture \
 		scale_and_runtime_measurements::parser_and_forms_per_declaration_time_stays_bounded_at_200k \
 		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
+		clean_clone::tests::main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources \
+		release::tests::current_release_tag_has_no_failed_release_check_steps \
 		the_native_build_requires_no_optional_feature
 
 # Large package-emission qualification; run only this exact test in its
