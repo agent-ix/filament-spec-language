@@ -216,6 +216,41 @@ fn delay_window_endpoint_has_zero_duration_and_clock_free_truth_uses_actual_data
     assert!(accepted(&at_zero, "Claim", &document(&record)));
 }
 
+#[trace("FR-196-AC-32", "FR-204-AC-59", "FR-921-AC-38")]
+#[test]
+fn a_compared_delay_fraction_pays_the_hand_indicator() {
+    let original = source_body("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6", "on origin");
+    let mean = "mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by delay) <= 0.6";
+    assert!(original.contains(mean));
+    for (bound, expected) in [("0.6", true), ("0.5", false)] {
+        let body = original.replace(mean, &format!(
+            "probability >= 0.5 [fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by delay <= {bound}]"));
+        let world = timed_world::world(
+            &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
+            PROFILES,
+            &body,
+        );
+        let record = settle(&world, "Claim");
+        if expected {
+            assert_eq!(proved_value(&record), ratio(1, 1));
+            assert!(accepted(&world, "Claim", &document(&record)));
+        } else {
+            assert!(
+                is_refuted(&record),
+                "the exact fraction3/5 exceeds1/2: {record:#?}"
+            );
+            assert_eq!(
+                record
+                    .probabilistic_counterexample
+                    .as_ref()
+                    .expect("replayed indicator refutation")
+                    .mass(),
+                Some(&ratio(1, 1))
+            );
+        }
+    }
+}
+
 #[trace("FR-204-AC-59", "FR-921-AC-38", "FSpec-FR-725-AC-25")]
 #[test]
 fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim() {
