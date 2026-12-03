@@ -200,6 +200,7 @@ pub(crate) fn observe_path_search() {
 ///
 /// The original model expansion stop while reading the route conditions.
 #[cfg(feature = "test-support")]
+#[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
