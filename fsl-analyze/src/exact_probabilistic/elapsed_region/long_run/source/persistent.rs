@@ -13,6 +13,7 @@ impl Source {
     /// Other clocks may be created, removed or carried. No abstract elapsed
     /// edge, numerical policy, fairness condition or predicate value is used.
     #[implements("FR-204-AC-44", "FR-921-AC-33")]
+    #[implements("FR-204-AC-45")]
     pub(crate) fn mark_ready_persistent_locks(
         &mut self,
         timed: &TimedSystem<'_, '_>,

@@ -17,6 +17,7 @@ where
     /// block this proof. Known operation-free terminal residences are finite.
     /// No fairness, truth bit, chosen policy or numerical SCC is inspected.
     #[implements("FR-204-AC-44", "FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    #[implements("FR-204-AC-45")]
     pub(super) fn mark_zero_time_locks(&mut self) -> Result<(), Error> {
         if !self.source.dead.is_empty() {
             return Ok(());
