@@ -275,6 +275,9 @@ impl<'a> ClauseSubject<'a> {
                                 .map(|temporal| temporal.limits)
                                 .unwrap_or(ModelCheckLimits {
                                     limits: subject.run.limits,
+                                    identity: super::reference_output::identity_limits(
+                                        subject.limits,
+                                    ),
                                     ..ModelCheckLimits::default()
                                 }),
                             reductions: subject
@@ -1101,6 +1104,9 @@ impl<'a> PackageClauseSubject<'a> {
                                 .map(|temporal| temporal.limits)
                                 .unwrap_or(ModelCheckLimits {
                                     limits: subject.run.limits,
+                                    identity: super::reference_output::identity_limits(
+                                        subject.limits,
+                                    ),
                                     ..ModelCheckLimits::default()
                                 }),
                             reductions: subject

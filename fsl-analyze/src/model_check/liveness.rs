@@ -296,13 +296,14 @@ pub(super) fn check<'a>(
                 empty,
                 certify: Certify {
                     instances: &|| {
-                        request.item.instances_for(
+                        request.item.instances_for_with_limits(
                             &request.subject,
                             &system,
                             request.temporal_clock_selections,
                             cancel,
                             SubjectKind::Ordinary,
                             request.limits.max_automaton_states,
+                            request.limits.identity,
                         )
                     },
                 },
@@ -449,13 +450,14 @@ where
             empty,
             certify: Certify {
                 instances: &|| {
-                    item.instances_for(
+                    item.instances_for_with_limits(
                         &subject.model,
                         model,
                         temporal_clock_selections,
                         cancel,
                         SubjectKind::Protocol,
                         options.limits.max_automaton_states,
+                        options.limits.identity,
                     )
                 },
             },
@@ -740,7 +742,7 @@ fn retained<'l, S: LiveSubject>(
     ample: Option<&dyn Ample<LassoSystem<'l, S>>>,
     limits: Limits,
 ) -> Result<Exploration<S>, ModelCheckRefusal> {
-    let identity = IdentityLimits::default();
+    let identity = run.request.limits.identity;
     let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _, _>::new(
         |product: &LassoSystem<'l, S>, states: &[LState<S::State>], workers: usize| {
             product.prefetch_expansions(states, workers)
@@ -762,7 +764,7 @@ fn retained<'l, S: LiveSubject>(
         run.request.workers,
         hooks,
     )
-    .map_err(|error| error.model_refusal(IdentityLimits::default()))
+    .map_err(|error| error.model_refusal(identity))
 }
 
 impl<'a> LiveSubject for ModelSystem<'a> {
@@ -2886,9 +2888,7 @@ fn insert_live_product(
     automaton: StateId,
     product: ProductStateId,
 ) {
-    let entries = index
-        .entry((state_key_hash(&key), automaton))
-        .or_default();
+    let entries = index.entry((state_key_hash(&key), automaton)).or_default();
     if let Some((_, existing)) = entries.iter_mut().find(|(candidate, _)| candidate == &key) {
         *existing = product;
     } else {

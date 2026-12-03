@@ -247,6 +247,12 @@ pub enum ClosureRefusal {
     /// A state identity or an automaton key has no canonical encoding.
     #[error("a state or automaton key has no canonical encoding")]
     Encoding,
+    /// A canonical codec stopped with its structured byte or allocation cause.
+    #[error(transparent)]
+    Canonical(EncodingRefusal),
+    /// An automaton key could not be built or admitted.
+    #[error(transparent)]
+    Key(#[from] fsl_eval::automaton::KeyRefusal),
     /// The subject's protocol system does not build (FR-205).
     #[error(transparent)]
     Protocol(ProtocolRefusal),
@@ -285,8 +291,8 @@ impl ClosureRefusal {
 }
 
 impl From<EncodingRefusal> for ClosureRefusal {
-    fn from(_: EncodingRefusal) -> Self {
-        Self::Encoding
+    fn from(error: EncodingRefusal) -> Self {
+        Self::Canonical(error)
     }
 }
 
@@ -725,13 +731,14 @@ fn check_system<S: SubjectSystem>(
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let meter = subject.simulation.meter;
     let budgets = Budgets::of(&subject.simulation);
-    let mut instances = match item.instances_for(
+    let mut instances = match item.instances_for_with_limits(
         subject,
         model,
         temporal_clock_selections,
         cancel,
         subject_kind,
         limits.max_automaton_states,
+        limits.identity,
     ) {
         Ok(instances) => instances,
         Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
@@ -782,11 +789,17 @@ fn check_system<S: SubjectSystem>(
                 widen(limits.limits.max_states),
             )));
         }
-        let admitted = instances.iter().any(|instance| {
-            instance
-                .translation
-                .admits(state.automaton_state.as_bytes())
-        });
+        let mut admitted = false;
+        for instance in &instances {
+            match instance.translation.admit(state.automaton_state.as_bytes()) {
+                Ok(()) => {
+                    admitted = true;
+                    break;
+                }
+                Err(fsl_eval::automaton::KeyRefusal::Canonical(error)) => return Err(error.into()),
+                Err(_) => {}
+            }
+        }
         if !admitted {
             let order = |state: &ProductStateRef| {
                 (
@@ -1523,7 +1536,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         let key = run
             .keys
             .key(&configurations)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+            .map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -1533,7 +1546,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         keys: &SafetyStates,
         state_key: StateKey,
     ) -> Step<ProductStateRef> {
-        let key = keys.key(&[]).map_err(|_| ClosureRefusal::Encoding)?;
+        let key = keys.key(&[]).map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -1753,10 +1766,7 @@ impl<S: SubjectSystem> Check<'_, S> {
             }
             Err(_) => return Err(fault("tp4-state-key-bridge").into()),
         };
-        let key = translation
-            .keys
-            .key(&buchi)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let key = translation.keys.key(&buchi).map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -1992,10 +2002,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The certificate's reference to the bounded product state `key`.
     fn bounded_ref(&mut self, run: &BoundedRun<'_>, key: &BoundedKey) -> Step<ProductStateRef> {
-        let automaton = run
-            .translation
-            .key(key.1)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let automaton = run.translation.key(key.1).map_err(ClosureRefusal::from)?;
         self.product_of(key.0.clone(), automaton)
     }
 
@@ -2034,7 +2041,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                     let key = run
                         .translation
                         .key(BoundedState::Reject)
-                        .map_err(|_| ClosureRefusal::Encoding)?;
+                        .map_err(ClosureRefusal::from)?;
                     let at = self.product_of(state_key.clone(), key)?;
                     return Err(Self::reject(CertificateRule::BadState, at));
                 }
@@ -2056,7 +2063,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 let key = run
                     .translation
                     .key(BoundedState::Reject)
-                    .map_err(|_| ClosureRefusal::Encoding)?;
+                    .map_err(ClosureRefusal::from)?;
                 let at = self.product_of(state_key.clone(), key)?;
                 return Err(Self::reject(CertificateRule::BadState, at));
             }
@@ -2079,7 +2086,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                     let key = run
                         .translation
                         .key(BoundedState::Reject)
-                        .map_err(|_| ClosureRefusal::Encoding)?;
+                        .map_err(ClosureRefusal::from)?;
                     let at = self.product_of(state_key.clone(), key)?;
                     return Err(Self::reject(CertificateRule::BadState, at));
                 }
@@ -2095,10 +2102,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 .translation
                 .step_each(monitor, counted, holds, activates),
         };
-        let key = run
-            .translation
-            .key(after)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let key = run.translation.key(after).map_err(ClosureRefusal::from)?;
         let at = self.product_of(state_key.clone(), key)?;
         if after.is_rejecting() {
             return Err(Self::reject(CertificateRule::BadState, at));
@@ -2320,9 +2324,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         state_key: StateKey,
         state: SafetyState,
     ) -> Step<ProductStateRef> {
-        let key = translation
-            .key(state)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let key = translation.key(state).map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 

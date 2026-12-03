@@ -3,6 +3,7 @@
 //! run names.
 
 use filament_exact::{LimitKind, ScalarLimits};
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::Limits;
 use ix_trace_rs::implements;
 
@@ -56,6 +57,8 @@ pub const DEFAULT_WITNESS_SEED: u64 = 0;
 /// horizon `max_depth` is a request member beside these, never one of them.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModelCheckLimits {
+    /// Canonical representation bytes per identity, independent of search bounds.
+    pub identity: IdentityLimits,
     /// FR-101's `max_states` and `max_transitions`.
     pub limits: Limits,
     /// The most distinct automaton states the run materializes.
@@ -77,6 +80,7 @@ impl Default for ModelCheckLimits {
     /// and `max_relation_tuples` 16,777,216.
     fn default() -> Self {
         Self {
+            identity: IdentityLimits::default(),
             limits: Limits::default(),
             max_automaton_states: DEFAULT_MAX_AUTOMATON_STATES,
             witness_samples: DEFAULT_WITNESS_SAMPLES,

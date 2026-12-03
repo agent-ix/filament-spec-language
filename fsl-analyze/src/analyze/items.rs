@@ -1375,6 +1375,13 @@ fn symmetry() -> Refusal {
 /// `unsupported_projection`, `failed` for every other one.
 pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
+        ModelCheckRefusal::Encoding(error)
+        | ModelCheckRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error))
+        | ModelCheckRefusal::Item(ItemRefusal::Translation(
+            fsl_eval::automaton::TranslationRefusal::Key(
+                fsl_eval::automaton::KeyRefusal::Canonical(error),
+            ),
+        )) => Refusal::Identity(error.clone()),
         ModelCheckRefusal::Admission(failure) => {
             if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
                 failure.as_ref()
@@ -1531,7 +1538,6 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         | ModelCheckRefusal::Hyper(HyperRefusal::Automaton(_) | HyperRefusal::NoPartnerPath)
         | ModelCheckRefusal::Extent(_)
         | ModelCheckRefusal::Protocol(_)
-        | ModelCheckRefusal::Encoding(_)
         | ModelCheckRefusal::Key(_)
         | ModelCheckRefusal::Item(_) => Refusal::Failed(BROKEN),
     }

@@ -1316,13 +1316,14 @@ fn check_safety<'a>(
             return Err(ModelCheckRefusal::Item(ItemRefusal::LoopProofOverModel));
         }
         let (mut instances, root_cancelled) = if certified {
-            match request.item.instances_for(
+            match request.item.instances_for_with_limits(
                 &request.subject,
                 &system,
                 request.temporal_clock_selections,
                 cancel,
                 SubjectKind::Ordinary,
                 max_automaton_states,
+                request.limits.identity,
             ) {
                 Ok(instances) => (instances, None),
                 Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
@@ -1672,13 +1673,14 @@ pub(crate) fn check_protocol_retaining(
         value: live_instances,
     });
     let (instances, root_cancelled) = if certified {
-        let instances = request.item.instances_for(
+        let instances = request.item.instances_for_with_limits(
             &subject.model,
             &model,
             request.temporal_clock_selections,
             cancel,
             SubjectKind::Protocol,
             max_automaton_states,
+            request.limits.identity,
         );
         match instances {
             Ok(instances) => (instances, None),
