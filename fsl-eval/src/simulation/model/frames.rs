@@ -23,13 +23,15 @@ use filament_exact::{
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::OperationClauseKind;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::check::{CheckedOperationClause, CheckedStateClause, StatePredicate};
 use fsl_semantics::model::domain_package::OperationEffect;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, Observation, SelfKind,
 };
 use fsl_semantics::model::population::{decide_frame, FrameDecision, FrameObject, FrameStop};
 use fsl_semantics::model::state::{ModelState, StateField, StateObject, StateObjects};
+use fsl_semantics::source::{
+    CheckedNode, CheckedOperationClause, CheckedStateClause, StatePredicate,
+};
 use ix_trace_rs::implements;
 use quire_canonical::Limits as CanonicalLimits;
 
@@ -274,10 +276,7 @@ pub(super) fn state_result_contract_locus<'a>(
 
 /// A finite disjunction whose every leaf equates the result slot with a
 /// typed literal. Non-literal expressions do not establish completeness.
-fn result_constant_disjunction(
-    node: fsl_semantics::check::CheckedNode<'_>,
-    result_slot: usize,
-) -> Option<Vec<Value>> {
+fn result_constant_disjunction(node: CheckedNode<'_>, result_slot: usize) -> Option<Vec<Value>> {
     let mut pending = vec![node];
     let mut values = Vec::new();
     while let Some(node) = pending.pop() {
@@ -312,7 +311,7 @@ fn result_constant_disjunction(
     (!values.is_empty()).then_some(values)
 }
 
-fn result_local(node: fsl_semantics::check::CheckedNode<'_>, result_slot: usize) -> bool {
+fn result_local(node: CheckedNode<'_>, result_slot: usize) -> bool {
     match node.kind() {
         NodeKind::Local(slot) => *slot == result_slot,
         NodeKind::Coerce(inner, _) => result_local(node.at(*inner), result_slot),
@@ -320,7 +319,7 @@ fn result_local(node: fsl_semantics::check::CheckedNode<'_>, result_slot: usize)
     }
 }
 
-fn typed_literal(node: fsl_semantics::check::CheckedNode<'_>) -> Option<Value> {
+fn typed_literal(node: CheckedNode<'_>) -> Option<Value> {
     match node.kind() {
         NodeKind::Literal(value) if node.value_type().admits(&value.0) => Some(value.0.clone()),
         NodeKind::Coerce(inner, _) => typed_literal(node.at(*inner)),
