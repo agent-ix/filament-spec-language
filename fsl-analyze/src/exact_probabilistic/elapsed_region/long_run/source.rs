@@ -1331,6 +1331,15 @@ where
         consume(self, laws)
     }
 
+    #[implements(
+        "FR-187-AC-3",
+        "FR-196-AC-25",
+        "FR-196-AC-29",
+        "FR-196-AC-30",
+        "FR-204-AC-43",
+        "FR-204-AC-45",
+        "FSpec-FR-725-AC-20"
+    )]
     fn collect_action_laws<'steps, 'action, E>(
         &mut self,
         physical: &TimedState,
