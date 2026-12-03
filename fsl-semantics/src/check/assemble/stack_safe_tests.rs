@@ -4,7 +4,7 @@
 //! level. Each site keeps its old recursive body here as the oracle.
 
 use super::*;
-use crate::model::domain_package::{OptionTypeRecord, SequenceTypeRecord};
+use crate::model::domain_package::{OptionTypeRecord, ScalarTypeRecord, SequenceTypeRecord};
 use crate::small_stack::on_small_stack;
 use ix_trace_rs::trace;
 
@@ -169,16 +169,15 @@ fn model_value_type_recursive(
                 ScalarValueDomain::Rational { domain: None, .. } => {
                     return Err(Unmapped::Untyped(String::new()));
                 }
-                ScalarValueDomain::Native(NativeValueType::Uuid) => ValueType::Uuid,
-                ScalarValueDomain::Native(NativeValueType::Timestamp) => ValueType::Timestamp,
-                ScalarValueDomain::Native(NativeValueType::Bytes) => ValueType::Bytes,
-                ScalarValueDomain::Native(NativeValueType::JsonObject) => ValueType::JsonObject,
-                // A value type bound to native Decimal by `target` carries no
-                // policy, so it has no checked type, as the bare native has none.
-                ScalarValueDomain::Native(NativeValueType::Decimal) => {
-                    return Err(Unmapped::Untyped(String::new()));
-                }
-                ScalarValueDomain::Native(_) => return Err(Unmapped::Unsupported),
+                ScalarValueDomain::Native(native) => model_value_type_recursive(
+                    &ValueTypeRef::Native(*native),
+                    single(),
+                    records,
+                    identities,
+                    meaning_handles,
+                    variant_shapes,
+                    units,
+                )?,
             },
             Some(DomainPackageRecord::OptionType(option)) => {
                 let (inner, sequences) = unaliased(&option.inner, |key| records.get(key).copied())
@@ -234,20 +233,31 @@ fn model_value_type_recursive(
                 // member typed bare `Text` still has no type. Float keys are
                 // still rejected by `MapType`'s canonical key rules.
                 let mut named = &map.keys;
+                let mut native_key = None;
                 for _ in 0..=records.len() {
                     match named {
+                        ValueTypeRef::Native(native) => {
+                            native_key = Some(*native);
+                            break;
+                        }
                         ValueTypeRef::Package(alias) => match records.get(alias) {
                             Some(DomainPackageRecord::AliasType(alias)) => named = &alias.target,
+                            Some(DomainPackageRecord::ScalarType(scalar)) => {
+                                if let ScalarValueDomain::Native(native) = &scalar.domain {
+                                    native_key = Some(*native);
+                                }
+                                break;
+                            }
                             _ => break,
                         },
                         _ => break,
                     }
                 }
-                let key_type = if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
+                let key_type = if matches!(native_key, Some(NativeValueType::Text)) {
                     ValueType::String
                 } else if matches!(
-                    named,
-                    ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
+                    native_key,
+                    Some(NativeValueType::Float32 | NativeValueType::Float64)
                 ) {
                     return Err(Unmapped::Unsupported);
                 } else {
@@ -288,6 +298,7 @@ fn model_value_type_recursive(
 /// of leaves that map, refuse or have no type: options, aliases, sequences
 /// and maps with a good or an out-of-order bound, whose keys are each leaf.
 fn universe() -> (Vec<DomainPackageRecord>, Vec<ValueTypeRef>) {
+    let bound_native = key("bound-native");
     let leaves = vec![
         ValueTypeRef::Native(NativeValueType::Boolean),
         ValueTypeRef::Native(NativeValueType::Integer),
@@ -297,10 +308,15 @@ fn universe() -> (Vec<DomainPackageRecord>, Vec<ValueTypeRef>) {
         ValueTypeRef::Clock,
         ValueTypeRef::Unit("nm".to_owned()),
         ValueTypeRef::Package(key("missing")),
+        ValueTypeRef::Package(bound_native.clone()),
     ];
-    let mut records = Vec::new();
+    let mut records = vec![DomainPackageRecord::ScalarType(ScalarTypeRecord {
+        key: bound_native,
+        domain: ScalarValueDomain::Native(NativeValueType::Boolean),
+    })];
     let mut all = leaves.clone();
     for _ in 0..2 {
+        let first_new_record = records.len();
         let below = all.clone();
         for inner in &below {
             let at = records.len();
@@ -332,7 +348,7 @@ fn universe() -> (Vec<DomainPackageRecord>, Vec<ValueTypeRef>) {
         all.extend(
             records
                 .iter()
-                .skip(all.len() - leaves.len())
+                .skip(first_new_record)
                 .map(|record| ValueTypeRef::Package(record.key().clone())),
         );
     }
@@ -397,7 +413,7 @@ fn stack_safe_clock_place_type_deep() {
 /// the universe under a single and an unbounded sequence multiplicity: the
 /// same type or the same refusal, so a bad map key still wins over a bad
 /// bound and a bad bound over a bad value.
-#[trace("TC-902", "FR-356-AC-11")]
+#[trace("TC-902", "FR-356-AC-11", "FR-056-AC-63")]
 #[test]
 fn stack_safe_model_value_type_matches_recursive() {
     let (records, all) = universe();

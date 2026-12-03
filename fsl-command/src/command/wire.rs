@@ -286,6 +286,8 @@ pub(super) fn extensions<'de, D: serde::Deserializer<'de>>(
         .collect()
 }
 
+/// Preserve an optional JSON value's presence so a supplied `null` can be
+/// distinguished from an omitted member and validated by its owner.
 fn present_json_value<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<serde_json::Value>, D::Error> {
@@ -711,6 +713,12 @@ fn supplied_limits<'de, D: serde::Deserializer<'de>>(
 impl RequestKind for AnalyzeRequest {
     const FORMAT: fsl_foundation::wire_format::WireFormat =
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest;
+
+    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
+    fn validate(&self) -> super::Result<()> {
+        self.invocation_document_ref()?;
+        Ok(())
+    }
 }
 
 /// FR-620's closed `native-analyze/1` request (FSpec FR-520 "Document
@@ -718,6 +726,10 @@ impl RequestKind for AnalyzeRequest {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequest {
+    /// FSpec FR-520: caller-selected identity for function-target replay;
+    /// absent when the selected items cannot emit such a replay.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub invocation: Option<serde_json::Value>,
     /// FSpec FR-520/331: the explicit independent diagnostic grants.
     #[serde(default, deserialize_with = "diagnostics")]
     pub diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -755,6 +767,52 @@ pub(super) struct AnalyzeRequest {
     pub limits: AnalyzeLimits,
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
+}
+
+/// Exact FR-012 four-label reference selected by the analyze caller.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct InvocationSelection {
+    pub authority: String,
+    pub identity: String,
+    pub revision_namespace: String,
+    pub revision: String,
+}
+
+impl InvocationSelection {
+    pub fn document_ref(&self) -> fsl_foundation::witness::InvocationDocumentRef {
+        fsl_foundation::witness::InvocationDocumentRef {
+            authority: self.authority.clone(),
+            identity: self.identity.clone(),
+            revision_namespace: self.revision_namespace.clone(),
+            revision: self.revision.clone(),
+        }
+    }
+}
+
+impl AnalyzeRequest {
+    #[implements("FSpec-FR-520-AC-14", "FR-620-AC-17")]
+    pub fn invocation_document_ref(
+        &self,
+    ) -> super::Result<Option<fsl_foundation::witness::InvocationDocumentRef>> {
+        let Some(value) = self.invocation.as_ref() else {
+            return Ok(None);
+        };
+        let selected = InvocationSelection::deserialize(value.clone()).map_err(|error| {
+            super::RunCause::AnalyzeRequest {
+                member: "invocation".to_owned(),
+                reason: error.to_string(),
+            }
+        })?;
+        let reference = selected.document_ref();
+        if !reference.is_named() {
+            return Err(super::RunCause::AnalyzeRequest {
+                member: "invocation".to_owned(),
+                reason: "invocation DocumentRef labels must be nonempty".to_owned(),
+            });
+        }
+        Ok(Some(reference))
+    }
 }
 
 #[implements("FR-226-AC-13", "FSpec-FR-520-AC-11")]
@@ -1211,5 +1269,86 @@ mod monitor_target_tests {
         assert_eq!(target.unit, "ms");
         assert_eq!(target.width_bits, 16);
         assert_eq!(target.max_event_rate, None);
+    }
+}
+
+#[cfg(test)]
+mod analyze_invocation_tests {
+    use ix_trace_rs::trace;
+
+    use super::{AnalyzeRequest, RequestKind};
+
+    const INVOCATION: &str = r#"{
+        "authority":"agent-ix",
+        "identity":"ix://test/run",
+        "revision_namespace":"git",
+        "revision":"0123456789abcdef0123456789abcdef01234567"
+    }"#;
+
+    /// FR-620-AC-17: omitted selection is distinct from a supplied null, and
+    /// the exact four caller labels survive request validation.
+    #[trace("FR-620-AC-17")]
+    #[test]
+    fn analyze_invocation_selection_is_optional_but_exact_when_present() {
+        let absent = serde_json::from_str::<AnalyzeRequest>("{}")
+            .expect("the request can omit an invocation for unrelated routes");
+        assert_eq!(absent.invocation_document_ref().unwrap(), None);
+
+        let valid =
+            serde_json::from_str::<AnalyzeRequest>(&format!("{{\"invocation\":{INVOCATION}}}"))
+                .expect("the four-label invocation is an object");
+        let selected = valid
+            .invocation_document_ref()
+            .expect("the reference is exact and nonempty")
+            .expect("the reference was present");
+        assert_eq!(selected.authority, "agent-ix");
+        assert_eq!(selected.identity, "ix://test/run");
+        assert_eq!(selected.revision_namespace, "git");
+        assert_eq!(
+            selected.revision,
+            "0123456789abcdef0123456789abcdef01234567"
+        );
+    }
+
+    /// FR-620-AC-17: malformed invocation values and incomplete or open
+    /// objects refuse at the request boundary.
+    #[trace("FR-620-AC-17")]
+    #[test]
+    fn analyze_invocation_selection_rejects_null_and_nonexact_labels() {
+        let invalid = [
+            serde_json::json!({"invocation": null}),
+            serde_json::json!({"invocation": []}),
+            serde_json::json!({"invocation": {}}),
+            serde_json::json!({"invocation": {
+                "authority":"agent-ix",
+                "identity":"ix://test/run",
+                "revision_namespace":"git"
+            }}),
+            serde_json::json!({"invocation": {
+                "authority":"agent-ix",
+                "identity":"ix://test/run",
+                "revision_namespace":"git",
+                "revision":"0123456789abcdef0123456789abcdef01234567",
+                "extra":"closed"
+            }}),
+            serde_json::json!({"invocation": {
+                "authority":"",
+                "identity":"ix://test/run",
+                "revision_namespace":"git",
+                "revision":"0123456789abcdef0123456789abcdef01234567"
+            }}),
+        ];
+        for wire in invalid {
+            let request = serde_json::from_value::<AnalyzeRequest>(wire)
+                .expect("present_json_value retains even malformed values");
+            assert!(request.invocation.is_some());
+            let Err(super::super::RunCause::AnalyzeRequest { member, .. }) =
+                request.invocation_document_ref()
+            else {
+                panic!("malformed selection refuses its typed invocation member");
+            };
+            assert_eq!(member, "invocation");
+            assert!(request.validate().is_err());
+        }
     }
 }

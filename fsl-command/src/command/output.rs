@@ -448,6 +448,13 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             types::Stage::Spine(fsl_replay::spine::SpineStage::Intake),
             types::Details::Native(diagnostic(&error.native)),
         ),
+        RunCause::UnitIntake(refusal) => (
+            types::Stage::Spine(fsl_replay::spine::SpineStage::Intake),
+            types::Details::Object(serde_json::Map::from_iter([
+                ("alias".to_owned(), serde_json::json!(refusal.alias)),
+                ("identity".to_owned(), serde_json::json!(refusal.identity)),
+            ])),
+        ),
         RunCause::CallSite(_) | RunCause::ModelPackageInput(_) => (
             types::Stage::Spine(fsl_replay::spine::SpineStage::Intake),
             types::Details::Empty {},
@@ -670,6 +677,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             RunCause::TransferSelection { cause, .. } => Some(cause),
             RunCause::TemporalCorrection(_) => Some("invalid-value"),
             RunCause::ModelPackageInput(refusal) => Some(refusal.cause.as_str()),
+            RunCause::UnitIntake(refusal) => refusal.cause.cause(),
             RunCause::TlCorrespondence { .. } | RunCause::IntegerDivisionLaw { .. } => {
                 Some("unsupported-selection")
             }

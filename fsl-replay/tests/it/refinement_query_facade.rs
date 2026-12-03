@@ -181,10 +181,12 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
                     .clear();
             }
         }
-        *bytes = serde_json::to_vec(&document)
-            .expect("operation-free fixture document")
-            .into();
+        *bytes = std::sync::Arc::new(
+            serde_json::to_vec(&document).expect("operation-free fixture document"),
+        );
     }
+    let documents = fsl_semantics::model::intake::package_input_shared(documents.values().cloned())
+        .expect("operation-free fixture documents admit");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\

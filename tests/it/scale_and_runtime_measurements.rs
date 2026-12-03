@@ -194,20 +194,19 @@ fn selector(base: u8, shape: usize) -> u8 {
 }
 
 /// The same public generator the libFuzzer target uses drives 10,000 complete
-/// S1-to-S4 attempts. Their depths are spread evenly through three bands of
-/// 1 to 10,000 levels, thinning as they deepen, and every band takes all six
-/// shapes. Each input compiles to a unit or stops at a stated limit. No input
-/// is deeper than 10,000 levels: emission memory grows with the square of a
-/// sum's depth and passes 12 GB well before the generator's 100,000-level
-/// ceiling.
+/// S1-to-S4 attempts. Their depths are spread through four bands from 1 to
+/// 100,000 levels, thinning as they deepen, and every band takes all six
+/// shapes. Each input compiles to a unit or stops at a stated limit.
 #[test]
 #[ignore = "runs in make test-deep-measurements (part of make ci)"]
+#[trace("TC-903", "FR-356-AC-7")]
 fn deep_input_generator_returns_outcomes_for_ten_thousand_inputs() {
     // (first selector of the class, shallowest, deepest, inputs)
-    let bands: [(u8, usize, usize, usize); 3] = [
-        (0, 1, 100, 9_010),
+    let bands: [(u8, usize, usize, usize); 4] = [
+        (0, 1, 100, 9_000),
         (160, 101, 1_000, 900),
         (208, 1_001, 10_000, 90),
+        (240, 10_001, 100_000, 10),
     ];
     let mut inputs = 0;
     for (base, shallowest, deepest, count) in bands {
@@ -228,6 +227,9 @@ fn deep_input_generator_returns_outcomes_for_ten_thousand_inputs() {
             bytes.extend_from_slice(&kinds);
             let input = fsl_bench::deep_input::DeepInput::from_bytes(&bytes);
             assert_eq!(input.depth(), depth);
+            if depth > 10_000 {
+                eprintln!("deep-input progress: item {inputs}, depth {depth}");
+            }
             match input.compile_with_context(&fsl_cst::ParserContext::new()) {
                 Ok(_) => compiled += 1,
                 Err(StageFailure::Limit(_) | StageFailure::LimitWithPayload(..)) => limited += 1,

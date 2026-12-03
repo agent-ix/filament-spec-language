@@ -86,6 +86,20 @@ fn b_set(third: i64, periods: [i64; 3]) -> TaskSet {
     .expect("an admitted set")
 }
 
+/// ADR-026 §12's Ctl in microseconds, with every millisecond-valued input
+/// converted exactly by 1000.
+fn ctl_microseconds() -> TaskSet {
+    TaskSet::new(
+        set_name("Ctl"),
+        vec![
+            task("a", 1000, 4000, 1),
+            task("b", 2000, 6000, 2),
+            task("c", 5000, 12_000, 3),
+        ],
+    )
+    .expect("an admitted microsecond set")
+}
+
 fn b_response_time_results(
     periods: [i64; 3],
     third_fixpoint: i64,
@@ -607,7 +621,7 @@ fn proved(analysis: ClosedFormAnalysis) -> TerminalValue {
 /// FSpec FR-419-AC-1: `Ctl` at utilization exactly 1 settles `Proved` under
 /// fixed priority, with the fixpoints, and under EDF. FR-248-AC-1's evidence
 /// half is not asserted, so it is not bound.
-#[trace("TC-703", "FSpec-FR-419-AC-1", "FSpec-FR-419-AC-2")]
+#[trace("TC-703", "FR-246-AC-3", "FSpec-FR-419-AC-1", "FSpec-FR-419-AC-2")]
 #[test]
 fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted() {
     let fixed = schedulable(ctl(5), SchedulingPolicy::FixedPriority);
@@ -641,6 +655,23 @@ fn ctl_settles_proved_with_its_fixpoints_and_a_third_wcet_of_six_settles_refuted
         assert_eq!(settled(&missing, &outcome), TerminalValue::Refuted);
         assert_eq!(settled(&missing, &outcome).category(), Category::Violation);
     }
+}
+
+/// FR-246-AC-3: converting Ctl's exact time values from milliseconds to
+/// microseconds scales its fixed-priority fixpoints by exactly 1000.
+#[trace("TC-703", "FR-246-AC-3")]
+#[test]
+fn ctl_microseconds_settle_with_exactly_scaled_fixpoints() {
+    let fixed = schedulable(ctl_microseconds(), SchedulingPolicy::FixedPriority);
+    let outcome = run(&fixed);
+    assert_eq!(
+        fixpoints(fixed_points(&outcome)),
+        vec![n(1000), n(3000), n(12_000)]
+    );
+    assert_eq!(
+        settled(&fixed, &outcome),
+        proved(ClosedFormAnalysis::FixedPriorityRta)
+    );
 }
 
 fn parity() -> TerminalValue {

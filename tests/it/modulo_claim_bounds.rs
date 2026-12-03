@@ -10,8 +10,9 @@ use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     replay, run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
-    DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, ObjectEnvironment,
-    ReplayLimits, ReplayResult, TerminalRecord, TerminalValue, Value, Verdict, WitnessValue,
+    DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
+    ObjectEnvironment, ReplayLimits, ReplayResult, TerminalRecord, TerminalValue, Value, Verdict,
+    WitnessValue,
 };
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
@@ -383,6 +384,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             CallerLimits::default(),
+            invocation_ref("source"),
+            invocation_ref("product"),
             &call,
             &ObjectEnvironment::default(),
             &Cancel::new(),
@@ -518,5 +521,14 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             ),
             "{function} request replays against the same bounded result: {terminal:?}"
         );
+    }
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
     }
 }

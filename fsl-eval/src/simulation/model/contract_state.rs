@@ -355,7 +355,7 @@ impl<'a> ModelSystem<'a> {
             Some(Ok(elements)) => Ok(elements
                 .into_iter()
                 .filter_map(|element| match element {
-                    fsl_semantics::check::AbstractionKey::Population(key) => Some(key),
+                    fsl_semantics::source::AbstractionKey::Population(key) => Some(key),
                     _ => None,
                 })
                 .collect()),

@@ -27,7 +27,6 @@ use fsl_semantics::value::enumeration::{
 };
 use fsl_semantics::value::{NodeOwner, OwnerSelection, OwnerSubject};
 use fsl_semantics::CheckedGraph;
-use ix_trace_rs::trace;
 
 /// One pre-admitted source unit and model selection for measuring type
 /// assembly independently of source parsing and model intake.

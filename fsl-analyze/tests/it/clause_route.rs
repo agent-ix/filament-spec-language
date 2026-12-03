@@ -92,6 +92,7 @@ fn through_analyze_with_counterexamples(
             provision: world.provision.clone(),
             items: vec![item],
             certification: Default::default(),
+            invocation: None,
         },
         &Engines::fsl().expect("the layer-A manifests register"),
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),

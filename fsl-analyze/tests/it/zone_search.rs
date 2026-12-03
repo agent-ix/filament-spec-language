@@ -1046,10 +1046,9 @@ pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
 /// is proved with a certificate naming the claim's obligation, with a
 /// reachability part in which every edge's target zone covers its
 /// successor, and an `admitted` path from the initial node to the
-/// quiescent `Idle` node; two runs give equal certificates, and the
-/// deadlock-freedom item's names `deadlock-freedom`. Not covered: FR-245
-/// accepting it (QSL-582).
-#[trace("TC-699")]
+/// quiescent `Idle` node; it has no components. FR-245 accepts it in
+/// `crate::zone_certificate::the_search_certificates_are_accepted`.
+#[trace("TC-699", "FR-244-AC-1")]
 #[test]
 fn a_safety_proof_carries_a_reachability_certificate() {
     let four = rpc(4);
@@ -1062,6 +1061,7 @@ fn a_safety_proof_carries_a_reachability_certificate() {
     assert_eq!(certificate.initials, [0]);
     assert_eq!(certificate.lu_bounds.lower.len(), 1);
     assert!(certificate.nodes.len() > 1);
+    assert!(certificate.components.is_none());
     // Edges by source in discovery order.
     assert!(certificate
         .edges

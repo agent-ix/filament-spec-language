@@ -232,19 +232,6 @@ fn is_plan_grammar(node_tag: &str, semantic_form: &str) -> bool {
     )
 }
 
-#[cfg(test)]
-mod tests {
-    use super::is_plan_grammar;
-
-    #[test]
-    fn both_state_and_hybrid_model_grammars_select_plan_synthesis() {
-        assert!(is_plan_grammar("model", "object_type"));
-        assert!(is_plan_grammar("hybrid", "hybrid_model"));
-        assert!(!is_plan_grammar("hybrid", "hybrid_mode"));
-        assert!(!is_plan_grammar("model", "object_type_member"));
-    }
-}
-
 /// The source-plan binder is a plan record, never its object grammar.
 /// Generic graph admission supplies identity and reference validity; this
 /// FSL declaration rule checks the parameter's admitted type family.
@@ -486,5 +473,18 @@ fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSel
     match key {
         Some(key) => SlotSelectionFailure::MalformedNode(key).into(),
         None => fault("bare-package-has-structural-keys"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_plan_grammar;
+
+    #[test]
+    fn both_state_and_hybrid_model_grammars_select_plan_synthesis() {
+        assert!(is_plan_grammar("model", "object_type"));
+        assert!(is_plan_grammar("hybrid", "hybrid_model"));
+        assert!(!is_plan_grammar("hybrid", "hybrid_mode"));
+        assert!(!is_plan_grammar("model", "object_type_member"));
     }
 }

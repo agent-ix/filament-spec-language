@@ -109,6 +109,7 @@ pub(super) fn settle_call(
         engines: settle.engines,
         limits,
         certification,
+        invocation: None,
     };
     settle_run(run, settle.negotiate, settle.cancel).map_err(|error| match error {
         AnalyzeDocumentError::ReferenceOutput(error) => {

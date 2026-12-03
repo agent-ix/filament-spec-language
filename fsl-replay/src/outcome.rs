@@ -4364,7 +4364,9 @@ impl OutcomeDocument {
                     )],
                 )
             }
-            RunRefusal::UnsupportedResult { .. } | RunRefusal::UnsupportedParameter { .. } => {
+            RunRefusal::UnsupportedResult { .. }
+            | RunRefusal::UnsupportedParameter { .. }
+            | RunRefusal::PackageProjection(_) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         Some("unsupported-feature"),
@@ -5212,9 +5214,14 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &cancel)
-            .expect("selects")
-            .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )
+        .expect("selects")
+        .into_value();
         let checked = check(
             &parsed,
             "fixture".to_owned(),
@@ -6999,9 +7006,14 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), limits.model, &live)
-            .expect("selects")
-            .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &live,
+        )
+        .expect("selects")
+        .into_value();
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Requested);
         let result = check(

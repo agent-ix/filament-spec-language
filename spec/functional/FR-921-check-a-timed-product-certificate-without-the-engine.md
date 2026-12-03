@@ -137,6 +137,15 @@ value, ADR-038 RL-7):
    rejects the document;
 8. FR-201's targets, decided states, `Prob0`, `Prob1` and tight actions.
 
+For a mixed elapsed-quantile objective, the checker SHALL independently
+enumerate the conditioned given vectors, joint classes and every positive
+operation outcome, and derive the elapsed clock and signed terminal reward.
+Its component and exit analysis SHALL normalize each given row's weighted
+kernel before using it; missing probability `1-P(g)` SHALL NOT become an
+invented exit. The checker SHALL NOT read a producer-computed class set,
+source-progress fact, lock classification or optimum. Omitting or repeating
+a row or an outcome SHALL NOT restrict the independently rebuilt product.
+
 For an elapsed-quantile objective:
 
 - the checker SHALL accept a value-free `conditional` document with
@@ -151,7 +160,38 @@ For an elapsed-quantile objective:
 - when an elapsed `<=` claim's ordinary route does not admit a digital
   product, the checker SHALL independently rebuild the region product before
   accepting a `region` vacuous certificate, and the document's route SHALL
-  match that product (FR-921-AC-20); and
+  match that product (FR-921-AC-20);
+- the checker SHALL read a `FreeDelays` free entry as a bare integer on a digital
+  document and as a class delta `{steps, rank}` on a region document, refusing
+  the other form as `Malformed` (FR-204 "Class rows", FR-196);
+- on a region document the checker SHALL rebuild each free identity's class
+  set itself, as the regions of the chain over the model clocks and the race
+  timer `w` (reset at the state, the given support points as constants, the
+  unit the plain least common denominator of the clock constants and the
+  supports), from the state's region until the identity's window closes or the
+  region saturates, and SHALL recompute each class's conditioned window from
+  the region reached with `w` reset: an identity with an empty window does not
+  race, and a free delta outside the identity's classes refuses;
+- the checker SHALL check the completeness of a state's action set, not only a
+  witness row: one row per vector of the conditioned given support, every
+  class of every free identity in every row, nothing pruned by dominance, no
+  row repeated, and a row missing a class refuses;
+- the canonical encoding of a class delta is `{steps, rank}` with `rank`
+  numbered densely from 0 among the identities of equal `steps` (equal delays
+  share one rank, so every identity in an integer-point region has rank 0, and
+  a saturated region's identities are numbered by their weak order); the row
+  order is by the given vector (numeric, FR-196), and within a row by the
+  free deltas in `free` identity order, each read as the pair `(steps, rank)`
+  in ascending numeric order, so `{1, 0}` precedes `{1, 1}` precedes `{2, 0}`;
+  a body out of that order, or a rank with a gap, refuses;
+- the `tie` member of a row is present exactly where the row's race ties (two
+  or more identities at the least delay: a given identity at its drawn delay
+  against a free class, or free identities of equal `steps` and equal `rank`),
+  and names a tied identity (FR-923); and
+- in a saturated region the checker SHALL treat the identities placed there as
+  one of the weak orders of them (before, equal, after: 3 for two identities,
+  13 for three), the equal order being the tie decision state of
+  FR-204-AC-35 whose members fire in the scheduler's order.
 - the writer SHALL serialize an elapsed-quantile document as `conditional`
   with `mode: "vacuous"` only when `targets`, `values`, and `ranking` are all
   empty (FR-921-AC-21).
@@ -346,6 +386,8 @@ An omitted constant cannot justify a coarser claimed scale.
 | FR-921-AC-31 | FR-196-AC-27's honest scale-2 evidence is accepted after independent static provenance reconstruction. Changing the claimed scale to 1 cannot be accepted; disabled fresh constructors and absent slots do not remove their constants from the LCD. | Test |
 | FR-921-AC-32 | General native key admission uses FR-196's closed control/COMMIT codec and rejects malformed stage, role, reference, clock-place, fraction, corner and pending shapes before numerical rows. A structurally valid key still requires independent original-subject reconstruction; it cannot establish source coverage or lawful race commitment by itself. | Test |
 | FR-921-AC-33 | General evidence is accepted only after independent original-source region/law reconstruction, complete key/edge and all-draw/post coverage, physical lock/idle classification, original activation/fairness and actual-observation progress, proper transient routing and all-action component inequalities. Omitted or invented reachable rows, altered held bits, commitment/Given/tie/current-draw context, forged source effects or limiting realization cannot establish acceptance. Abstract continuation rows are never substituted for concrete region-wide values. Existing work/storage/scalar/state/edge limits and cancellation stop the actual affected phase before acceptance. | Test |
+| FR-921-AC-34 | The checker independently accepts FR-877-AC-20's honest mixed quantile evidence. An omitted or repeated class row or positive given/outcome branch cannot establish its Bellman bound. Each P(g)-weighted choice is normalized before component/exit analysis; its missing mass is not an escape, and complete scheduler functions are not materialized as the premise graph. The checker derives the elapsed clock and signed terminal values independently. | Test |
+| FR-921-AC-35 | A mixed elapsed-quantile source jump crossing a private tick is checked without adding an observation, rereading a given draw or emitting a private clock key. A false time-lock inferred from measure absorption or a nonprogressive self-loop valued as a legal infinite stay cannot be accepted. Actual checker work/storage/state/scalar limits and cancellation stop before numeric or vacuous acceptance. | Test |
 
 ## Dependencies
 

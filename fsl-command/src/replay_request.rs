@@ -25,8 +25,9 @@ use serde_json::{json, Value};
 
 use crate::unique_json::Deep;
 
-/// FSpec FR-336's top-level replay request members, in the order a missing
-/// member is reported.
+/// FSpec FR-336's common top-level replay request members, in the order a
+/// missing member is reported. `invocation` is conditional on a function
+/// target and is checked after the target is decoded.
 pub const MEMBERS: [&str; 14] = [
     "profile_selections",
     "package",
@@ -86,7 +87,7 @@ impl RequestDefect {
 /// A [`RequestDefect`] (converted into `E`) for a member outside the
 /// mapping, a missing member or a member value that does not decode, and
 /// `provide`'s own error for a byte file it cannot supply.
-#[implements("FR-862-AC-4")]
+#[implements("FR-862-AC-4", "FSpec-FR-336-AC-7")]
 pub fn read<E: From<RequestDefect>>(
     request: &[u8],
     input_bytes: u64,
@@ -107,9 +108,11 @@ pub fn read<E: From<RequestDefect>>(
     decode(&value, provide, package, documents)
 }
 
-/// Refuse a `clocks` member, any other member outside [`MEMBERS`], and then
-/// every missing member, in [`MEMBERS`] order.
+/// Refuse a `clocks` member, any other member outside [`MEMBERS`] and the
+/// function-only `invocation`, and then every missing common member, in
+/// [`MEMBERS`] order.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-336-AC-7", "FR-071-AC-33")]
 fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<(), RequestDefect> {
     if names.clone().any(|name| name == "clocks") {
         return Err(RequestDefect::new(
@@ -117,7 +120,10 @@ fn closed_members<'a>(names: impl Iterator<Item = &'a str> + Clone) -> Result<()
             "a replay request carries no clock configuration; replay reads the clocks the proving package records",
         ));
     }
-    if let Some(unknown) = names.clone().find(|name| !MEMBERS.contains(name)) {
+    if let Some(unknown) = names
+        .clone()
+        .find(|name| !MEMBERS.contains(name) && *name != "invocation")
+    {
         return Err(RequestDefect::new(
             format!("/{unknown}"),
             "unknown replay request member",
@@ -172,6 +178,22 @@ fn object<'a>(
         .ok_or_else(|| RequestDefect::new(pointer, "expected an object"))
 }
 
+fn closed_object_members(
+    value: &Value,
+    pointer: &str,
+    allowed: &[&str],
+) -> Result<(), RequestDefect> {
+    for key in object(value, pointer)?.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(RequestDefect::new(
+                format!("{pointer}/{key}"),
+                "unknown member",
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn node(
     value: &Value,
     pointer: &str,
@@ -187,6 +209,37 @@ fn source(value: &Value, pointer: &str) -> Result<(String, String), RequestDefec
         text(&value["authority"], &format!("{pointer}/authority"))?.to_owned(),
         text(&value["identity"], &format!("{pointer}/identity"))?.to_owned(),
     ))
+}
+
+#[implements("FR-071-AC-33")]
+fn invocation_ref(
+    value: &Value,
+    pointer: &str,
+) -> Result<fsl_replay::InvocationDocumentRef, RequestDefect> {
+    let fields = object(value, pointer)?;
+    const LABELS: [&str; 4] = ["authority", "identity", "revision_namespace", "revision"];
+    if fields.len() != LABELS.len() || fields.keys().any(|key| !LABELS.contains(&key.as_str())) {
+        return Err(RequestDefect::new(
+            pointer,
+            "expected exactly the four invocation document labels",
+        ));
+    }
+    let read = |label: &str| -> Result<String, RequestDefect> {
+        let value = text(&value[label], &format!("{pointer}/{label}"))?;
+        if value.is_empty() {
+            return Err(RequestDefect::new(
+                format!("{pointer}/{label}"),
+                "expected a non-empty label",
+            ));
+        }
+        Ok(value.to_owned())
+    };
+    Ok(fsl_replay::InvocationDocumentRef {
+        authority: read("authority")?,
+        identity: read("identity")?,
+        revision_namespace: read("revision_namespace")?,
+        revision: read("revision")?,
+    })
 }
 
 fn sources(value: &Value, pointer: &str) -> Result<Vec<(String, String)>, RequestDefect> {
@@ -223,6 +276,7 @@ fn optional<T>(
 /// Read the closed corpus request encoding into the public request carrier;
 /// package, target and semantic admission remain with the native request reader.
 #[ix_trace_rs::string_edge]
+#[implements("FR-071-AC-33", "FSpec-FR-336-AC-7")]
 fn decode<E: From<RequestDefect>>(
     value: &Value,
     mut provide: impl FnMut(&str, &str) -> Result<Vec<u8>, E>,
@@ -311,7 +365,27 @@ fn decode<E: From<RequestDefect>>(
     // The public request reader, rather than this adapter, decides missing or
     // conflicting target members and whether an occurrence is applicable.
     let source_value = &value["source"];
-    let replay_source = match text(&source_value["kind"], "/source/kind")? {
+    let source_kind = text(&source_value["kind"], "/source/kind")?;
+    let source_members: &[&str] = match source_kind {
+        "witness" => &["kind", "transcript", "invocation"],
+        "input" => &["kind", "assignments", "invocation"],
+        "claim_free" => &["kind"],
+        _ => return Err(RequestDefect::new("/source/kind", "unknown replay source").into()),
+    };
+    closed_object_members(source_value, "/source", source_members)?;
+    let source_invocation = if matches!(source_kind, "witness" | "input") {
+        source_value
+            .get("invocation")
+            .map(|value| invocation_ref(value, "/source/invocation"))
+            .transpose()?
+    } else {
+        None
+    };
+    let invocation = value
+        .get("invocation")
+        .map(|value| invocation_ref(value, "/invocation"))
+        .transpose()?;
+    let replay_source = match source_kind {
         "witness" => ReplaySource::Witness(
             fsl_replay::Witness::parse(text(&source_value["transcript"], "/source/transcript")?)
                 .map_err(|error| RequestDefect::new("/source/transcript", error.to_string()))?,
@@ -466,6 +540,8 @@ fn decode<E: From<RequestDefect>>(
         dependencies,
         replay_target: std::mem::take(&mut target_wire),
         source: replay_source,
+        invocation,
+        source_invocation,
         obligation_identity: fsl_package::ObligationIdentity::new(
             node(
                 &obligation["node_id"],
@@ -954,7 +1030,7 @@ fn witness_leaf(
 
 #[cfg(test)]
 mod tests {
-    use super::{closed_members, MEMBERS};
+    use super::{closed_members, invocation_ref, MEMBERS};
     use ix_trace_rs::trace;
 
     /// FR-862-AC-1: every missing member is named at once, the pointer
@@ -968,6 +1044,47 @@ mod tests {
             "missing members /profile_selections, /byte_provision at \"/profile_selections\""
         );
         assert!(closed_members(MEMBERS.iter().copied()).is_ok());
+    }
+
+    #[trace("FR-071-AC-33")]
+    #[test]
+    fn invocation_reference_requires_exact_nonempty_labels() {
+        use serde_json::json;
+
+        let reference = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+            "revision": "abc123",
+        });
+        assert!(invocation_ref(&reference, "/replay/invocation").is_ok());
+
+        let missing = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+        });
+        let defect = invocation_ref(&missing, "/replay/invocation").unwrap_err();
+        assert_eq!(defect.pointer(), "/replay/invocation");
+
+        let empty = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+            "revision": "",
+        });
+        let defect = invocation_ref(&empty, "/replay/invocation").unwrap_err();
+        assert_eq!(defect.pointer(), "/replay/invocation/revision");
+
+        let extra = json!({
+            "authority": "source",
+            "identity": "ix://source/invocation",
+            "revision_namespace": "commits",
+            "revision": "abc123",
+            "snapshot": "latest",
+        });
+        let defect = invocation_ref(&extra, "/replay/invocation").unwrap_err();
+        assert_eq!(defect.pointer(), "/replay/invocation");
     }
 
     #[trace("TC-1325", "FR-350-AC-11")]

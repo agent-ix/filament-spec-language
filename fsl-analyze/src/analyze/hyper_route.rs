@@ -841,6 +841,8 @@ impl ReplayEnvelope<'_, '_> {
             dependencies: super::request::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
+            invocation: None,
+            source_invocation: None,
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),

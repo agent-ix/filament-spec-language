@@ -166,6 +166,16 @@ pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
 
+#[cfg(test)]
+pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    }
+}
+
 pub use admitted::{
     compile_admitted, compile_admitted_with_temporal_selections, AdmittedCompilation,
     AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
@@ -587,6 +597,7 @@ pub use probability_certificate::{
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
     BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
+    product_key_membership_checks, reset_product_key_membership_checks,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};
@@ -595,8 +606,8 @@ pub use probability_certificate_wire::{
     check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
 };
 pub use product_action::{
-    FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
-    ProductAction, ProductActionError, ProductActionRefusal, Schedule,
+    ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
+    NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
     read_backend_provider_envelope, read_first_party_solver_basis, read_plugin_assignments,
@@ -610,8 +621,7 @@ pub use proof_result::{
     MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
     PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
     ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
-    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound,
+    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
     StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
     TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
     ValueCheckUnsupported, ValueFault, WeakAccessFailure,
@@ -695,9 +705,9 @@ pub use object_environment::{
     ObjectReferenceError,
 };
 pub use request::{
-    ByteProvision, DependencyEntry, DependencyEntryWire, PackageMemberCause, ReplayPackage,
-    ReplayPackageAdmissionRefusal, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire,
-    StageLimitNameRefusal, StageLimits, StateEnvironment,
+    ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
+    PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
+    ReplayRequestRefusal, ReplayRequestWire, StageLimitNameRefusal, StageLimits, StateEnvironment,
 };
 pub use result::{
     read_bounded, runtime_value_path_json, CauseCodecError, DecidingElement, DisagreementCause,
@@ -718,8 +728,8 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::{
-    InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
-    ValuePathSubject,
+    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
+    SeparationStep, ValuePathStep, ValuePathSubject,
 };
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
@@ -850,6 +860,8 @@ mod redaction_tests {
                 parameter: crate::fixture_node(9),
                 value: WitnessValue::Integer(1),
             }]),
+            invocation: Some(crate::test_invocation_ref()),
+            source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),

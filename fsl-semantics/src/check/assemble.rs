@@ -2654,6 +2654,39 @@ fn model_value_type(
     )
 }
 
+/// The checked type of a native reference, named directly or through a
+/// package value type's target.
+#[implements("FR-056-AC-43", "FR-056-AC-63")]
+fn model_native_value_type(
+    native: NativeValueType,
+    units: &BTreeMap<String, filament_exact::UnitId>,
+) -> Result<ValueType, Unmapped> {
+    Ok(match native {
+        NativeValueType::Boolean => ValueType::Boolean,
+        NativeValueType::Integer => ValueType::Integer,
+        NativeValueType::Uuid => ValueType::Uuid,
+        NativeValueType::Timestamp => ValueType::Timestamp,
+        NativeValueType::Duration => ValueType::Quantity(
+            units
+                .get("s")
+                .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
+                .clone(),
+        ),
+        NativeValueType::Bytes => ValueType::Bytes,
+        NativeValueType::JsonObject => ValueType::JsonObject,
+        NativeValueType::Float32 => {
+            ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
+        }
+        NativeValueType::Float64 => {
+            ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
+        }
+        NativeValueType::String => ValueType::String,
+        NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
+            return Err(Unmapped::Untyped(String::new()));
+        }
+    })
+}
+
 /// The inputs of [`model_value_type`]'s walk over the package type graph
 /// (FR-356 Behavior 5: no native recursion per level of the type).
 struct MappedType<'a> {
@@ -2701,6 +2734,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
     type Out = ValueType;
     type Err = Unmapped;
 
+    #[implements("FR-056-AC-63")]
     fn enter(
         &mut self,
         (value_type, multiplicity): Self::Node,
@@ -2741,36 +2775,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     multiplicity,
                 )?));
             }
-            ValueTypeRef::Native(native) => match native {
-                NativeValueType::Boolean => ValueType::Boolean,
-                NativeValueType::Integer => ValueType::Integer,
-                NativeValueType::Uuid => ValueType::Uuid,
-                NativeValueType::Timestamp => ValueType::Timestamp,
-                NativeValueType::Duration => ValueType::Quantity(
-                    units
-                        .get("s")
-                        .ok_or_else(|| Unmapped::QuantityName("s".to_owned()))?
-                        .clone(),
-                ),
-                NativeValueType::Bytes => ValueType::Bytes,
-                NativeValueType::JsonObject => ValueType::JsonObject,
-                NativeValueType::Float32 => {
-                    ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact))
-                }
-                NativeValueType::Float64 => {
-                    ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact))
-                }
-                // FR-056 admits these native names at the domain-package boundary,
-                // but the current checked-model value algebra has no corresponding
-                // element types. Preserve them in intake; do not coerce either to
-                // text or an integer during assembly.
-                NativeValueType::String => ValueType::String,
-                // Bare, these have no checked type: the member is admitted and
-                // refused where used (FR-056-AC-43).
-                NativeValueType::Rational | NativeValueType::Decimal | NativeValueType::Text => {
-                    return Err(Unmapped::Untyped(String::new()));
-                }
-            },
+            ValueTypeRef::Native(native) => model_native_value_type(*native, units)?,
             ValueTypeRef::Unit(name) => ValueType::Quantity(
                 units
                     .get(name)
@@ -2817,16 +2822,7 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     ScalarValueDomain::Rational { domain: None, .. } => {
                         return Err(Unmapped::Untyped(String::new()));
                     }
-                    ScalarValueDomain::Native(NativeValueType::Uuid) => ValueType::Uuid,
-                    ScalarValueDomain::Native(NativeValueType::Timestamp) => ValueType::Timestamp,
-                    ScalarValueDomain::Native(NativeValueType::Bytes) => ValueType::Bytes,
-                    ScalarValueDomain::Native(NativeValueType::JsonObject) => ValueType::JsonObject,
-                    // A value type bound to native Decimal by `target` carries no
-                    // policy, so it has no checked type, as the bare native has none.
-                    ScalarValueDomain::Native(NativeValueType::Decimal) => {
-                        return Err(Unmapped::Untyped(String::new()));
-                    }
-                    ScalarValueDomain::Native(_) => return Err(Unmapped::Unsupported),
+                    ScalarValueDomain::Native(native) => model_native_value_type(*native, units)?,
                 },
                 Some(DomainPackageRecord::OptionType(option)) => {
                     let (inner, sequences) =
@@ -2856,18 +2852,29 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                     // member typed bare `Text` still has no type. Float keys are
                     // still rejected by `MapType`'s canonical key rules.
                     let mut named = &map.keys;
+                    let mut native_key = None;
                     for _ in 0..=records.len() {
                         match named {
+                            ValueTypeRef::Native(native) => {
+                                native_key = Some(*native);
+                                break;
+                            }
                             ValueTypeRef::Package(alias) => match records.get(alias) {
                                 Some(DomainPackageRecord::AliasType(alias)) => {
                                     named = &alias.target
+                                }
+                                Some(DomainPackageRecord::ScalarType(scalar)) => {
+                                    if let ScalarValueDomain::Native(native) = &scalar.domain {
+                                        native_key = Some(*native);
+                                    }
+                                    break;
                                 }
                                 _ => break,
                             },
                             _ => break,
                         }
                     }
-                    if matches!(named, ValueTypeRef::Native(NativeValueType::Text)) {
+                    if matches!(native_key, Some(NativeValueType::Text)) {
                         let bound = map_bound(map)?;
                         kids.push((&map.values, single));
                         return Ok(Entered::Open(MappedFrame::Map {
@@ -2878,8 +2885,8 @@ impl<'a> fsl_foundation::walk::Fold for MappedType<'a> {
                             awaiting_key: false,
                         }));
                     } else if matches!(
-                        named,
-                        ValueTypeRef::Native(NativeValueType::Float32 | NativeValueType::Float64)
+                        native_key,
+                        Some(NativeValueType::Float32 | NativeValueType::Float64)
                     ) {
                         return Err(Unmapped::Unsupported);
                     }
@@ -4222,13 +4229,13 @@ pub(crate) fn environment_cause(failure: EnvironmentFailure) -> AssemblyCause {
     }
 }
 
-/// Gives the fields of the object type `declaration` that redefine `widened`,
-/// or a member `widened` itself redefines, the type and presence of
-/// `widened`, so the clause typer reads an environment the redefinition does
-/// not widen. A field is matched by the key of the member it redefines, so a
-/// sibling field that redefines something else is untouched. The
-/// staged admission keeps the declared types; the conformance stage judges
-/// them. Returns whether any field changed.
+/// Gives equivalent widening fields in descendants of `widened.owner` the
+/// type and presence of `widened`, so the clause typer reads an environment
+/// that admits them together. Fields with a different authored type or a
+/// different redefinition chain are untouched. Staged admission keeps the
+/// declared types; the conformance stage judges them. Returns whether any
+/// field changed.
+#[implements("NFR-141-AC-16")]
 fn relax_widening(
     object_types: &mut [ObjectTypeDeclaration],
     declaration: &str,
@@ -4260,30 +4267,57 @@ fn relax_widening(
     {
         chain.push(next);
     }
-    let mut changed = false;
-    let same_declaration_types: Vec<_> = object_types
+    let source_shapes: Vec<_> = object_types
         .iter()
         .filter(|ty| ty.name() == declaration)
         .flat_map(|ty| ty.attributes())
-        .filter(|field| {
-            field.redefines().is_some_and(|link| chain.contains(link))
-                && (field.value_type() != &value_type || field.presence() != presence)
-        })
+        .filter(|field| field.redefines().is_some_and(|link| chain.contains(link)))
+        .filter(|field| field.value_type() != &value_type || field.presence() != presence)
         .map(|field| (field.value_type().clone(), field.presence()))
         .collect();
+    if source_shapes.is_empty() {
+        return false;
+    }
+
+    let mut children_by_parent = BTreeMap::<EffectiveId, Vec<EffectiveId>>::new();
+    for object_type in object_types.iter() {
+        let child = object_type.key();
+        for parent in object_type.supertypes() {
+            children_by_parent
+                .entry(parent.clone())
+                .or_default()
+                .push(child.clone());
+        }
+    }
+    let mut descendants = BTreeSet::new();
+    let mut pending = vec![widened.owner.clone()];
+    while let Some(owner) = pending.pop() {
+        if descendants.insert(owner.clone()) {
+            pending.extend(
+                children_by_parent
+                    .get(&owner)
+                    .into_iter()
+                    .flatten()
+                    .cloned(),
+            );
+        }
+    }
+
+    let mut changed = false;
     for object_type in object_types.iter_mut() {
-        let same_declaration = object_type.name() == declaration;
+        if !descendants.contains(&object_type.key()) {
+            continue;
+        }
         let attributes = object_type
             .attributes()
             .iter()
             .map(|field| {
-                let matches_failed_shape = same_declaration_types.iter().any(|(kind, required)| {
-                    field.value_type() == kind && field.presence() == *required
-                });
                 if let Some(link) = field.redefines().filter(|link| {
-                    (same_declaration && chain.contains(link)
-                        || (!same_declaration && **link == *widened && matches_failed_shape))
-                        && (field.value_type() != &value_type || field.presence() != presence)
+                    chain.contains(link)
+                        && source_shapes.iter().any(|(source_type, source_presence)| {
+                            field.value_type() == source_type
+                                && field.presence() == *source_presence
+                        })
                 }) {
                     changed = true;
                     FieldDeclaration::new(field.name(), value_type.clone(), presence)

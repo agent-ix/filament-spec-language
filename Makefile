@@ -329,8 +329,8 @@ test-deep-format:
 		formatter_identity::replay_large_source_generator_keeps_format_identity \
 		formatter_identity::dependency_chain_and_order_variants_keep_format_identity
 
-# The full-scale front-end measurements and the minimal-feature build run one
-# at a time, so no other test competes with a timing or memory-heavy case.
+# The full-scale front-end, clean-clone and release measurements and the
+# minimal-feature build run one at a time, so no other test competes with them.
 # They run in the default lane's artifact directory, like test-deep-format.
 # Each name must still select exactly one ignored test.
 test-deep-measurements:
@@ -338,6 +338,8 @@ test-deep-measurements:
 	for test in \
 		scale_and_runtime_measurements::parser_and_forms_per_declaration_time_stays_bounded_at_200k \
 		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
+		clean_clone::tests::main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources \
+		release::tests::current_release_tag_has_no_failed_release_check_steps \
 		the_native_build_requires_no_optional_feature; do \
 		listing=$$(CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked --workspace --tests -- --ignored --exact "$$test" --list); \
 		count=$$(printf '%s\n' "$$listing" | awk -v expected="$$test: test" '$$0 == expected { count++ } END { print count+0 }'); \
@@ -349,6 +351,8 @@ test-deep-measurements:
 	CARGO_TARGET_DIR="$${CI_DEFAULT_TARGET_DIR:-$${CARGO_TARGET_DIR:-target}/ci-default-features}" cargo test --locked --workspace --tests -- --ignored --exact --test-threads=1 --nocapture \
 		scale_and_runtime_measurements::parser_and_forms_per_declaration_time_stays_bounded_at_200k \
 		scale_and_runtime_measurements::deep_input_generator_returns_outcomes_for_ten_thousand_inputs \
+		clean_clone::tests::main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources \
+		release::tests::current_release_tag_has_no_failed_release_check_steps \
 		the_native_build_requires_no_optional_feature
 
 # Large package-emission qualification; run only this exact test in its
@@ -404,9 +408,34 @@ ci-docs:
 # FSL's crates forbid `unsafe`, so the run checks panics, aborts
 # and stack overflows. Needs `cargo install cargo-fuzz`. Not part of `ci:`.
 FUZZ_RUNS ?= 10000
+FUZZ_SECONDS ?= 60
+.PHONY: fuzz-parse_bytes fuzz-format_idempotent fuzz-certificate_check
+
+fuzz-certificate_check:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" certificate_check -- -max_total_time=$(FUZZ_SECONDS) -max_len=64
+
+fuzz-parse_bytes:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" parse_bytes -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
+
+fuzz-format_idempotent:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" format_idempotent -- -max_total_time=$(FUZZ_SECONDS) -max_len=65536
+
 fuzz-deep-input:
 	cp Cargo.lock fuzz/Cargo.lock
 	cd fuzz && cargo fuzz run -s none deep_input -- -runs=$(FUZZ_RUNS) -max_len=64
+
+.PHONY: fuzz-request_intake
+fuzz-request_intake:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" request_intake -- -max_total_time=$(FUZZ_SECONDS)
+
+.PHONY: fuzz-protocol_source
+fuzz-protocol_source:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" protocol_source -- -max_total_time=$(FUZZ_SECONDS)
 
 # Each aggregate prerequisite depends on validation, rather than racing it as
 # a sibling under -j (or continuing past it under -k). Standalone lane commands
@@ -527,11 +556,15 @@ string-edge-install:
 #
 # `arch-lint` runs the checks that need only this repository:
 # api-surface-fsl, qualified-core and trusted-base.
+# Run arch-lint-layering separately to inventory strict policy violations.
 IR_CLONE ?=
 RT_CLONE ?=
 CG_CLONE ?=
 
-.PHONY: arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
+.PHONY: arch-lint-layering arch-lint-direction arch-lint-api-surface arch-lint-api-surface-fsl arch-lint arch-lint-qualified-core arch-lint-trusted-base
+
+arch-lint-layering:
+	cargo run --jobs 4 --locked -p arch-lint -- layering --fsl .
 
 arch-lint-direction:
 	cargo run --locked -p arch-lint -- direction \
@@ -566,7 +599,7 @@ arch-lint-trusted-base:
 recursion-scan:
 	cargo run --jobs 4 --locked -p arch-lint -- recursion-scan --fsl .
 
-# Runs the three checks that need only this repository.
+# Runs the checks that need only this repository.
 # `arch-lint-direction` needs IR_CLONE/RT_CLONE/CG_CLONE, and
 # `arch-lint-api-surface` needs CG_CLONE (see above); each runs separately.
 arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-base
@@ -659,3 +692,8 @@ figures:
 .PHONY: figures-check
 figures-check:
 	$(IXD) build docs/images/figures.json --out docs/images --check
+
+.PHONY: fuzz-temporal_trace
+fuzz-temporal_trace:
+	cp Cargo.lock fuzz/Cargo.lock
+	cd fuzz && cargo fuzz run -j 4 -s none --target-dir "$${CARGO_TARGET_DIR:-target}" temporal_trace -- -max_total_time=60 -max_len=34
