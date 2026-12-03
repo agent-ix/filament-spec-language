@@ -4,10 +4,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_contract_model::{
-    CapabilityKind, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, DomainKey, DomainKind, LiteralKind,
-    OperationContractRecord, OperationPopulation, PathConditionFrame, PathConditionFrameId,
-    RequirementExtent, RequirementItemRow, RequirementRecord as WireRecord, ValueValidityRecord,
+    CapabilityKind, CheckedNodeId, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
+    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, DomainKey,
+    DomainKind, LiteralKind, OperationContractRecord, OperationPopulation, PathConditionFrame,
+    PathConditionFrameId, RequirementExtent, RequirementItemRow, RequirementRecord as WireRecord,
+    ValueValidityRecord,
 };
 use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::provenance::OccurrenceKey;
