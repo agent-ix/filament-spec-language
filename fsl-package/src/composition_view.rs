@@ -619,6 +619,7 @@ pub(crate) fn composition_view_with_budget<'p>(
     composition_view_with_work(package, selected, &mut ProjectionWork::metered(budget)?)
 }
 
+#[implements("FR-530-AC-1")]
 fn composition_view_with_work<'p>(
     package: &'p CheckedPackageV2,
     selected: &CheckedNodeId,
