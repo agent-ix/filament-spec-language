@@ -326,6 +326,17 @@ fn check_over(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_over_with_accounting(world, claims, claim, document, limits().accounting)
+}
+
+/// [`check_over`] under the caller's explicit scalar accounting allowance.
+fn check_over_with_accounting(
+    world: &World,
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &str,
+    document: &Value,
+    accounting: filament_exact::ScalarLimits,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let identity = claim_identity(
         world
             .package
@@ -344,10 +355,35 @@ fn check_over(
         fsl_replay::ProbabilityDocumentLimits {
             states: 4096,
             edges: 65_536,
+            accounting,
             ..limits()
         },
         &Cancel::new(),
     )
+}
+
+/// The timed world's existing caller allowance, with all document ceilings unchanged.
+fn check_in_timed_scope(
+    world: &World,
+    claim: &str,
+    document: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_over_with_accounting(
+        world,
+        world.package.graph().probabilistic_model().claims(),
+        claim,
+        document,
+        timed_world::METER,
+    )
+}
+
+fn assert_default_work_stop(world: &World, claim: &str, document: &Value) {
+    let Err(ProbabilityDocumentError::Accounting(incomplete)) = check(world, claim, document) else {
+        panic!("the smaller standalone allowance stops before accepting this timed proof");
+    };
+    assert_eq!(incomplete.limit_kind, filament_exact::LimitKind::WorkUnits);
+    assert_eq!(incomplete.limit, 1_000_000);
+    assert_eq!(incomplete.charge_point, filament_exact::ChargePoint::GraphEdge);
 }
 
 pub(crate) fn accepted(world: &World, claim: &str, document: &Value) -> bool {
@@ -1841,7 +1877,8 @@ fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(8641, 32000));
     assert_eq!(spelling(&least), "workload-minimum");
-    let checked = check(&world, "AtLeastMin", &document(&least));
+    assert_default_work_stop(&world, "AtLeastMin", &document(&least));
+    let checked = check_in_timed_scope(&world, "AtLeastMin", &document(&least));
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
         "{checked:?}"
@@ -1849,7 +1886,7 @@ fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(7_876_923, 10_240_000));
     assert_eq!(spelling(&most), "workload-maximum");
-    let checked = check(&world, "AtMostMax", &document(&most));
+    let checked = check_in_timed_scope(&world, "AtMostMax", &document(&most));
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
         "{checked:?}"
@@ -3208,7 +3245,8 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(5, 8));
     assert_eq!(spelling(&most), "workload-maximum");
-    let checked = check(&world, "AtMostMax", &document(&most));
+    assert_default_work_stop(&world, "AtMostMax", &document(&most));
+    let checked = check_in_timed_scope(&world, "AtMostMax", &document(&most));
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
         "{checked:?}"
@@ -3216,16 +3254,21 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(11, 40));
     assert_eq!(spelling(&least), "workload-minimum");
-    let checked = check(&world, "AtLeastMin", &document(&least));
+    let checked = check_in_timed_scope(&world, "AtLeastMin", &document(&least));
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
         "{checked:?}"
     );
     let mut forged = document(&most);
     forged["values"] = document(&least)["values"].clone();
-    assert_eq!(
-        rejected_rule(&world, "AtMostMax", &forged),
-        ProbabilityCertificateRule::InequalityFails
+    let checked = check_in_timed_scope(&world, "AtMostMax", &forged);
+    assert!(
+        matches!(
+            checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(ref rejection))
+                if rejection.rule == ProbabilityCertificateRule::InequalityFails
+        ),
+        "{checked:?}"
     );
 }
 
