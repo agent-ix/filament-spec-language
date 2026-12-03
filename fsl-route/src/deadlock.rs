@@ -580,3 +580,50 @@ impl<S: Clone> ProtocolTemporalItem<'_, S> {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use filament_exact::{NodeKey, PathSegment};
+    use ix_trace_rs::trace;
+
+    use super::{by_subject, ProtocolReading, SubjectReading};
+
+    fn key(name: &str) -> NodeKey {
+        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
+    }
+
+    #[trace("TC-650", "FR-205-AC-1")]
+    #[test]
+    fn subject_grouping_keeps_distinct_terminal_keys_when_clause_key_is_reused() {
+        let clause = key("clause");
+        let terminal_a = key("terminal-a");
+        let terminal_b = key("terminal-b");
+        let reading = |terminal| SubjectReading {
+            roots: BTreeSet::new(),
+            opted_out: false,
+            timed: false,
+            terminals: super::TerminalKeys::default(),
+            protocol: Some(ProtocolReading {
+                node: Some(clause.clone()),
+                terminal: Some(terminal),
+                models: Vec::new(),
+                races: false,
+                loop_proofs: Vec::new(),
+                unbounded_loop_proofs: BTreeSet::new(),
+            }),
+        };
+
+        let grouped = by_subject([
+            ("subject", reading(terminal_a.clone())),
+            ("subject", reading(terminal_b.clone())),
+        ]);
+
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].1.protocol_node(), Some(&clause));
+        assert_eq!(grouped[1].1.protocol_node(), Some(&clause));
+        assert_eq!(grouped[0].1.protocol_terminal(), Some(&terminal_a));
+        assert_eq!(grouped[1].1.protocol_terminal(), Some(&terminal_b));
+    }
+}
