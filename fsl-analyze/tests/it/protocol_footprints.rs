@@ -18,7 +18,9 @@ use fsl_eval::simulation::protocol::{
     visible, AnchorName, ClaimReads, ParallelInstance, ProtocolLocation, ProtocolState,
     ProtocolSystem, ProtocolTransition, ReachRefusal, Sc, StepKind, ThreadPath,
 };
-use fsl_eval::simulation::{independent, Footprint, Limit, Location, TransitionSystem};
+use fsl_eval::simulation::{
+    any_affects, independent, Footprint, Limit, Location, TransitionSystem,
+};
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
