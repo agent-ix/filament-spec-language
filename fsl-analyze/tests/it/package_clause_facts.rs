@@ -394,3 +394,48 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
         source.document()
     );
 }
+
+#[trace("FR-850-AC-2", "FR-194-AC-7")]
+#[test]
+fn clause_fact_inventory_aggregate_record_trace() {
+    for (name, trace) in [
+        (
+            "finite",
+            json!({"finite": [{"sample": {"level": {"integer": "0"}}}, {"sample": {"level": {"integer": "2"}}}, {"sample": {"level": {"integer": "3"}}}]}),
+        ),
+        (
+            "progressed",
+            json!({"progressed": {"positions": [{"sample": {"level": {"integer": "0"}}}, {"sample": {"level": {"integer": "2"}}}, {"sample": {"level": {"integer": "3"}}}], "progress": {"watermark": 3, "completeness": {"complete": {"through": 3}}, "scope": "open", "execution": "open"}, "lower_boundary": "authoritative-origin", "binding": {"profile": "filament.temporal.event-position.false-extension/v1", "clock": "events", "parameters": {"kind": "event_position", "sequence_authority": "events"}}}}),
+        ),
+    ] {
+        let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
+        ws.write("program.fsl", b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Count using e over (r: Reading) clock \"events\" on origin { always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5) }\n");
+        let request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}, "clause": {"selection": {"temporal": {"name": "Count", "trace": trace}}, "observations": {}}});
+        let run = |members: Value, file: &str| {
+            let path = ws.write(
+                file,
+                json!({"format": "native-run/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            );
+            match fsl_command::command::run(&path, &crate::analyze_cli_support::Fr290) {
+                Ok(result) => (result.exit_code, result.value.as_value().clone()),
+                Err(error) => (
+                    error.category().exit_code(),
+                    error.value().expect("refusal document"),
+                ),
+            }
+        };
+        let source = run(request.clone(), "source-run.json");
+        let (members, _) = package_selection(&ws, &request);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+            .expect("remove retained sources");
+        let package = run(members, "package-run.json");
+        eprintln!(
+            "aggregate-record-{name}: source={} {}; package={} {}",
+            source.0, source.1, package.0, package.1
+        );
+        assert_eq!(source.0, package.0, "{name}: original route verdict");
+    }
+}
