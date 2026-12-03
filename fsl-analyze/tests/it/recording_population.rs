@@ -478,7 +478,7 @@ fn on_each_population_groups_match_recorded_instances() {
 /// prefix refusing the instance as unrecorded: each prefix assesses the
 /// population of the instances it has begun, and the last prefix equals the
 /// batch assessment.
-#[trace("TC-2531", "FR-896-AC-6")]
+#[trace("TC-2531", "FR-896-AC-6", "FR-990-AC-12")]
 #[test]
 fn an_incremental_prefix_assesses_only_the_instances_it_has_begun() {
     let protocol = FANOUT.replace("on origin", "on each (t: M::Cell)");
@@ -514,6 +514,22 @@ fn an_incremental_prefix_assesses_only_the_instances_it_has_begun() {
     assert_eq!(label(&incremental), "proved", "{incremental}");
     let prefixes = incremental["prefixes"].as_array().expect("prefixes");
     assert_eq!(prefixes.len(), 6, "{incremental}");
+    for prefix in prefixes {
+        let rows = prefix["obligations"]
+            .as_array()
+            .expect("prefix obligations");
+        let first_closure = rows
+            .iter()
+            .position(|row| row["obligation"]["kind"] == "closure")
+            .expect("prefix closure");
+        assert!(
+            rows[first_closure..]
+                .iter()
+                .all(|row| row["obligation"]["kind"] == "closure"),
+            "unanchored closures follow all checked subjects: {prefix}"
+        );
+    }
+
     assert_eq!(
         prefixes[5]["obligations"], batch["obligations"],
         "the last prefix is the batch assessment"

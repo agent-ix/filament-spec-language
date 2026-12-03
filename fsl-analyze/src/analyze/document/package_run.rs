@@ -2772,6 +2772,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 &input.input(),
                 name,
             )
+            .map_err(|_| fault())?
         {
             return Err(PackageRunError::Pending(PendingPackageFamily {
                 request_index: Some(index),
