@@ -57,9 +57,13 @@ thiserror = "2.0.20"
 # build has the methods.
 test-support = []
 engine-probe = []
+# The allocation-counter unit test needs its own global allocator. The default
+# unit-test binary installs the failing allocator for real allocation-failure
+# controls, so run these allocator-count assertions in a separate feature build.
+allocation-counter-tests = []
 
 [dev-dependencies]
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "f5c913bd4fc8880b45e02e3918e02360c530320c" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "e625fe1cfe71a2a2046dcc067cbdb9d7eed1ab6a" }
 allocation-counter = "0.8.1"
 tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the

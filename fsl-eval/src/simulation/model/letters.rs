@@ -1050,7 +1050,7 @@ mod family_incomplete_atom_tests {
         let outcome = FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
             UnavailableObservation::new(2),
         )));
-        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome) else {
+        let Err(AtomStop::FamilyIncomplete(cause)) = reading(&outcome, None) else {
             panic!("a semantic incomplete remains distinct at the atom boundary")
         };
 
@@ -1074,9 +1074,12 @@ mod family_incomplete_atom_tests {
             next_charge: filament_exact::Integer::from(1_u64),
             charge_point: ChargePoint::FunctionCall,
         }));
-        assert!(matches!(reading(&meter), Err(AtomStop::Incomplete(_))));
+        assert!(matches!(
+            reading(&meter, None),
+            Err(AtomStop::Incomplete(_))
+        ));
 
         let refused = FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(Box::new(RefusedCause)));
-        assert!(matches!(reading(&refused), Err(AtomStop::Refused(_))));
+        assert!(matches!(reading(&refused, None), Err(AtomStop::Refused(_))));
     }
 }

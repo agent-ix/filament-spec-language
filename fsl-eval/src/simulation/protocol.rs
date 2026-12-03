@@ -4291,9 +4291,16 @@ mod tests {
             }
         );
 
-        let value = value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
-            Box::new(filament_semantic_value::incomplete::UnavailableObservation::new(7)),
-        )))
+        let value = value_outcome(filament_eval::Evaluation {
+            outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
+                filament_semantic_value::incomplete::UnavailableObservation::new(7),
+            ))),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        })
+        .expect("a semantic incomplete is not an expansion stop")
         .expect_err("the expression route preserves family incompleteness");
         assert_eq!(
             value,

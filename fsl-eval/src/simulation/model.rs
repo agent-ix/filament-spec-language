@@ -572,6 +572,7 @@ impl ClauseOutcome {
             | Self::KernelRefused(_)
             | Self::FamilyUndefined(_)
             | Self::FamilyRefused(_)
+            | Self::Allocation { .. }
             | Self::Incomplete(_)
             | Self::NotBoolean
             | Self::Stopped(_) => None,

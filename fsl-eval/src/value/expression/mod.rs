@@ -4141,7 +4141,7 @@ pub(crate) fn source_post_targets(
     )
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(feature = "allocation-counter-tests")))]
 mod native_allocation_tests;
 
 #[cfg(test)]
