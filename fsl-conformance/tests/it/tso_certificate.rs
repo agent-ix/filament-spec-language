@@ -403,6 +403,7 @@ fn protocol_request<'a>(
         temporal_clock_selections: &[],
         subject: documents.subject(package, selection),
         item: item(package),
+        constraint: None,
         max_depth: None,
         max_store_buffer: None,
         max_messages: None,
