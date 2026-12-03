@@ -481,7 +481,7 @@ The Counter fixture is FR-620's.
 
 ## Persisted analyze results
 
-The command library SHALL read a persisted analyze document through the authoritative outcome and native child readers against the admitted invocation context before constructing its typed native result. Fresh analyze output SHALL use the same validation path. The reader SHALL retain typed terminal and time-bearing facts for downstream policy without deciding storage policy.
+The command library SHALL read a persisted analyze document through the authoritative outcome and native child readers against the admitted invocation context before constructing its typed native result. Fresh analyze output SHALL use the same validation path. The reader SHALL retain typed terminal and time-bearing facts for downstream policy without deciding storage policy. The owner persistence carrier SHALL bind the complete canonical operation meaning beside the existing outcome document; the CLI outcome wire remains unchanged. The bounded writer and reader SHALL share one declared carrier and native validation path. A persisted form whose required proof or evidence cannot be reconstructed by the native reader SHALL return a typed unsupported-form refusal without rejecting the existing fresh command. Initial persisted coverage includes uncertified success, replay-checked value refutations, representable inconclusive records and deterministic resource-incomplete records; certified summary-only proofs and other unsupported evidence-bearing forms remain outside persisted coverage.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
