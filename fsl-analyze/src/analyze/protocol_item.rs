@@ -428,12 +428,16 @@ fn replay_protocol(
         }
     };
     let (wire, envelope) = replay_wire(inputs, shape, payload)?;
-    replay_protocol_trace_with_temporal_selections(
+    let result = replay_protocol_trace_with_temporal_selections(
         wire,
         trace,
         &envelope,
         letters,
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
-    )
+    );
+    if std::env::var_os("QSL4088_DEBUG_REPLAY").is_some() {
+        eprintln!("QSL-4088 protocol replay prefix={:?} result={result:?}", payload.prefix);
+    }
+    result
 }
