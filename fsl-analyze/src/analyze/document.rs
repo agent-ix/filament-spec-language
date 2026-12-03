@@ -4715,7 +4715,7 @@ pub fn with_admitted_analyze<'a, R>(
     registry: &'a Registry,
     negotiate: &dyn Negotiate,
     cancel: &'a Cancel,
-    visit: impl FnOnce(AdmittedAnalyze<'a, AnalyzeDocumentError>) -> R,
+    visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     with_settlement(
         run, negotiate, cancel, &[], fsl_replay::Operation::Analyze,
@@ -4733,7 +4733,7 @@ fn with_settlement<'a, R>(
     operation: fsl_replay::Operation,
     visit: impl FnOnce(
         Vec<BackendId>, Vec<Value>,
-        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + 'a>,
+        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
     ) -> R,
 ) -> Result<R, AnalyzeDocumentError> {
     let AnalyzeRun {
@@ -4857,7 +4857,6 @@ fn with_settlement<'a, R>(
         item.disposition.target().map(|target| target.id().clone())
     }).collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
-    let execute = Box::new(move || {
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
     let components = components
@@ -4885,7 +4884,7 @@ fn with_settlement<'a, R>(
         super::reference_output::identity_limits(&limits),
     );
     let source_input = analysis.model.clone();
-    let mut outcome = super::request::analyze_bound(
+    super::request::with_analyze_bound(
         analysis,
         &binding,
         &provision,
@@ -4897,14 +4896,9 @@ fn with_settlement<'a, R>(
             cancel,
             certification,
         },
-    )
-    .map_err(|failure| match failure {
-        fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
-            AnalyzeDocumentError::Refused(refusal)
-        }
-        _ => AnalyzeDocumentError::Fault,
-    })?
-    .into_value();
+        |analyze| {
+    let execute = Box::new(move || {
+    let mut outcome = analyze().map_err(analysis_failure)?.into_value();
     // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
     // and prepare every replacement before changing any analyzer record.
     let mut replacements = BTreeMap::new();
@@ -5204,7 +5198,16 @@ fn with_settlement<'a, R>(
         operation,
     )
     });
-    Ok(visit(selected, requests, execute))
+    visit(selected, requests, execute)
+        },
+    ).map_err(analysis_failure)
+}
+
+fn analysis_failure(failure: fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>) -> AnalyzeDocumentError {
+    match failure {
+        fsl_foundation::diagnostic::StageFailure::Refused(refusal) => AnalyzeDocumentError::Refused(refusal),
+        _ => AnalyzeDocumentError::Fault,
+    }
 }
 
 /// FR-1044, FSpec FR-331 "Result entries": the producer's proof guard. A

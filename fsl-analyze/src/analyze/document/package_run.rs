@@ -1103,13 +1103,7 @@ fn with_package_settlement<R>(
             return Err(PackageRunError::Pending((**pending).clone()));
         }
     }
-    let selected = negotiated.iter().filter_map(|item| {
-        item.disposition.target().map(|target| target.id().clone())
-    }).collect();
-    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
-    let execute = Box::new(|| {
-    let mut analyzed = Vec::with_capacity(negotiated.len());
-    if let (Some(input), Some(model)) = (input.as_ref(), model_input.as_ref()) {
+    if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
         // runs, as on the source route.
         fsl_eval::simulation::model::ModelSystem::new(super::super::request::simulation(
@@ -1118,6 +1112,14 @@ fn with_package_settlement<R>(
         .map_err(|failure| {
             AnalyzeDocumentError::Refused(super::super::AnalyzeRefusal::Binding(failure))
         })?;
+    }
+    let selected = negotiated.iter().filter_map(|item| {
+        item.disposition.target().map(|target| target.id().clone())
+    }).collect();
+    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let execute = Box::new(|| {
+    let mut analyzed = Vec::with_capacity(negotiated.len());
+    if let (Some(input), Some(model)) = (input.as_ref(), model_input.as_ref()) {
         // A provider's request over the package carries the admitted bytes
         // and their dependency closure, read once for every item it decides.
         let provider_decides = |item: &NegotiatedItem| {

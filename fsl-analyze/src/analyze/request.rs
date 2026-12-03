@@ -617,7 +617,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31", "FR-620-AC-17")]
 pub(crate) fn analyze_bound<'a>(
-    mut analysis: super::RunInput<'a>,
+    analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -625,6 +625,24 @@ pub(crate) fn analyze_bound<'a>(
     execution: AnalyzeExecution<'_>,
 ) -> Result<
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+> {
+    with_analyze_bound(analysis, binding, provision, requested, components, execution, |execute| execute())?
+}
+
+pub(crate) fn with_analyze_bound<'a, R>(
+    mut analysis: super::RunInput<'a>,
+    binding: &super::SubjectBinding<'_>,
+    provision: &SourceProvision,
+    requested: &[NegotiatedItem],
+    components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
+    execution: AnalyzeExecution<'_>,
+    visit: impl FnOnce(Box<dyn FnOnce() -> Result<
+        fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+        fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+    > + '_>) -> R,
+) -> Result<
+    R,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
     let AnalyzeExecution {
@@ -807,6 +825,7 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
+    let execute = Box::new(|| {
     let settled = super::analyze_items(engines, items, cancel, certification);
     let aggregate = super::aggregate(&requirements, &settled);
     let details = settled.iter().map(super::ItemDetail::of).collect();
@@ -842,6 +861,8 @@ pub(crate) fn analyze_bound<'a>(
             unavailable_nodes,
         },
     }))
+    });
+    Ok(visit(execute))
 }
 
 pub(crate) struct AnalyzeExecution<'a> {
