@@ -2232,6 +2232,8 @@ mod tests {
         );
 
         assert_eq!(output.obligations[0].verdict, "violated");
+        assert_eq!(output.obligations[0].obligation["kind"], "enabledness");
+        assert_eq!(output.obligations[0].basis, "observed");
         assert_eq!(output.obligations[0].cause.as_deref(), Some("unexpected"));
         assert_eq!(output.obligations[0].witness, Some(serde_json::json!([3])));
         assert_eq!(output.closure.state, "open");
