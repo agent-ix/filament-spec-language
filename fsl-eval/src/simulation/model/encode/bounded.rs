@@ -45,6 +45,7 @@ enum AdmittedBudget<'a> {
 }
 
 impl filament_exact::Reservation for AdmittedBudget<'_> {
+    #[implements("FR-120-AC-42")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         match self {
             Self::Existing(budget) => budget.reserve(bytes),
@@ -54,6 +55,7 @@ impl filament_exact::Reservation for AdmittedBudget<'_> {
     }
 }
 impl IntegerDecimalBudget for AdmittedBudget<'_> {
+    #[implements("FR-120-AC-42")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         match self {
             Self::Existing(budget) => budget.work(units),
@@ -63,6 +65,7 @@ impl IntegerDecimalBudget for AdmittedBudget<'_> {
     }
 }
 impl ModelKeyBudget for AdmittedBudget<'_> {
+    #[implements("FR-120-AC-42")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         match self {
             Self::Existing(budget) => budget.integer(value),
@@ -167,10 +170,12 @@ impl<'a> Scope<'a> {
         Ok(())
     }
 
+    #[implements("FR-120-AC-42")]
     fn append(&self, output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), ModelKeyError> {
         self.append_using(output, bytes, OutputPurpose::Temporary)
     }
 
+    #[implements("FR-120-AC-42")]
     fn append_using(
         &self,
         output: &mut Vec<u8>,
@@ -199,6 +204,7 @@ impl<'a> Scope<'a> {
         Ok(())
     }
 
+    #[implements("FR-120-AC-42")]
     fn canonical(
         &self,
         encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
@@ -206,6 +212,7 @@ impl<'a> Scope<'a> {
         self.canonical_using(OutputPurpose::Temporary, encode)
     }
 
+    #[implements("FR-120-AC-42")]
     fn canonical_using(
         &self,
         purpose: OutputPurpose,
@@ -397,6 +404,7 @@ impl<'a> Scope<'a> {
             && self.text_equal(&left.node, &right.node)?)
     }
 
+    #[implements("FR-120-AC-42")]
     fn has_admission_or_allocation_refusal(&self) -> bool {
         matches!(
             self.refused.borrow().as_ref(),
@@ -408,6 +416,7 @@ impl<'a> Scope<'a> {
         )
     }
 
+    #[implements("FR-120-AC-42")]
     fn refuse(&self, error: ModelKeyError) -> Error {
         self.refused.borrow_mut().get_or_insert(error);
         Error::ReservationDenied { requested: 0 }
@@ -446,6 +455,7 @@ struct Output<'s, 'a> {
     purpose: OutputPurpose,
 }
 impl Sink for Output<'_, '_> {
+    #[implements("FR-120-AC-42")]
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.scope
             .append_using(&mut self.bytes, bytes, self.purpose)
@@ -603,9 +613,11 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.scope
             .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
     }
+    #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
         self.finish_bytes_using(OutputPurpose::Temporary)
     }
+    #[implements("FR-120-AC-42")]
     fn finish_bytes_using(&self, purpose: OutputPurpose) -> Result<Vec<u8>, ModelKeyError> {
         let root = self
             .root
@@ -911,6 +923,7 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 }
 
 impl ValueSink for Bounded<'_, '_> {
+    #[implements("FR-120-AC-42")]
     fn reference(&mut self, value: &filament_exact::ObjectReference) -> Result<(), Self::Error> {
         let Some(admission) = &self.scope.admission else {
             return projection::project_reference(self, value);
@@ -1143,6 +1156,7 @@ impl ValueSink for Bounded<'_, '_> {
 }
 
 /// Run canonical admission through the same reservation/cancellation bridge as encoding.
+#[implements("FR-120-AC-42")]
 pub(crate) fn with_reservation<T>(
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
@@ -1210,6 +1224,7 @@ pub(crate) fn value_bytes(
 }
 
 #[implements("FR-120-AC-4")]
+#[implements("FR-120-AC-42")]
 pub(crate) fn model_bytes(
     model: &StateModel,
     state: &ModelState,
@@ -1228,6 +1243,7 @@ pub(crate) fn model_bytes(
     )
 }
 
+#[implements("FR-120-AC-42")]
 pub(crate) fn model_bytes_with_purpose(
     model: &StateModel,
     state: &ModelState,
@@ -1261,6 +1277,7 @@ pub(crate) fn unmetered_model_bytes(
 }
 
 #[implements("FR-120-AC-4")]
+#[implements("FR-120-AC-42")]
 fn project_model_bytes(
     scope: &Scope<'_>,
     model: &StateModel,

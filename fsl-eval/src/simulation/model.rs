@@ -2842,6 +2842,7 @@ impl<'a> ModelSystem<'a> {
     /// refusal and actual allocation failure separately.
     #[implements("FR-262-AC-2")]
     #[implements("FR-120-AC-4")]
+    #[implements("FR-120-AC-42")]
     pub fn state_key_bytes_with_budget(
         &self,
         state: &ModelSimState,
@@ -2865,6 +2866,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// # Errors
     /// The original key, caller-admission, cancellation or native allocation error.
+    #[implements("FR-120-AC-42")]
     pub fn state_key_bytes_with_purpose(
         &self,
         state: &ModelSimState,

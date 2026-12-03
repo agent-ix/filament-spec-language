@@ -63,6 +63,7 @@ pub enum ModelRestoreError {
     #[error("model restoration scalar admission stopped: {0:?}")]
     Accounting(Box<filament_exact::Incomplete>),
 }
+#[implements("FR-120-AC-42")]
 fn read_error(error: quire_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         quire_canonical::ReadError::Allocation { requested } => {
@@ -1055,6 +1056,7 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     /// Malformed/foreign state content or the caller's original bounded stop.
+    #[implements("FR-120-AC-42")]
     pub fn restore_state_key_with_budget(
         &self,
         bytes: &[u8],
