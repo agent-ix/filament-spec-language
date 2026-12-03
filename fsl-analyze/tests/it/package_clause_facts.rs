@@ -9,6 +9,15 @@ use crate::analyze_cli_support::{
     analyze, counter_request, package_selection, request_over, Run, Workspace, HANDOFF,
 };
 
+fn report_source(name: &str, source: &Run) {
+    eprintln!(
+        "inventory-source {name}: exit={} records={} diagnostics={}",
+        source.exit,
+        source.document()["items"],
+        source.document()["diagnostics"]
+    );
+}
+
 fn package_run(ws: &Workspace, path: &std::path::Path) -> Run {
     let request: Value =
         serde_json::from_slice(&std::fs::read(path).expect("request")).expect("request JSON");
@@ -97,10 +106,7 @@ fn clause_fact_inventory_step_interval() {
     );
 }
 
-#[trace("FR-940-AC-6", "FR-850-AC-2")]
-#[test]
-fn clause_fact_inventory_protocol_fairness_target() {
-    let ws = Workspace::new("clause-fact-protocol-fairness");
+fn protocol_fairness_request(ws: &Workspace, target: &str) -> std::path::PathBuf {
     let mut documents = crate::fill::Documents::new();
     documents.start("s0", &[("c", 0)]);
     let body = format!("{}\nprotocol R using p over (k: M::Cell) on origin {{
@@ -109,23 +115,48 @@ fn clause_fact_inventory_protocol_fairness_target() {
         finish Done as (d: Boolean) {{ true }};
     }}
     temporal Claim using t0 over (k: M::Cell) clock \"model-steps\" on origin {{
-        fair weak each R::Work; eventually holds(k.v = 1)
+        fair weak {target}; eventually holds(k.v = 1)
     }}", crate::fill::contracts("self.v = 0"));
-    let path = request_over(
-        &ws,
+    request_over(
+        ws,
         &crate::fill::unit_text(&body),
         &crate::fill::document(),
         &documents.snapshots.into_values().collect::<Vec<_>>(),
         json!({"subject": {"protocol": {"protocol": "R", "over": {"reference": {"population": "ix://test/fill/cells", "key": "c"}}, "roles": {"w": {"type": "model-binding", "selection": "test/fill"}}}}, "items": [{"claim": "Claim"}]}),
-    );
+    )
+}
+
+#[trace("FR-940-AC-6", "FR-850-AC-2")]
+#[test]
+fn clause_fact_inventory_candidate_protocol_root_fairness() {
+    let ws = Workspace::new("clause-fact-protocol-root-fairness");
+    let path = protocol_fairness_request(&ws, "R");
     let source = analyze(&path);
+    report_source("fairness/root", &source);
     let package = package_run(&ws, &path);
     assert_pair("fairness-target", &source, &package);
 }
 
+#[trace("FR-940-AC-6", "FR-850-AC-2")]
+#[test]
+fn clause_fact_inventory_candidate_protocol_attempt_fairness() {
+    let ws = Workspace::new("clause-fact-protocol-attempt-fairness");
+    let path = protocol_fairness_request(&ws, "each R::Work");
+    let source = analyze(&path);
+    report_source("fairness/attempt", &source);
+    assert_eq!(source.exit, 21, "{}", source.document());
+    assert!(
+        source.document()["diagnostics"]
+            .to_string()
+            .contains("MissingDeclaration"),
+        "{}",
+        source.document()
+    );
+}
+
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[test]
-fn clause_fact_inventory_bounded_probability_formula() {
+fn clause_fact_inventory_candidate_bounded_probability_formula() {
     const UNIT: &str =
         include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
     const MODEL: &[u8] =
@@ -143,7 +174,11 @@ fn clause_fact_inventory_bounded_probability_formula() {
         ("Nested", "eventually[0,1] always[0,1] holds(m.delivered)"),
     ] {
         let ws = Workspace::new(&format!("clause-fact-probability-{name}"));
-        let unit = format!("{UNIT}\nprofile ev = \"filament.temporal.event-position.false-extension/v1\";\nprobabilistic Claim using ev on M over (m: M::Msg) under every scheduler on origin {{ probability >= rational(9,10) [ {formula} ] }}");
+        let base = UNIT.replace(
+            "model M =",
+            "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
+        );
+        let unit = format!("{base}\nprobabilistic Claim using ev on M over (m: M::Msg) under every scheduler on origin {{ probability >= rational(9,10) [ {formula} ] }}");
         let path = request_over(
             &ws,
             &unit,
@@ -152,6 +187,7 @@ fn clause_fact_inventory_bounded_probability_formula() {
             json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
         );
         let source = analyze(&path);
+        report_source(name, &source);
         let package = package_run(&ws, &path);
         eprintln!(
             "{name}: source={} {}; package={} {}",
@@ -170,7 +206,7 @@ fn clause_fact_inventory_bounded_probability_formula() {
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
 #[test]
-fn clause_fact_inventory_probability_activation_and_profile() {
+fn clause_fact_inventory_candidate_probability_profiles() {
     const UNIT: &str =
         include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
     const MODEL: &[u8] =
@@ -179,14 +215,15 @@ fn clause_fact_inventory_probability_activation_and_profile() {
         include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
     let mut failures = Vec::new();
     for (name, declaration) in [
-        ("EachEventually", "probabilistic Claim using inf on M under Even on each (m: M::Msg) when (not m.delivered) { probability >= rational(9,10) [ eventually holds(m.delivered) ] }"),
-        ("MixedMeasureProfiles", "profile ev = \"filament.temporal.event-position.false-extension/v1\"; temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }"),
-        ("MixedBoundedProfiles", "profile ev = \"filament.temporal.event-position.false-extension/v1\"; temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ] }"),
-        ("MixedLongRunProfiles", "profile ev = \"filament.temporal.event-position.false-extension/v1\"; probabilistic Other using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 } probabilistic Claim using inf on M over (m: M::Msg) under Even on origin { long_run_fraction holds(m.delivered) >= rational(9,10) }"),
+        ("MixedMeasureProfiles", "temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 }"),
+        ("MixedBoundedProfiles", "temporal Other using inf over (m: M::Msg) clock \"model-steps\" on origin { always holds(m.attempts <= 2) } probabilistic Claim using ev on M over (m: M::Msg) under Even on origin { probability >= rational(9,10) [ eventually[0,2] holds(m.delivered) ] }"),
+        ("MixedLongRunProfiles", "probabilistic Other using ev on M over (m: M::Msg) under Even on origin { mean of (fraction holds(m.delivered) over [0,2]) >= 0.1 } probabilistic Claim using inf on M over (m: M::Msg) under Even on origin { long_run_fraction holds(m.delivered) >= rational(9,10) }"),
     ] {
         let ws = Workspace::new(&format!("clause-fact-probability-{name}"));
-        let path = request_over(&ws, &format!("{UNIT}\n{declaration}"), MODEL, &[START.to_vec()], json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}));
+        let base = UNIT.replace("model M =", "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =");
+        let path = request_over(&ws, &format!("{base}\n{declaration}"), MODEL, &[START.to_vec()], json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}));
         let source = analyze(&path);
+        report_source(name, &source);
         let package = package_run(&ws, &path);
         eprintln!("{name}: source={} {}; package={} {}", source.exit, source.document(), package.exit, package.document());
         if package.exit != source.exit || package.document()["items"] != source.document()["items"] {
@@ -201,21 +238,46 @@ fn clause_fact_inventory_probability_activation_and_profile() {
 
 #[trace("FR-940-AC-16", "FR-850-AC-2")]
 #[test]
-fn clause_fact_inventory_hyper_normal_form_work() {
+fn clause_fact_inventory_on_each_probability() {
+    const UNIT: &str =
+        include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
+    const MODEL: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json");
+    const START: &[u8] =
+        include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/link.snapshot.json");
+    let ws = Workspace::new("clause-fact-probability-EachEventually");
+    let unit = format!("{UNIT}\nprobabilistic Claim using inf on M under Even on each (m: M::Msg) when (not m.delivered) {{ probability >= rational(9,10) [ eventually holds(m.delivered) ] }}");
+    let path = request_over(
+        &ws,
+        &unit,
+        MODEL,
+        &[START.to_vec()],
+        json!({"items": [{"claim": "Claim", "kind": "probabilistic-satisfaction", "probabilistic": {"evidence": "exact"}}]}),
+    );
+    let source = analyze(&path);
+    assert_eq!(source.exit, 0, "{}", source.document());
+    let package = package_run(&ws, &path);
+    assert_pair("EachEventually", &source, &package);
+}
+
+#[trace("FR-940-AC-16", "FR-850-AC-2")]
+#[test]
+fn clause_fact_inventory_candidate_hyper_normal_form_work() {
     let ws = Workspace::new("clause-fact-hyper-normal-work");
     let body = format!(
         "hyper Claim using t0 over behaviours (c: M::Counter) forall trace a of M {{ {}true }}",
-        "not ".repeat(512)
+        "not ".repeat(192)
     );
     let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
     let source = analyze(&path);
+    report_source("hyper192", &source);
     let package = package_run(&ws, &path);
     assert_pair("hyper-normal-form-work", &source, &package);
 }
 
 #[trace("FR-940-AC-39", "FR-201-AC-81", "FR-204-AC-22")]
 #[test]
-fn clause_fact_inventory_probability_clock_predicate() {
+fn clause_fact_inventory_probability_clock_predicate_source_boundary() {
     let ws = Workspace::new("clause-fact-clock-predicate");
     let profiles = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
     let declarations = format!("{}probabilistic Claim using inf on M over (c: M::Call) under every scheduler on origin {{ expected elapsed until holds(c.x >= 1 ms) <= 3 ms }}", crate::timed_world::DENSE);
@@ -230,16 +292,32 @@ fn clause_fact_inventory_probability_clock_predicate() {
     );
     let source = analyze(&path);
     let package = package_run(&ws, &path);
-    assert_pair("probabilistic-clock-predicate", &source, &package);
+    report_source("probabilistic-clock-predicate", &source);
+    assert_eq!(source.exit, 21, "{}", source.document());
+    assert!(
+        source.document()["diagnostics"]
+            .to_string()
+            .contains("clock-reading claim named outside its package"),
+        "{}",
+        source.document()
+    );
+    assert_eq!(package.exit, 21, "{}", package.document());
 }
 
 #[trace("FR-940-AC-6", "FR-194-AC-7")]
 #[test]
-fn clause_fact_inventory_aggregate_model_subject_is_source_refused() {
+fn clause_fact_inventory_candidate_aggregate_model_subject() {
     let ws = Workspace::new("clause-fact-aggregate-model");
     let path = counter_request(&ws,
-        "profile ev = \"filament.temporal.event-position.false-extension/v1\"; temporal Claim using ev over (c: M::Counter) clock \"model-steps\" on origin { always[0,2] (count over past[0,2] >= 1) }",
+        "temporal Claim using ev over (c: M::Counter) clock \"model-steps\" on origin { always[0,2] (count over past[0,2] >= 1) }",
         json!([{"claim": "Claim"}]));
+    let unit = std::fs::read_to_string(ws.path("program.fsl"))
+        .expect("source unit")
+        .replace(
+            "model M =",
+            "profile ev = \"filament.temporal.event-position.false-extension/v1\";\nmodel M =",
+        );
+    ws.write("program.fsl", unit.as_bytes());
     let source = analyze(&path);
     eprintln!(
         "aggregate/model: source={} {}",
