@@ -557,6 +557,14 @@ pub(super) fn operation_row(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<SourceAction, Error> {
+    let (fire, remaining) = match &current.control {
+        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
+        GeneralLongRunControl::Tied {
+            fire, remaining, ..
+        } => (fire, remaining.as_slice()),
+        _ => return Err(unavailable()),
+    };
+
     let super::SourceContext { timed, .. } = *source;
     if remaining.binary_search(&choice.schedule).is_err() {
         return Err(unavailable());

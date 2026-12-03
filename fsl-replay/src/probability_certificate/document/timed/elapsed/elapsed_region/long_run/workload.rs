@@ -183,6 +183,18 @@ pub(super) fn dispatch(
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let (fire, remaining) = match &current.control {
+        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
+        GeneralLongRunControl::Tied {
+            fire, remaining, ..
+        } => (fire, remaining.as_slice()),
+        _ => return Err(unavailable()),
+    };
+    let original = graph.nodes.get(fire).ok_or_else(unavailable)?;
+    let GeneralLongRunControl::Fire { ready, given, .. } = &original.control else {
+        return Err(unavailable());
+    };
+    let ready = graph.nodes.get(ready).ok_or_else(unavailable)?;
     let SourceContext { timed, scale, .. } = *source;
     let workload = timed
         .system()
