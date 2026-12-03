@@ -640,6 +640,45 @@ pub(super) fn class_row_successors(
     Ok(true)
 }
 
+/// The original Class timer inventory: every available action operation,
+/// every unconditioned support point, independent of the offered Given row.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "Original native source and admission callbacks stay with their caller."
+)]
+pub(super) fn class_timer_cap_with<C, E>(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    base: u64,
+    context: &mut C,
+    mut actions: impl FnMut(
+        &mut C,
+        &ModelSimState,
+    ) -> Result<Vec<fsl_eval::simulation::model::Action>, E>,
+    mut matches: impl FnMut(&mut C, &filament_exact::EffectiveId, &str, &str) -> Result<bool, E>,
+    mut ticks: impl FnMut(&mut C, &Rational, u64) -> Result<u64, E>,
+    mut work: impl FnMut(&mut C, usize) -> Result<(), E>,
+) -> Result<u64, E> {
+    let actions = actions(context, state)?;
+    let mut timer = 0;
+    for action in actions {
+        work(context, 1)?;
+        if let Some(support) = super::discrete_delay_ref_with(
+            system,
+            &action.identity.operation,
+            context,
+            &mut matches,
+            &mut work,
+        )? {
+            for (delay, _) in support {
+                work(context, 1)?;
+                timer = timer.max(ticks(context, delay, base)?);
+            }
+        }
+    }
+    Ok(timer)
+}
+
 /// Independently read a class row at the predecessor region, then require its
 /// concrete delay to land in the selected clock cell before firing anything.
 #[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
@@ -752,20 +791,24 @@ fn class_row_operations(
             places.push(cell);
         }
     }
-    let actions = subject
-        .system
-        .actions_with_cancel(from.timed.discrete(), cancel)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let mut timer = 0;
-    for action in actions {
-        if let Some(support) = discrete_delay(subject.system, &action.identity.operation) {
-            for (delay, _) in support {
-                timer = timer
-                    .max(time_units(&delay, base).ok_or(ProbabilityDocumentError::Unsupported)?);
-            }
-        }
-    }
+    let timer = class_timer_cap_with(
+        subject.system,
+        from.timed.discrete(),
+        base,
+        &mut (),
+        |_, state| {
+            subject
+                .system
+                .actions_with_cancel(state, cancel)
+                .map_err(|_| ProbabilityDocumentError::Unsupported)?
+                .map_err(|_| ProbabilityDocumentError::Unsupported)
+        },
+        |_, declaring, name, expected| {
+            Ok(subject.system.operation_text(declaring.clone(), name) == Some(expected))
+        },
+        |_, delay, base| time_units(delay, base).ok_or(ProbabilityDocumentError::Unsupported),
+        |_, _| Ok(()),
+    )?;
     let Some(region) = region::CheckerRegion::from_places(&caps, &places)
         .and_then(|region| region.with_race_clock(timer.checked_add(1)?))
     else {

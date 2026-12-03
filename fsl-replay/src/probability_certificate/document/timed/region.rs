@@ -482,14 +482,53 @@ impl CheckerRegion {
         if cap == 0 {
             return None;
         }
-        let mut region = self.clone();
-        region.caps.push(cap);
-        region.cells.push(Cell {
+        Some(self.clone().append_race_clock(cap))
+    }
+
+    /// The same native race-clock append with original caller admission before
+    /// either enlarged vector is allocated.
+    pub(super) fn with_race_clock_with_budget(
+        &self,
+        cap: u64,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.poll()?;
+        if cap == 0 {
+            return Ok(None);
+        }
+        scope.work(self.cells.len())?;
+        let mut caps = scope.vector(
+            self.caps
+                .len()
+                .checked_add(1)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
+        caps.extend_from_slice(&self.caps);
+        let mut cells = scope.vector(
+            self.cells
+                .len()
+                .checked_add(1)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
+        cells.extend_from_slice(&self.cells);
+        Ok(Some(Self { caps, cells }.append_race_clock(cap)))
+    }
+
+    fn append_race_clock(mut self, cap: u64) -> Self {
+        self.caps.push(cap);
+        self.cells.push(Cell {
             whole: 0,
             rank: 0,
             saturated: false,
         });
-        Some(region)
+        self
     }
 
     /// Remove the race clock before the graph key is written.

@@ -441,14 +441,15 @@ fn formula_monitor_identity(
         return Err(ProbabilityDocumentError::Malformed);
     };
     let parts = parts.collect::<Vec<_>>();
-    let monitor = parts
-        .get(5)
-        .ok_or(ProbabilityDocumentError::Malformed)?;
+    let monitor = parts.get(5).ok_or(ProbabilityDocumentError::Malformed)?;
     let quire_canonical::Node::Array(fields) = monitor.node() else {
         return Ok(None);
     };
     let fields = fields.collect::<Vec<_>>();
-    if !matches!(fields.first().map(|field| field.node()), Some(quire_canonical::Node::String("formula"))) {
+    if !matches!(
+        fields.first().map(|field| field.node()),
+        Some(quire_canonical::Node::String("formula"))
+    ) {
         return Ok(None);
     }
     quire_canonical::to_vec(monitor, quire_canonical::Limits::new(limits.bytes))
@@ -6908,22 +6909,46 @@ fn admit_workload(
     Ok(())
 }
 
+/// Borrow the original declaration's support through the caller's native
+/// operation matcher. No conditioning or selected Given vector participates.
+pub(super) fn discrete_delay_ref_with<'a, C, E>(
+    system: &'a ModelSystem<'_>,
+    operation: &str,
+    context: &mut C,
+    mut matches: impl FnMut(&mut C, &filament_exact::EffectiveId, &str, &str) -> Result<bool, E>,
+    mut work: impl FnMut(&mut C, usize) -> Result<(), E>,
+) -> Result<Option<&'a [(Rational, Rational)]>, E> {
+    for delay in system.input().probabilistic.delays() {
+        work(context, 1)?;
+        let named = delay.operation();
+        if matches(context, named.declaring(), named.name(), operation)? {
+            return Ok(match delay.distribution() {
+                filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
+                    Some(values.as_slice())
+                }
+                _ => None,
+            });
+        }
+    }
+    Ok(None)
+}
+
 fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rational, Rational)>> {
-    system
-        .input()
-        .probabilistic
-        .delays()
-        .iter()
-        .find(|delay| {
-            let named = delay.operation();
-            system.operation_text(named.declaring().clone(), named.name()) == Some(operation)
-        })
-        .and_then(|delay| match delay.distribution() {
-            filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
-                Some(values.clone())
-            }
-            _ => None,
-        })
+    let result = discrete_delay_ref_with(
+        system,
+        operation,
+        &mut (),
+        |_, declaring, name, expected| {
+            Ok::<_, std::convert::Infallible>(
+                system.operation_text(declaring.clone(), name) == Some(expected),
+            )
+        },
+        |_, _| Ok(()),
+    );
+    match result {
+        Ok(support) => support.map(|support| support.to_vec()),
+        Err(never) => match never {},
+    }
 }
 
 /// The race over given draws for a window region
