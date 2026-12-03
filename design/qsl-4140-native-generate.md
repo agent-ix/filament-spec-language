@@ -66,16 +66,20 @@ FR-331 kind, identity, exact bytes and source-map entries; FSL supplies the
 returns artifacts only to the callback; it does not write the outcome document
 or target directory itself. `generate_bytes` is the byte-slice entry point and
 uses the same admission path.
+The driver polls the same cancellation token wherever source admission,
+lowering or FR-290 selection charges its own work budget.
 
 ## Limits, cancellation and atomicity
 
 FR-834 does not assign a finer unit to generation work. One dispatched
 item-target executor call is therefore one `generate.work_units` unit. The
 adapter charges that unit and polls cancellation immediately before dispatch,
-then polls again when the callback returns. A denied work-unit charge or
+then polls again when the callback returns and immediately before the separate
+output-byte charge. A denied work-unit charge or
 cancellation settles the current item incomplete, with no artifacts from
 that item. The callback's returned bytes remain private until the post-call
-cancellation check and exact aggregate `generate.output_bytes` charge pass.
+cancellation check, a cancellation poll immediately before the separate
+`generate.output_bytes` charge, and the exact aggregate output-byte charge pass.
 Only then may the adapter include those artifacts in the result. A denied
 output-byte charge likewise settles the current item incomplete without any
 artifact from it. Completed earlier item settlements and artifacts remain in
@@ -84,14 +88,16 @@ committed only after the entire run and strict outcome readback are ready. An
 existing file, directory or symlink at the target is refused before generation
 and left untouched. The lifecycle writes each artifact once under its
 request-index/artifact-index path, then atomically renames its sibling staging
-directory into place. It removes staging on refusal, incomplete, cancellation
-or write failure; a partial target directory is never exposed. The CLI only
-passes `--output` and prints the outcome.
+directory into place with no-replace semantics. A write failure returns a
+strict internal-failure outcome, exit 30 and an `output-failure` diagnostic.
+It removes staging on refusal, incomplete, cancellation or write failure; a
+partial target directory is never exposed. The CLI only passes `--output` and
+prints the outcome.
 
 ## FR-280 clarification
 
 FR-280 keeps ownership of the public operation with the driver and names the
-FSL adapter as the reusable lifecycle boundary. Its new AC-11 checks the
+FSL adapter as the reusable lifecycle boundary. Its new AC-12 checks the
 FSL-owned trait/type boundary, ordered pre-dispatch selection, one charged
 unit per item-target call, pre/post cancellation polling, exact output-byte
 accounting before publication, no artifacts for the stopped item, and the
