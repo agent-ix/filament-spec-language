@@ -23,16 +23,6 @@ const fn call(row: &'static str, item: &'static str, count: usize) -> Entry {
     }
 }
 
-const fn object(row: &'static str, item: &'static str, takes: &'static str, count: usize) -> Entry {
-    Entry {
-        row,
-        rule: Rule::ProducerObject,
-        item,
-        takes,
-        count,
-    }
-}
-
 pub(super) const ENTRIES: &[Entry] = &[
     shared("S-1", "fsl_eval::automaton::bounded::BoundedKind", 2),
     shared("S-1", "fsl_eval::automaton::bounded::bounded_shape", 1),
