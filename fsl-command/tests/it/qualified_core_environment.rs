@@ -234,10 +234,8 @@ fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
     std::fs::create_dir(&empty_cwd).expect("empty cwd is created");
     assert_eq!(std::fs::read_dir(&empty_cwd).unwrap().count(), 0);
     let result_path = directory.path().join("child-outcome.json");
-    let test_name = format!(
-        "{}::core_chain_and_counterexample_replay_ignore_ambient_environment",
-        module_path!()
-    );
+    let test_name =
+        "qualified_core_environment::core_chain_and_counterexample_replay_ignore_ambient_environment";
     let mut command = Command::new(std::env::current_exe().expect("test executable path"));
     command
         .args([
