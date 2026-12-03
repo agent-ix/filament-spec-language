@@ -2039,7 +2039,13 @@ fn admitted_clause_language(language: &str) -> bool {
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
-#[implements("FR-056-AC-1", "FSpec-FR-208-AC-7", "FSpec-FR-208-AC-8", "FR-366-AC-12", "FR-103-AC-14")]
+#[implements(
+    "FR-056-AC-1",
+    "FSpec-FR-208-AC-7",
+    "FSpec-FR-208-AC-8",
+    "FR-366-AC-12",
+    "FR-103-AC-14"
+)]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
@@ -4685,15 +4691,32 @@ mod tests {
             text: "true".to_owned(),
         });
         let input = package(vec![invalid.clone(), invalid]);
-        let NormalizeOutcome::Refused(refusals) = normalize(&input, ModelNormalizationLimits::UNLIMITED) else {
+        let NormalizeOutcome::Refused(refusals) =
+            normalize(&input, ModelNormalizationLimits::UNLIMITED)
+        else {
             panic!("invalid owners, languages and a duplicate must all refuse");
         };
         assert_eq!(refusals.len(), 5);
-        assert!(matches!(refusals[0].cause, ModelRefusalCause::UnknownOwner { .. }));
-        assert!(matches!(refusals[1].cause, ModelRefusalCause::IntakeMalformedDeclaration { .. }));
-        assert!(matches!(refusals[2].cause, ModelRefusalCause::UnknownOwner { .. }));
-        assert!(matches!(refusals[3].cause, ModelRefusalCause::IntakeMalformedDeclaration { .. }));
-        assert!(matches!(refusals[4].cause, ModelRefusalCause::ConflictingBinding { .. }));
+        assert!(matches!(
+            refusals[0].cause,
+            ModelRefusalCause::UnknownOwner { .. }
+        ));
+        assert!(matches!(
+            refusals[1].cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ));
+        assert!(matches!(
+            refusals[2].cause,
+            ModelRefusalCause::UnknownOwner { .. }
+        ));
+        assert!(matches!(
+            refusals[3].cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ));
+        assert!(matches!(
+            refusals[4].cause,
+            ModelRefusalCause::ConflictingBinding { .. }
+        ));
     }
 
     #[trace("FR-103-AC-14")]
