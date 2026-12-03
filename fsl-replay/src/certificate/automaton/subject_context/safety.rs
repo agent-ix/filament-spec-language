@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checker-owned safety keys, state reading and formula-aware admission.
+use super::super::shape::invariant_atom;
+use super::algebra::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
+use super::context::{
+    self, admit_envelope, ascending, canonical, canonical_state_key, decimal, exactly, text,
+    AutomatonStateKey, ContextActivation, KeyRefusal, NotTranslated, StateContext, SubjectKind,
+    TranslationRefusal,
+};
+use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
+use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::provenance::OccurrenceKey;
+pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
+use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
+use quire_canonical::{Node, NodeRef};
+use serde_json::Value as Enc;
+
+#[derive(Clone, Debug)]
+pub(crate) struct Safety {
+    item: SafetyItem,
+    /// The context, and its canonical octets, which an admitted key's
+    /// context must equal.
+    context: quire_canonical::Document,
+    context_octets: Vec<u8>,
+    max_bytes: u64,
+}
+
+impl Safety {
+    /// The translation of the deadlock-freedom item.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// identity byte budget.
+    pub fn deadlock_freedom() -> Result<Self, KeyRefusal> {
+        Self::new(SafetyItem::DeadlockFreedom, &context::deadlock_freedom())
+    }
+
+    /// The translation of the race-freedom item.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// identity byte budget.
+    pub fn race_freedom() -> Result<Self, KeyRefusal> {
+        Self::new(SafetyItem::RaceFreedom, &context::race_freedom())
+    }
+
+    /// The translation of the invariant item whose `state`/`state_clause`
+    /// node and `claim` occurrence is `occurrence` (FR-338, FR-951).
+    ///
+    /// # Errors
+    ///
+    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// identity byte budget.
+    pub fn state_invariant(occurrence: OccurrenceKey) -> Result<Self, KeyRefusal> {
+        Self::new(SafetyItem::StateInvariant, &context::invariant(occurrence))
+    }
+
+    /// The safety-state key translation for a protocol repeat's invariant.
+    pub fn loop_invariant(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
+        Self::new(SafetyItem::LoopInvariant, &context::loop_invariant(repeat))
+    }
+
+    /// The safety-state key translation for a protocol repeat's termination.
+    pub fn loop_termination(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
+        Self::new(
+            SafetyItem::LoopTermination,
+            &context::loop_termination(repeat),
+        )
+    }
+
+    /// The translation of the TP-1 clause `clause` under `context`.
+    ///
+    /// # Errors
+    ///
+    /// [`TranslationRefusal::NotTranslated`] when the clause is not `always
+    /// holds(A)` under infinite-trace or `context` names another profile;
+    /// [`TranslationRefusal::Key`] when the context does not encode.
+    pub fn reachable_invariant(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+    ) -> Result<Self, TranslationRefusal> {
+        let atom =
+            invariant_atom(clause).ok_or(TranslationRefusal::NotTranslated(NotTranslated))?;
+        if clause.profile() != TemporalProfile::InfiniteTrace
+            || context.profile != clause.profile()
+            || context.activation != ContextActivation::Infinite
+        {
+            return Err(TranslationRefusal::NotTranslated(NotTranslated));
+        }
+        Self::new(SafetyItem::ReachableInvariant { atom }, context).map_err(TranslationRefusal::Key)
+    }
+
+    fn new(item: SafetyItem, context: &StateContext) -> Result<Self, KeyRefusal> {
+        let max_bytes = IdentityLimits::default().input_bytes;
+        let (context, context_octets) = context::encoded(context, max_bytes)?;
+        Ok(Self {
+            item,
+            context,
+            context_octets,
+            max_bytes,
+        })
+    }
+
+    /// What the translation translates.
+    pub const fn item(&self) -> SafetyItem {
+        self.item
+    }
+
+    /// The state after reading a position whose atom is `holds`, from
+    /// `before`, or from the initial root obligation when `before` is
+    /// `None` (position zero).
+    pub fn read(&self, before: Option<SafetyState>, holds: bool) -> SafetyState {
+        read_state(before, holds)
+    }
+
+    /// The canonical key of `state` under this translation's context.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// budget; no truncated key is produced.
+    pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
+        canonical_state_key(&self.context, state_encoding(state), self.max_bytes)
+            .map_err(|_| KeyRefusal::Encoding)
+    }
+
+    /// Admit `octets` as a key of this translation's context, refusing every
+    /// FR-338 admission negative before the key is used for membership.
+    ///
+    /// # Errors
+    ///
+    /// The first [`KeyRefusal`] the octets meet.
+    pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
+        admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
+            self.state(state)
+        })
+    }
+
+    /// The safety state `body` encodes. `#[string_edge]`: reads an imported
+    /// key's state tag by its wire spelling.
+    #[ix_trace_rs::string_edge]
+    fn state(&self, body: NodeRef<'_>) -> Result<SafetyState, KeyRefusal> {
+        let Node::Array(mut items) = body.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        let tag = match items.next().map(|tag| tag.node()) {
+            Some(Node::String(tag)) => tag,
+            _ => return Err(KeyRefusal::Members),
+        };
+        match tag {
+            "safety" => {}
+            "bounded" | "accept" | "reject" | "buchi" | "guarded-buchi" | "each-buchi" => {
+                return Err(KeyRefusal::WrongForm(tag.to_owned()))
+            }
+            other => return Err(KeyRefusal::UnknownTag(other.to_owned())),
+        }
+        let [branches] = exactly(items).ok_or(KeyRefusal::Members)?;
+        let Node::Array(branches) = branches.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        let mut carried = 0_usize;
+        let mut count = 0_usize;
+        let mut previous: Option<Vec<u8>> = None;
+        for branch in branches {
+            ascending(&mut previous, canonical(branch, self.max_bytes)?)?;
+            count += 1;
+            if self.configuration(branch)? {
+                carried += 1;
+            }
+        }
+        match (count, carried) {
+            (0, _) => Ok(SafetyState::Rejected),
+            (1, 1) => Ok(SafetyState::Carried),
+            _ => Err(KeyRefusal::Unreachable),
+        }
+    }
+
+    /// Check one elementary configuration `[obligations, past, windows,
+    /// acceptance]`; whether it is exactly the carried root.
+    fn configuration(&self, branch: NodeRef<'_>) -> Result<bool, KeyRefusal> {
+        let Node::Array(members) = branch.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        let [obligations, past, windows, acceptance] =
+            exactly(members).ok_or(KeyRefusal::Members)?;
+        for fact in [past, windows, acceptance] {
+            let Node::Array(mut entries) = fact.node() else {
+                return Err(KeyRefusal::Members);
+            };
+            // Neither translated formula has a past, interval or
+            // least-fixed-point occurrence for an entry to name.
+            if entries.next().is_some() {
+                return Err(KeyRefusal::Unresolved);
+            }
+        }
+        let Node::Array(obligations) = obligations.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        let mut previous: Option<Vec<u8>> = None;
+        let mut root = false;
+        for obligation in obligations {
+            ascending(&mut previous, canonical(obligation, self.max_bytes)?)?;
+            root |= self.obligation(obligation)?;
+        }
+        if !root {
+            // An obligation-free branch is true; `G a` never reaches it.
+            return Err(KeyRefusal::Unreachable);
+        }
+        Ok(true)
+    }
+
+    /// Check one obligation `[o, s]`; it must be the carried root `G a`,
+    /// the formula's one signed occurrence a state carries.
+    fn obligation(&self, obligation: NodeRef<'_>) -> Result<bool, KeyRefusal> {
+        let Node::Array(members) = obligation.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        let members: Vec<NodeRef<'_>> = members.collect();
+        let (path, polarity) = match members.as_slice() {
+            [path, polarity] => (*path, *polarity),
+            // An interval obligation: neither formula has an interval.
+            [path, polarity, _, _] => {
+                self.path(*path)?;
+                self.polarity(*polarity)?;
+                return Err(KeyRefusal::Unresolved);
+            }
+            _ => return Err(KeyRefusal::Members),
+        };
+        let path = self.path(path)?;
+        let positive = self.polarity(polarity)?;
+        if path.is_empty() && positive {
+            Ok(true)
+        } else {
+            Err(KeyRefusal::Unresolved)
+        }
+    }
+
+    /// An occurrence path: canonical decimal operand positions.
+    fn path(&self, path: NodeRef<'_>) -> Result<Vec<u64>, KeyRefusal> {
+        let Node::Array(steps) = path.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        steps
+            .map(|step| match step.node() {
+                Node::String(text) => decimal(text),
+                _ => Err(KeyRefusal::Members),
+            })
+            .collect()
+    }
+
+    /// A polarity; whether it is positive.
+    fn polarity(&self, polarity: NodeRef<'_>) -> Result<bool, KeyRefusal> {
+        match polarity.node() {
+            Node::String("positive") => Ok(true),
+            Node::String("negative") => Ok(false),
+            _ => Err(KeyRefusal::Members),
+        }
+    }
+}
+
+fn safety_shape(clause: &CheckedTemporalClause) -> Option<FormulaShape> {
+    safety_shape_with_property_form(clause, None)
+}
+
+fn safety_shape_with_property_form(
+    clause: &CheckedTemporalClause,
+    property_form: Option<PropertyForm>,
+) -> Option<FormulaShape> {
+    if clause.profile() != TemporalProfile::InfiniteTrace
+        || context::is_tp4_with_property_form(clause, property_form)
+    {
+        return None;
+    }
+    FormulaShape::of(clause.formula(), Polarity::Positive)
+}
+
+pub(crate) fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
+    safety_shape(clause).is_some()
+}
+
+pub(crate) fn is_safety_translated_from_source(node: &TemporalClauseNode) -> bool {
+    let clause = node.clause().evaluator_view();
+    safety_shape_with_property_form(&clause, fsl_semantics::source::temporal_property_form(node))
+        .is_some()
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SafetyKeys {
+    context: quire_canonical::Document,
+    context_octets: Vec<u8>,
+    max_bytes: u64,
+    shape: FormulaShape,
+    subject: SubjectKind,
+}
+
+impl SafetyKeys {
+    /// The states of the unbounded-profile clause `clause` over a `subject`
+    /// under `context`.
+    ///
+    /// # Errors
+    ///
+    /// [`TranslationRefusal::NotTranslated`] when the clause is under a
+    /// profile other than infinite-trace, is a liveness clause,
+    /// holds a timed interval, has more operand paths than the path bound,
+    /// or `context` names another profile; [`TranslationRefusal::Key`] when
+    /// the context does not encode.
+    pub fn clause(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        subject: SubjectKind,
+    ) -> Result<Self, TranslationRefusal> {
+        Self::clause_with_property_form(clause, context, subject, None)
+    }
+
+    /// Build safety states from the paired FSL source clause so its checked
+    /// property-form classification remains authoritative.
+    pub fn clause_from_source(
+        node: &TemporalClauseNode,
+        context: &StateContext,
+        subject: SubjectKind,
+    ) -> Result<Self, TranslationRefusal> {
+        let clause = node.clause().evaluator_view();
+        Self::clause_with_property_form(
+            &clause,
+            context,
+            subject,
+            fsl_semantics::source::temporal_property_form(node),
+        )
+    }
+
+    fn clause_with_property_form(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        subject: SubjectKind,
+        property_form: Option<PropertyForm>,
+    ) -> Result<Self, TranslationRefusal> {
+        let not_translated = || TranslationRefusal::NotTranslated(NotTranslated);
+        if context.profile != clause.profile() {
+            return Err(not_translated());
+        }
+        let shape =
+            safety_shape_with_property_form(clause, property_form).ok_or_else(not_translated)?;
+        let max_bytes = IdentityLimits::default().input_bytes;
+        let (context, context_octets) =
+            context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
+        Ok(Self {
+            context,
+            context_octets,
+            max_bytes,
+            shape,
+            subject,
+        })
+    }
+
+    /// The maximum canonical state-key byte length for this context.
+    pub const fn max_key_bytes(&self) -> u64 {
+        self.max_bytes
+    }
+
+    /// The canonical key of the state whose viable configurations are
+    /// `branches`, in any order and with any set order inside them: every
+    /// set is written sorted and duplicate-free.
+    ///
+    /// # Errors
+    ///
+    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// budget; no truncated key is produced. Any other [`KeyRefusal`] when the
+    /// facts, after the earliest-deadline, furthest-extent, offset-union and
+    /// obligation-free-subsumption normalization, are a state this context
+    /// would refuse.
+    pub fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
+        let key = canonical_state_key(
+            &self.context,
+            safety_enc(branches, self.max_bytes)?,
+            self.max_bytes,
+        )
+        .map_err(|_| KeyRefusal::Encoding)?;
+        // A key is written only if this context would admit it back.
+        self.admit(key.as_bytes())?;
+        Ok(key)
+    }
+
+    /// Admit `octets` as a safety key of this clause's context, resolving
+    /// every member in its formula, and return the configurations it holds.
+    ///
+    /// # Errors
+    ///
+    /// The first [`KeyRefusal`] the octets meet.
+    pub fn admit(
+        &self,
+        octets: &[u8],
+    ) -> Result<(AutomatonStateKey, Vec<Configuration>), KeyRefusal> {
+        admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
+            self.state(state)
+        })
+    }
+
+    /// The configurations `body` encodes. `#[string_edge]`: reads an
+    /// imported key's state tag by its wire spelling.
+    #[ix_trace_rs::string_edge]
+    fn state(&self, body: NodeRef<'_>) -> Result<Vec<Configuration>, KeyRefusal> {
+        let Node::Array(mut items) = body.node() else {
+            return Err(KeyRefusal::Members);
+        };
+        let tag = match items.next().map(|tag| tag.node()) {
+            Some(Node::String(tag)) => tag,
+            _ => return Err(KeyRefusal::Members),
+        };
+        match tag {
+            "safety" => {}
+            "bounded" | "accept" | "reject" | "buchi" | "guarded-buchi" | "each-buchi" => {
+                return Err(KeyRefusal::WrongForm(tag.to_owned()))
+            }
+            other => return Err(KeyRefusal::UnknownTag(other.to_owned())),
+        }
+        let [branches] = exactly(items).ok_or(KeyRefusal::Members)?;
+        Reader {
+            shape: &self.shape,
+            max_bytes: self.max_bytes,
+            subject: self.subject,
+            boolean_obligations: false,
+        }
+        .branches(branches)
+    }
+}
+
+fn read_state(before: Option<SafetyState>, holds: bool) -> SafetyState {
+    match before {
+        Some(SafetyState::Rejected) => SafetyState::Rejected,
+        None | Some(SafetyState::Carried) if holds => SafetyState::Carried,
+        None | Some(SafetyState::Carried) => SafetyState::Rejected,
+    }
+}
+fn state_encoding(state: SafetyState) -> Enc {
+    let branches = match state {
+        SafetyState::Carried => vec![Enc::Array(vec![
+            Enc::Array(vec![Enc::Array(vec![
+                Enc::Array(Vec::new()),
+                text("positive"),
+            ])]),
+            Enc::Array(Vec::new()),
+            Enc::Array(Vec::new()),
+            Enc::Array(Vec::new()),
+        ])],
+        SafetyState::Rejected => Vec::new(),
+    };
+    Enc::Array(vec![text("safety"), Enc::Array(branches)])
+}

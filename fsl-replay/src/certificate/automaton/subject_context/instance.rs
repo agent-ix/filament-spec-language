@@ -1,0 +1,181 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checker instancing over resolved checked declarations and the admitted model.
+
+use filament_exact::{Cancel, NodeKey, ValueType};
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::automaton::{
+    ContextBinding, ContextBindingValue, NotTranslated, SubjectKind, TranslationRefusal,
+};
+use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
+use fsl_semantics::check::{Activation, CheckedTemporalClause};
+
+use super::super::shape::{closure_shape, invariant_atom};
+use super::super::translate::{translate, translate_counted, AutomatonKind, PropertyAutomaton};
+use super::bounded::Bounded;
+use super::buchi::BuchiKeys;
+use super::context;
+use super::safety::{is_safety_translated, Safety, SafetyKeys};
+use crate::certificate::subject::own_invariant;
+use crate::model_check::identity::ClauseRootRefusal;
+use crate::model_check::item::{CheckItem, ItemRefusal};
+
+/// Checker execution strategies; their contents are built here from checked syntax.
+#[derive(Debug)]
+pub(crate) enum Translation {
+    Safety(Safety),
+    Monitored(SafetyKeys),
+    Bounded(Bounded),
+    Liveness {
+        automaton: Box<PropertyAutomaton>,
+        keys: BuchiKeys,
+    },
+}
+
+impl Translation {
+    /// Resolve a carried native key before it participates in membership.
+    pub(crate) fn admits(&self, octets: &[u8]) -> bool {
+        match self {
+            Self::Safety(translation) => translation.admit(octets).is_ok(),
+            Self::Monitored(keys) => keys.admit(octets).is_ok(),
+            Self::Bounded(translation) => translation.admit(octets).is_ok(),
+            Self::Liveness { keys, .. } => keys.admit(octets).is_ok(),
+        }
+    }
+}
+
+/// Build each checker's execution strategy in the model's canonical binding order.
+///
+/// `clause` and `over_parameter` come from the checker's retained declaration
+/// lookup for `item`, including its existing emission/read budget and cancellation
+/// handling. Neither is a producer translation or a producer-selected identity.
+/// The model and input are the checker's admitted values, with the invocation's
+/// original reference ledger; this function creates no input, system or ledger.
+pub(crate) fn instances_for(
+    item: &CheckItem<'_>,
+    clause: Option<&CheckedTemporalClause>,
+    over_parameter: Option<&NodeKey>,
+    input: &ModelCheckInput<'_>,
+    system: &ModelSystem<'_>,
+    subject_kind: SubjectKind,
+    max_automaton_states: u64,
+    cancel: &Cancel,
+) -> Result<Vec<(Option<ModelInstance>, Translation)>, ItemRefusal> {
+    let derived = |translation| vec![(None, Translation::Safety(translation))];
+    match item {
+        CheckItem::DeadlockFreedom => Ok(derived(
+            Safety::deadlock_freedom().map_err(|_| ItemRefusal::DeadlockContext)?,
+        )),
+        CheckItem::RaceFreedom => Ok(derived(
+            Safety::race_freedom().map_err(|_| ItemRefusal::RaceContext)?,
+        )),
+        CheckItem::Invariant { node, claim } => {
+            let declaration = own_invariant(input, node, claim)?;
+            let occurrence =
+                OccurrenceKey::new(declaration.node.clone(), declaration.claim.clone());
+            Ok(derived(
+                Safety::state_invariant(occurrence).map_err(|_| ItemRefusal::InvariantContext)?,
+            ))
+        }
+        CheckItem::LoopInvariant { repeat } => Ok(derived(
+            Safety::loop_invariant(*repeat).map_err(|_| ItemRefusal::LoopProofContext)?,
+        )),
+        CheckItem::LoopTermination { repeat } => Ok(derived(
+            Safety::loop_termination(*repeat).map_err(|_| ItemRefusal::LoopProofContext)?,
+        )),
+        CheckItem::Clause { claim } => {
+            let clause = clause.ok_or_else(|| {
+                ItemRefusal::Fault(InternalFault::new(
+                    "check-item",
+                    "a-clause-item-has-its-clause",
+                ))
+            })?;
+            if cancel.poll() {
+                let cause = cancel.cause().ok_or_else(|| {
+                    ItemRefusal::Fault(InternalFault::new(
+                        "model-check-item",
+                        "a-cancelled-handle-has-a-cause",
+                    ))
+                })?;
+                return Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause)));
+            }
+            let over = &clause.over().1;
+            let evaluator_clause = clause.evaluator_view();
+            let bindings = system
+                .claim_bindings(over)
+                .map_err(ItemRefusal::Unbounded)?
+                .into_instances();
+            let maximum = u64::BITS as usize;
+            if bindings.len() > maximum {
+                return Err(ItemRefusal::TooManyBindings {
+                    count: bindings.len(),
+                    max: maximum,
+                });
+            }
+            bindings
+                .into_iter()
+                .map(|instance| {
+                    let binding = match (over_parameter, over) {
+                        (Some(parameter), ValueType::Reference(object_type)) => {
+                            system
+                                .bound_reference(object_type.clone(), &instance)
+                                .map_err(ItemRefusal::Fault)?;
+                            vec![ContextBinding {
+                                parameter: parameter.clone(),
+                                value: ContextBindingValue::Instance(instance.key.clone()),
+                            }]
+                        }
+                        _ => Vec::new(),
+                    };
+                    let context = context::clause(&evaluator_clause, (*claim).clone(), binding);
+                    let translation = if closure_shape(&evaluator_clause).is_some() {
+                        if matches!(clause.activation(), Activation::Each { .. })
+                            && subject_kind == SubjectKind::Protocol
+                        {
+                            return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
+                        }
+                        Translation::Bounded(Bounded::clause(&evaluator_clause, &context)?)
+                    } else if clause.property_form() == Some(PropertyForm::Liveness) {
+                        let automaton = match subject_kind {
+                            SubjectKind::Ordinary => {
+                                translate(&evaluator_clause, max_automaton_states)
+                            }
+                            SubjectKind::Protocol => {
+                                translate_counted(&evaluator_clause, max_automaton_states)
+                            }
+                        }
+                        .map_err(ItemRefusal::Automaton)?;
+                        if automaton.kind() == AutomatonKind::Liveness {
+                            let keys = BuchiKeys::clause(&evaluator_clause, &context, subject_kind)
+                                .map_err(ItemRefusal::Translation)?;
+                            Translation::Liveness {
+                                automaton: Box::new(automaton),
+                                keys,
+                            }
+                        } else {
+                            Translation::Safety(Safety::reachable_invariant(
+                                &evaluator_clause,
+                                &context,
+                            )?)
+                        }
+                    } else if invariant_atom(&evaluator_clause).is_none()
+                        && is_safety_translated(&evaluator_clause)
+                    {
+                        Translation::Monitored(
+                            SafetyKeys::clause(&evaluator_clause, &context, subject_kind)
+                                .map_err(ItemRefusal::Translation)?,
+                        )
+                    } else {
+                        Translation::Safety(Safety::reachable_invariant(
+                            &evaluator_clause,
+                            &context,
+                        )?)
+                    };
+                    Ok((Some(instance), translation))
+                })
+                .collect()
+        }
+    }
+}
