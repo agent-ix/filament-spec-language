@@ -9,10 +9,18 @@ fn native_ready(
     stop: Option<u8>,
     consume: impl FnOnce(&mut Builder<'_, '_, '_>, usize, &DState, &Trajectory, &[Window]),
 ) {
+    native_ready_with_bound(stop, 3, consume)
+}
+
+fn native_ready_with_bound(
+    stop: Option<u8>,
+    legal_until: u64,
+    consume: impl FnOnce(&mut Builder<'_, '_, '_>, usize, &DState, &Trajectory, &[Window]),
+) {
     let world = crate::timed_world::mixed_due_draw_world_with(
         crate::timed_hand_models::PROFILES,
         false,
-        3,
+        legal_until,
         "delay M::Call::c ~ discrete { 0 ms: 1, 1 ms: 1 };\n",
     );
     let system = world.system();
@@ -224,4 +232,220 @@ fn complete_tick_policy_preserves_typed_stop_before_trying_another_assignment() 
             }
         });
     }
+}
+
+fn undefined_policy_world(free: &[&str], stop: u64) -> crate::timed_world::World {
+    let mut operations = vec![("a", &["phase"][..])];
+    operations.extend(free.iter().map(|name| (*name, &["phase"][..])));
+    let mut body = String::from(crate::timed_world::DENSE);
+    body.push_str("function quotient using v(divisor: Integer): Integer pure { 1 div divisor }\n");
+    for (name, _) in &operations {
+        body.push_str(&format!(
+            "pre Pre_{name} using v on M::Call::{name} {{ self.phase < {stop} }}\n\
+             post Post_{name} using v on M::Call::{name} {{ self.phase = pre(self.phase) + 1 }}\n",
+        ));
+    }
+    body.push_str(
+        "time invariant Ready when { self.phase = 0 } { self.x <= 3 ms }\n\
+        delay M::Call::a ~ discrete { 2 ms: 1, 3 ms: 1 };\n\
+        workload W on M { weight Call::a = 1;",
+    );
+    for name in free {
+        body.push_str(&format!("weight Call::{name} = 1;"));
+    }
+    body.push_str(&format!("}}\n\
+        probabilistic Q using inf on M over (c: M::Call) under W on origin {{\
+        long_run_fraction holds(quotient({stop} - c.phase) >= 0) weighted by delay <= rational(1,2) }}\n"));
+    crate::timed_world::world_with_mode(
+        &crate::timed_world::document(&["x"], &operations),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        &body,
+        filament_semantic_value::checking::CheckMode::Kernel,
+    )
+}
+
+fn native_undefined_policy(world: &crate::timed_world::World) -> UndefinedPath {
+    let system = world.system();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Q")
+        .unwrap();
+    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let initial = timed.initial().remove(0);
+    let cancel = Cancel::new();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &ExactProbLimits::default(),
+        &cancel,
+        Some(false),
+    )
+    .unwrap();
+    let mut state = DState {
+        model: initial.discrete().clone(),
+        activation: None,
+        clocks: builder
+            .digital(initial.clocks())
+            .unwrap_or_else(|_| panic!("original clocks")),
+        corner: None,
+        deadline: None,
+        tail: Tail::Running,
+        tied: Vec::new(),
+        residual: None,
+        window: None,
+    };
+    let truths = match builder
+        .truths_at(&mut state, 0, &[])
+        .unwrap_or_else(|_| panic!("original initial read"))
+    {
+        Ok(truths) => truths,
+        Err(_) => panic!("initial P is defined"),
+    };
+    let key = builder
+        .key_of(&state, 0, None, None)
+        .unwrap_or_else(|_| panic!("original initial key"));
+    let root = builder
+        .copy_state(&state)
+        .unwrap_or_else(|_| panic!("original root"));
+    let at = builder
+        .intern(
+            Target {
+                key,
+                state: root,
+                truths,
+                resolution: None,
+                trace_step: None,
+            },
+            None,
+            None,
+            0,
+        )
+        .unwrap_or_else(|_| panic!("original root admission"));
+    let trajectory = builder
+        .trajectory(&state)
+        .unwrap_or_else(|_| panic!("native trajectory"));
+    let windows = builder
+        .windows(&trajectory)
+        .unwrap_or_else(|_| panic!("original windows"));
+    let a = windows
+        .iter()
+        .find(|window| window.identity.operation.contains("Call/a"))
+        .unwrap();
+    let support = a.given.as_ref().unwrap();
+    let total = support
+        .iter()
+        .fold(zero(), |mass, (_, probability)| mass.add(probability));
+    let conditioned = support
+        .iter()
+        .map(|(ticks, probability)| (*ticks, probability.div(&total).unwrap()))
+        .collect();
+    match builder.free_delays_moves(at, &trajectory, vec![(a, conditioned)], &windows) {
+        Err(Halt::Undefined(path)) => *path,
+        _ => panic!("the native first undefined P is retained"),
+    }
+}
+
+#[trace("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-21")]
+#[test]
+fn complete_tick_policy_merges_disjoint_given_rows_at_the_first_undefined_post() {
+    let world = undefined_policy_world(&["b"], 1);
+    let path = native_undefined_policy(&world);
+    assert_eq!(path.steps.len(), 1);
+    assert_eq!(
+        path.probability,
+        one(),
+        "both positive Given rows yield this same original visible post"
+    );
+    assert_eq!(path.steps[0].probability, one());
+    assert_eq!(
+        path.read,
+        UndefinedRead::Predicate(super::super::PredicateRole::Target)
+    );
+    let Some(ProductAction::FreeDelays(rows)) = &path.steps[0].choice else {
+        panic!("whole policy")
+    };
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].given[0].1, 2);
+    assert_eq!(rows[1].given[0].1, 3);
+    assert!(rows
+        .iter()
+        .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(0)));
+}
+
+#[trace("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-21")]
+#[test]
+fn complete_tick_policy_conditions_each_visible_prefix_before_later_histories_diverge() {
+    let world = undefined_policy_world(&["b", "c", "d"], 2);
+    let path = native_undefined_policy(&world);
+    assert_eq!(path.steps.len(), 2);
+    assert_eq!(
+        path.steps[0].probability,
+        Rational::new(1_u64.into(), 3_u64.into()).unwrap(),
+        "both later second-operation histories contribute to the shared first prefix"
+    );
+    assert_eq!(
+        path.steps[1].probability,
+        Rational::new(1_u64.into(), 2_u64.into()).unwrap()
+    );
+    assert_eq!(
+        path.probability,
+        Rational::new(1_u64.into(), 6_u64.into()).unwrap(),
+        "sum Given/PM2 histories once; do not sum free assignments"
+    );
+    assert_ne!(path.steps[0].action, path.steps[1].action);
+    assert_eq!(path.position, 2);
+    assert_eq!(
+        path.read,
+        UndefinedRead::Predicate(super::super::PredicateRole::Target)
+    );
+}
+
+#[trace("FR-204-AC-20", "FR-196-AC-29", "FR-187-AC-3", "FR-202-AC-8")]
+#[test]
+fn complete_tick_policy_refuses_an_unobserved_positive_given_row_without_a_completion() {
+    native_ready_with_bound(None, 2, |builder, at, _, trajectory, windows| {
+        let b = windows
+            .iter()
+            .find(|window| window.identity.operation.contains("Call/b"))
+            .unwrap();
+        let c = windows
+            .iter()
+            .find(|window| window.identity.operation.contains("Call/c"))
+            .unwrap();
+        assert_eq!(b.delays.iter().copied().collect::<Vec<_>>(), vec![0, 1]);
+        let original = vec![b.identity.clone(), c.identity.clone()];
+        let free = vec![(
+            builder
+                .schedule_key(&b.identity)
+                .unwrap_or_else(|_| panic!("native B key")),
+            &b.identity,
+            b.delays.iter().copied().collect(),
+        )];
+        let good = builder
+            .first_complete_tick_row(trajectory, &original, &[(c.identity.clone(), 0)], &free)
+            .unwrap_or_else(|_| panic!("observed row is legal"));
+        assert_eq!(good.free[0].1, fsl_replay::FreeDelay::Tick(1));
+        let half = Rational::new(1_u64.into(), 2_u64.into()).unwrap();
+        match builder.free_delays_moves(
+            at,
+            trajectory,
+            vec![(c, vec![(0, half.clone()), (1, half)])],
+            windows,
+        ) {
+            Err(Halt::Refusal(ProductRefusal::NotMarkov(cause)))
+            | Err(Halt::Refusal(ProductRefusal::NotMarkovOutput(cause, _))) => {
+                assert_eq!(cause.post_states, 0);
+                assert!(cause.transition.operation.contains("Call/b"));
+            }
+            _ => panic!("one favorable Given row cannot supply the complete policy"),
+        }
+        assert!(
+            builder.time_locked.is_empty(),
+            "a missing legal policy cannot fabricate physical lock evidence"
+        );
+    });
 }
