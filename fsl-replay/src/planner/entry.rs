@@ -430,7 +430,9 @@ pub fn read_result_entry(
 /// Analyze carries the request index and kind at the item/request level and
 /// counterexample evidence beside its record. This adapter preserves the native
 /// record reader, while the caller must validate that evidence and bind the
-/// returned identity to its admitted operation.
+/// returned identity to its admitted operation. Only proved, refuted,
+/// inconclusive and incomplete terminal families are represented here;
+/// other native families refuse without coarsening their typed facts.
 ///
 /// # Errors
 /// Returns the original native record refusal, including unsupported native forms.
@@ -467,6 +469,27 @@ pub fn read_analyze_record(
     for name in ["request_index", "kind", "counterexample"] {
         if record.contains_key(name) {
             return Err(fault(&format!("/{name}"), EntryCause::UnknownMember));
+        }
+    }
+    match record
+        .get("result")
+        .and_then(Value::as_str)
+        .and_then(ResultValue::parse)
+    {
+        Some(
+            ResultValue::Proved
+            | ResultValue::Refuted
+            | ResultValue::Inconclusive
+            | ResultValue::Incomplete,
+        )
+        | None => {}
+        Some(_) => {
+            return Err(fault(
+                "/result",
+                EntryCause::UnsupportedFeature {
+                    feature: "native analyze terminal family".to_owned(),
+                },
+            ))
         }
     }
     let mut entry = record.clone();
