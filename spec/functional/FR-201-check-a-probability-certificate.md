@@ -1075,6 +1075,13 @@ change the bytes or interpretation of either existing probability profile.
   actions and edges; local offsets, action ordinals and model-only key
   aliases SHALL NOT substitute for them. No action/edge transport or formula
   AST is added to the certificate.
+- The acyclic profile's minimum and maximum objectives SHALL retain every
+  actual scheduler choice. One successor per draw SHALL NOT be interpreted
+  as one choice per state. The cyclic-DTMC exact-value check's single-choice
+  guard SHALL NOT reject an independently admitted acyclic minimum or maximum
+  document. Its exact all-row Bellman equalities, independently rederived
+  complete height ranking, initial threshold and retained document remain
+  required; this is not a bound-only or initial-value-only check.
 - Admit exact minimum AtLeast and maximum AtMost proofs, and either bound
   under a resolved workload; evaluate equality inclusively. Values SHALL
   be nonnegative exact rationals with no upper bound of 1. Retain the exact
