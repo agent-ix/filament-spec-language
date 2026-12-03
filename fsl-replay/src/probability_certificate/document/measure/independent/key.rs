@@ -4,8 +4,119 @@
 use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::key::MeasureProductKey;
 use fsl_eval::probabilistic::{Accumulator, Amount, MeasurePhase, MonitorState};
-use quire_canonical::{Encode, Error, Sink, Writer};
 use ix_trace_rs::implements;
+use quire_canonical::{Encode, Error, Sink, Writer};
+
+pub(super) fn encoding_error(error: Error) -> fsl_eval::simulation::model::ModelRestoreError {
+    use fsl_eval::simulation::{
+        model::{ModelKeyError, ModelRestoreError as Stop},
+        EncodingRefusal,
+    };
+    match error {
+        Error::ReservationDenied { .. } => Stop::Key(ModelKeyError::Denied),
+        Error::Allocation { requested } => {
+            Stop::Key(ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                requested,
+            }))
+        }
+        Error::Limit(limit) => Stop::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                limit.bound,
+                u128::from(limit.required),
+            ),
+        ))),
+        _ => Stop::Malformed("accumulator"),
+    }
+}
+
+/// Compare supplied reward/unit fields with the already selected native fields.
+pub(super) fn validate_descriptor(
+    reward: &crate::probability_certificate::document::ProbabilityRewardObjective,
+    descriptor: quire_canonical::NodeRef<'_>,
+    unit: quire_canonical::NodeRef<'_>,
+    max_bytes: u64,
+    budget: &mut dyn fsl_eval::simulation::model::ModelRestoreBudget,
+) -> Result<(), fsl_eval::simulation::model::ModelRestoreError> {
+    use fsl_eval::simulation::model::{
+        ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop,
+    };
+    use std::cell::RefCell;
+    struct Reservation<'a, 'b>(&'a RefCell<&'b mut dyn ModelRestoreBudget>);
+    impl quire_canonical::Reservation for Reservation<'_, '_> {
+        fn reserve(&mut self, bytes: usize) -> Result<(), quire_canonical::ReservationDenied> {
+            self.0
+                .borrow_mut()
+                .reserve(bytes)
+                .map_err(|_| quire_canonical::ReservationDenied)
+        }
+    }
+    struct Descriptor<'a, 'b, 'c> {
+        reward: &'a crate::probability_certificate::document::ProbabilityRewardObjective,
+        unit: bool,
+        budget: &'b RefCell<&'c mut dyn ModelRestoreBudget>,
+        max_bytes: u64,
+    }
+    impl Encode for Descriptor<'_, '_, '_> {
+        fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
+            if self.unit {
+                fsl_foundation::scalar_wire::unit(
+                    self.reward.unit.as_ref(),
+                    writer,
+                    |value, writer| {
+                        let mut budget = self.budget.borrow_mut();
+                        budget
+                            .integer(value)
+                            .map_err(|_| Error::ReservationDenied { requested: 0 })?;
+                        fsl_foundation::scalar_wire::integer(
+                            value,
+                            self.max_bytes,
+                            Some(&mut **budget),
+                            writer,
+                        )
+                    },
+                )
+            } else {
+                writer.begin_array()?;
+                fsl_foundation::node_wire::encode_node_key(&self.reward.model, writer)?;
+                writer.string(self.reward.name.as_str())?;
+                writer.end_array()
+            }
+        }
+    }
+    let budget = RefCell::new(budget);
+    for (actual, is_unit) in [(descriptor, false), (unit, true)] {
+        let expected = Descriptor {
+            reward,
+            unit: is_unit,
+            budget: &budget,
+            max_bytes,
+        };
+        let actual = super::super::super::writer::encode_admitted(
+            &actual,
+            max_bytes,
+            &mut Reservation(&budget),
+        )
+        .map_err(encoding_error)?;
+        let expected = super::super::super::writer::encode_admitted(
+            &expected,
+            max_bytes,
+            &mut Reservation(&budget),
+        )
+        .map_err(encoding_error)?;
+        budget
+            .borrow_mut()
+            .work(
+                u64::try_from(actual.len().min(expected.len()).saturating_add(1))
+                    .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
+            )
+            .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        if actual != expected {
+            return Err(Stop::Malformed("accumulator"));
+        }
+    }
+    Ok(())
+}
 
 #[implements("FR-196-AC-6", "FR-196-AC-7")]
 pub(in crate::probability_certificate) fn validate(

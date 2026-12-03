@@ -6,8 +6,139 @@ use filament_exact::{
 };
 use fsl_eval::probabilistic::{Accumulator, MeasurePlan, MonitorState};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop};
-use quire_canonical::{Node, NodeRef};
 use ix_trace_rs::implements;
+use quire_canonical::{Node, NodeRef};
+
+/// Validate the finite control before any supplied key reaches graph membership.
+/// The caller subsequently joins this objective to the checked claim.
+pub(in crate::probability_certificate) fn preflight(
+    objective: &super::super::MeasureObjective,
+    control: NodeRef<'_>,
+    accumulator: NodeRef<'_>,
+    max_bytes: u64,
+    budget: &mut dyn ModelRestoreBudget,
+) -> Result<(), Stop> {
+    if matches!(objective.kind, "fraction" | "weighted-fraction") {
+        let weighted = objective.kind == "weighted-fraction";
+        if weighted != objective.reward.is_some() {
+            return Err(Stop::Malformed("control"));
+        }
+        let plan = MeasurePlan::Fraction {
+            window: objective.window,
+            weight: objective.reward.as_ref().map(|reward| &reward.name),
+        };
+        fraction_control(&plan, control, accumulator, max_bytes, budget)?;
+        if let Some(reward) = &objective.reward {
+            let [_, descriptor, unit, _, _] = parts::<5>(accumulator)?;
+            super::key::validate_descriptor(reward, descriptor, unit, max_bytes, budget)?;
+        }
+        return Ok(());
+    }
+    budget
+        .work(1)
+        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    budget
+        .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
+        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    let [tag, remaining, phase] = parts::<3>(control)?;
+    let remaining = count(remaining, budget)?;
+    let phase = text(phase)?;
+    if text(tag)? != "measure" || remaining > objective.window {
+        return Err(Stop::Malformed("control"));
+    }
+    let expected_activation = match phase {
+        "inactive" if remaining > 0 => false,
+        "unactivated" if remaining == 0 => false,
+        "active" if remaining > 0 => true,
+        "complete" => true,
+        "censored" if remaining == 0 => true,
+        _ => return Err(Stop::Malformed("control")),
+    };
+    let (activated, amount) = match objective.kind {
+        "steps" if objective.reward.is_none() => {
+            let [tag, activated, amount] = parts::<3>(accumulator)?;
+            if text(tag)? != "steps" {
+                return Err(Stop::Malformed("accumulator"));
+            }
+            (activated, amount)
+        }
+        "accumulate" if objective.reward.is_some() => {
+            let [tag, activated, descriptor, unit, amount] = parts::<5>(accumulator)?;
+            if text(tag)? != "reward" {
+                return Err(Stop::Malformed("accumulator"));
+            }
+            super::key::validate_descriptor(
+                objective
+                    .reward
+                    .as_ref()
+                    .ok_or(Stop::Malformed("accumulator"))?,
+                descriptor,
+                unit,
+                max_bytes,
+                budget,
+            )?;
+            (activated, amount)
+        }
+        _ => return Err(Stop::Malformed("accumulator")),
+    };
+    if !matches!(activated.node(), Node::Bool(actual) if actual == expected_activation) {
+        return Err(Stop::Malformed("control"));
+    }
+    if let Node::Array(items) = amount.node() {
+        if items.len() == 1 {
+            let [tag] = parts::<1>(amount)?;
+            return match text(tag)? {
+                "censored" if phase == "censored" => Ok(()),
+                "above-bound" if expected_activation && phase != "censored" => Ok(()),
+                _ => Err(Stop::Malformed("accumulator")),
+            };
+        }
+    }
+    if phase == "censored" {
+        return Err(Stop::Malformed("accumulator"));
+    }
+    let amount = if objective.kind == "steps" {
+        Rational::from_integer(integer(amount, budget)?)
+    } else {
+        rational(amount, max_bytes, budget)?
+    };
+    if !expected_activation && !amount.is_zero() {
+        return Err(Stop::Malformed("accumulator"));
+    }
+    if expected_activation {
+        let threshold = objective
+            .threshold
+            .as_ref()
+            .ok_or(Stop::Malformed("control"))?;
+        if !completed(filament_exact::order_numbers(
+            OrderingOperator::LessOrEqual,
+            OrderedOperands::Rationals(&amount, threshold),
+            budget.meter(),
+        ))? {
+            return Err(Stop::Malformed("accumulator"));
+        }
+    }
+    Ok(())
+}
+
+fn count(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<u64, Stop> {
+    let value = text(node)?;
+    budget
+        .work(u64::try_from(value.len()).map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?)
+        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    canonical_integer(value)?;
+    value.parse().map_err(|_| Stop::Malformed("control"))
+}
+
+fn canonical_integer(value: &str) -> Result<(), Stop> {
+    if value.is_empty()
+        || value.len() > 1 && value.starts_with('0')
+        || !value.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        return Err(Stop::Malformed("accumulator"));
+    }
+    Ok(())
+}
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-196-AC-9")]
@@ -15,6 +146,7 @@ pub(in crate::probability_certificate) fn fraction_control(
     plan: &MeasurePlan<'_>,
     control: NodeRef<'_>,
     accumulator: NodeRef<'_>,
+    max_bytes: u64,
     budget: &mut dyn ModelRestoreBudget,
 ) -> Result<(MonitorState, Accumulator), Stop> {
     let MeasurePlan::Fraction { window, weight } = plan else {
@@ -30,9 +162,7 @@ pub(in crate::probability_certificate) fn fraction_control(
     if text(tag)? != "fraction" {
         return Err(Stop::Malformed("control"));
     }
-    let remaining: u64 = text(remaining)?
-        .parse()
-        .map_err(|_| Stop::Malformed("control"))?;
+    let remaining = count(remaining, budget)?;
     let positions = window.checked_add(1).ok_or(Stop::Malformed("control"))?;
     if remaining > positions
         || text(phase)?
@@ -50,12 +180,8 @@ pub(in crate::probability_certificate) fn fraction_control(
             if text(tag)? != "count-fraction" {
                 return Err(Stop::Malformed("control"));
             }
-            let true_count: u64 = text(truths)?
-                .parse()
-                .map_err(|_| Stop::Malformed("control"))?;
-            let position_count: u64 = text(count)?
-                .parse()
-                .map_err(|_| Stop::Malformed("control"))?;
+            let true_count = self::count(truths, budget)?;
+            let position_count = self::count(count, budget)?;
             if true_count > position_count
                 || position_count.checked_add(remaining) != Some(positions)
             {
@@ -71,8 +197,8 @@ pub(in crate::probability_certificate) fn fraction_control(
             if text(tag)? != "weighted-fraction" {
                 return Err(Stop::Malformed("control"));
             }
-            let true_sum = rational(truths, budget)?;
-            let total_sum = rational(total, budget)?;
+            let true_sum = rational(truths, max_bytes, budget)?;
+            let total_sum = rational(total, max_bytes, budget)?;
             let zero = Rational::from_integer(Integer::zero());
             for (left, right) in [(&zero, &true_sum), (&true_sum, &total_sum)] {
                 if !completed(filament_exact::order_numbers(
@@ -98,16 +224,17 @@ pub(in crate::probability_certificate) fn fraction_control(
 }
 
 fn parts<const N: usize>(node: NodeRef<'_>) -> Result<[NodeRef<'_>; N], Stop> {
-    let Node::Array(items) = node.node() else {
+    let Node::Array(mut items) = node.node() else {
         return Err(Stop::Malformed("control"));
     };
     if items.len() != N {
         return Err(Stop::Malformed("control"));
     }
-    items
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|_| Stop::Malformed("control"))
+    let mut parts = [node; N];
+    for part in &mut parts {
+        *part = items.next().ok_or(Stop::Malformed("control"))?;
+    }
+    Ok(parts)
 }
 
 fn text(node: NodeRef<'_>) -> Result<&str, Stop> {
@@ -136,6 +263,7 @@ fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Int
     budget
         .reserve(text.len().saturating_mul(4))
         .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    canonical_integer(text)?;
     let value = text.parse().map_err(|_| Stop::Malformed("accumulator"))?;
     budget
         .integer(&value)
@@ -143,13 +271,37 @@ fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Int
     Ok(value)
 }
 
-fn rational(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Rational, Stop> {
+fn rational(
+    node: NodeRef<'_>,
+    max_bytes: u64,
+    budget: &mut dyn ModelRestoreBudget,
+) -> Result<Rational, Stop> {
     let [numerator, denominator] = parts::<2>(node)?;
+    let original_numerator = text(numerator)?;
+    let original_denominator = text(denominator)?;
     let numerator = Rational::from_integer(integer(numerator, budget)?);
     let denominator = Rational::from_integer(integer(denominator, budget)?);
-    completed(filament_exact::evaluate_rational_arithmetic(
+    let value = completed(filament_exact::evaluate_rational_arithmetic(
         RationalArithmetic::Divide(&numerator, &denominator),
         None,
         budget.meter(),
-    ))
+    ))?;
+    for (value, original) in [
+        (value.numerator(), original_numerator),
+        (value.denominator(), original_denominator),
+    ] {
+        let canonical =
+            fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *budget))
+                .map_err(super::key::encoding_error)?;
+        budget
+            .work(
+                u64::try_from(original.len())
+                    .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
+            )
+            .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        if canonical != original {
+            return Err(Stop::Malformed("accumulator"));
+        }
+    }
+    Ok(value)
 }

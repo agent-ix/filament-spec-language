@@ -646,9 +646,14 @@ fn restore_named(
     let model = system
         .restore_state_key_with_budget(&raw, identity, &mut admission, cancel)
         .map_err(|error| restore_error(error, &mut admission, cancel))?;
-    let (control, accumulator) =
-        independent::restore::fraction_control(&plan.control, parts[5], parts[6], &mut admission)
-            .map_err(|error| restore_error(error, &mut admission, cancel))?;
+    let (control, accumulator) = independent::restore::fraction_control(
+        &plan.control,
+        parts[5],
+        parts[6],
+        limits.bytes,
+        &mut admission,
+    )
+    .map_err(|error| restore_error(error, &mut admission, cancel))?;
     let pending = if matches!(parts[7].node(), Node::Null) {
         None
     } else {
@@ -1441,8 +1446,10 @@ fn distribution_error(
 
 fn decode_state(
     text: &str,
+    objective: &MeasureObjective,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
     storage: &mut u64,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     poll(cancel)?;
@@ -1496,6 +1503,9 @@ fn decode_state(
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
+    let mut admission = ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+    independent::restore::preflight(objective, parts[5], parts[6], limits.bytes, &mut admission)
+        .map_err(|error| restore_error(error, &mut admission, cancel))?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -1606,7 +1616,7 @@ fn read_wire(
     }
     let mut values = Vec::new();
     for row in wire.values {
-        let state = decode_state(&row.state, limits, cancel, storage)?;
+        let state = decode_state(&row.state, &objective, limits, cancel, meter, storage)?;
         let value = parse_rational(row.value, meter)?;
         if values
             .last()
@@ -1626,7 +1636,7 @@ fn read_wire(
     }
     let mut ranking = Vec::new();
     for row in wire.ranking {
-        let state = decode_state(&row.state, limits, cancel, storage)?;
+        let state = decode_state(&row.state, &objective, limits, cancel, meter, storage)?;
         if row.rank > MAX_COUNT
             || ranking
                 .last()
