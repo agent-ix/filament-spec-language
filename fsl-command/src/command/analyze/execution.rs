@@ -31,7 +31,12 @@ pub enum AnalyzeMeaningError {
 
 pub(super) enum Package<'a> {
     Source(&'a CheckedPackage),
-    Admitted(&'a CheckedPackageV2, &'a [u8], &'a [DependencyArtifact], &'a fsl_package::BarePackage<'a>),
+    Admitted(
+        &'a CheckedPackageV2,
+        &'a [u8],
+        &'a [DependencyArtifact],
+        &'a fsl_package::BarePackage<'a>,
+    ),
 }
 
 pub(super) struct AnalyzeInputs<'a> {
@@ -46,10 +51,15 @@ pub(super) struct AnalyzeInputs<'a> {
 
 impl<'a> AnalyzeInputs<'a> {
     pub(super) fn source(package: &'a CheckedPackage, routed: &'a RoutedItems) -> Self {
-        Self { package: Package::Source(package), documents: &routed.documents,
-            limits: routed.limits, certification: routed.certification,
-            selections: routed.items.as_deref().unwrap_or_default(), subject: &routed.subject,
-            invocation: routed.invocation.as_ref() }
+        Self {
+            package: Package::Source(package),
+            documents: &routed.documents,
+            limits: routed.limits,
+            certification: routed.certification,
+            selections: routed.items.as_deref().unwrap_or_default(),
+            subject: &routed.subject,
+            invocation: routed.invocation.as_ref(),
+        }
     }
 
     pub(super) fn package(
@@ -64,25 +74,54 @@ impl<'a> AnalyzeInputs<'a> {
         subject: &'a SubjectSelection,
         invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Self {
-        Self { package: Package::Admitted(package, bytes, dependencies, native), documents,
-            limits, certification, selections, subject, invocation }
+        Self {
+            package: Package::Admitted(package, bytes, dependencies, native),
+            documents,
+            limits,
+            certification,
+            selections,
+            subject,
+            invocation,
+        }
     }
 
     pub(super) fn required(&self, index: u64) -> bool {
-        usize::try_from(index).ok().and_then(|index| self.selections.get(index))
-            .and_then(|selection| selection.required).unwrap_or(true)
+        usize::try_from(index)
+            .ok()
+            .and_then(|index| self.selections.get(index))
+            .and_then(|selection| selection.required)
+            .unwrap_or(true)
     }
 
     pub(super) fn validate_reached_limit(
-        &self, request: &serde_json::Value, reached: &fsl_replay::planner::LimitFacts,
+        &self,
+        request: &serde_json::Value,
+        reached: &fsl_replay::planner::LimitFacts,
         provider: &fsl_route::BackendDescriptor,
     ) -> Result<(), super::persisted::AnalyzeReadError> {
-        let expected = ["check", "temporal", "hybrid", "probabilistic"].iter().find_map(|family| {
-            request.get(*family)?.get("limits")?.get(&reached.limit)?.as_u64()
-        }).or_else(|| meaning_settings(&self.limits).get(reached.setting.as_str()).copied())
-            .or_else(|| (reached.limit == "max_cases").then(|| provider.max_cases().map(std::num::NonZeroU64::get)).flatten());
+        let expected = ["check", "temporal", "hybrid", "probabilistic"]
+            .iter()
+            .find_map(|family| {
+                request
+                    .get(*family)?
+                    .get("limits")?
+                    .get(&reached.limit)?
+                    .as_u64()
+            })
+            .or_else(|| {
+                meaning_settings(&self.limits)
+                    .get(reached.setting.as_str())
+                    .copied()
+            })
+            .or_else(|| {
+                (reached.limit == "max_cases")
+                    .then(|| provider.max_cases().map(std::num::NonZeroU64::get))
+                    .flatten()
+            });
         if expected.is_some_and(|expected| expected != reached.value) {
-            return Err(super::persisted::AnalyzeReadError::Context("/items/record/cause/value"));
+            return Err(super::persisted::AnalyzeReadError::Context(
+                "/items/record/cause/value",
+            ));
         }
         Ok(())
     }
@@ -90,22 +129,36 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn wire_graph(&self) -> Result<fsl_semantics::check::wire_id::WireGraph, String> {
         match &self.package {
             Package::Source(package) => {
-                let emission = package.remembered_emission().ok_or_else(|| "no complete emission".to_owned())?;
-                fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+                let emission = package
+                    .remembered_emission()
+                    .ok_or_else(|| "no complete emission".to_owned())?;
+                fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+                    emission.package().bytes(),
+                )
             }
-            Package::Admitted(_, bytes, _, _) => fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes),
+            Package::Admitted(_, bytes, _, _) => {
+                fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes)
+            }
         }
     }
 
     pub(super) fn package_identity(&self, max_bytes: u64) -> Result<String, AnalyzeMeaningError> {
         let identity = match &self.package {
-            Package::Source(package) => package.remembered_emission()
-                .ok_or(AnalyzeMeaningError::Unavailable)?.package().identity().clone(),
+            Package::Source(package) => package
+                .remembered_emission()
+                .ok_or(AnalyzeMeaningError::Unavailable)?
+                .package()
+                .identity()
+                .clone(),
             Package::Admitted(package, _, _, _) => ContractSourceV1 {
-                name: package.name().into(), lock: package.lock().clone(),
+                name: package.name().into(),
+                lock: package.lock().clone(),
             },
         };
-        Ok(String::from_utf8(quire_canonical::to_vec(&identity, Limits::new(max_bytes))?)?)
+        Ok(String::from_utf8(quire_canonical::to_vec(
+            &identity,
+            Limits::new(max_bytes),
+        )?)?)
     }
 
     pub(super) fn canonical_request(
@@ -114,95 +167,200 @@ impl<'a> AnalyzeInputs<'a> {
         sources: &crate::Sources,
         max_bytes: u64,
     ) -> Result<Vec<u8>, AnalyzeMeaningError> {
-        if self.selections.iter().any(|selection| selection.simulation.is_some())
-            || (!self.selections.is_empty() && selected.requests().len() != self.selections.len()) {
+        if self
+            .selections
+            .iter()
+            .any(|selection| selection.simulation.is_some())
+            || (!self.selections.is_empty() && selected.requests().len() != self.selections.len())
+        {
             return Err(AnalyzeMeaningError::Unavailable);
         }
         let emission = match self.package {
-            Package::Source(package) => Some(package.remembered_emission().ok_or(AnalyzeMeaningError::Unavailable)?),
+            Package::Source(package) => Some(
+                package
+                    .remembered_emission()
+                    .ok_or(AnalyzeMeaningError::Unavailable)?,
+            ),
             Package::Admitted(_, _, _, _) => None,
         };
         let (package, dependencies) = match &self.package {
             Package::Source(package) => (
-                emission.as_ref().ok_or(AnalyzeMeaningError::Unavailable)?.package().bytes(),
-                package.dependencies().iter().map(|(identity, package)| {
-                    let emission = package.remembered_emission().ok_or(AnalyzeMeaningError::Unavailable)?;
-                    Ok((identity.as_str(), emission))
-                }).collect::<Result<Vec<_>, AnalyzeMeaningError>>()?,
+                emission
+                    .as_ref()
+                    .ok_or(AnalyzeMeaningError::Unavailable)?
+                    .package()
+                    .bytes(),
+                package
+                    .dependencies()
+                    .iter()
+                    .map(|(identity, package)| {
+                        let emission = package
+                            .remembered_emission()
+                            .ok_or(AnalyzeMeaningError::Unavailable)?;
+                        Ok((identity.as_str(), emission))
+                    })
+                    .collect::<Result<Vec<_>, AnalyzeMeaningError>>()?,
             ),
             Package::Admitted(_, bytes, _, _) => (*bytes, Vec::new()),
         };
         let dependency_content = match &self.package {
-            Package::Source(_) => dependencies.iter().map(|(identity, emission)| Content {
-                authority: "", identity, bytes: emission.package().bytes(),
-            }).collect(),
-            Package::Admitted(_, _, dependencies, _) => dependencies.iter().map(|dependency| Content {
-                authority: "", identity: &dependency.identity, bytes: &dependency.bytes,
-            }).collect(),
+            Package::Source(_) => dependencies
+                .iter()
+                .map(|(identity, emission)| Content {
+                    authority: "",
+                    identity,
+                    bytes: emission.package().bytes(),
+                })
+                .collect(),
+            Package::Admitted(_, _, dependencies, _) => dependencies
+                .iter()
+                .map(|dependency| Content {
+                    authority: "",
+                    identity: &dependency.identity,
+                    bytes: &dependency.bytes,
+                })
+                .collect(),
         };
-        let sources = sources.as_slice().iter().map(|source| Content {
-            authority: source.reference().authority(), identity: source.reference().identity(),
-            bytes: source.text().as_bytes(),
-        }).collect();
-        let documents = self.documents.iter().map(|(identity, bytes)| Content {
-            authority: &identity.authority, identity: &identity.identity, bytes,
-        }).collect();
+        let sources = sources
+            .as_slice()
+            .iter()
+            .map(|source| Content {
+                authority: source.reference().authority(),
+                identity: source.reference().identity(),
+                bytes: source.text().as_bytes(),
+            })
+            .collect();
+        let documents = self
+            .documents
+            .iter()
+            .map(|(identity, bytes)| Content {
+                authority: &identity.authority,
+                identity: &identity.identity,
+                bytes,
+            })
+            .collect();
         let settings = meaning_settings(&self.limits);
-        let required = selected.requests().iter().map(|request| request["request_index"].as_u64()
-            .and_then(|index| usize::try_from(index).ok()).and_then(|index| self.selections.get(index))
-            .and_then(|selection| selection.required).unwrap_or(true)).collect();
-        let declared = self.selections.iter().map(|selection| DeclaredMeaning {
-            claim: selection.claim.as_deref(), kind: selection.kind.as_deref(), backend: selection.backend.as_deref(),
-            options: selection.options.as_ref(), correspondence: selection.correspondence.as_ref(),
-            premises: selection.premises.as_ref(), assessed_root: selection.assessed_root.as_ref(),
-            effect_decisions: selection.effect_decisions.as_ref(), population: selection.population.as_ref(),
-            assessment: selection.assessment.map(|mode| mode.word()),
-        }).collect();
-        let fingerprint = self.limits.model_check_search.fingerprint.map(|fingerprint| Fingerprint {
-            bits: fingerprint.bits.get(), seed: fingerprint.seed.to_hex(),
-        });
+        let required = selected
+            .requests()
+            .iter()
+            .map(|request| {
+                request["request_index"]
+                    .as_u64()
+                    .and_then(|index| usize::try_from(index).ok())
+                    .and_then(|index| self.selections.get(index))
+                    .and_then(|selection| selection.required)
+                    .unwrap_or(true)
+            })
+            .collect();
+        let declared = self
+            .selections
+            .iter()
+            .map(|selection| DeclaredMeaning {
+                claim: selection.claim.as_deref(),
+                kind: selection.kind.as_deref(),
+                backend: selection.backend.as_deref(),
+                options: selection.options.as_ref(),
+                correspondence: selection.correspondence.as_ref(),
+                premises: selection.premises.as_ref(),
+                assessed_root: selection.assessed_root.as_ref(),
+                effect_decisions: selection.effect_decisions.as_ref(),
+                population: selection.population.as_ref(),
+                assessment: selection.assessment.map(|mode| mode.word()),
+            })
+            .collect();
+        let fingerprint = self
+            .limits
+            .model_check_search
+            .fingerprint
+            .map(|fingerprint| Fingerprint {
+                bits: fingerprint.bits.get(),
+                seed: fingerprint.seed.to_hex(),
+            });
         let subject = self.subject.canonical_subject(max_bytes)?;
-        let memory = self.subject.memory.iter().map(|selection| Memory {
-            parallel: selection.parallel.as_str(), model: selection.model.label(),
-        }).collect();
-        let invocation = self.invocation.map(|invocation| vec![invocation.authority.as_str(),
-            invocation.identity.as_str(), invocation.revision_namespace.as_str(), invocation.revision.as_str()]);
+        let memory = self
+            .subject
+            .memory
+            .iter()
+            .map(|selection| Memory {
+                parallel: selection.parallel.as_str(),
+                model: selection.model.label(),
+            })
+            .collect();
+        let invocation = self.invocation.map(|invocation| {
+            vec![
+                invocation.authority.as_str(),
+                invocation.identity.as_str(),
+                invocation.revision_namespace.as_str(),
+                invocation.revision.as_str(),
+            ]
+        });
         let diagnostics = self.limits.diagnostics.map(|grant| DiagnosticMeaning {
-            retained_bytes: grant.retained_bytes, max_candidates: grant.max_candidates,
-            scalar: fsl_replay::AccountingLimits(grant.scalar_limits).bounds().into_iter()
-                .map(|(setting, bound)| (setting.name(), bound)).collect(),
+            retained_bytes: grant.retained_bytes,
+            max_candidates: grant.max_candidates,
+            scalar: fsl_replay::AccountingLimits(grant.scalar_limits)
+                .bounds()
+                .into_iter()
+                .map(|(setting, bound)| (setting.name(), bound))
+                .collect(),
         });
         let meaning = Meaning {
-            package, dependencies: dependency_content, sources, documents,
-            requests: selected.requests(), settings,
-            required, require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
-            fingerprint, spill: self.limits.model_check_search.spill_memory_ceiling_bytes,
-            subject: &subject, memory, invocation, diagnostics, declared,
+            package,
+            dependencies: dependency_content,
+            sources,
+            documents,
+            requests: selected.requests(),
+            settings,
+            required,
+            require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
+            fingerprint,
+            spill: self.limits.model_check_search.spill_memory_ceiling_bytes,
+            subject: &subject,
+            memory,
+            invocation,
+            diagnostics,
+            declared,
         };
         Ok(quire_canonical::to_vec(&meaning, Limits::new(max_bytes))?)
     }
 }
 
 #[derive(Serialize, FixedShape)]
-struct Content<'a> { authority: &'a str, identity: &'a str, bytes: &'a [u8] }
+struct Content<'a> {
+    authority: &'a str,
+    identity: &'a str,
+    bytes: &'a [u8],
+}
 
 #[derive(Serialize, FixedShape)]
-struct Fingerprint { bits: u8, seed: String }
+struct Fingerprint {
+    bits: u8,
+    seed: String,
+}
 
 #[derive(Serialize, FixedShape)]
-struct Memory<'a> { parallel: &'a str, model: &'a str }
+struct Memory<'a> {
+    parallel: &'a str,
+    model: &'a str,
+}
 
 #[derive(Serialize, FixedShape)]
 struct DiagnosticMeaning {
-    retained_bytes: u64, max_candidates: u64, scalar: BTreeMap<&'static str, u64>,
+    retained_bytes: u64,
+    max_candidates: u64,
+    scalar: BTreeMap<&'static str, u64>,
 }
 
 struct DeclaredMeaning<'a> {
-    claim: Option<&'a str>, kind: Option<&'a str>, backend: Option<&'a str>,
+    claim: Option<&'a str>,
+    kind: Option<&'a str>,
+    backend: Option<&'a str>,
     options: Option<&'a BTreeMap<String, String>>,
-    correspondence: Option<&'a serde_json::Value>, premises: Option<&'a serde_json::Value>,
-    assessed_root: Option<&'a serde_json::Value>, effect_decisions: Option<&'a serde_json::Value>,
-    population: Option<&'a serde_json::Value>, assessment: Option<&'a str>,
+    correspondence: Option<&'a serde_json::Value>,
+    premises: Option<&'a serde_json::Value>,
+    assessed_root: Option<&'a serde_json::Value>,
+    effect_decisions: Option<&'a serde_json::Value>,
+    population: Option<&'a serde_json::Value>,
+    assessment: Option<&'a str>,
 }
 
 struct Meaning<'a> {
@@ -224,11 +382,23 @@ struct Meaning<'a> {
 }
 
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
-    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.accounting).bounds()
-        .into_iter().map(|(setting, bound)| (setting.name(), bound)).collect();
-    for group in [limits.observation.bounds(), limits.normalization.bounds(), limits.emit.bounds(),
-        limits.read.bounds(), limits.replay.bounds()] {
-        settings.extend(group.into_iter().map(|(setting, bound)| (setting.name(), bound)));
+    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.accounting)
+        .bounds()
+        .into_iter()
+        .map(|(setting, bound)| (setting.name(), bound))
+        .collect();
+    for group in [
+        limits.observation.bounds(),
+        limits.normalization.bounds(),
+        limits.emit.bounds(),
+        limits.read.bounds(),
+        limits.replay.bounds(),
+    ] {
+        settings.extend(
+            group
+                .into_iter()
+                .map(|(setting, bound)| (setting.name(), bound)),
+        );
     }
     settings.extend([
         ("expansion.max_candidates", limits.expansion.max_candidates),
@@ -236,11 +406,18 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
         ("explore.transitions", limits.simulation.max_transitions),
         ("simulation.max_steps", limits.simulation.max_steps),
         ("position_limit", limits.position_limit),
-        ("observation.post_state_witness", u64::from(matches!(limits.observation.post_state,
-            fsl_semantics::model::observation::PostStateRange::Witness))),
+        (
+            "observation.post_state_witness",
+            u64::from(matches!(
+                limits.observation.post_state,
+                fsl_semantics::model::observation::PostStateRange::Witness
+            )),
+        ),
     ]);
     for setting in fsl_analyze::analyze::ENGINE_SETTINGS {
-        if let Some(bound) = limits.engines.get(setting) { settings.insert(setting.name(), bound); }
+        if let Some(bound) = limits.engines.get(setting) {
+            settings.insert(setting.name(), bound);
+        }
     }
     settings
 }
@@ -254,12 +431,17 @@ impl Encode for DeclaredMeaning<'_> {
         )+ }; }
         field!(claim, kind, backend, options, assessment);
         for (name, value) in [
-            ("correspondence", self.correspondence), ("premises", self.premises),
-            ("assessed_root", self.assessed_root), ("effect_decisions", self.effect_decisions),
+            ("correspondence", self.correspondence),
+            ("premises", self.premises),
+            ("assessed_root", self.assessed_root),
+            ("effect_decisions", self.effect_decisions),
             ("population", self.population),
         ] {
             writer.name(name)?;
-            match value { Some(value) => value.encode_into(writer)?, None => writer.null()? }
+            match value {
+                Some(value) => value.encode_into(writer)?,
+                None => writer.null()?,
+            }
         }
         writer.end_object()
     }
@@ -272,15 +454,32 @@ impl Encode for Meaning<'_> {
             writer.name(stringify!($name))?;
             writer.serialize(&self.$name)?;
         )+ }; }
-        field!(package, dependencies, sources, documents, settings, required,
-            require_certified, fingerprint, spill, subject, memory, invocation, diagnostics);
+        field!(
+            package,
+            dependencies,
+            sources,
+            documents,
+            settings,
+            required,
+            require_certified,
+            fingerprint,
+            spill,
+            subject,
+            memory,
+            invocation,
+            diagnostics
+        );
         writer.name("requests")?;
         writer.begin_array()?;
-        for request in self.requests { request.encode_into(writer)?; }
+        for request in self.requests {
+            request.encode_into(writer)?;
+        }
         writer.end_array()?;
         writer.name("declared")?;
         writer.begin_array()?;
-        for selection in &self.declared { selection.encode_into(writer)?; }
+        for selection in &self.declared {
+            selection.encode_into(writer)?;
+        }
         writer.end_array()?;
         writer.end_object()
     }

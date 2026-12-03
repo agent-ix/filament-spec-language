@@ -329,13 +329,18 @@ pub fn check_value(
 /// Preserves the native domain, evaluation and budget refusal.
 #[cfg(feature = "test-support")]
 pub fn check_value_target(
-    target: &ValueTarget<'_>, budget: NonZeroU64, cancel: &Cancel,
+    target: &ValueTarget<'_>,
+    budget: NonZeroU64,
+    cancel: &Cancel,
 ) -> Result<ValueOutcome, ValueRefusal> {
     check_target(target, None, budget, cancel)
 }
 
 fn check_target(
-    target: &ValueTarget<'_>, reported: Option<&[Value]>, budget: NonZeroU64, cancel: &Cancel,
+    target: &ValueTarget<'_>,
+    reported: Option<&[Value]>,
+    budget: NonZeroU64,
+    cancel: &Cancel,
 ) -> Result<ValueOutcome, ValueRefusal> {
     let form = target.form();
     let budget = budget.get();

@@ -627,7 +627,15 @@ pub(crate) fn analyze_bound<'a>(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
-    with_analyze_bound(analysis, binding, provision, requested, components, execution, |execute| execute())?
+    with_analyze_bound(
+        analysis,
+        binding,
+        provision,
+        requested,
+        components,
+        execution,
+        |execute| execute(),
+    )?
 }
 
 pub(crate) fn with_analyze_bound<'a, R>(
@@ -637,14 +645,15 @@ pub(crate) fn with_analyze_bound<'a, R>(
     requested: &[NegotiatedItem],
     components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
     execution: AnalyzeExecution<'_>,
-    visit: impl FnOnce(Box<dyn FnOnce() -> Result<
-        fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
-        fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
-    > + '_>) -> R,
-) -> Result<
-    R,
-    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
-> {
+    visit: impl FnOnce(
+        Box<
+            dyn FnOnce() -> Result<
+                    fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+                    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+                > + '_,
+        >,
+    ) -> R,
+) -> Result<R, fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>> {
     let AnalyzeExecution {
         engines,
         limits,
@@ -826,41 +835,41 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
     let execute = Box::new(|| {
-    let settled = super::analyze_items(engines, items, cancel, certification);
-    let aggregate = super::aggregate(&requirements, &settled);
-    let details = settled.iter().map(super::ItemDetail::of).collect();
-    let protocol_conformance = settled
-        .iter()
-        .filter_map(|record| {
-            record
-                .protocol_conformance
-                .clone()
-                .map(|output| (record.request_index, output))
-        })
-        .collect();
-    let closed_form = settled
-        .iter()
-        .filter_map(|record| {
-            record
-                .closed_form
-                .as_deref()
-                .map(|outcome| (record.request_index, outcome.clone()))
-        })
-        .collect();
-    let (records, counterexamples) = super::split_records(settled, package);
-    Ok(Staged::new(super::AnalyzeOutcome {
-        records,
-        counterexamples,
-        aggregate,
-        details,
-        protocol_conformance,
-        closed_form,
-        graphs: super::DocumentGraphs {
-            own,
-            dependencies: dependency_graphs,
-            unavailable_nodes,
-        },
-    }))
+        let settled = super::analyze_items(engines, items, cancel, certification);
+        let aggregate = super::aggregate(&requirements, &settled);
+        let details = settled.iter().map(super::ItemDetail::of).collect();
+        let protocol_conformance = settled
+            .iter()
+            .filter_map(|record| {
+                record
+                    .protocol_conformance
+                    .clone()
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let closed_form = settled
+            .iter()
+            .filter_map(|record| {
+                record
+                    .closed_form
+                    .as_deref()
+                    .map(|outcome| (record.request_index, outcome.clone()))
+            })
+            .collect();
+        let (records, counterexamples) = super::split_records(settled, package);
+        Ok(Staged::new(super::AnalyzeOutcome {
+            records,
+            counterexamples,
+            aggregate,
+            details,
+            protocol_conformance,
+            closed_form,
+            graphs: super::DocumentGraphs {
+                own,
+                dependencies: dependency_graphs,
+                unavailable_nodes,
+            },
+        }))
     });
     Ok(visit(execute))
 }

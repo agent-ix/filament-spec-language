@@ -442,24 +442,33 @@ pub fn read_analyze_record(
 ) -> Result<ResultEntry, ResultEntryRefusal> {
     let index = usize::try_from(request_index).unwrap_or(usize::MAX);
     let fault = |pointer: &str, cause| ResultEntryRefusal {
-        item_index: index, pointer: pointer.to_owned(), cause,
+        item_index: index,
+        pointer: pointer.to_owned(),
+        cause,
     };
     let Value::Object(record) = record else {
         return Err(fault("", EntryCause::WrongValueKind));
     };
     if record.get("settled_by").and_then(Value::as_str) != Some("result") {
-        return Err(fault("/settled_by", EntryCause::UnsupportedFeature {
-            feature: "disposition accounting record".to_owned(),
-        }));
+        return Err(fault(
+            "/settled_by",
+            EntryCause::UnsupportedFeature {
+                feature: "disposition accounting record".to_owned(),
+            },
+        ));
     }
     for name in ["request_index", "kind", "counterexample"] {
-        if record.contains_key(name) { return Err(fault(&format!("/{name}"), EntryCause::UnknownMember)); }
+        if record.contains_key(name) {
+            return Err(fault(&format!("/{name}"), EntryCause::UnknownMember));
+        }
     }
     let mut entry = record.clone();
     entry.remove("settled_by");
     entry.insert("request_index".to_owned(), request_index.into());
     entry.insert("kind".to_owned(), kind.into());
-    if counterexample { entry.insert("counterexample".to_owned(), 1.into()); }
+    if counterexample {
+        entry.insert("counterexample".to_owned(), 1.into());
+    }
     read_result_entry(&Value::Object(entry), index, origin)
 }
 

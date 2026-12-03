@@ -543,7 +543,14 @@ pub fn with_admitted_package_analyze<R>(
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
-    with_package_settlement(run, None, negotiate, cancel, fsl_replay::Operation::Analyze, visit)
+    with_package_settlement(
+        run,
+        None,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+        visit,
+    )
 }
 
 /// Visit an existing prove package operation using the same admitted boundary.
@@ -556,7 +563,14 @@ pub fn with_admitted_package_prove<R>(
     cancel: &Cancel,
     visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
 ) -> Result<R, PackageRunError> {
-    with_package_settlement(run, None, negotiate, cancel, fsl_replay::Operation::Prove, visit)
+    with_package_settlement(
+        run,
+        None,
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Prove,
+        visit,
+    )
 }
 
 fn with_package_settlement<R>(
@@ -1126,149 +1140,162 @@ fn with_package_settlement<R>(
             AnalyzeDocumentError::Refused(super::super::AnalyzeRefusal::Binding(failure))
         })?;
     }
-    let selected = negotiated.iter().filter_map(|item| {
-        item.disposition.target().map(|target| target.id().clone())
-    }).collect();
+    let selected = negotiated
+        .iter()
+        .filter_map(|item| item.disposition.target().map(|target| target.id().clone()))
+        .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
-    let claim_names = echoes.values().map(|echo| echo.claim_name.clone()).collect();
+    let claim_names = echoes
+        .values()
+        .map(|echo| echo.claim_name.clone())
+        .collect();
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     let execute = Box::new(|| {
-    let mut analyzed = Vec::with_capacity(negotiated.len());
-    if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
-        // A provider's request over the package carries the admitted bytes
-        // and their dependency closure, read once for every item it decides.
-        let provider_decides = |item: &NegotiatedItem| {
-            (matches!(routes.get(&item.item.request_index), Some(Route::Value(_)))
-                || matches!(&item.item.form, Some(ItemForm::Composition(_))))
-                && item.disposition.target().is_some_and(|backend| {
-                    engines
-                        .get(backend.id())
-                        .is_some_and(|engine| engine.provider().is_some())
-                })
-        };
-        let admitted = negotiated.iter().any(provider_decides).then(|| {
-            std::sync::Arc::new(crate::provider::AdmittedPackage {
-                name: input.package().package().name().to_owned(),
-                bytes: package_bytes.to_vec(),
-                dependencies: supply
-                    .dependencies
-                    .iter()
-                    .map(|dependency| fsl_replay::HybridProcessDependency {
-                        identity: dependency.identity.clone(),
-                        package: dependency.bytes.to_vec(),
+        let mut analyzed = Vec::with_capacity(negotiated.len());
+        if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
+            // A provider's request over the package carries the admitted bytes
+            // and their dependency closure, read once for every item it decides.
+            let provider_decides = |item: &NegotiatedItem| {
+                (matches!(routes.get(&item.item.request_index), Some(Route::Value(_)))
+                    || matches!(&item.item.form, Some(ItemForm::Composition(_))))
+                    && item.disposition.target().is_some_and(|backend| {
+                        engines
+                            .get(backend.id())
+                            .is_some_and(|engine| engine.provider().is_some())
                     })
-                    .collect(),
-            })
-        });
-        // EN-6 decides a task set over a task-product input the package
-        // route does not read yet.
-        for item in &negotiated {
-            let zone = matches!(
-                routes.get(&item.item.request_index),
-                Some(Route::Schedule(_))
-            ) && item.disposition.target().is_some_and(|backend| {
-                backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
-            });
-            if zone {
-                return Err(PackageRunError::Pending(PendingPackageFamily {
-                    request_index: Some(item.item.request_index),
-                    note: None,
-                    family: PendingFamily::TaskProduct,
-                    node: None,
-                }));
-            }
-        }
-        let work = WorkInputs {
-            engines,
-            admitted,
-            input,
-            package_bytes,
-            supply,
-            binding: &binding,
-            limits,
-            family: &family,
-            inputs: &premise_inputs,
-            declared_mismatches: &declared_mismatches,
-            invocation: invocation.as_ref(),
-        };
-        for item in &negotiated {
-            let route = routes.remove(&item.item.request_index);
-            analyzed.push(work.item(route, item));
-        }
-    }
-    let records = super::super::analyze_items(engines, analyzed, cancel, certification);
-    let details = records.iter().map(super::super::ItemDetail::of).collect();
-    let protocol_conformance = records
-        .iter()
-        .filter_map(|record| {
-            record
-                .protocol_conformance
-                .clone()
-                .map(|output| (record.request_index, output))
-        })
-        .collect();
-    let (mut records, counterexamples) = super::super::split_records_over(records, None);
-    super::gate_compositions(&mut records, &gates);
-    let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
-    let mut simulated = Vec::new();
-    if let Some(model) = model_input.as_ref() {
-        for item in &simulations {
-            match super::super::simulation_item::simulate(model, &binding, &limits, item, cancel) {
-                Ok(written) => simulated.push(written),
-                Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
-                    return Err(AnalyzeDocumentError::Refused(
-                        super::super::AnalyzeRefusal::Binding(failure),
-                    )
-                    .into());
-                }
-                Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
-                    return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
-                }
-                Err(super::super::simulation_item::SimulationFault::Fault) => {
-                    return Err(AnalyzeDocumentError::Fault.into());
-                }
-            }
-        }
-    }
-    Ok(write_run(
-        SettledParts {
-            records,
-            counterexamples,
-            details,
-            protocol_conformance,
-            graphs: super::super::DocumentGraphs {
-                own: super::super::DocumentGraphs::of_bytes(package_bytes),
-                unavailable_nodes: BTreeMap::new(),
-                // FSpec FR-322: an item over a component package, and a
-                // composition's component slots, index the graph of the
-                // component's retained admitted bytes. Only a run that selects
-                // a composition writes such an id, so only it reads them.
-                dependencies: if facts.is_empty() {
-                    BTreeMap::new()
-                } else {
-                    supply
+            };
+            let admitted = negotiated.iter().any(provider_decides).then(|| {
+                std::sync::Arc::new(crate::provider::AdmittedPackage {
+                    name: input.package().package().name().to_owned(),
+                    bytes: package_bytes.to_vec(),
+                    dependencies: supply
                         .dependencies
                         .iter()
-                        .map(|artifact| {
-                            (
-                                artifact.identity.clone(),
-                                super::super::DocumentGraphs::of_bytes(&artifact.bytes),
-                            )
+                        .map(|dependency| fsl_replay::HybridProcessDependency {
+                            identity: dependency.identity.clone(),
+                            package: dependency.bytes.to_vec(),
                         })
-                        .collect()
+                        .collect(),
+                })
+            });
+            // EN-6 decides a task set over a task-product input the package
+            // route does not read yet.
+            for item in &negotiated {
+                let zone = matches!(
+                    routes.get(&item.item.request_index),
+                    Some(Route::Schedule(_))
+                ) && item.disposition.target().is_some_and(|backend| {
+                    backend.id().as_str() == crate::zone_check::manifest::BACKEND_ID
+                });
+                if zone {
+                    return Err(PackageRunError::Pending(PendingPackageFamily {
+                        request_index: Some(item.item.request_index),
+                        note: None,
+                        family: PendingFamily::TaskProduct,
+                        node: None,
+                    }));
+                }
+            }
+            let work = WorkInputs {
+                engines,
+                admitted,
+                input,
+                package_bytes,
+                supply,
+                binding: &binding,
+                limits,
+                family: &family,
+                inputs: &premise_inputs,
+                declared_mismatches: &declared_mismatches,
+                invocation: invocation.as_ref(),
+            };
+            for item in &negotiated {
+                let route = routes.remove(&item.item.request_index);
+                analyzed.push(work.item(route, item));
+            }
+        }
+        let records = super::super::analyze_items(engines, analyzed, cancel, certification);
+        let details = records.iter().map(super::super::ItemDetail::of).collect();
+        let protocol_conformance = records
+            .iter()
+            .filter_map(|record| {
+                record
+                    .protocol_conformance
+                    .clone()
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let (mut records, counterexamples) = super::super::split_records_over(records, None);
+        super::gate_compositions(&mut records, &gates);
+        let (targets, item_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
+        let mut simulated = Vec::new();
+        if let Some(model) = model_input.as_ref() {
+            for item in &simulations {
+                match super::super::simulation_item::simulate(
+                    model, &binding, &limits, item, cancel,
+                ) {
+                    Ok(written) => simulated.push(written),
+                    Err(super::super::simulation_item::SimulationFault::Binding(failure)) => {
+                        return Err(AnalyzeDocumentError::Refused(
+                            super::super::AnalyzeRefusal::Binding(failure),
+                        )
+                        .into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                        return Err(AnalyzeDocumentError::ReferenceOutput(cause).into());
+                    }
+                    Err(super::super::simulation_item::SimulationFault::Fault) => {
+                        return Err(AnalyzeDocumentError::Fault.into());
+                    }
+                }
+            }
+        }
+        Ok(write_run(
+            SettledParts {
+                records,
+                counterexamples,
+                details,
+                protocol_conformance,
+                graphs: super::super::DocumentGraphs {
+                    own: super::super::DocumentGraphs::of_bytes(package_bytes),
+                    unavailable_nodes: BTreeMap::new(),
+                    // FSpec FR-322: an item over a component package, and a
+                    // composition's component slots, index the graph of the
+                    // component's retained admitted bytes. Only a run that selects
+                    // a composition writes such an id, so only it reads them.
+                    dependencies: if facts.is_empty() {
+                        BTreeMap::new()
+                    } else {
+                        supply
+                            .dependencies
+                            .iter()
+                            .map(|artifact| {
+                                (
+                                    artifact.identity.clone(),
+                                    super::super::DocumentGraphs::of_bytes(&artifact.bytes),
+                                )
+                            })
+                            .collect()
+                    },
                 },
             },
-        },
-        &settled,
-        &echoes,
-        &targets,
-        &item_routes,
-        &simulated,
-        engines,
-        operation,
-    )?)
+            &settled,
+            &echoes,
+            &targets,
+            &item_routes,
+            &simulated,
+            engines,
+            operation,
+        )?)
     });
-    Ok(visit(super::AdmittedAnalyze::new(&registry, selected, requests, claim_names, admitted_routes, execute)))
+    Ok(visit(super::AdmittedAnalyze::new(
+        &registry,
+        selected,
+        requests,
+        claim_names,
+        admitted_routes,
+        execute,
+    )))
 }
 
 /// The model package owning a temporal clause: its `over` object type's

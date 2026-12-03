@@ -60,8 +60,8 @@ pub use declaration::{
     ItemRole, PlannerDeclaration, SchedulingPremise, SlotBacking, SlotRole,
 };
 pub use entry::{
-    read_analyze_record, read_result_entry, EntryCause, EntryOrigin, LimitFacts, ResultEntry, ResultEntryRefusal,
-    TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
+    read_analyze_record, read_result_entry, EntryCause, EntryOrigin, LimitFacts, ResultEntry,
+    ResultEntryRefusal, TaskSearchEdge, TaskSearchEvidence, TaskSearchFrontier, TaskSearchNode,
 };
 pub use from_admitted::{
     PackageComposition, PackageCompositionClause, PackageCompositionCycle,

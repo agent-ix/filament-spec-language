@@ -75,26 +75,51 @@ fn results(document: &Value) -> Vec<String> {
 fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     use fsl_command::command::{self, CommandLimits};
 
-    let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([
-        {"claim": "WithinCapacity"}, {"claim": "NeverFull"}
-    ])));
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([
+            {"claim": "WithinCapacity"}, {"claim": "NeverFull"}
+        ])),
+    );
     let ordinary = command::analyze_with_providers_and_limits(
-        &path, RunLimits::default(), &CommandLimits::analyze(),
-        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
-    ).expect("ordinary real analyze");
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("ordinary real analyze");
     let mut visits = 0;
     let actual = command::with_analyze_execution(
-        &path, RunLimits::default(), &CommandLimits::analyze(),
-        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
         |execution| {
             visits += 1;
             let selection = execution.selection();
             assert_eq!(selection.requests().len(), 2);
-            assert_eq!(selection.providers().map(|provider| provider.id().as_str()).collect::<Vec<_>>(), ["en-1", "en-1"]);
-            assert!(selection.registry().descriptors().any(|descriptor| descriptor.id().as_str() == "en-1"));
+            assert_eq!(
+                selection
+                    .providers()
+                    .map(|provider| provider.id().as_str())
+                    .collect::<Vec<_>>(),
+                ["en-1", "en-1"]
+            );
+            assert!(selection
+                .registry()
+                .descriptors()
+                .any(|descriptor| descriptor.id().as_str() == "en-1"));
             execution.execute()
         },
-    ).expect("admit").expect("execute");
+    )
+    .expect("admit")
+    .expect("execute");
     assert_eq!(visits, 1);
     assert_eq!(actual.value.as_value(), ordinary.value.as_value());
     assert_eq!(actual.exit_code, ordinary.exit_code);
@@ -108,20 +133,47 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
 
     let input = request(json!([{"claim": "WithinCapacity"}]));
     let (case, path) = counter(SOURCE.as_bytes(), &input);
-    let meaning = |path: &std::path::Path| command::with_analyze_execution(
-        path, RunLimits::default(), &CommandLimits::analyze(),
-        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
-        |execution| (execution.package_identity(8_388_608).expect("nominal identity"),
-            execution.canonical_request(8_388_608).expect("actual content meaning")),
-    ).expect("admit without executing an engine");
+    let meaning = |path: &std::path::Path| {
+        command::with_analyze_execution(
+            path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                (
+                    execution
+                        .package_identity(8_388_608)
+                        .expect("nominal identity"),
+                    execution
+                        .canonical_request(8_388_608)
+                        .expect("actual content meaning"),
+                )
+            },
+        )
+        .expect("admit without executing an engine")
+    };
     let original = meaning(&path);
     case.write("copied.fsl", SOURCE.as_bytes());
     let mut copied = input.clone();
     copied["request"]["program"]["source"]["file"] = "copied.fsl".into();
     let copied_path = case.json("copy.json", &copied);
-    assert_eq!(meaning(&copied_path), original, "physical paths are not logical identities");
-    case.write("copied.fsl", SOURCE.replace("q.value <= 2", "q.value <= 1").as_bytes());
-    assert_ne!(meaning(&copied_path).1, original.1, "changed content cannot reuse the old meaning");
+    assert_eq!(
+        meaning(&copied_path),
+        original,
+        "physical paths are not logical identities"
+    );
+    case.write(
+        "copied.fsl",
+        SOURCE.replace("q.value <= 2", "q.value <= 1").as_bytes(),
+    );
+    assert_ne!(
+        meaning(&copied_path).1,
+        original.1,
+        "changed content cannot reuse the old meaning"
+    );
     copied["request"]["program"]["source"]["identity"] = "different-logical-source".into();
     let logical_path = case.json("logical.json", &copied);
     assert_ne!(meaning(&logical_path).1, original.1);
@@ -132,23 +184,44 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
 fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_identity_first() {
     use fsl_command::command::{self, CommandLimits};
 
-    let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([{"claim": "WithinCapacity"}])));
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
     let fault = command::with_analyze_execution(
-        &path, RunLimits::default(), &CommandLimits::analyze(),
-        &crate::negotiation::Fr290, Vec::new(), &ProviderOptions::default(), &Cancel::new(),
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
         |_execution| Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
-    ).expect("admitted operation").expect_err("caller fault");
+    )
+    .expect("admitted operation")
+    .expect_err("caller fault");
     assert_eq!(fault.kind(), std::io::ErrorKind::PermissionDenied);
     let mut visits = 0;
     let refused = command::with_analyze_execution(
-        &path, RunLimits::default(), &CommandLimits::analyze(),
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
         &crate::negotiation::Fr290,
         vec![fsl_analyze::analyze::Engine::model_check().expect("real linked engine")],
-        &ProviderOptions::default(), &Cancel::new(),
-        |_execution| { visits += 1; },
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |_execution| {
+            visits += 1;
+        },
     );
-    assert!(refused.is_err(), "a duplicate identity must refuse admission");
-    assert_eq!(visits, 0, "no downstream lookup can occur before identity admission");
+    assert!(
+        refused.is_err(),
+        "a duplicate identity must refuse admission"
+    );
+    assert_eq!(
+        visits, 0,
+        "no downstream lookup can occur before identity admission"
+    );
 }
 
 /// FR-621, FR-286-AC-3: a proved item exits 0 with one `analyze` outcome.
@@ -348,16 +421,25 @@ fn odd_input_refuses() {
 #[cfg(feature = "test-support")]
 mod persisted_analyze {
     use super::*;
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
     use fsl_analyze::analyze::{BackendTool, Engine};
-    use fsl_analyze::provider::{ExternalProvider, ProviderRequest, ProviderTarget, ProviderVerdict};
+    use fsl_analyze::provider::{
+        ExternalProvider, ProviderRequest, ProviderTarget, ProviderVerdict,
+    };
     use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits};
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
 
     const BACKEND: &str = "native-counted-values";
     const FUNCTIONS: &str = "function Yes using values(n: Int[0,3]): Boolean pure { n <= 3 }\n\
         function No using values(n: Int[0,3]): Boolean pure { n = 3 }\n\
         function Unbounded using values(n: Integer): Boolean pure { n = n }\n";
-    const LIMITS: AnalyzeReadLimits = AnalyzeReadLimits { bytes: 16_777_216, items: 8, replay_cases: 1000 };
+    const LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
+        bytes: 16_777_216,
+        items: 8,
+        replay_cases: 1000,
+    };
 
     #[derive(Debug)]
     struct CountNative(Arc<AtomicUsize>);
@@ -366,14 +448,26 @@ mod persisted_analyze {
         fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict> {
             use fsl_analyze::value_check::{check_value_target, ValueOutcome};
             self.0.fetch_add(1, Ordering::SeqCst);
-            request.targets().iter().map(|target| {
-                let ProviderTarget::Value(target) = target else { panic!("only native value targets") };
-                match check_value_target(target, std::num::NonZeroU64::new(1000).unwrap(), cancel) {
-                    Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
-                    Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted { counterexample: found.assignment().to_vec() },
-                    _ => ProviderVerdict::Unknown,
-                }
-            }).collect()
+            request
+                .targets()
+                .iter()
+                .map(|target| {
+                    let ProviderTarget::Value(target) = target else {
+                        panic!("only native value targets")
+                    };
+                    match check_value_target(
+                        target,
+                        std::num::NonZeroU64::new(1000).unwrap(),
+                        cancel,
+                    ) {
+                        Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
+                        Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
+                            counterexample: found.assignment().to_vec(),
+                        },
+                        _ => ProviderVerdict::Unknown,
+                    }
+                })
+                .collect()
         }
     }
 
@@ -381,12 +475,25 @@ mod persisted_analyze {
         let descriptor = fsl_route::descriptor_from_manifest(
             fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
             fsl_route::ProviderOrigin::Linked,
-            [(Some("value-validity"), Some("bounded")), (Some("value-validity"), Some("unbounded"))],
-            fsl_route::ManifestMembers { domains: Some(&["integer"]), fairness_kinds: None,
-                evidence_kinds: None, memory_models: None, reductions: None },
-        ).expect("real native checker's advertised value domains");
-        Engine::external(descriptor, BackendTool::new("native-value-check", "1").unwrap(),
-            Box::new(CountNative(Arc::clone(calls)))).expect("linked provider")
+            [
+                (Some("value-validity"), Some("bounded")),
+                (Some("value-validity"), Some("unbounded")),
+            ],
+            fsl_route::ManifestMembers {
+                domains: Some(&["integer"]),
+                fairness_kinds: None,
+                evidence_kinds: None,
+                memory_models: None,
+                reductions: None,
+            },
+        )
+        .expect("real native checker's advertised value domains");
+        Engine::external(
+            descriptor,
+            BackendTool::new("native-value-check", "1").unwrap(),
+            Box::new(CountNative(Arc::clone(calls))),
+        )
+        .expect("linked provider")
     }
 
     fn paths(item: Value) -> (Case, Vec<std::path::PathBuf>) {
@@ -398,9 +505,13 @@ mod persisted_analyze {
             "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
             "package_name":"persisted-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
         }});
-        command::compile(&case.json("compile.json", &compile)).expect("actual checked package handoff");
+        command::compile(&case.json("compile.json", &compile))
+            .expect("actual checked package handoff");
         let mut packaged = input;
-        packaged["request"].as_object_mut().unwrap().remove("program");
+        packaged["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("program");
         packaged["request"]["package"] = json!({"directory":"handoff"});
         let package_path = case.json("analyze-package.json", &packaged);
         (case, vec![source_path, package_path])
@@ -410,26 +521,63 @@ mod persisted_analyze {
         let (_case, paths) = paths(item);
         for path in paths {
             let calls = Arc::new(AtomicUsize::new(0));
-            let fresh = command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, if counted { vec![engine(&calls)] } else { vec![] },
-                &ProviderOptions::default(), &Cancel::new(), |execution| {
+            let fresh = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                if counted {
+                    vec![engine(&calls)]
+                } else {
+                    vec![]
+                },
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
                     let (reader, compute) = execution.into_parts();
                     let fresh = compute.execute().expect("native settlement");
-                    assert_eq!(fresh.value.as_value()["items"][0]["record"]["result"], expected);
-                    let bytes = reader.encode(&fresh, LIMITS).unwrap_or_else(|error| panic!("{error:?}: {}", fresh.value.as_value()));
+                    assert_eq!(
+                        fresh.value.as_value()["items"][0]["record"]["result"],
+                        expected
+                    );
+                    let bytes = reader
+                        .encode(&fresh, LIMITS)
+                        .unwrap_or_else(|error| panic!("{error:?}: {}", fresh.value.as_value()));
                     (fresh, bytes)
-                }).expect("original intake");
+                },
+            )
+            .expect("original intake");
             assert_eq!(calls.load(Ordering::SeqCst), usize::from(counted));
-            let hit = command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, if counted { vec![engine(&calls)] } else { vec![] },
-                &ProviderOptions::default(), &Cancel::new(), |execution| {
+            let hit = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                if counted {
+                    vec![engine(&calls)]
+                } else {
+                    vec![]
+                },
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
                     let (reader, compute) = execution.into_parts();
-                    let value = reader.read(&fresh.1, LIMITS).expect("authoritative context-bound read");
+                    let value = reader
+                        .read(&fresh.1, LIMITS)
+                        .expect("authoritative context-bound read");
                     assert!(!value.facts().contains_wall_time);
                     assert_eq!(value.facts().records.len(), 1);
-                    compute.finish(&reader, value).expect("original owner finishes typed hit")
-                }).expect("second original intake");
-            assert_eq!(calls.load(Ordering::SeqCst), usize::from(counted), "hit never calls actual provider boundary");
+                    compute
+                        .finish(&reader, value)
+                        .expect("original owner finishes typed hit")
+                },
+            )
+            .expect("second original intake");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                usize::from(counted),
+                "hit never calls actual provider boundary"
+            );
             assert_eq!(hit.value.as_value(), fresh.0.value.as_value());
             assert_eq!(hit.exit_code, fresh.0.exit_code);
             assert_eq!(hit.sources().len(), fresh.0.sources().len());
@@ -437,7 +585,13 @@ mod persisted_analyze {
     }
 
     #[test]
-    #[trace("FR-620-AC-18", "FR-620-AC-19", "FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
+    #[trace(
+        "FR-620-AC-18",
+        "FR-620-AC-19",
+        "FR-621-AC-33",
+        "FR-621-AC-34",
+        "FR-621-AC-36"
+    )]
     fn admitted_analyze_persisted_success_source_and_package_hit_without_provider() {
         round_trip(json!({"claim":"Yes","backend":BACKEND}), "proved", true);
     }
@@ -451,13 +605,21 @@ mod persisted_analyze {
     #[test]
     #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
     fn admitted_analyze_persisted_inconclusive_source_and_package_without_provider() {
-        round_trip(json!({"claim":"Unbounded","backend":BACKEND}), "inconclusive", true);
+        round_trip(
+            json!({"claim":"Unbounded","backend":BACKEND}),
+            "inconclusive",
+            true,
+        );
     }
 
     #[test]
     #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
     fn admitted_analyze_persisted_deterministic_budget_source_and_package() {
-        round_trip(json!({"claim":"Yes","check":{"limits":{"max_cases":1}}}), "incomplete", false);
+        round_trip(
+            json!({"claim":"Yes","check":{"limits":{"max_cases":1}}}),
+            "incomplete",
+            false,
+        );
     }
     #[test]
     #[trace("FR-621-AC-34", "FR-621-AC-35", "FR-621-AC-36")]
@@ -466,27 +628,83 @@ mod persisted_analyze {
         let (case, paths) = paths(json!({"claim":"No","backend":BACKEND}));
         for path in paths {
             let calls = Arc::new(AtomicUsize::new(0));
-            let bytes = command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, vec![engine(&calls)], &ProviderOptions::default(), &Cancel::new(), |execution| {
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
                     let (reader, compute) = execution.into_parts();
-                    reader.encode(&compute.execute().expect("real refutation"), LIMITS).expect("supported native value evidence")
-                }).expect("admit");
-            command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, vec![engine(&calls)], &ProviderOptions::default(), &Cancel::new(), |execution| {
+                    reader
+                        .encode(&compute.execute().expect("real refutation"), LIMITS)
+                        .expect("supported native value evidence")
+                },
+            )
+            .expect("admit");
+            command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
                     let (reader, _compute) = execution.into_parts();
-                    assert!(matches!(reader.read(&bytes, AnalyzeReadLimits { bytes: 1, ..LIMITS }).err(), Some(AnalyzeReadError::Limit { resource: "bytes", .. })));
-                    assert!(matches!(reader.read(&bytes, AnalyzeReadLimits { items: 0, ..LIMITS }).err(), Some(AnalyzeReadError::Limit { resource: "items", .. })));
-                    assert!(matches!(reader.read(&bytes, AnalyzeReadLimits { replay_cases: 0, ..LIMITS }).err(), Some(AnalyzeReadError::ReplayLimit)));
+                    assert!(matches!(
+                        reader
+                            .read(&bytes, AnalyzeReadLimits { bytes: 1, ..LIMITS })
+                            .err(),
+                        Some(AnalyzeReadError::Limit {
+                            resource: "bytes",
+                            ..
+                        })
+                    ));
+                    assert!(matches!(
+                        reader
+                            .read(&bytes, AnalyzeReadLimits { items: 0, ..LIMITS })
+                            .err(),
+                        Some(AnalyzeReadError::Limit {
+                            resource: "items",
+                            ..
+                        })
+                    ));
+                    assert!(matches!(
+                        reader
+                            .read(
+                                &bytes,
+                                AnalyzeReadLimits {
+                                    replay_cases: 0,
+                                    ..LIMITS
+                                }
+                            )
+                            .err(),
+                        Some(AnalyzeReadError::ReplayLimit)
+                    ));
                     let original: Value = serde_json::from_slice(&bytes).unwrap();
                     let mutations: Vec<Box<dyn Fn(&mut Value)>> = vec![
                         Box::new(|value| value["surprise"] = true.into()),
                         Box::new(|value| value["outcome"]["items"][0]["surprise"] = true.into()),
-                        Box::new(|value| value["outcome"]["items"][0]["record"]["surprise"] = true.into()),
-                        Box::new(|value| value["outcome"]["items"][0]["record"]["backend"] = "unregistered".into()),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["record"]["surprise"] = true.into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["record"]["backend"] =
+                                "unregistered".into()
+                        }),
                         Box::new(|value| value["outcome"]["items"][0]["request_index"] = 1.into()),
-                        Box::new(|value| value["outcome"]["items"][0]["category"] = "success".into()),
-                        Box::new(|value| value["outcome"]["items"][0]["replay"]["reproduced"] = false.into()),
-                        Box::new(|value| value["outcome"]["items"][0]["counterexample"]["surprise"] = true.into()),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["category"] = "success".into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["replay"]["reproduced"] = false.into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["counterexample"]["surprise"] = true.into()
+                        }),
                         Box::new(|value| value["outcome"]["aggregate"]["gaps"] = json!([])),
                         Box::new(|value| value["outcome"]["items"] = json!([])),
                     ];
@@ -494,22 +712,55 @@ mod persisted_analyze {
                         let mut changed = original.clone();
                         mutate(&mut changed);
                         let encoded = serde_json::to_vec(&changed).unwrap();
-                        assert!(reader.read(&encoded, LIMITS).is_err(), "mutation {index} admitted");
+                        assert!(
+                            reader.read(&encoded, LIMITS).is_err(),
+                            "mutation {index} admitted"
+                        );
                     }
                     let mut malformed = original;
                     malformed["outcome"]["items"][0]["record"]["surprise"] = true.into();
-                    assert!(matches!(reader.read(&serde_json::to_vec(&malformed).unwrap(), LIMITS).err(), Some(AnalyzeReadError::Record(_))), "native typed record source retained");
-                    assert!(matches!(reader.read(b"{", LIMITS).err(), Some(AnalyzeReadError::Json(_))));
-                }).expect("admit read controls");
-            assert_eq!(calls.load(Ordering::SeqCst), 1, "all adverse reads avoid providers");
-            let mut changed: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    assert!(
+                        matches!(
+                            reader
+                                .read(&serde_json::to_vec(&malformed).unwrap(), LIMITS)
+                                .err(),
+                            Some(AnalyzeReadError::Record(_))
+                        ),
+                        "native typed record source retained"
+                    );
+                    assert!(matches!(
+                        reader.read(b"{", LIMITS).err(),
+                        Some(AnalyzeReadError::Json(_))
+                    ));
+                },
+            )
+            .expect("admit read controls");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "all adverse reads avoid providers"
+            );
+            let mut changed: Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
             changed["request"]["items"][0]["claim"] = "Yes".into();
             let changed_path = case.json("changed.json", &changed);
-            command::with_analyze_execution(&changed_path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, vec![engine(&calls)], &ProviderOptions::default(), &Cancel::new(), |execution| {
+            command::with_analyze_execution(
+                &changed_path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
                     let (reader, _compute) = execution.into_parts();
-                    assert!(reader.read(&bytes, LIMITS).is_err(), "another actual request cannot admit the old result");
-                }).expect("changed request admits normally");
+                    assert!(
+                        reader.read(&bytes, LIMITS).is_err(),
+                        "another actual request cannot admit the old result"
+                    );
+                },
+            )
+            .expect("changed request admits normally");
             assert_eq!(calls.load(Ordering::SeqCst), 1);
         }
     }
@@ -521,38 +772,147 @@ mod persisted_analyze {
         let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
         for path in paths {
             let calls = Arc::new(AtomicUsize::new(0));
-            let bytes = command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, vec![engine(&calls)], &ProviderOptions::default(), &Cancel::new(), |execution| {
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
                     let (reader, compute) = execution.into_parts();
-                    reader.encode(&compute.execute().expect("native success"), LIMITS).expect("native persistence")
-                }).expect("first admission");
+                    reader
+                        .encode(&compute.execute().expect("native success"), LIMITS)
+                        .expect("native persistence")
+                },
+            )
+            .expect("first admission");
             let cancel = Cancel::new();
-            let cancelled = command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-                &crate::negotiation::Fr290, vec![engine(&calls)], &ProviderOptions::default(), &cancel, |execution| {
+            let cancelled = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &cancel,
+                |execution| {
                     let (reader, compute) = execution.into_parts();
-                    let value = reader.read(&bytes, LIMITS).expect("lookup before cancellation");
+                    let value = reader
+                        .read(&bytes, LIMITS)
+                        .expect("lookup before cancellation");
                     cancel.cancel(filament_exact::CancelCause::Requested);
-                    assert!(matches!(reader.read(&bytes, LIMITS).err(), Some(AnalyzeReadError::Cancelled(_))));
+                    assert!(matches!(
+                        reader.read(&bytes, LIMITS).err(),
+                        Some(AnalyzeReadError::Cancelled(_))
+                    ));
                     compute.finish(&reader, value)
-                }).expect("admission before stop").expect("original stop settlement");
-            assert_eq!(cancelled.value.as_value()["items"][0]["record"]["result"], "incomplete");
-            assert_eq!(calls.load(Ordering::SeqCst), 1, "cancelled hit never invokes provider");
+                },
+            )
+            .expect("admission before stop")
+            .expect("original stop settlement");
+            assert_eq!(
+                cancelled.value.as_value()["items"][0]["record"]["result"],
+                "incomplete"
+            );
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "cancelled hit never invokes provider"
+            );
         }
     }
 
     #[test]
     #[trace("FR-621-AC-33", "FR-621-AC-35")]
     fn admitted_analyze_unsupported_certificate_summary_preserves_fresh_result() {
-        let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([{"claim":"WithinCapacity"}])));
-        command::with_analyze_execution(&path, RunLimits::default(), &CommandLimits::analyze(),
-            &crate::negotiation::Fr290, vec![], &ProviderOptions::default(), &Cancel::new(), |execution| {
+        let (_case, path) = counter(
+            SOURCE.as_bytes(),
+            &request(json!([{"claim":"WithinCapacity"}])),
+        );
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
                 let (reader, compute) = execution.into_parts();
                 let fresh = compute.execute().expect("ordinary certified result");
                 let original = fresh.value.as_value();
-                assert!(matches!(reader.encode(&fresh, LIMITS), Err(command::AnalyzeReadError::Unsupported(_))));
+                assert!(matches!(
+                    reader.encode(&fresh, LIMITS),
+                    Err(command::AnalyzeReadError::Unsupported(_))
+                ));
                 assert_eq!(fresh.value.as_value(), original);
                 assert_eq!(fresh.exit_code, 0);
-            }).expect("ordinary source admission");
+            },
+        )
+        .expect("ordinary source admission");
     }
 
+    #[test]
+    #[trace("FR-620-AC-18", "FR-620-AC-19")]
+    fn admitted_analyze_keeps_mixed_order_and_empty_requests_on_both_routes() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            input["request"]["items"] =
+                json!([{"claim":"Yes","backend":BACKEND},{"claim":"NeverFull"}]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let mixed = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    assert_eq!(
+                        execution
+                            .selection()
+                            .providers()
+                            .map(|provider| provider.id().as_str())
+                            .collect::<Vec<_>>(),
+                        [BACKEND, "en-1"]
+                    );
+                    execution.execute().expect("mixed native settlement")
+                },
+            )
+            .expect("mixed source/package admission");
+            assert_eq!(results(&mixed.value.as_value()), ["proved", "refuted"]);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            input["request"]["items"] = json!([]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let empty = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    assert!(execution.selection().requests().is_empty());
+                    execution.execute().expect("empty native settlement")
+                },
+            )
+            .expect("empty source/package admission");
+            assert!(empty.value.as_value()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert_eq!(empty.exit_code, 0);
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "empty execution never calls provider"
+            );
+        }
+    }
 }

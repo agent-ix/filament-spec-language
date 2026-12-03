@@ -10,10 +10,10 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_prove_run,
-    with_admitted_analyze, with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze, AnalyzeSelection,
-    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
-    ResolvedItem, SettledRun, SubjectSelection,
+    resolve_items, settle_prove_run, with_admitted_analyze, with_admitted_package_analyze,
+    with_admitted_package_prove, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
+    AnalyzeSelection, ItemSelection, Negotiate, PackageRun, PackageRunError, ResolvedItem,
+    SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
@@ -469,8 +469,15 @@ fn run_package(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
-    run_package_with(selection, negotiate, providers, options, cancel, operation,
-        |execution| execution.execute().map_err(|error| error.cause))?
+    run_package_with(
+        selection,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        operation,
+        |execution| execution.execute().map_err(|error| error.cause),
+    )?
 }
 
 fn run_package_with<R>(
@@ -560,18 +567,26 @@ fn run_package_with<R>(
     let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
         visit(AnalyzeExecution {
             admitted: execution.map_settlement(|result| {
-                let mut settled = result.map_err(|failure| {
-package_run_cause(failure, package.package().name())
-                })?;
-                settled.bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
+                let mut settled = result
+                    .map_err(|failure| package_run_cause(failure, package.package().name()))?;
+                settled
+                    .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
                     .map_err(document_cause)?;
                 Ok(settled)
             }),
-            sources: crate::Sources::default(), cancel,
+            sources: crate::Sources::default(),
+            cancel,
             inputs: execution::AnalyzeInputs::package(
-                &admitted, &package, &package_bytes, &dependencies, &documents, limits,
-                certification_override, items.as_deref().unwrap_or_default(),
-                &meaning_subject, meaning_invocation.as_ref(),
+                &admitted,
+                &package,
+                &package_bytes,
+                &dependencies,
+                &documents,
+                limits,
+                certification_override,
+                items.as_deref().unwrap_or_default(),
+                &meaning_subject,
+                meaning_invocation.as_ref(),
             ),
         })
     };
@@ -581,9 +596,8 @@ package_run_cause(failure, package.package().name())
         } else {
             with_admitted_package_analyze(run, negotiate, cancel, invoke)
         }
-    }).map_err(|failure| {
-package_run_cause(failure, package.package().name())
     })
+    .map_err(|failure| package_run_cause(failure, package.package().name()))
 }
 
 fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
@@ -1284,8 +1298,16 @@ pub fn analyze_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    with_analyze_execution(path, limits, caller, negotiate, providers, options, cancel,
-        |execution| execution.execute())?
+    with_analyze_execution(
+        path,
+        limits,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        |execution| execution.execute(),
+    )?
 }
 
 /// Admit one analyze command and visit its selected operation before execution.
@@ -1306,18 +1328,41 @@ pub fn with_analyze_execution<R>(
     cancel: &Cancel,
     visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
 ) -> std::result::Result<R, Box<RunError>> {
-    caller.require(super::limits::LimitedOperation::Analyze).map_err(|mismatch| Box::new(RunError {
-        cause: invalid("limits", mismatch.to_string()), sources: crate::Sources::default(),
-    }))?;
+    caller
+        .require(super::limits::LimitedOperation::Analyze)
+        .map_err(|mismatch| {
+            Box::new(RunError {
+                cause: invalid("limits", mismatch.to_string()),
+                sources: crate::Sources::default(),
+            })
+        })?;
     super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
-        match read(directory, bytes, limits, caller, super::request_shape::Family::Analyze)? {
+        match read(
+            directory,
+            bytes,
+            limits,
+            caller,
+            super::request_shape::Family::Analyze,
+        )? {
             Readout::Source(input, mut intake) => run_input_with(
-                &mut intake, *input, caller, negotiate, providers, options, cancel,
-                fsl_replay::Operation::Analyze, visit,
+                &mut intake,
+                *input,
+                caller,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                fsl_replay::Operation::Analyze,
+                visit,
             ),
             Readout::Package(selection) => run_package_with(
-                *selection, negotiate, providers, options, cancel,
-                fsl_replay::Operation::Analyze, visit,
+                *selection,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                fsl_replay::Operation::Analyze,
+                visit,
             ),
         }
     })
@@ -1334,36 +1379,56 @@ pub struct AnalyzeExecution<'a> {
 mod execution;
 mod persisted;
 pub use execution::AnalyzeMeaningError;
-pub use persisted::{AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits, AnalyzeValue};
+pub use persisted::{
+    AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError,
+    AnalyzeReadLimits, AnalyzeValue,
+};
 
 impl<'a> AnalyzeExecution<'a> {
     /// The registry and selected effective request items of this operation.
-    pub fn selection(&self) -> &AnalyzeSelection<'_> { self.admitted.selection() }
+    pub fn selection(&self) -> &AnalyzeSelection<'_> {
+        self.admitted.selection()
+    }
 
     /// Execute the existing owner settlement once and finish its command result.
     ///
     /// # Errors
     /// Preserves the original execution cause and admitted sources.
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
-        let (_, settled) = self.admitted.execute().map_err(|cause| Box::new(RunError {
-            cause, sources: self.sources.clone(),
-        }))?;
+        let (_, settled) = self.admitted.execute().map_err(|cause| {
+            Box::new(RunError {
+                cause,
+                sources: self.sources.clone(),
+            })
+        })?;
         Ok(RunResult {
             exit_code: settled.exit_code,
             value: NativeResult::analyze_document(settled.document),
-            outcome: None, requirements: None, sources: self.sources,
+            outcome: None,
+            requirements: None,
+            sources: self.sources,
         })
     }
 
     /// The caller's original cancellation handle.
-    pub fn cancel(&self) -> &Cancel { self.cancel }
+    pub fn cancel(&self) -> &Cancel {
+        self.cancel
+    }
 
     /// Separate the original one-shot execution from its retained reader/finish context.
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
         let session = std::rc::Rc::new(());
-        (AnalyzeReadContext::new(selection, self.sources.clone(), self.cancel, self.inputs, session.clone()),
-            AnalyzeCompute::new(execute, self.sources, self.cancel, session))
+        (
+            AnalyzeReadContext::new(
+                selection,
+                self.sources.clone(),
+                self.cancel,
+                self.inputs,
+                session.clone(),
+            ),
+            AnalyzeCompute::new(execute, self.sources, self.cancel, session),
+        )
     }
 
     /// Canonical effective request meaning, including actual admitted content.
@@ -1371,8 +1436,12 @@ impl<'a> AnalyzeExecution<'a> {
     ///
     /// # Errors
     /// Returns the original projection/encoding refusal or the caller's byte bound.
-    pub fn canonical_request(&self, max_bytes: u64) -> std::result::Result<Vec<u8>, AnalyzeMeaningError> {
-        self.inputs.canonical_request(self.admitted.selection(), &self.sources, max_bytes)
+    pub fn canonical_request(
+        &self,
+        max_bytes: u64,
+    ) -> std::result::Result<Vec<u8>, AnalyzeMeaningError> {
+        self.inputs
+            .canonical_request(self.admitted.selection(), &self.sources, max_bytes)
     }
 
     /// The existing nominal package identity as canonical structural JSON text.
@@ -1380,7 +1449,10 @@ impl<'a> AnalyzeExecution<'a> {
     ///
     /// # Errors
     /// Returns a missing native emission or canonical projection refusal.
-    pub fn package_identity(&self, max_bytes: u64) -> std::result::Result<String, AnalyzeMeaningError> {
+    pub fn package_identity(
+        &self,
+        max_bytes: u64,
+    ) -> std::result::Result<String, AnalyzeMeaningError> {
         self.inputs.package_identity(max_bytes)
     }
 }
@@ -1465,8 +1537,17 @@ fn run_input(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
-    run_input_with(intake, input, caller, negotiate, providers, options, cancel, operation,
-        |execution| execution.execute().map_err(|error| error.cause))?
+    run_input_with(
+        intake,
+        input,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        operation,
+        |execution| execution.execute().map_err(|error| error.cause),
+    )?
 }
 
 fn run_input_with<R>(
@@ -1531,11 +1612,14 @@ fn run_input_with<R>(
                     cancel,
                 },
                 operation,
-                |admitted| visit(AnalyzeExecution {
-                    admitted, cancel,
-                    sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
-                    inputs: execution::AnalyzeInputs::source(checked.package(), &routed),
-                }),
+                |admitted| {
+                    visit(AnalyzeExecution {
+                        admitted,
+                        cancel,
+                        sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
+                        inputs: execution::AnalyzeInputs::source(checked.package(), &routed),
+                    })
+                },
             )
         },
     )
@@ -1585,8 +1669,16 @@ pub(super) fn settle_items<'u>(
     settle: &Settle<'_>,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun> {
-    with_settled_items(package, packages, units, selections, routed, settle, operation,
-        |admitted| admitted.execute().map(|(_, result)| result))?
+    with_settled_items(
+        package,
+        packages,
+        units,
+        selections,
+        routed,
+        settle,
+        operation,
+        |admitted| admitted.execute().map(|(_, result)| result),
+    )?
 }
 
 fn with_settled_items<'u, R>(
@@ -1678,28 +1770,46 @@ fn with_settled_items<'u, R>(
     if operation != fsl_replay::Operation::Analyze {
         let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
             settle_prove_run(run, settle.negotiate, settle.cancel)
-        }).map_err(document_cause)?;
-        settled.bind_effect_decisions(routed.items.as_deref().unwrap_or_default(), &routed.documents)
+        })
+        .map_err(document_cause)?;
+        settled
+            .bind_effect_decisions(
+                routed.items.as_deref().unwrap_or_default(),
+                &routed.documents,
+            )
             .map_err(document_cause)?;
         return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
     }
     with_deadline(settle.cancel, routed.deadline_ms, || {
-        with_admitted_analyze(run, &registry, settle.negotiate, settle.cancel, |admitted| {
-            visit(admitted.map_settlement(|result| {
-                let mut settled = result.map_err(document_cause)?;
-                settled.bind_effect_decisions(routed.items.as_deref().unwrap_or_default(), &routed.documents)
-                    .map_err(document_cause)?;
-                Ok(settled)
-            }))
-        })
-    }).map_err(document_cause)
+        with_admitted_analyze(
+            run,
+            &registry,
+            settle.negotiate,
+            settle.cancel,
+            |admitted| {
+                visit(admitted.map_settlement(|result| {
+                    let mut settled = result.map_err(document_cause)?;
+                    settled
+                        .bind_effect_decisions(
+                            routed.items.as_deref().unwrap_or_default(),
+                            &routed.documents,
+                        )
+                        .map_err(document_cause)?;
+                    Ok(settled)
+                }))
+            },
+        )
+    })
+    .map_err(document_cause)
 }
 
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
+        AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
+            RunCause::AnalyzeFault
+        }
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
     }
 }
