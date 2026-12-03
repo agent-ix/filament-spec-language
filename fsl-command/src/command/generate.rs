@@ -5000,7 +5000,12 @@ mod tests {
                         "the hybrid control must reach the actual hybrid owner"
                     );
                 }
-                let Err(error) = package.route_context(row, 0, &subject, self.hybrid_limit.unwrap_or(package.limits().read.work)) else {
+                let Err(error) = package.route_context(
+                    row,
+                    0,
+                    &subject,
+                    self.hybrid_limit.unwrap_or(package.limits().read.work),
+                ) else {
                     panic!("the real retained allowance must stop projection");
                 };
                 if let Some(denied) = package.native_join_budget().first_unpaid() {
