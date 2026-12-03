@@ -3173,7 +3173,14 @@ impl ModelEvaluator for BarePackage<'_> {
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         crate::value::evaluate_bare_probability_predicate(
-            self, types, claim, predicate, objects, over, meter,
+            self,
+            types,
+            claim,
+            predicate,
+            objects,
+            over,
+            Vec::new(),
+            meter,
         )
     }
 
@@ -3606,6 +3613,14 @@ impl ModelEvaluator for BarePackage<'_> {
         further: Vec<Value>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
+        if let Some(claim) = predicate.package_claim() {
+            let node = predicate.package_predicate_node().ok_or_else(|| {
+                InternalFault::new("FR-940", "package-probability-predicate-is-present")
+            })?;
+            return crate::value::evaluate_bare_probability_predicate(
+                self, types, claim, node, current, over, further, meter,
+            );
+        }
         let expression = predicate
             .package_expression()
             .ok_or_else(|| InternalFault::new("FR-940", "package-timed-predicate-is-present"))?;

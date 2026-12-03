@@ -7,8 +7,8 @@ use crate::protocol_view::{group_member, text};
 use crate::BarePackage;
 use filament_contract_model::{
     BoundDirection, CheckedNodeId, CheckedProbabilisticClaimNode, CheckedSelectionRole,
-    ProbabilisticActivation, ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent,
-    ProbabilisticExact, ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
+    ProbabilisticBound, ProbabilisticClaimForm, ProbabilisticEvent, ProbabilisticExact,
+    ProbabilisticMeasure, ProbabilisticReachTarget, ProbabilisticWeighting,
 };
 use filament_exact::{Identifier, NodeKey, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -58,8 +58,7 @@ impl BarePackage<'_> {
             row,
             declaration_index: self.probability_declaration_index(claim)?,
         };
-        if !matches!(read.activation, ProbabilisticActivation::Origin) || read.confidence.is_some()
-        {
+        if read.confidence.is_some() {
             return Err(reader.pending("probabilistic-origin-exact-form"));
         }
         let mut time_unit = None;
@@ -221,16 +220,17 @@ impl Reader<'_, '_> {
             .lock()
             .profile_selections
             .iter()
-            .filter(|profile| profile.role == CheckedSelectionRole::TemporalProfile);
+            .filter(|profile| {
+                profile.role == CheckedSelectionRole::TemporalProfile
+                    && profile.definition.authority.as_ref() == "agent-ix"
+                    && allowed
+                        .iter()
+                        .any(|allowed| allowed.identity() == profile.definition.identity.as_ref())
+            });
         let profile = profiles
             .next()
             .ok_or_else(|| self.pending("probabilistic-measure-profile"))?;
-        if profiles.next().is_some()
-            || profile.definition.authority.as_ref() != "agent-ix"
-            || !allowed
-                .iter()
-                .any(|allowed| allowed.identity() == profile.definition.identity.as_ref())
-        {
+        if profiles.next().is_some() {
             return Err(self.pending("probabilistic-measure-profile"));
         }
         DefinitionRef::new(

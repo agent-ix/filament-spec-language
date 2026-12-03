@@ -1525,12 +1525,12 @@ impl<'p> BarePackage<'p> {
     ///
     /// [`BareClauseRefusal::Selection`] for a clause the package does not
     /// select; [`BareClauseRefusal::Pending`] for a fact the form does not
-    /// read yet: a non-operation fairness target, an interval or an aggregate atom.
+    /// read yet: a non-operation fairness target, an unconvertible interval or an aggregate atom.
     pub fn temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim, false)
+        self.read_temporal_clause_form(claim, true)
     }
 
     /// Project several authentic naming rows of this owner through one paid
@@ -1632,7 +1632,7 @@ impl<'p> BarePackage<'p> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget, false)
+        self.temporal_form_for_use(claim, budget, true)
     }
 
     /// Read intervals and exact atom spans of one actual claim.
@@ -1669,13 +1669,12 @@ impl<'p> BarePackage<'p> {
             .ok_or_else(|| crate::checked_views::ViewRefusal::UnresolvedClause.into())
     }
 
-    /// [`Self::temporal_clause_form`] with each operator's step interval read
-    /// into the form, for a run that evaluates the clause over a trace. A
-    /// timed interval is still a pending fact.
+    /// The temporal clause form for a run over a supplied trace. Intervals
+    /// use the same admitted conversion as [`Self::temporal_clause_form`].
     ///
     /// # Errors
     ///
-    /// As [`Self::temporal_clause_form`], less the step interval.
+    /// As [`Self::temporal_clause_form`].
     pub fn temporal_clause_run_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,

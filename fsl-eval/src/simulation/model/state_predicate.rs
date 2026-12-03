@@ -257,20 +257,6 @@ impl ModelSystem<'_> {
                     &mut meter,
                 )
                 .map_err(|_| stop(BROKEN))?
-            } else if let Some(claim) = predicate.package_claim() {
-                let node = predicate
-                    .package_predicate_node()
-                    .ok_or_else(|| stop(BROKEN))?;
-                self.evaluator()
-                    .evaluate_probability_predicate(
-                        claim,
-                        node,
-                        self.input().types,
-                        &walk.observation.environment,
-                        bound,
-                        &mut meter,
-                    )
-                    .map_err(|_| stop(BROKEN))?
             } else {
                 self.evaluator()
                     .evaluate_state_predicate(

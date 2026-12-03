@@ -14,9 +14,9 @@ use filament_semantic_value::fairness::{
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
-    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, PackageFormulaNode,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler, TemporalProfile,
-    UnaryTemporal,
+    Bound, CheckedInterval, CheckedPredicate, CheckedTemporalFormula, ClaimActivation,
+    PackageFormulaNode, PackageProbabilityClaimBody, PackageProbabilityClaimForm, ProbScheduler,
+    TemporalProfile, UnaryTemporal,
 };
 use std::collections::BTreeMap;
 
@@ -144,15 +144,16 @@ impl BarePackage<'_> {
             .lock()
             .profile_selections
             .iter()
-            .filter(|row| row.role == CheckedSelectionRole::TemporalProfile);
+            .filter(|row| {
+                row.role == CheckedSelectionRole::TemporalProfile
+                    && row.definition.authority.as_ref() == "agent-ix"
+                    && row.definition.identity.as_ref()
+                        == TemporalProfile::EventPositionFalseExtension.identity()
+            });
         let Some(profile) = profiles.next() else {
             return Err(pending());
         };
-        if profiles.next().is_some()
-            || profile.definition.authority.as_ref() != "agent-ix"
-            || profile.definition.identity.as_ref()
-                != TemporalProfile::EventPositionFalseExtension.identity()
-        {
+        if profiles.next().is_some() {
             return Err(pending());
         }
         DefinitionRef::new(
@@ -270,8 +271,7 @@ impl BarePackage<'_> {
         if self.reads_a_clock_predicate(claim, &predicates)? {
             return Err(pending("probabilistic-clock-predicate"));
         }
-        if !matches!(read.activation, ProbabilisticActivation::Origin)
-            || (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
+        if (elapsed_quantile.is_some() && (!read.rewards.is_empty() || !read.delays.is_empty()))
             || (!mean_time && !read.rewards.is_empty())
             || (!mean_time && !read.delays.is_empty())
             || read.confidence.is_some()
@@ -498,6 +498,7 @@ impl BarePackage<'_> {
             scheduler,
             fairness,
             fairness_declaring,
+            activation: self.probability_activation(claim, read, declaration_index)?,
             over,
             over_node: read
                 .over
@@ -508,6 +509,41 @@ impl BarePackage<'_> {
             form,
             declaration_index,
         })
+    }
+
+    fn probability_activation(
+        &self,
+        claim: &OccurrenceKey,
+        read: &filament_contract_model::CheckedProbabilisticClaimNode,
+        declaration_index: usize,
+    ) -> Result<ClaimActivation, BareClauseRefusal> {
+        let ProbabilisticActivation::Each { trigger, guard } = &read.activation else {
+            return Ok(ClaimActivation::Origin);
+        };
+        let malformed = || {
+            BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(claim.node().clone()))
+        };
+        let trigger_node = self.package().term(trigger).ok_or_else(malformed)?;
+        let binder = group_member(trigger_node, "name")
+            .and_then(text)
+            .ok_or_else(malformed)?;
+        let value_type = self
+            .exact_type_projections()
+            .get(trigger)
+            .and_then(|projection| projection.as_ref().ok())
+            .map(|projection| projection.value_type())
+            .ok_or_else(malformed)?;
+        let guard = self.node_key(guard).ok_or_else(malformed)?;
+        let projected = self.project_probability_predicate_at(claim, &guard, declaration_index)?;
+        Ok(ClaimActivation::from_package_each(
+            binder.to_owned(),
+            value_type.clone(),
+            CheckedPredicate::of_package(
+                claim.clone(),
+                guard,
+                projected.projection().frame_slots(),
+            ),
+        ))
     }
 
     /// Whether one of `predicates` of `claim` is a `clock_predicate`
@@ -667,8 +703,12 @@ impl BarePackage<'_> {
         let (_, read, _) = self.probability_claim_read(claim)?;
         let mut keys = Vec::new();
         let mut names = Vec::new();
-        if let Some(over) = read.over.as_ref() {
-            let key = self.node_key(over).ok_or_else(malformed)?;
+        let trigger = match &read.activation {
+            ProbabilisticActivation::Origin => None,
+            ProbabilisticActivation::Each { trigger, .. } => Some(trigger),
+        };
+        for parameter in read.over.iter().chain(trigger) {
+            let key = self.node_key(parameter).ok_or_else(malformed)?;
             let parameter = self.node_by_key(&key)?.ok_or_else(malformed)?;
             names.push(
                 group_member(&parameter.body, "name")
