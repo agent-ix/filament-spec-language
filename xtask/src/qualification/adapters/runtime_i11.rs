@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use filament_exact::Cancel;
-use fsl_command::unique_json::{self, Deep};
+use fsl_command::unique_json;
 use ix_trace_rs::implements;
 
 use super::super::runtime_i11::NativeI11Caller;
@@ -183,7 +183,7 @@ fn serialize_observation(observation: &impl serde::Serialize) -> Result<Executio
     let value =
         unique_json::read(&bytes).map_err(|error| Failure::decode("/fixture/comparison", error))?;
     Ok(Execution {
-        actual: Deep::new(value),
+        actual: value,
         bytes: Some(bytes),
         partition: Partition::Result,
     })
