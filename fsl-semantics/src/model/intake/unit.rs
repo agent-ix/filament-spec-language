@@ -506,7 +506,7 @@ impl SelectedModel {
     /// Marked `#[string_edge]`: a clause's `language` is the wire identifier
     /// of its authored language, compared here to pick the `filament` clauses.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-103-AC-7", "FR-103-AC-8")]
+    #[implements("FR-103-AC-7", "FR-103-AC-8", "FR-103-AC-13")]
     pub fn with_parsed_operation_clauses<E>(
         mut self,
         mut parse: impl FnMut(&str) -> Result<Expression, E>,
@@ -637,6 +637,7 @@ enum SelectedExactRowsError {
 }
 
 /// The alias-free producer shared by source-unit intake and snapshot intake.
+#[implements("FR-086-AC-6")]
 fn normalize_with_exact_rows(
     package: &DomainPackage,
     meter: &mut NormalizationMeter,
@@ -646,6 +647,11 @@ fn normalize_with_exact_rows(
         NormalizeOutcome::Refused(refusals) => return Err(UnitIntakeCause::Refused(refusals)),
         NormalizeOutcome::Incomplete(incomplete) => return Err(UnitIntakeCause::Limit(incomplete)),
     };
+    let systems =
+        crate::model::systems::classify(package, meter).map_err(UnitIntakeCause::Limit)?;
+    if let Ok(refusals) = Refusals::try_from(systems.refusals) {
+        return Err(UnitIntakeCause::Refused(refusals));
+    }
     let rows = selected_exact_rows(package, &view, meter).map_err(|error| match error {
         SelectedExactRowsError::Limit(incomplete) => UnitIntakeCause::Limit(incomplete),
         SelectedExactRowsError::Invariant => UnitIntakeCause::Invariant,
@@ -653,6 +659,7 @@ fn normalize_with_exact_rows(
     Ok((view, rows))
 }
 
+#[implements("FR-086-AC-6")]
 pub(crate) fn normalize_model_with_provenance(
     package: &DomainPackage,
     limits: ModelNormalizationLimits,
@@ -866,6 +873,7 @@ pub fn admit_unit(
 
 /// [`admit_unit`] under the caller's [`Cancel`] handle, polled at every
 /// normalization charge (FR-276).
+#[implements("FR-086-AC-6")]
 pub fn admit_unit_with_cancel(
     selections: &[ModelSelection],
     packages: &PackageInput,
@@ -1018,11 +1026,13 @@ pub fn admit_units_with_cancel(
 mod selected_exact_identity_tests {
     use super::*;
     use crate::model::domain_package::{
-        FieldMemberRecord, Multiplicity, ObjectTypeRecord, OriginalDeclaration,
-        RecordValueTypeRecord, TuplePositionRecord, TupleValueTypeRecord, ValueTypeRef,
+        ComponentRecord, EndpointRecord, FieldMemberRecord, Multiplicity, ObjectTypeRecord,
+        OriginalDeclaration, PortDirection, RecordValueTypeRecord, TuplePositionRecord,
+        TupleValueTypeRecord, ValueTypeRef,
     };
     use crate::model::normalize::{normalize_on, NormalizeOutcome};
     use filament_exact::Presence;
+    use ix_trace_rs::trace;
     use serde_json::json;
 
     fn key(node: &str) -> DeclarationKey {
@@ -1081,6 +1091,98 @@ mod selected_exact_identity_tests {
         );
         package.originals = originals;
         package
+    }
+
+    fn systems_port_package(valid: bool) -> DomainPackage {
+        let mut package = flat_record_package(0);
+        let object = |name: &str, interface| {
+            DomainPackageRecord::ObjectType(ObjectTypeRecord {
+                key: key(name),
+                interface_features: interface,
+                abstract_type: false,
+                supertypes: Vec::new(),
+            })
+        };
+        let one = Multiplicity {
+            lower: 1,
+            upper: Some(1),
+            ordered: false,
+            unique: true,
+        };
+        package.records = vec![
+            object("ix://acme/orders/Sys", None),
+            object("ix://acme/orders/Flow", Some(Vec::new())),
+            DomainPackageRecord::Component(ComponentRecord {
+                key: key("ix://acme/orders/pump"),
+                owning_type: key("ix://acme/orders/Sys"),
+                value_type: key("ix://acme/orders/Sys"),
+                multiplicity: one,
+                has_part_signature: true,
+            }),
+            DomainPackageRecord::Endpoint(EndpointRecord {
+                key: key("ix://acme/orders/outlet"),
+                owning_component: key("ix://acme/orders/pump"),
+                value_type: key(if valid {
+                    "ix://acme/orders/Flow"
+                } else {
+                    "ix://acme/orders/Sys"
+                }),
+                direction: Some(PortDirection::Out),
+                multiplicity: one,
+            }),
+        ];
+        package
+    }
+
+    #[trace("FR-086-AC-6")]
+    #[test]
+    fn retained_model_systems_admission_keeps_refusals_and_the_original_meter() {
+        use crate::model::accounting::NormalizationLimitKind;
+        let valid = systems_port_package(true);
+        let (view, provenance) =
+            normalize_model_with_provenance(&valid, ModelNormalizationLimits::UNLIMITED)
+                .expect("valid systems mapping admits for retained snapshot use");
+        assert_eq!(view.model_selection(), &valid.model_selection);
+        assert!(!provenance.rows.declarations.is_empty());
+
+        let invalid = systems_port_package(false);
+        let Err(UnitIntakeCause::Refused(refusals)) =
+            normalize_model_with_provenance(&invalid, ModelNormalizationLimits::UNLIMITED)
+        else {
+            panic!("an Object is no Port interface");
+        };
+        assert_eq!(refusals.len(), 1);
+        let refusal = refusals.iter().next().expect("Port refusal");
+        assert_eq!(refusal.code, Code::InvalidModelBinding);
+        assert_eq!(
+            refusal.cause,
+            crate::model::normalize::ModelRefusalCause::WrongExport
+        );
+        assert!(refusal.detail.contains("required kind Interface"));
+
+        let mut normalizing = NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED);
+        assert!(matches!(
+            normalize_on(&valid, &mut normalizing),
+            NormalizeOutcome::Completed(_)
+        ));
+        let normalization_work = normalizing.consumed(NormalizationLimitKind::WorkUnits);
+        let prefix = 7;
+        let bound = prefix + normalization_work + 1;
+        let mut short =
+            NormalizationMeter::new(ModelNormalizationLimits::UNLIMITED.with_work_units(bound));
+        short
+            .charge(Charge::new(NormalizationChargePoint::NormalizeDeclaration).work(prefix))
+            .expect("original caller prefix");
+        let Err(UnitIntakeCause::Limit(denial)) = normalize_with_exact_rows(&valid, &mut short)
+        else {
+            panic!("the second systems classification charge must use the same allowance");
+        };
+        assert_eq!(denial.charge_point, NormalizationChargePoint::SystemsKind);
+        assert_eq!(denial.limit_kind, NormalizationLimitKind::WorkUnits);
+        assert_eq!(denial.limit, bound);
+        assert_eq!(denial.consumed, bound);
+        assert_eq!(denial.next_charge, 1);
+        assert_eq!(short.consumed(NormalizationLimitKind::WorkUnits), bound);
     }
 
     #[test]

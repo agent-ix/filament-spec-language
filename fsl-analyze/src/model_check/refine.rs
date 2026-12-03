@@ -81,6 +81,7 @@ use super::fair_summary::{
 use super::fair_walk::{fairness_constraints, FairModel};
 use super::fingerprint::fingerprint;
 use super::initial::{admit_initial, Refused};
+use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::FingerprintOptions;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
@@ -241,7 +242,7 @@ impl From<ModelCheckRefusal> for End {
 /// an internal fault. A fault of the liveness half is a refusal, not a
 /// `Fault` outcome, as FR-126's liveness phase returns it; the safety half
 /// and its certificate are discarded with it.
-#[implements("FR-126-AC-33", "FR-126-AC-35")]
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_refinement(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
@@ -258,7 +259,7 @@ type ClassesOf = fn(
     &[ModelTransition],
 ) -> Result<Vec<AbstractClass>, InternalFault>;
 
-#[implements("FR-126-AC-26")]
+#[implements("FR-126-AC-26", "FR-126-AC-34")]
 fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
@@ -376,6 +377,7 @@ fn check_with(
         limits: request.limits,
         max_depth: request.max_depth,
         fingerprint: request.fingerprint,
+        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
         fingerprint_key_inputs: 0,
         meter: simulation.meter,
         max_candidates: simulation.expansion.max_candidates,
@@ -385,8 +387,9 @@ fn check_with(
             .cloned()
             .unwrap_or_else(|| EngineBounds::default().item_budget(simulation.meter, cancel)),
         nodes: Vec::new(),
-        known: BTreeMap::new(),
-        queue: VecDeque::new(),
+        known: SeenSet::new(),
+        queue: Frontier::new(request.spill_memory_ceiling_bytes.map(|bytes| bytes / 1024)),
+        scratch: None,
         initial_positions: Vec::new(),
         transitions: 0,
         edges: 0,
@@ -402,7 +405,9 @@ fn check_with(
             stats: run.stats(),
         }
     } else {
-        match run.explore(initial) {
+        let explored = run.explore(initial);
+        run.close_spill().map_err(ModelCheckRefusal::SpillStorage)?;
+        match explored {
             Ok(()) if run.horizon_cut => SafetyOutcome::BoundReached {
                 depth: widen(run.max_depth.unwrap_or(0)),
                 stats: run.stats(),
@@ -574,10 +579,12 @@ struct Run<'r, 'a> {
     /// Each product state's index by its key: the concrete state's key
     /// bytes, its history values' key and its candidates' sorted state
     /// keys.
-    known: BTreeMap<Vec<u8>, usize>,
+    known: SeenSet,
     fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
     fingerprint_key_inputs: u64,
-    queue: VecDeque<usize>,
+    queue: Frontier,
+    scratch: Option<Scratch>,
     /// The position of each concrete initial state, in the subject's order.
     initial_positions: Vec<usize>,
     /// FR-101's `max_transitions` count: every concrete edge explored and
@@ -590,6 +597,15 @@ struct Run<'r, 'a> {
 }
 
 impl Run<'_, '_> {
+    fn close_spill(&mut self) -> Result<(), SpillStorageError> {
+        self.known.close()?;
+        self.queue.close()?;
+        if let Some(scratch) = &mut self.scratch {
+            scratch.remove()?;
+        }
+        Ok(())
+    }
+
     /// Reconstruct the candidate-specific graph retained by the set-valued
     /// refinement product. `Taken::Protocol` is intentionally a union at the
     /// step API; pairing each transition with its admitted pre/post candidate
@@ -2255,7 +2271,11 @@ impl Run<'_, '_> {
             };
             self.initial_positions.push(at);
         }
-        while let Some(at) = self.queue.pop_front() {
+        while let Some(at) = self
+            .queue
+            .pop_front()
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
+        {
             self.poll()?;
             self.expand(at)?;
         }
@@ -2710,7 +2730,11 @@ impl Run<'_, '_> {
         } else {
             encoded
         };
-        if let Some(&existing) = self.known.get(&identity) {
+        if let Some(existing) = self
+            .known
+            .get(&identity)
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?
+        {
             return Ok(existing);
         }
         if self.nodes.len() >= self.limits.limits.max_states {
@@ -2721,8 +2745,17 @@ impl Run<'_, '_> {
         }
         let at = self.nodes.len();
         self.nodes.push(node);
-        self.queue.push_back(at);
-        self.known.insert(identity, at);
+        self.known
+            .insert(
+                &identity,
+                at,
+                self.spill_memory_ceiling_bytes.map(|bytes| bytes / 64),
+                &mut self.scratch,
+            )
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
+        self.queue
+            .push_back(at, &mut self.scratch)
+            .map_err(|error| End::Refusal(ModelCheckRefusal::SpillStorage(error)))?;
         Ok(at)
     }
 
@@ -4102,10 +4135,12 @@ mod tests {
             cancel: &cancel,
             retained: EngineBounds::default().item_budget(UNLIMITED, &cancel),
             nodes: Vec::new(),
-            known: BTreeMap::new(),
+            known: SeenSet::new(),
             fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             fingerprint_key_inputs: 0,
-            queue: VecDeque::new(),
+            queue: Frontier::new(None),
+            scratch: None,
             initial_positions: Vec::new(),
             transitions: 0,
             edges: 0,

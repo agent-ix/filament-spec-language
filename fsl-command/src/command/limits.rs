@@ -28,6 +28,8 @@ use ix_trace_rs::implements;
 pub enum LimitedOperation {
     /// `analyze`: the request's program or package and its items.
     Analyze,
+    /// `prove`: the request's program or package and its claim items.
+    Prove,
     /// `monitor`: the request's program, its trace and its clauses.
     Monitor,
     /// `replay`: the `native-replay/1` request.
@@ -40,6 +42,7 @@ impl LimitedOperation {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Analyze => "analyze",
+            Self::Prove => "prove",
             Self::Monitor => "monitor",
             Self::Replay => "replay",
         }
@@ -297,6 +300,13 @@ impl CommandLimits {
         Self::new(LimitedOperation::Analyze, Self::unused_preparation())
     }
 
+    /// The `prove` limits with every setting at the request's or the
+    /// published bound.
+    #[must_use]
+    pub fn prove() -> Self {
+        Self::new(LimitedOperation::Prove, Self::unused_preparation())
+    }
+
     /// The `replay` limits with every setting at the request's or the
     /// published bound.
     #[must_use]
@@ -349,6 +359,9 @@ impl CommandLimits {
         COMMON.contains(&setting)
             || match self.operation {
                 LimitedOperation::Analyze => {
+                    ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
+                }
+                LimitedOperation::Prove => {
                     ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
                 }
                 LimitedOperation::Monitor => {
@@ -671,6 +684,9 @@ mod tests {
     fn expected(extra: &[&'static str]) -> Vec<&'static str> {
         let mut names: Vec<_> = SOURCE_PACKAGE.iter().chain(extra).copied().collect();
         names.sort_unstable();
+        // The literal common group and engine group overlap; expect their union.
+        // The actual list retains multiplicity, so duplicate bindings still fail.
+        names.dedup();
         names
     }
 
@@ -682,10 +698,15 @@ mod tests {
     }
 
     /// TC-721 step 11, for the settings exposed today: each operation exposes exactly its settings.
-    #[trace("TC-721")]
+    #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-50")]
     #[test]
     fn each_operation_exposes_the_settings_accepted_today() {
-        let mut analyze = vec!["replay.input_bytes", "emit.output_bytes"];
+        let mut analyze = vec![
+            "replay.input_bytes",
+            "emit.output_bytes",
+            "emit.use_location_work_units",
+            "emit.use_location_storage",
+        ];
         analyze.extend(engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
         assert_eq!(names(&monitor()), {
@@ -696,6 +717,8 @@ mod tests {
                 "monitor.preparation_work_units",
                 "monitor.preparation_storage",
                 "emit.output_bytes",
+                "emit.use_location_work_units",
+                "emit.use_location_storage",
             ];
             monitor.extend(engine_names());
             expected(&monitor)
@@ -705,6 +728,8 @@ mod tests {
             expected(&[
                 "replay.input_bytes",
                 "emit.output_bytes",
+                "emit.use_location_work_units",
+                "emit.use_location_storage",
                 "model_check.max_states",
                 "model_check.max_transitions",
                 "model_check.max_automaton_states",

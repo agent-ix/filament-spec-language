@@ -134,6 +134,39 @@ struct Permit {
     requests: Vec<usize>,
 }
 
+// Inspect the original VM's existing report after evaluation. This does not
+// request another capture or add a native operation to the evaluated clause.
+fn assert_heap_comparison(package: &CheckedPackage, clause_name: &str, result: &ClauseEvaluation) {
+    if result.completed_boolean() != Some(true) {
+        return;
+    }
+    let expected = "340282366920938463463374607431768211457"
+        .parse::<filament_exact::Integer>()
+        .expect("the authored LargeDigits snapshot datum");
+    let mut pending = vec![package
+        .graph()
+        .state_clause(clause_name)
+        .expect("the original checked clause")
+        .body()
+        .evaluator_node()];
+    let mut reported = 0;
+    while let Some(node) = pending.pop() {
+        if let Some(comparison) = result.comparison(node.location()) {
+            let [filament_exact::Value::Integer(actual), filament_exact::Value::Integer(zero)] =
+                &comparison.operands
+            else {
+                panic!("the authored comparison retains both native Integer operands");
+            };
+            assert_eq!(actual, &expected);
+            assert_eq!(zero, &filament_exact::Integer::zero());
+            assert!(comparison.result);
+            reported += 1;
+        }
+        pending.extend(node.children().into_iter().rev());
+    }
+    assert_eq!(reported, 1, "the actual clause reports its heap comparison");
+}
+
 impl Reservation for Permit {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.calls += 1;
@@ -615,7 +648,13 @@ fn ordinary_integer_observation_failure_preserves_original_charge_prefix_and_poi
     let name = QualifiedName::unqualified("Number").expect("declared clause name");
     let expected_point = Some(attribute_location(&package, "Number", "heap"));
     assert_route(
-        |meter| package.evaluate_clause(&name, &observations, meter),
+        |meter| {
+            package
+                .evaluate_clause(&name, &observations, meter)
+                .inspect(|result| {
+                    assert_heap_comparison(&package, "Number", result);
+                })
+        },
         |meter, allocation| {
             super::evaluate_source_clause_with_observation_using_allocation(
                 &package,
@@ -625,6 +664,7 @@ fn ordinary_integer_observation_failure_preserves_original_charge_prefix_and_poi
                 None,
                 allocation,
             )
+            .inspect(|result| assert_heap_comparison(&package, "Number", result))
         },
         expected_point,
         1,
@@ -652,7 +692,13 @@ fn ordinary_optional_integer_observation_failure_preserves_charge_prefix_and_poi
         "optionalHeap",
     ));
     let (requests, requested) = assert_route(
-        |meter| package.evaluate_clause(&name, &observations, meter),
+        |meter| {
+            package
+                .evaluate_clause(&name, &observations, meter)
+                .inspect(|result| {
+                    assert_heap_comparison(&package, "OptionalNumber", result);
+                })
+        },
         |meter, allocation| {
             super::evaluate_source_clause_with_observation_using_allocation(
                 &package,
@@ -662,6 +708,7 @@ fn ordinary_optional_integer_observation_failure_preserves_charge_prefix_and_poi
                 None,
                 allocation,
             )
+            .inspect(|result| assert_heap_comparison(&package, "OptionalNumber", result))
         },
         expected_point,
         3,

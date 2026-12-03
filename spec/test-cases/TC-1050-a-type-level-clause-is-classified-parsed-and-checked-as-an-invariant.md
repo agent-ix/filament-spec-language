@@ -29,7 +29,7 @@ Admit TC-235's K2 package (21 charges) with the changes below, compile it in a
 `with_parsed_type_invariants`, and read each clause's role and each type's
 effective invariants. Tag the tests `#[trace("TC-1050", "FR-366-AC-n")]`.
 
-1. K2 plus the `filament` clause `Extra` (`self.placed or not self.placed`) on
+1. K2 plus the `filament`-language clause `Extra` (`self.placed or not self.placed`) on
    `OrderLifecycle`, which no transition names (M06 run 4). Read the roles of
    `Extra` and `NotYetPlaced` and the effective invariants of
    `OrderLifecycle`.

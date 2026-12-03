@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! TC-768: core lifecycle and replay results do not depend on ambient process state.
+
+use std::collections::BTreeMap;
+use std::process::{Command, Output, Stdio};
+
+use filament_eval::{FamilyOutcome, SessionLimits};
+use filament_exact::{Cancel, Outcome, Value};
+use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
+use fsl_eval::execution::{
+    self, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
+};
+use fsl_eval::value::QualifiedName;
+use fsl_foundation::SourceIdentity;
+use fsl_inspect::{inspect_package, render_view, InspectLimits, RenderForm, RenderSources};
+use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
+use fsl_replay::{
+    replay, DependencyInput, Identifier, InvocationDocumentRef,
+    QualifiedName as ReplayQualifiedName, RenderLimits, ReplayLimits, ReplayPackage,
+    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
+};
+use fsl_semantics::model::intake::PackageInput;
+use ix_trace_rs::trace;
+use serde_json::{json, Value as JsonValue};
+
+const FIXTURE: &[u8] = include_bytes!("../../../tests/fixtures/spine-compile.native");
+const COUNTEREXAMPLE_SOURCE: &[u8] = b"language \"ix:native\" edition \"1-draft\";\n\
+profile v = \"filament.value.complete/v1\";\n\
+function counterexample using v(): Boolean pure { false }\n";
+const CHILD_RESULT: &str = "FSL_FR284_CHILD_RESULT";
+const CHILD_CWD: &str = "FSL_FR284_CHILD_CWD";
+const CHILD_MODE: &str = "FSL_FR284_CHILD_MODE";
+const GENERATED_VARIABLES: usize = 200;
+
+fn lifecycle_outcome() -> JsonValue {
+    let identity = SourceIdentity::new("agent-ix", "test:lifecycle");
+    let limits = SpineLimits::default();
+    let cancel = Cancel::new();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "spine-compile.native",
+            bytes: FIXTURE,
+        },
+        limits.source,
+        &cancel,
+    )
+    .expect("the fixture parses")
+    .into_value();
+    let formatted = fsl_cst::format::format(parsed.syntax()).expect("the fixture formats");
+    let models = spine::select(&parsed, &PackageInput::new(), limits.model, &cancel)
+        .expect("the fixture model selections admit")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        "fixture".to_owned(),
+        &models,
+        &DependencyInput::default(),
+        limits,
+        &cancel,
+    )
+    .expect("the fixture checks")
+    .into_value();
+    let emitted = spine::package(&checked, limits.package, &cancel)
+        .expect("the fixture package emits")
+        .into_value();
+
+    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
+        .expect("the supplied-value run starts");
+    let executed = execution::execute(
+        checked.package(),
+        &ExecuteRequest {
+            selection: ExecuteSelection::Function {
+                name: QualifiedName::unqualified("seven").expect("function name"),
+                arguments: Vec::new(),
+                environment: fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            },
+            backend: filament_eval::ExecutionBackendChoice::Interpreter,
+        },
+        &SuppliedBackends::default(),
+        &ExecuteLimits {
+            accounting: default_accounting(u64::MAX),
+            prepare: PrepareLimits::default(),
+            session: SessionLimits::default(),
+        },
+        &mut run,
+        &cancel,
+    )
+    .expect("seven executes");
+    let seven = match executed.outcome {
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => value.to_string(),
+        other => panic!("expected completed integer seven, got {other:?}"),
+    };
+
+    let view = inspect_package(
+        checked.package(),
+        emitted.emission(),
+        InspectLimits::default(),
+        &cancel,
+    )
+    .expect("the package inspects")
+    .into_value();
+    let rendered = render_view(
+        &view,
+        RenderForm::Text,
+        &RenderSources::from_sources(emitted.sources().iter().cloned()),
+        RenderLimits::default(),
+        &cancel,
+    )
+    .expect("the package view renders")
+    .into_value();
+
+    json!({
+        "formatted": formatted,
+        "package": emitted.package().bytes(),
+        "seven": seven,
+        "rendered": rendered.as_str(),
+    })
+}
+
+fn replay_outcome() -> JsonValue {
+    let identity = SourceIdentity::new("agent-ix", "test:counterexample");
+    let limits = SpineLimits::default();
+    let cancel = Cancel::new();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity,
+            path: "counterexample.native",
+            bytes: COUNTEREXAMPLE_SOURCE,
+        },
+        limits.source,
+        &cancel,
+    )
+    .expect("the counterexample fixture parses")
+    .into_value();
+    let models = spine::select(&parsed, &PackageInput::new(), limits.model, &cancel)
+        .expect("the counterexample fixture model selections admit")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        "counterexample".to_owned(),
+        &models,
+        &DependencyInput::default(),
+        limits,
+        &cancel,
+    )
+    .expect("the counterexample fixture checks")
+    .into_value();
+    let emitted = spine::package(&checked, limits.package, &cancel)
+        .expect("the counterexample fixture emits")
+        .into_value();
+    let function = ReplayQualifiedName::new(vec![
+        Identifier::new("counterexample").expect("function name")
+    ])
+    .expect("qualified function name");
+    let site = fsl_replay::locate_in_checked(&checked, "counterexample", &function)
+        .expect("the counterexample function is located");
+    let invocation = InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    };
+    let wire = ReplayRequestWire {
+        package: ReplayPackage::read(
+            emitted.package().bytes(),
+            ReplayLimits::default().input_bytes,
+        )
+        .expect("the fixture package reads"),
+        profile_selections: Vec::new(),
+        dependencies: Vec::new(),
+        replay_target: RequestTargetWire::function(function, site.declaration.clone()),
+        source: ReplaySource::Input(Vec::new()),
+        invocation: Some(invocation.clone()),
+        source_invocation: Some(invocation),
+        certificate: None,
+        obligation_identity: site.obligation_identity().clone(),
+        backend: "fsl.test-counterexample".to_owned(),
+        state_environment: StateEnvironment::new(Vec::new()),
+        accounting_limits: default_accounting(u64::MAX),
+        stage_limits: BTreeMap::new(),
+        supplied_limits: None,
+        object_environment: None,
+        declared_domains: Vec::new(),
+        byte_provision: vec![(
+            "agent-ix".to_owned(),
+            "test:counterexample".to_owned(),
+            COUNTEREXAMPLE_SOURCE.to_vec(),
+        )],
+        documents: Vec::new(),
+    };
+    let replayed =
+        replay(wire, ReplayLimits::default()).expect("the fixture counterexample replays");
+    serde_json::from_str(
+        &replayed
+            .to_function_json()
+            .expect("the replay result serializes"),
+    )
+    .expect("the replay result is JSON")
+}
+
+fn core_outcomes() -> JsonValue {
+    json!({
+        "lifecycle": lifecycle_outcome(),
+        "counterexample_replay": replay_outcome(),
+    })
+}
+
+fn assert_harness_output(output: &Output, test_name: &str) {
+    assert!(
+        output.status.success(),
+        "child status: {:?}; stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(output.stderr.is_empty(), "core stderr: {:?}", output.stderr);
+
+    let stdout = std::str::from_utf8(&output.stdout).expect("test harness output is UTF-8");
+    let stdout = stdout.trim_matches('\n');
+    let ordinary_prefix = format!(
+        "running 1 test\ntest {test_name} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+    );
+    let summary = stdout
+        .strip_prefix(&ordinary_prefix)
+        .expect("ordinary libtest lifecycle output contains no core stdout");
+    let (filtered, elapsed) = summary
+        .split_once(" filtered out; finished in ")
+        .expect("ordinary libtest summary reports filtered tests and elapsed time");
+    let elapsed = elapsed
+        .strip_suffix('s')
+        .expect("ordinary libtest elapsed time is in seconds");
+    assert!(
+        filtered.parse::<usize>().is_ok(),
+        "filtered test count: {filtered}"
+    );
+    assert!(elapsed.parse::<f64>().is_ok(), "elapsed time: {elapsed}");
+    assert_eq!(
+        stdout,
+        format!("{ordinary_prefix}{filtered} filtered out; finished in {elapsed}s"),
+        "the child exits after the ordinary libtest result without extra stdout"
+    );
+}
+
+fn run_core_child(
+    result_path: &std::path::Path,
+    cwd: &std::path::Path,
+    test_name: &str,
+    altered_environment: bool,
+) -> JsonValue {
+    let mut command = Command::new(std::env::current_exe().expect("test executable path"));
+    command
+        .args(["--exact", test_name, "--nocapture", "--test-threads=1"])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if altered_environment {
+        command.env_clear();
+    }
+    command
+        .env(CHILD_RESULT, result_path)
+        .env(CHILD_CWD, cwd)
+        .env(
+            CHILD_MODE,
+            if altered_environment {
+                "altered"
+            } else {
+                "baseline"
+            },
+        );
+    if altered_environment {
+        for index in 0..GENERATED_VARIABLES {
+            command.env(
+                format!("FSL_FR284_ENV_{index:03}"),
+                format!("arbitrary-value-{index:03}"),
+            );
+        }
+    }
+
+    let output = command.output().expect("the child test harness exits");
+    assert_harness_output(&output, test_name);
+    serde_json::from_slice(&std::fs::read(result_path).expect("the child completed its test body"))
+        .expect("the child outcome is JSON")
+}
+
+#[test]
+#[trace("TC-768", "FR-284-AC-2", "FR-284-AC-3")]
+fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
+    if let Some(result_path) = std::env::var_os(CHILD_RESULT) {
+        let expected_cwd = std::env::var_os(CHILD_CWD).expect("the child cwd is supplied");
+        assert_eq!(
+            std::env::current_dir().unwrap(),
+            std::path::PathBuf::from(expected_cwd)
+        );
+        match std::env::var(CHILD_MODE).as_deref() {
+            Ok("baseline") => {}
+            Ok("altered") => {
+                assert!(
+                    std::env::var_os("HOME").is_none(),
+                    "HOME is unset in the altered-environment child"
+                );
+                for index in 0..GENERATED_VARIABLES {
+                    let name = format!("FSL_FR284_ENV_{index:03}");
+                    let value = format!("arbitrary-value-{index:03}");
+                    assert_eq!(std::env::var_os(name), Some(value.into()));
+                }
+            }
+            other => panic!("unexpected child mode: {other:?}"),
+        }
+        std::fs::write(result_path, serde_json::to_vec(&core_outcomes()).unwrap())
+            .expect("the child result is recorded for the harness");
+        return;
+    }
+
+    let directory = tempfile::tempdir().expect("temporary test directory");
+    let empty_cwd = directory.path().join("empty-cwd");
+    std::fs::create_dir(&empty_cwd).expect("empty cwd is created");
+    assert_eq!(std::fs::read_dir(&empty_cwd).unwrap().count(), 0);
+    let baseline_cwd = std::env::current_dir().expect("baseline cwd");
+    let baseline_result_path = directory.path().join("baseline-outcome.json");
+    let altered_result_path = directory.path().join("altered-outcome.json");
+    let test_name =
+        "qualified_core_environment::core_chain_and_counterexample_replay_ignore_ambient_environment";
+    let baseline = run_core_child(&baseline_result_path, &baseline_cwd, test_name, false);
+    let altered = run_core_child(&altered_result_path, &empty_cwd, test_name, true);
+    assert_eq!(altered, baseline);
+}

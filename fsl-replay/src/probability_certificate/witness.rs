@@ -1130,7 +1130,7 @@ mod fair_component_tests {
         ]
     }
 
-    #[trace("TC-364", "FR-413-AC-5", "FR-202-AC-3")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5", "FR-202-AC-3")]
     #[test]
     fn an_unfair_nontrivial_bottom_component_is_not_fair() {
         let nodes = a_loop_ignoring_b();
@@ -1154,7 +1154,7 @@ mod fair_component_tests {
         ));
     }
 
-    #[trace("TC-364", "FR-413-AC-5", "FR-200-AC-4")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5", "FR-200-AC-4")]
     #[test]
     fn a_component_that_takes_the_operation_or_cannot_enable_it_is_fair() {
         let nodes = a_loop_ignoring_b();
@@ -1192,7 +1192,7 @@ mod fair_component_tests {
         ));
     }
 
-    #[trace("TC-364", "FR-413-AC-5")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
     #[test]
     fn a_component_with_an_exit_is_not_bottom_and_is_not_checked() {
         let mut nodes = a_loop_ignoring_b();
@@ -1205,7 +1205,7 @@ mod fair_component_tests {
         ));
     }
 
-    #[trace("TC-364", "FR-413-AC-5")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
     #[test]
     fn each_granularity_checks_every_enabled_identity() {
         // Identity 2 of `b` is taken, identity 3 of `b` is enabled and never taken.

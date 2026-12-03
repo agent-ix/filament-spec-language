@@ -47,7 +47,7 @@ pub(super) fn clocked_document_with(collection: bool) -> Vec<u8> {
 /// FR-088-AC-13 / TC-2360: a source record type reached from a timed source
 /// object keeps one structural identity across the clock place, record row,
 /// and next declaring type.
-#[trace("FR-088-AC-13", "TC-2360", "QSL-2314")]
+#[trace("FR-088-AC-13", "TC-2360")]
 #[test]
 fn emitted_source_place_member_type_matches_its_target_node_identity() {
     let source = "language \"ix:native\" edition \"1-draft\";\n\

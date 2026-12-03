@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{CancelCause, IeeeWidth, Integer, Rational};
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
@@ -305,6 +305,11 @@ pub enum ValueForm {
         /// The unit symbol, e.g. `min`.
         unit: String,
     },
+    /// The exact IEEE bits in their width's total-order value projection.
+    Float {
+        /// The binary32 or binary64 interchange width.
+        width: IeeeWidth,
+    },
 }
 
 impl ValueForm {
@@ -327,6 +332,35 @@ impl ValueForm {
                 let mut written = rational(value);
                 written["unit"] = Value::String(unit.clone());
                 Some(written)
+            }
+            Self::Float { width } => {
+                if !value.is_integer() {
+                    return None;
+                }
+                let key = value.numerator().to_u64()?;
+                let bit_width = width.bits();
+                let mask = if bit_width == 64 {
+                    u64::MAX
+                } else {
+                    (1_u64 << bit_width) - 1
+                };
+                if key > mask {
+                    return None;
+                }
+                let sign = 1_u64 << (bit_width - 1);
+                let bits = if key & sign != 0 {
+                    key ^ sign
+                } else {
+                    !key & mask
+                };
+                let tag = match width {
+                    IeeeWidth::Binary32 => "float32",
+                    IeeeWidth::Binary64 => "float64",
+                };
+                Some(json!({
+                    "type": tag,
+                    "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
+                }))
             }
         }
     }
@@ -618,7 +652,8 @@ fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search
 #[cfg(test)]
 mod tests {
     use super::{cause_member, PlanRequest, PlanRequestCause, ValueForm};
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
+    use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
     /// The carrier boundary does not encode a native constructor failure as a plan limit.
@@ -830,6 +865,7 @@ mod tests {
     /// FSpec FR-805-AC-3 and AC-7: values are written in the typed form,
     /// never as JSON numbers.
     #[test]
+    #[trace("FSpec-FR-802-AC-5", "FSpec-FR-805-AC-3")]
     fn objective_values_are_written_in_the_typed_form() {
         let tenth =
             |count: i64| Rational::new(Integer::from(count), Integer::from(10_i64)).unwrap();
@@ -852,6 +888,24 @@ mod tests {
             }
             .write(&Rational::from_integer(Integer::from(60_i64))),
             Some(json!({"type": "rational", "numerator": "60", "denominator": "1", "unit": "min"}))
+        );
+        assert_eq!(
+            ValueForm::Float {
+                width: IeeeWidth::Binary32
+            }
+            .write(&Rational::from_integer(Integer::from(
+                IeeeValue::binary32(0x8000_0000).total_order_key(),
+            ))),
+            Some(json!({"type":"float32", "bits":"80000000"}))
+        );
+        assert_eq!(
+            ValueForm::Float {
+                width: IeeeWidth::Binary64
+            }
+            .write(&Rational::from_integer(Integer::from(
+                IeeeValue::binary64(0).total_order_key(),
+            ))),
+            Some(json!({"type":"float64", "bits":"0000000000000000"}))
         );
     }
 }

@@ -258,7 +258,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[trace("FR-120-AC-37", "FR-126-AC-26")]
+    #[trace("FR-120-AC-37", "FR-126-AC-26", "FR-259-AC-6", "FR-259-AC-7")]
     fn shared_object_storage_keeps_initial_assignments_and_budget_prefix_distinct() {
         let package = "test/shared-initial-domain";
         let world = World::new(&Model {
@@ -326,5 +326,72 @@ mod tests {
             .expect("base cells");
         assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
         assert!(objects["a"].fields.is_empty());
+        use crate::simulation::{EncodingRefusal, SymmetryClass, SymmetryGroup};
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        let population = system.initial_base[0]
+            .state()
+            .populations
+            .keys()
+            .next()
+            .expect("cells population")
+            .clone();
+        let group = SymmetryGroup {
+            classes: vec![SymmetryClass {
+                population: population.clone(),
+                keys: vec!["a".to_owned(), "b".to_owned()],
+            }],
+        };
+        assert!(!group.is_trivial());
+        let exact = states
+            .iter()
+            .map(|state| {
+                u64::try_from(
+                    system
+                        .state_key(state, IdentityLimits::default())
+                        .expect("complete initial key")
+                        .0
+                        .len(),
+                )
+                .expect("small key")
+            })
+            .max()
+            .expect("four initial states");
+        for bound in [exact, IdentityLimits::default().input_bytes, u64::MAX] {
+            let generated = system
+                .generated_initial_for_check_with_identity(
+                    4,
+                    Some(&group),
+                    IdentityLimits { input_bytes: bound },
+                )
+                .collect::<Result<Vec<_>, _>>()
+                .expect("symmetric initial keys fit the complete allowance");
+            assert_eq!(generated.len(), states.len());
+        }
+        let declaration_bound = u64::try_from(
+            encode::declaration_text(
+                &population,
+                quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+            )
+            .expect("complete declaration text")
+            .len(),
+        )
+        .expect("small declaration");
+        assert!(declaration_bound < exact);
+        for bound in [0, declaration_bound, exact - 1] {
+            let denied = system
+                .generated_initial_for_check_with_identity(
+                    4,
+                    Some(&group),
+                    IdentityLimits { input_bytes: bound },
+                )
+                .next()
+                .expect("first recipe settles");
+            let Err(InitialStateRefusal::Encoding(EncodingRefusal::Limit(limit))) = denied else {
+                panic!("symmetry pre-sort and final writer preserve typed identity refusal");
+            };
+            assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
+        }
     }
 }

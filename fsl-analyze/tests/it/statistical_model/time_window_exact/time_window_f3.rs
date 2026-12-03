@@ -52,6 +52,80 @@ fn d2b_timed_quantile_treats_censoring_as_infinite() {
     assert_eq!((word.as_str(), value), ("refuted", Some(ratio(0, 1))));
 }
 
+/// Activation at 2 ms precedes the origin-based horizon at 11 ms, but
+/// completion at 12 ms does not. The censored value is infinite, so the
+/// conditional probability of a value strictly below 5 is 0, below 1/2.
+#[trace("TC-709", "FR-204-AC-56")]
+#[test]
+fn d2e_timed_quantile_lower_bound_includes_censored_runs() {
+    let (word, value) = exact_settled(&send(
+        "quantile 0.5 of (steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) >= 5",
+    ));
+    assert_eq!((word.as_str(), value), ("proved", Some(ratio(0, 1))));
+}
+
+#[trace("TC-709", "FR-204-AC-56")]
+#[test]
+fn d2f_timed_lower_quantiles_exclude_completed_threshold_equality() {
+    for (measure, threshold) in [("steps", 1), ("accumulate cost", 3)] {
+        let claim = format!(
+            "quantile 0.5 of ({measure} from holds(c.phase = 1) until holds(c.phase = 2) within 12 ms) >= {threshold}"
+        );
+        assert_eq!(
+            exact_settled(&send(&claim)),
+            ("proved".to_owned(), Some(ratio(0, 1))),
+            "{claim}"
+        );
+    }
+}
+
+#[trace("TC-709", "FR-204-AC-56")]
+#[test]
+fn d2g_timed_accumulate_lower_quantile_includes_censored_runs() {
+    let claim = "quantile 0.5 of (accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) >= 5";
+    assert_eq!(
+        exact_settled(&send(claim)),
+        ("proved".to_owned(), Some(ratio(0, 1)))
+    );
+}
+
+#[trace("TC-709", "FR-204-AC-27")]
+#[test]
+fn d2h_timed_lower_measure_events_include_censored_runs() {
+    for measure in ["steps", "accumulate cost"] {
+        let claim = format!(
+            "probability >= 0.5 [{measure} from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms >= 5]"
+        );
+        assert_eq!(
+            exact_settled(&send(&claim)),
+            ("proved".to_owned(), Some(ratio(1, 1))),
+            "{claim}"
+        );
+    }
+}
+
+#[trace("TC-709", "FR-204-AC-56", "FR-1043-AC-7")]
+#[test]
+fn d2i_timed_lower_quantile_checker_rejects_censored_positive_mass() {
+    let claim = "quantile 0.5 of (steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms) >= 5";
+    let world = send(claim);
+    let mut document = proof_document(&world);
+    let numerator = document["conditional"]["numerator"]["values"]
+        .as_array_mut()
+        .expect("the conditional numerator values");
+    assert!(!numerator.is_empty());
+    // Every run is censored, so assigning 1/4 to Pr(M < 5) keeps the claimed
+    // strict bound but contradicts the independently rebuilt terminal payoff.
+    for row in numerator {
+        row["value"] = json!({"numerator": "1", "denominator": "4"});
+    }
+    let verdict = check_document(&world, &document);
+    assert!(
+        verdict.contains("Rejected") && verdict.contains("InequalityFails"),
+        "{verdict}"
+    );
+}
+
 #[trace("TC-709", "FR-204-AC-56")]
 #[test]
 fn d2c_timed_quantile_is_vacuous_without_activation() {

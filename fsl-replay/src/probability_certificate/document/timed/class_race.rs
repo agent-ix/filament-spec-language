@@ -818,7 +818,6 @@ impl Race<'_, '_> {
                         std::slice::from_ref(row),
                         filament_semantic_value::identity_limits::IdentityLimits {
                             input_bytes: limits.bytes,
-                            ..Default::default()
                         },
                         &mut admission,
                         cancel,
@@ -869,301 +868,7 @@ fn reserve_temporary(
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use ix_trace_rs::trace;
 
-    #[test]
-    #[trace("FR-204-AC-9", "FR-921-AC-7")]
-    fn given_rows_are_normalized_independently_and_private_values_stay_private() {
-        let key = |name: &str| {
-            ProbabilityProductKey::from_canonical_bytes(
-                canonical_json(&json!(name)).expect("a canonical test key"),
-            )
-        };
-        let root = key("root");
-        let win = key("win");
-        let lose = key("lose");
-        let part =
-            |n: i64, d: i64| Rational::new(n.into(), d.into()).expect("a positive denominator");
-        let action = |given: u64, steps: u32| {
-            let a = r#"[{"op":"A"},{"o":"1"},[]]"#;
-            let b = r#"[{"op":"B"},{"o":"1"},[]]"#;
-            let text = format!(
-                r#"["free-delays",[[[[{a},"{given}"]],[[{b},{{"rank":"0","steps":"{steps}"}}]]]]]"#
-            );
-            ProductAction::parse(text.as_bytes()).expect("one class row")
-        };
-        let edge = |to: &ProbabilityProductKey, n, d| ProbabilityEdge {
-            target: to.clone(),
-            probability: part(n, d),
-        };
-        let graph = CheckerGraph {
-            initial: root.clone(),
-            initial_states: vec![root.clone()],
-            states: BTreeMap::from([
-                (
-                    root.clone(),
-                    CheckerState {
-                        terminal: None,
-                        choices: vec![
-                            vec![edge(&win, 1, 4), edge(&lose, 1, 4)],
-                            vec![edge(&lose, 1, 2)],
-                            vec![edge(&win, 1, 2)],
-                            vec![edge(&win, 1, 4), edge(&lose, 1, 4)],
-                        ],
-                    },
-                ),
-                (
-                    win.clone(),
-                    CheckerState {
-                        terminal: Some(true),
-                        choices: Vec::new(),
-                    },
-                ),
-                (
-                    lose.clone(),
-                    CheckerState {
-                        terminal: Some(false),
-                        choices: Vec::new(),
-                    },
-                ),
-            ]),
-            scheduler_actions: BTreeMap::from([(
-                root.clone(),
-                vec![
-                    vec![action(1, 2)],
-                    vec![action(1, 3)],
-                    vec![action(3, 2)],
-                    vec![action(3, 6)],
-                ],
-            )]),
-            actions_by_state: None,
-        };
-        let limits = ProbabilityDocumentLimits {
-            bytes: 1_000_000,
-            storage_bytes: 8_000_000,
-            states: 100,
-            edges: 100,
-            scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
-        };
-        for (objective, value) in [
-            (ProbabilityObjective::Maximum, part(3, 4)),
-            (ProbabilityObjective::Minimum, part(1, 4)),
-        ] {
-            let certificate = ExactProbabilityCertificate {
-                values: BTreeMap::from([
-                    (root.clone(), value.clone()),
-                    (win.clone(), one()),
-                    (lose.clone(), zero()),
-                ])
-                .into_iter()
-                .map(|(state, value)| ExactProbabilityValue { state, value })
-                .collect(),
-            };
-            let cancel = Cancel::new();
-            let mut meter = limits.accounting_meter(&cancel);
-            let checked = check_values(
-                &graph,
-                &certificate,
-                objective,
-                &Bound::AtMost(one()),
-                super::super::super::super::ValueRelation::Exact,
-                limits,
-                &cancel,
-                &mut meter,
-                &mut 0,
-            )
-            .expect("independent row evaluation");
-            let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
-                panic!("the hand-valued rows must certify")
-            };
-            assert_eq!(accepted.value(), &value);
-            assert_eq!(accepted.certificate, certificate);
-            assert_eq!(graph.states[&root].choices.len(), 4);
-        }
-    }
-
-    #[test]
-    #[trace("FR-921-AC-29")]
-    fn race_class_rows_refuse_before_retained_bytes_exceed_the_document_limit() {
-        let limits = ProbabilityDocumentLimits {
-            bytes: 1_000_000,
-            storage_bytes: 40,
-            states: 100,
-            edges: 100,
-            scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
-        };
-        let mut storage = 0;
-        let mut temporary = 0;
-        let mut retained = 0;
-        let mut rows = Vec::new();
-        let result = enumerate_classes_accounted(
-            &[true, false, true],
-            &[vec![0, 1, 2]],
-            100,
-            &Cancel::new(),
-            &mut rows,
-            &mut |count| {
-                let bytes = count * 32;
-                if bytes > retained {
-                    reserve_temporary(&mut storage, &mut temporary, bytes - retained, limits)?;
-                    retained = bytes;
-                }
-                Ok(())
-            },
-        );
-        assert!(matches!(
-            result,
-            Err(ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::StorageBytes,
-                bound: 40,
-                actual: 64
-            })
-        ));
-        assert!(rows.is_empty());
-        assert_eq!(storage, 32);
-        assert_eq!(temporary, 32);
-    }
-
-    #[test]
-    #[trace("FR-921-AC-29")]
-    fn race_chain_denies_the_next_region_and_enabled_payload_before_retaining_it() {
-        let coordinates = 2;
-        let actions = 1_024;
-        let bytes = std::mem::size_of::<Point>()
-            + region_bytes(coordinates)
-            + actions * std::mem::size_of::<usize>();
-        let limits = ProbabilityDocumentLimits {
-            bytes: 1_000_000,
-            storage_bytes: u64::try_from(2 * bytes).expect("two small points"),
-            states: 1_000_000,
-            edges: 1_000_000,
-            scalar_bits: 128,
-            accounting: crate::AccountingLimits::default().0,
-        };
-        let mut region = region::CheckerRegion::from_places(
-            &[1_000_001, 1_000_001],
-            &[crate::ClockPlace::Integer(0), crate::ClockPlace::Integer(0)],
-        )
-        .expect("a chain with far more regions than its byte allowance");
-        let mut retained = Vec::new();
-        let mut storage = 0;
-        let mut temporary = 0;
-        let mut constructed = 0;
-        let failure = loop {
-            let result = retain_point(
-                &mut retained,
-                region,
-                coordinates,
-                actions,
-                &mut storage,
-                &mut temporary,
-                limits,
-                |enabled| {
-                    constructed += 1;
-                    enabled.extend(0..actions);
-                    Ok(())
-                },
-            );
-            if let Err(error) = result {
-                break error;
-            }
-            region = retained
-                .last()
-                .expect("an admitted point")
-                .region
-                .successor();
-        };
-        assert!(matches!(failure, ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual
-        } if bound == limits.storage_bytes && actual == u64::try_from(3 * bytes + std::mem::size_of::<Point>()).expect("three points and a spare slot")));
-        assert_eq!(retained.len(), 2);
-        assert_eq!(constructed, 2, "denial precedes enabled-list construction");
-        assert_eq!(storage, limits.storage_bytes);
-        assert_eq!(temporary, storage);
-        assert_eq!(retained[0].enabled.len(), actions);
-        assert!(storage > u64::try_from(2 * std::mem::size_of::<Point>()).expect("shallow points"));
-    }
-
-    #[test]
-    #[trace("FR-204-AC-11")]
-    fn a_large_deterministic_class_row_uses_no_recursive_call_stack() {
-        let identities = 100_000;
-        let mut rows = Vec::new();
-        enumerate_classes(
-            &[true],
-            &vec![vec![0]; identities],
-            1,
-            &Cancel::new(),
-            &mut rows,
-        )
-        .expect("one joint instantaneous row");
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].len(), identities);
-        assert!(rows[0]
-            .iter()
-            .all(|class| *class == ClassDelta { steps: 0, rank: 0 }));
-    }
-
-    #[test]
-    #[trace("FR-204-AC-9", "FR-204-AC-11")]
-    fn class_sets_preserve_25_actions_and_29_joint_classes() {
-        let instants = [true, false, true, false, true, false, true];
-        let enabled = vec![2, 3, 4, 5, 6];
-        let mut one = Vec::new();
-        enumerate_classes(&instants, &[enabled.clone()], 100, &Cancel::new(), &mut one)
-            .expect("one identity");
-        assert_eq!(one.len().pow(2), 25);
-        let mut two = Vec::new();
-        enumerate_classes(
-            &instants,
-            &[enabled.clone(), enabled],
-            100,
-            &Cancel::new(),
-            &mut two,
-        )
-        .expect("two identities");
-        assert_eq!(two.len(), 29);
-        assert!(two
-            .iter()
-            .any(|row| row[0].steps == 3 && row[1].steps == 3 && row[0].rank < row[1].rank));
-    }
-
-    #[test]
-    #[trace("FR-204-AC-11")]
-    fn saturated_class_keeps_all_weak_orders_and_stops_before_the_limit() {
-        let mut rows = Vec::new();
-        enumerate_classes(
-            &[false],
-            &[vec![0], vec![0], vec![0]],
-            20,
-            &Cancel::new(),
-            &mut rows,
-        )
-        .expect("three identities");
-        assert_eq!(rows.len(), 13);
-        let error = enumerate_classes(
-            &[false],
-            &[vec![0], vec![0], vec![0]],
-            12,
-            &Cancel::new(),
-            &mut Vec::new(),
-        )
-        .expect_err("the thirteenth row exceeds the limit");
-        assert!(matches!(
-            error,
-            ProbabilityDocumentError::Limit {
-                limit: ProbabilityDocumentLimit::States,
-                bound: 12,
-                actual: 13
-            }
-        ));
-    }
-}
 
 struct RowGroup {
     probability: Rational,
@@ -1587,4 +1292,300 @@ pub(super) fn selected_graph<'a>(
             .insert(owner.clone(), vec![vec![ProductAction::FreeDelays(policy)]]);
     }
     Ok(std::borrow::Cow::Owned(selected))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-204-AC-9", "FR-921-AC-7")]
+    fn given_rows_are_normalized_independently_and_private_values_stay_private() {
+        let key = |name: &str| {
+            ProbabilityProductKey::from_canonical_bytes(
+                canonical_json(&json!(name)).expect("a canonical test key"),
+            )
+        };
+        let root = key("root");
+        let win = key("win");
+        let lose = key("lose");
+        let part =
+            |n: i64, d: i64| Rational::new(n.into(), d.into()).expect("a positive denominator");
+        let action = |given: u64, steps: u32| {
+            let a = r#"[{"op":"A"},{"o":"1"},[]]"#;
+            let b = r#"[{"op":"B"},{"o":"1"},[]]"#;
+            let text = format!(
+                r#"["free-delays",[[[[{a},"{given}"]],[[{b},{{"rank":"0","steps":"{steps}"}}]]]]]"#
+            );
+            ProductAction::parse(text.as_bytes()).expect("one class row")
+        };
+        let edge = |to: &ProbabilityProductKey, n, d| ProbabilityEdge {
+            target: to.clone(),
+            probability: part(n, d),
+        };
+        let graph = CheckerGraph {
+            initial: root.clone(),
+            initial_states: vec![root.clone()],
+            states: BTreeMap::from([
+                (
+                    root.clone(),
+                    CheckerState {
+                        terminal: None,
+                        choices: vec![
+                            vec![edge(&win, 1, 4), edge(&lose, 1, 4)],
+                            vec![edge(&lose, 1, 2)],
+                            vec![edge(&win, 1, 2)],
+                            vec![edge(&win, 1, 4), edge(&lose, 1, 4)],
+                        ],
+                    },
+                ),
+                (
+                    win.clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    lose.clone(),
+                    CheckerState {
+                        terminal: Some(false),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: BTreeMap::from([(
+                root.clone(),
+                vec![
+                    vec![action(1, 2)],
+                    vec![action(1, 3)],
+                    vec![action(3, 2)],
+                    vec![action(3, 6)],
+                ],
+            )]),
+            actions_by_state: None,
+        };
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 8_000_000,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        for (objective, value) in [
+            (ProbabilityObjective::Maximum, part(3, 4)),
+            (ProbabilityObjective::Minimum, part(1, 4)),
+        ] {
+            let certificate = ExactProbabilityCertificate {
+                values: BTreeMap::from([
+                    (root.clone(), value.clone()),
+                    (win.clone(), one()),
+                    (lose.clone(), zero()),
+                ])
+                .into_iter()
+                .map(|(state, value)| ExactProbabilityValue { state, value })
+                .collect(),
+            };
+            let cancel = Cancel::new();
+            let mut meter = limits.accounting_meter(&cancel);
+            let checked = check_values(
+                &graph,
+                &certificate,
+                objective,
+                &Bound::AtMost(one()),
+                super::super::super::super::ValueRelation::Exact,
+                limits,
+                &cancel,
+                &mut meter,
+                &mut 0,
+            )
+            .expect("independent row evaluation");
+            let ExactProbabilityCertificateCheck::Accepted(accepted) = checked else {
+                panic!("the hand-valued rows must certify")
+            };
+            assert_eq!(accepted.value(), &value);
+            assert_eq!(accepted.certificate, certificate);
+            assert_eq!(graph.states[&root].choices.len(), 4);
+        }
+    }
+
+    #[test]
+    #[trace("FR-921-AC-29")]
+    fn race_class_rows_refuse_before_retained_bytes_exceed_the_document_limit() {
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 40,
+            states: 100,
+            edges: 100,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        let mut storage = 0;
+        let mut temporary = 0;
+        let mut retained = 0;
+        let mut rows = Vec::new();
+        let result = enumerate_classes_accounted(
+            &[true, false, true],
+            &[vec![0, 1, 2]],
+            100,
+            &Cancel::new(),
+            &mut rows,
+            &mut |count| {
+                let bytes = count * 32;
+                if bytes > retained {
+                    reserve_temporary(&mut storage, &mut temporary, bytes - retained, limits)?;
+                    retained = bytes;
+                }
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound: 40,
+                actual: 64
+            })
+        ));
+        assert!(rows.is_empty());
+        assert_eq!(storage, 32);
+        assert_eq!(temporary, 32);
+    }
+
+    #[test]
+    #[trace("FR-921-AC-29")]
+    fn race_chain_denies_the_next_region_and_enabled_payload_before_retaining_it() {
+        let coordinates = 2;
+        let actions = 1_024;
+        let bytes = std::mem::size_of::<Point>()
+            + region_bytes(coordinates)
+            + actions * std::mem::size_of::<usize>();
+        let limits = ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: u64::try_from(2 * bytes).expect("two small points"),
+            states: 1_000_000,
+            edges: 1_000_000,
+            scalar_bits: 128,
+            accounting: crate::AccountingLimits::default().0,
+        };
+        let mut region = region::CheckerRegion::from_places(
+            &[1_000_001, 1_000_001],
+            &[crate::ClockPlace::Integer(0), crate::ClockPlace::Integer(0)],
+        )
+        .expect("a chain with far more regions than its byte allowance");
+        let mut retained = Vec::new();
+        let mut storage = 0;
+        let mut temporary = 0;
+        let mut constructed = 0;
+        let failure = loop {
+            let result = retain_point(
+                &mut retained,
+                region,
+                coordinates,
+                actions,
+                &mut storage,
+                &mut temporary,
+                limits,
+                |enabled| {
+                    constructed += 1;
+                    enabled.extend(0..actions);
+                    Ok(())
+                },
+            );
+            if let Err(error) = result {
+                break error;
+            }
+            region = retained
+                .last()
+                .expect("an admitted point")
+                .region
+                .successor();
+        };
+        assert!(matches!(failure, ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual
+        } if bound == limits.storage_bytes && actual == u64::try_from(3 * bytes + std::mem::size_of::<Point>()).expect("three points and a spare slot")));
+        assert_eq!(retained.len(), 2);
+        assert_eq!(constructed, 2, "denial precedes enabled-list construction");
+        assert_eq!(storage, limits.storage_bytes);
+        assert_eq!(temporary, storage);
+        assert_eq!(retained[0].enabled.len(), actions);
+        assert!(storage > u64::try_from(2 * std::mem::size_of::<Point>()).expect("shallow points"));
+    }
+
+    #[test]
+    #[trace("FR-204-AC-11")]
+    fn a_large_deterministic_class_row_uses_no_recursive_call_stack() {
+        let identities = 100_000;
+        let mut rows = Vec::new();
+        enumerate_classes(
+            &[true],
+            &vec![vec![0]; identities],
+            1,
+            &Cancel::new(),
+            &mut rows,
+        )
+        .expect("one joint instantaneous row");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].len(), identities);
+        assert!(rows[0]
+            .iter()
+            .all(|class| *class == ClassDelta { steps: 0, rank: 0 }));
+    }
+
+    #[test]
+    #[trace("FR-204-AC-9", "FR-204-AC-11")]
+    fn class_sets_preserve_25_actions_and_29_joint_classes() {
+        let instants = [true, false, true, false, true, false, true];
+        let enabled = vec![2, 3, 4, 5, 6];
+        let mut one = Vec::new();
+        enumerate_classes(&instants, std::slice::from_ref(&enabled), 100, &Cancel::new(), &mut one)
+            .expect("one identity");
+        assert_eq!(one.len().pow(2), 25);
+        let mut two = Vec::new();
+        enumerate_classes(
+            &instants,
+            &[enabled.clone(), enabled],
+            100,
+            &Cancel::new(),
+            &mut two,
+        )
+        .expect("two identities");
+        assert_eq!(two.len(), 29);
+        assert!(two
+            .iter()
+            .any(|row| row[0].steps == 3 && row[1].steps == 3 && row[0].rank < row[1].rank));
+    }
+
+    #[test]
+    #[trace("FR-204-AC-11")]
+    fn saturated_class_keeps_all_weak_orders_and_stops_before_the_limit() {
+        let mut rows = Vec::new();
+        enumerate_classes(
+            &[false],
+            &[vec![0], vec![0], vec![0]],
+            20,
+            &Cancel::new(),
+            &mut rows,
+        )
+        .expect("three identities");
+        assert_eq!(rows.len(), 13);
+        let error = enumerate_classes(
+            &[false],
+            &[vec![0], vec![0], vec![0]],
+            12,
+            &Cancel::new(),
+            &mut Vec::new(),
+        )
+        .expect_err("the thirteenth row exceeds the limit");
+        assert!(matches!(
+            error,
+            ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::States,
+                bound: 12,
+                actual: 13
+            }
+        ));
+    }
 }

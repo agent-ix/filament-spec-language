@@ -31,7 +31,8 @@ A report, written to standard output as JSON, or as text when the caller
 asks for text. It holds:
 
 - the FSL version that ran: the `filament-spec-language` package's
-  `CARGO_PKG_VERSION` from the build (FR-567);
+  `CARGO_PKG_VERSION` from the same build, including when Driver hosts the
+  qualification assembly ([FR-567](FR-567-qualify-fsl-on-the-final-path-the-driver-calls.md));
 - the scope;
 - the count of capabilities with each outcome, and the coverage, which is
   the `passed` count divided by the in-scope count;
@@ -60,7 +61,7 @@ asks for text. It holds:
 | --- | --- | --- |
 | FR-352-AC-1 | Over a fixture corpus with four in-scope capabilities, two `passed`, one `failed` and one `uncovered`, the report gives counts 2, 1, 0, 0, 0, 1 for `passed`, `failed`, `tool-failure`, `unsupported`, `incomplete` and `uncovered`, and coverage 50 per cent. When a valid corpus resolves to an empty default scope, both JSON and text modes emit the empty-scope refusal with no coverage report or percentage. | Test |
 | FR-352-AC-2 | The `failed` capability's entry holds its failing vector's id with the expected and the actual result; the `passed` capabilities' entries hold no vector detail. Adding a `tool-failure`, `unsupported` and `incomplete` vector to the failed capability leaves it `failed` with the same deciding vector id, while the report retains all four non-passing vectors with their own outcomes and expected and actual results. | Test |
-| FR-352-AC-3 | The JSON report of two runs over the fixture corpus is byte-equal, capabilities and vectors are in ascending id order, and the report names the FSL version that ran. The text report holds the same counts and coverage. | Test |
+| FR-352-AC-3 | The JSON report of two runs over the fixture corpus is byte-equal, capabilities and vectors are in ascending id order, and the report names the FSL version that ran, including through the Driver-hosted assembly. That version satisfies FR-567-AC-5's same-build equality and scratch-version control. The text report holds the same counts and coverage. | Test |
 
 ## Dependencies
 

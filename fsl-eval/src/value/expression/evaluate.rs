@@ -5686,8 +5686,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// Whether `operand` reads a slot FR-106 check 6.5 witnessed out of
     /// range: an `Attribute` node whose latest read was witnessed, seen
     /// through `value(..)`.
+    #[implements("FR-356-AC-11")]
     fn reads_witnessed(&self, mut operand: N) -> bool {
+        #[cfg(feature = "test-support")]
+        if super::chain_oracle::is_recursive() {
+            super::chain_oracle::note("reads_witnessed");
+            return self.reads_witnessed_recursive(operand);
+        }
         loop {
+            #[cfg(feature = "test-support")]
+            super::chain_oracle::note("reads_witnessed");
             match operand.kind() {
                 NodeKind::Attribute { .. } => {
                     return operand
@@ -6237,8 +6245,16 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     /// Whether `node` is a relationship navigation, possibly under `value`,
     /// `pre` or a coercion.
+    #[implements("FR-356-AC-11")]
     fn navigated(mut node: N) -> bool {
+        #[cfg(feature = "test-support")]
+        if super::chain_oracle::is_recursive() {
+            super::chain_oracle::note("navigated");
+            return Self::navigated_recursive(node);
+        }
         loop {
+            #[cfg(feature = "test-support")]
+            super::chain_oracle::note("navigated");
             match node.kind() {
                 NodeKind::Navigate { .. } => return true,
                 NodeKind::Value(operand)
@@ -6260,12 +6276,20 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// The path of the value `node` evaluated to, when it has one: a clause
     /// binding, a quantifier element, a selection or the payload of an
     /// optional value read from one.
+    #[implements("FR-356-AC-11")]
     fn located(&self, mut node: N) -> Option<RuntimeValuePath> {
+        #[cfg(feature = "test-support")]
+        if super::chain_oracle::is_recursive() {
+            super::chain_oracle::note("located");
+            return self.located_recursive(node);
+        }
         let trail = self.trail.as_ref()?;
         // Each `value(..)` layer above the located node appends one
         // `OptionValue` step once the inner path is known.
         let mut option_layers = 0_usize;
         let mut path = loop {
+            #[cfg(feature = "test-support")]
+            super::chain_oracle::note("located");
             match node.kind() {
                 NodeKind::Local(slot) => {
                     break trail.element_paths.get(slot).cloned().or_else(|| {
@@ -6560,6 +6584,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 mod carried_sum;
 #[cfg(test)]
 mod invariants;
+#[cfg(feature = "test-support")]
+mod recursive_chains;
 mod text_conversion;
 
 /// Convert an admitted text value using the same bounded, metered adapter as

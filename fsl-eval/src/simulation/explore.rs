@@ -153,6 +153,18 @@ pub trait TransitionSystem {
         None
     }
 
+    /// Canonicalize under an explicit operation identity allowance.
+    fn canonical_with_identity(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        _identity: IdentityLimits,
+    ) -> Option<Result<(Self::State, Permutation), crate::simulation::model::ModelKeyExpansionError>>
+    {
+        self.canonical(state, group)
+            .map(|result| result.map_err(Into::into))
+    }
+
     /// FR-158: how the state constraint `constraint`, a checked clause name
     /// the caller resolved, reads at `state`; `None` when the system does
     /// not offer state constraints.

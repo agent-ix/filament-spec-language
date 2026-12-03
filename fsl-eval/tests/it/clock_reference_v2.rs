@@ -43,7 +43,7 @@ const LIMITS: ScalarLimits = ScalarLimits {
 
 /// FR-829-AC-9: Rust hash identity for a foreign clock reference is its place
 /// text, matching equality and collection-key identity.
-#[trace("FR-829-AC-9")]
+#[trace("FSpec-FR-829-AC-9")]
 #[test]
 fn foreign_clock_reference_hash_identity_uses_place_text() {
     use std::collections::HashSet;
@@ -1946,8 +1946,8 @@ fn raw_clock_data_admits_declared_and_refuses_undeclared_identities() {
 #[trace(
     "FR-230-AC-71",
     "TC-3084",
-    "FR-829-AC-8",
-    "FR-829-AC-9",
+    "FSpec-FR-829-AC-8",
+    "FSpec-FR-829-AC-9",
     "FR-1040-AC-10",
     "FR-1040-AC-11"
 )]
@@ -2198,7 +2198,7 @@ fn source_uses_place_text_clock_reference_equality() {
 
 /// Native clock references are eligible map keys and use place-text identity
 /// on the in-process Source route (FR-829-AC-9, FR-1040-AC-11).
-#[trace("FR-829-AC-9", "FR-1040-AC-11")]
+#[trace("FSpec-FR-829-AC-9", "FR-1040-AC-11")]
 #[test]
 fn source_compares_clock_reference_map_keys_by_place_text() {
     let body = format!(

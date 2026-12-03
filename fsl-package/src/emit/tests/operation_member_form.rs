@@ -43,7 +43,9 @@ fn written(ids: &StructuralIds, member: &Member) -> Value {
 /// Every member kind the emitter builds writes its closed wire member and
 /// reads back as the same operation, including the declaration-carrying kinds
 /// (a field with its population, a relationship end, a fairness target).
-#[trace("IR-FR-038-AC-644", "IR-FR-038-AC-646", "FR-105-AC-12")]
+/// Contract IR FR-038-AC-644 and FR-038-AC-646 cover writing this typed member
+/// through `from_form` and reading it back strictly as the same operation.
+#[trace("FR-105-AC-12")]
 #[test]
 fn emitted_operation_members_write_then_strictly_read_back() {
     let ids = StructuralIds::default();
@@ -178,7 +180,8 @@ fn emitted_operation_members_write_then_strictly_read_back() {
 /// `operation_term` writes an application's laws and mode through the same
 /// typed form: an emitted float addition carries its profile law and rounding
 /// mode, and IR's strict reader admits the package.
-#[trace("IR-FR-038-AC-644", "IR-FR-038-AC-646")]
+/// Contract IR FR-038-AC-644 and FR-038-AC-646 also cover this operation form
+/// being written and read back through the IR's strict reader.
 #[test]
 fn an_emitted_application_operation_carries_its_laws_and_mode() {
     let emission = emit(&float_add_of(BuiltinType::Float64, "nearest-even"));

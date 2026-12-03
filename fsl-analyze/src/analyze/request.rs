@@ -176,8 +176,10 @@ pub struct ProtocolAnalysisSelection {
     pub assessed_root_draft: fsl_replay::protocol_analysis::AssessedRootDraft,
     /// The protocol subject selected by `temporal.subject.protocol`.
     pub protocol: Option<ProtocolBinding>,
-    /// The explicit realizability premise groups (FR-571, PA-8).
-    pub premises: Option<serde_json::Value>,
+    /// The admitted role-knowledge premise, preserving unstated and empty.
+    pub role_knowledge: Option<Option<std::collections::BTreeSet<String>>>,
+    /// The admitted environment premise, preserving unstated and empty.
+    pub environment: Option<Option<std::collections::BTreeSet<String>>>,
 }
 
 /// One claim occurrence and its kind-specific, subject-free settings.
@@ -617,7 +619,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31", "FR-620-AC-17")]
 pub(crate) fn analyze_bound<'a>(
-    mut analysis: super::RunInput<'a>,
+    analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -627,6 +629,36 @@ pub(crate) fn analyze_bound<'a>(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    with_analyze_bound(
+        analysis,
+        binding,
+        provision,
+        requested,
+        components,
+        execution,
+        |_, execute| execute(),
+    )?
+}
+
+#[implements("FR-620-AC-21")]
+#[implements("FR-620-AC-19")]
+pub(crate) fn with_analyze_bound<'a, R>(
+    mut analysis: super::RunInput<'a>,
+    binding: &super::SubjectBinding<'_>,
+    provision: &SourceProvision,
+    requested: &[NegotiatedItem],
+    components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
+    execution: AnalyzeExecution<'_>,
+    visit: impl FnOnce(
+        Option<&fsl_package::Emission>,
+        Box<
+            dyn FnOnce() -> Result<
+                    fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+                    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+                > + '_,
+        >,
+    ) -> R,
+) -> Result<R, fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>> {
     let AnalyzeExecution {
         engines,
         limits,
@@ -807,41 +839,44 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let settled = super::analyze_items(engines, items, cancel, certification);
-    let aggregate = super::aggregate(&requirements, &settled);
-    let details = settled.iter().map(super::ItemDetail::of).collect();
-    let protocol_conformance = settled
-        .iter()
-        .filter_map(|record| {
-            record
-                .protocol_conformance
-                .clone()
-                .map(|output| (record.request_index, output))
-        })
-        .collect();
-    let closed_form = settled
-        .iter()
-        .filter_map(|record| {
-            record
-                .closed_form
-                .as_deref()
-                .map(|outcome| (record.request_index, outcome.clone()))
-        })
-        .collect();
-    let (records, counterexamples) = super::split_records(settled, package);
-    Ok(Staged::new(super::AnalyzeOutcome {
-        records,
-        counterexamples,
-        aggregate,
-        details,
-        protocol_conformance,
-        closed_form,
-        graphs: super::DocumentGraphs {
-            own,
-            dependencies: dependency_graphs,
-            unavailable_nodes,
-        },
-    }))
+    let execute = Box::new(|| {
+        let settled = super::analyze_items(engines, items, cancel, certification);
+        let aggregate = super::aggregate(&requirements, &settled);
+        let details = settled.iter().map(super::ItemDetail::of).collect();
+        let protocol_conformance = settled
+            .iter()
+            .filter_map(|record| {
+                record
+                    .protocol_conformance
+                    .clone()
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let closed_form = settled
+            .iter()
+            .filter_map(|record| {
+                record
+                    .closed_form
+                    .as_deref()
+                    .map(|outcome| (record.request_index, outcome.clone()))
+            })
+            .collect();
+        let (records, counterexamples) = super::split_records(settled, package);
+        Ok(Staged::new(super::AnalyzeOutcome {
+            records,
+            counterexamples,
+            aggregate,
+            details,
+            protocol_conformance,
+            closed_form,
+            graphs: super::DocumentGraphs {
+                own,
+                dependencies: dependency_graphs,
+                unavailable_nodes,
+            },
+        }))
+    });
+    Ok(visit(read.as_ref().map(|read| read.emission()), execute))
 }
 
 pub(crate) struct AnalyzeExecution<'a> {
@@ -1111,6 +1146,7 @@ fn protocol_analysis_work<'a>(
 }
 
 /// Build either route's native protocol-analysis item from its admitted package.
+#[implements("FR-636-AC-8")]
 #[ix_trace_rs::string_edge]
 pub(super) fn protocol_analysis_item<'a>(
     v2: Box<filament_contract_model::CheckedPackageV2>,
@@ -1212,23 +1248,13 @@ pub(super) fn protocol_analysis_item<'a>(
             Some(fsl_semantics::check::DeclarationFamily::Protocol),
         );
     };
-    let premises = selection.premises.as_ref();
-    let parse_facts = |key: &str| -> Option<Option<std::collections::BTreeSet<String>>> {
-        let value = premises?.get(key)?;
-        let facts = value
-            .as_array()?
-            .iter()
-            .map(|fact| fact.as_str().map(str::to_owned))
-            .collect::<Option<std::collections::BTreeSet<_>>>()?;
-        Some(Some(facts))
-    };
     let request = crate::protocol_analysis::RealizabilityRequest {
         protocol: protocol_node,
         subject,
         definition_key,
         strategy_profile: Some(selection.profile.clone()),
-        role_knowledge: parse_facts("role_knowledge"),
-        environment: parse_facts("environment"),
+        role_knowledge: selection.role_knowledge.clone(),
+        environment: selection.environment.clone(),
         bounds: Some(fsl_replay::protocol_analysis::BoundsDraft {
             max_depth: Some(selection.max_depth),
             max_history: selection.max_history,

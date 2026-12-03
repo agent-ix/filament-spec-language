@@ -742,6 +742,8 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    mod stack_tests;
+
     fn text(term: &Term) -> String {
         let mut out = String::new();
         term.print(&mut out);
@@ -809,9 +811,9 @@ mod tests {
     /// The derived `Debug` of a term, kept as the hand form's oracle.
     #[allow(
         dead_code,
-        reason = "the fields are read only through the derived Debug"
+        reason = "the fields are read through the derived trait oracles"
     )]
-    #[derive(Debug)]
+    #[derive(Clone, Debug, Eq, PartialEq)]
     enum Derived {
         Bool(bool),
         Cond(bool),

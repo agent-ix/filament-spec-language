@@ -62,6 +62,7 @@ pub struct StatisticalRequest<'a> {
     pub claim: &'a CheckedProbabilisticClaim,       // FR-186, scheduler Workload, confidence Some
     pub method: StatisticalMethod,
     pub seed: u64,
+    pub audit_samples: Option<u64>,                 // phase 2, FR-1055; statistical.audit_samples; explicit positive count required for a non-interpreter backend
     pub sampler: DefinitionRef,                     // checked by identity: filament.simulation.sampler/v1 (FR-188)
     pub limits: StatisticalLimits,                  // FR-191
     pub max_witnesses: u32,                         // FR-193; default 8
@@ -74,6 +75,13 @@ pub fn check_statistical(
     cancel: &Cancel,                    // FR-276
 ) -> Result<StatisticalOutcome, StatisticalRefusal>;
 ```
+
+The phase-2 backend seam uses this existing request for the caller's
+interpreter-audit sample count. `audit_samples` is not a budget and enters
+neither the probabilistic claim nor its obligation identity. Its explicit
+presence policy, valid counts, typed request refusals and deterministic
+selection are [FR-1055](FR-1055-keep-certificate-checks-and-replay-on-the-interpreter.md).
+No numeric default or existing-source implementation is implied.
 
 ## Outputs
 

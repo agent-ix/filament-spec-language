@@ -511,7 +511,7 @@ fn process_clause_is_read_and_normalized_exactly_once() {
 /// Trace: FSpec-FR-208-AC-10
 #[trace("FSpec-TC-235")]
 #[test]
-fn business_container_quire_clauses_refuse_and_foreign_clauses_are_retained() {
+fn business_container_filament_clauses_refuse_and_foreign_clauses_are_retained() {
     use fsl_foundation::Code;
     use fsl_semantics::model::normalize::ModelRefusalCause;
     let p = "test/owner-boundary";
@@ -519,11 +519,9 @@ fn business_container_quire_clauses_refuse_and_foreign_clauses_are_retained() {
         ("OrderStore", meaning::PERSISTENCE_INTERFACE, 5),
         ("OrderManagement", meaning::NAMESPACE, 4),
     ] {
-        let mut fixture = isolated_owner_document(
-            owner,
-            owner_meaning,
-            vec![clause(p, owner, "Forbidden", "true")],
-        );
+        let mut forbidden = clause(p, owner, "Forbidden", "true");
+        forbidden["language"] = json!("filament");
+        let mut fixture = isolated_owner_document(owner, owner_meaning, vec![forbidden]);
         let refusals = authored_refusals(&fixture);
         assert_eq!(refusals.len(), 1);
         assert_eq!(refusals[0].code, Code::UnsupportedConstruct);
@@ -1115,7 +1113,7 @@ fn namespace_later_membership_and_namespace_target_remain_refused() {
 /// Trace: FSpec-FR-208-AC-8, FSpec-FR-208-AC-12
 #[trace("FSpec-TC-235")]
 #[test]
-fn namespace_field_operation_quire_clause_and_supertypes_remain_refused() {
+fn namespace_field_operation_filament_clause_and_supertypes_remain_refused() {
     use fsl_foundation::diagnostic::Code;
     use fsl_semantics::model::normalize::ModelRefusalCause;
     let p = "test/namespace-forms";
@@ -1131,7 +1129,11 @@ fn namespace_field_operation_quire_clause_and_supertypes_remain_refused() {
                 scope["fields"] = json!([field(p, "Scope", "name", "ix://filament/native/Integer")])
             }
             1 => scope["operations"] = json!([operation(p, "Scope", "close")]),
-            2 => scope["clauses"] = json!([clause(p, "Scope", "Scoped", "true")]),
+            2 => {
+                let mut clause = clause(p, "Scope", "Scoped", "true");
+                clause["language"] = json!("filament");
+                scope["clauses"] = json!([clause]);
+            }
             _ => scope["supertypes"] = json!([identity(p, "Ghost")]),
         }
         let refusals = authored_refusals(&document(
@@ -1249,7 +1251,7 @@ fn inherited_business_members_derive_the_inherit_fact_only() {
             redefines: None,
         },
     ));
-    // N18: a quire clause on an object type, inherited by its subtype.
+    // N18: a Filament clause on an object type, inherited by its subtype.
     records.push(DomainPackageRecord::ObjectType(ObjectTypeRecord {
         key: key(p, "Order2"),
         interface_features: None,

@@ -175,9 +175,9 @@ fn document(expression: &str, crlf: bool) -> Source {
     "FR-030-AC-3",
     "FR-030-AC-4",
     "FR-030-AC-2",
-    "FR-031-AC-2",
-    "FR-011-AC-3"
+    "FR-031-AC-2"
 )]
+
 fn stale_foreign_unavailable_and_inconsistent_source_selections_refuse() {
     let original = document("true", false);
     let ctx = context();
@@ -345,7 +345,7 @@ fn source_coordinates_and_limits_keep_exact_boundaries_and_fresh_retries() {
 }
 
 #[test]
-#[trace("TC-108", "FR-030-AC-3", "FR-011-AC-3")]
+#[trace("TC-108", "FR-030-AC-3")]
 fn each_foreign_context_refuses_with_its_own_typed_preflight_cause() {
     #[derive(Debug)]
     enum Foreign {

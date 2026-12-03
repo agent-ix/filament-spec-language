@@ -203,6 +203,7 @@ impl World {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject,
                 item,
+                constraint: None,
                 max_depth,
                 max_store_buffer: None,
                 max_messages: None,
@@ -253,6 +254,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject: self.subject(),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -1219,6 +1221,31 @@ fn protocol_liveness_worker_modes_preserve_the_result() {
     }
 }
 
+/// TC-3303 exercises the protocol liveness SCC path with a source-backed
+/// checked package, which supplies the temporal source forms required by
+/// liveness classification.
+#[trace("TC-3303")]
+#[test]
+fn source_backed_protocol_liveness_reaches_the_scc_decision() {
+    let run = format!(
+        "sequence Main {{ {} }}",
+        attempt("T", "setTwo", "TwoPre, TwoPost", "t", "true")
+    );
+    let claim = "temporal Live using t0 over (k: M::Cell) clock \"model-steps\" \
+                 on origin { always eventually holds(k.v = 2) }\n";
+    let world = World::new(&(unit(ORIGIN, "", "", &run) + claim), &["c"], &[0]);
+    let letters = CellV {
+        holds: |value| value == 2,
+    };
+    let item = world.claim(&letters);
+
+    assert!(world.subject().model.simulation.source_package().is_some());
+    assert!(matches!(
+        world.check(item, None, None),
+        ModelCheckOutcome::Holds { .. }
+    ));
+}
+
 /// FR-255-AC-42: retained protocol successors include their memory component
 /// and the owned protocol instance map, beyond the canonical state key.
 #[trace("FR-255-AC-42")]
@@ -1587,6 +1614,7 @@ fn liveness_refuses_before_settling_the_crossing_protocol_root() {
             temporal_clock_selections: &temporal_clock_selections,
             subject,
             item,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -1849,6 +1877,7 @@ fn requests_differing_only_in_max_live_instances_share_one_obligation_identity()
         temporal_clock_selections: &temporal_clock_selections,
         subject: world.subject(),
         item: world.claim(&letters),
+        constraint: None,
         max_depth: None,
         max_store_buffer: None,
         max_messages: None,
@@ -1968,6 +1997,7 @@ fn a_protocol_derived_items_max_live_instances_reaches_the_run_and_the_check() {
                 temporal_clock_selections: &temporal_clock_selections,
                 subject: world.subject(),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: Some(1),
                 max_store_buffer: None,
                 max_messages: None,
@@ -2361,9 +2391,9 @@ fn a_retire_predicate_reads_a_named_population() {
 }
 
 /// A protocol capture calls a Kernel-checked function whose `mod` divisor is
-/// zero. Under `on each`, FR-882 requires an undefined-evaluation violation
+/// zero. Under `on each`, the requirement requires an undefined-evaluation violation
 /// whose counterexample prefix contains the activation step.
-#[trace("TC-654", "FR-209-AC-9", "FR-882")]
+#[trace("TC-654", "FR-209-AC-9")]
 #[test]
 fn an_undecided_protocol_capture_is_a_finding_on_each() {
     let kernel_function = "function q using v(x: Integer): Integer pure { 6 mod x }\n";

@@ -17,6 +17,7 @@ mod output_file;
 mod overrides;
 mod package_run;
 pub mod plan;
+mod prove;
 mod relationships;
 mod request_shape;
 mod runtime_sources;
@@ -33,7 +34,9 @@ mod wire;
 
 pub use analyze::{
     analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
-    prepare_analyze, AnalyzeInput, PreparedAnalyze,
+    prepare_analyze, with_analyze_execution, AnalyzeCompute, AnalyzeExecution, AnalyzeFacts,
+    AnalyzeFinishError, AnalyzeInput, AnalyzeMeaningError, AnalyzeReadContext, AnalyzeReadError,
+    AnalyzeReadLimits, AnalyzeValue, PreparedAnalyze,
 };
 pub use flow::{analyze_flow_report, FlowAnalyzeError};
 pub use fsl_replay::spine::RouteResult;
@@ -46,6 +49,10 @@ pub use monitor::{
     MonitorSummary, TargetPreparer,
 };
 pub use output::NativeResult;
+pub use prove::{
+    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
+    prove_with_providers_and_limits_and_certification, ProveResult,
+};
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
 pub use tl::{record as tl_record, AtomMapping, TlRecord};
@@ -918,11 +925,18 @@ pub enum RunCause {
         /// Why the member is refused.
         reason: String,
     },
-    /// A well-typed source objective whose numeric planning family is unavailable.
+    /// A well-typed plan source form whose supported evaluator cannot
+    /// completely construct its candidate set.
     #[error("{}", .diagnostic.message)]
     SynthesisUnsupported {
         /// The refusal at the authored objective expression.
         diagnostic: Box<Diagnostic>,
+        /// The unbuilt feature, when FR-272 requires it in the typed cause.
+        feature: Option<String>,
+        /// The owning declaration, when FR-272 requires it in the typed cause.
+        declaration: Option<String>,
+        /// The exact selected profile, when FR-272 requires it in the typed cause.
+        profile: Option<String>,
     },
     /// The original typed admission defect of the authored initial snapshot.
     #[error("initial snapshot {file} refused: {}/{}", .record.catalog.code(), .record.catalog.cause())]
@@ -1604,7 +1618,7 @@ impl RunError {
         operation: fsl_replay::Operation,
     ) -> fsl_replay::OutcomeDocument {
         self.refusal_document(operation)
-            .with_empty_analyze_members()
+            .with_empty_lifecycle_members()
     }
 
     #[ix_trace_rs::string_edge]
@@ -1649,7 +1663,7 @@ impl RunError {
             )
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
-            RunCause::AnalyzeRefused(refusal) => refusal.document(),
+            RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
             RunCause::MonitorRefused(refusal) => refusal.document(),
             RunCause::Replay(failure) => failure.outcome.clone(),
             RunCause::ReplayOutput { outcome, .. } => outcome.as_ref().clone(),
@@ -1723,7 +1737,23 @@ impl RunError {
                     ),
                 ])
             }
-            RunCause::SynthesisUnsupported { diagnostic, .. } => {
+            RunCause::SynthesisUnsupported {
+                diagnostic,
+                feature,
+                declaration,
+                profile,
+            } => {
+                let details = feature
+                    .as_ref()
+                    .zip(declaration.as_ref())
+                    .zip(profile.as_ref())
+                    .map(|((feature, declaration), profile)| {
+                        serde_json::Map::from_iter([
+                            ("feature".to_owned(), serde_json::json!(feature)),
+                            ("declaration".to_owned(), serde_json::json!(declaration)),
+                            ("profile".to_owned(), serde_json::json!(profile)),
+                        ])
+                    });
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some("not-yet-implemented"),
@@ -1733,7 +1763,8 @@ impl RunError {
                             span: diagnostic.span,
                         }),
                         diagnostic.message.clone(),
-                    ),
+                    )
+                    .with_details(details),
                 ])
             }
             RunCause::Native(diagnostic) => {
@@ -2281,6 +2312,8 @@ pub fn run_with_limits_and_overrides(
             providers: Vec::new(),
             options: &ProviderOptions::default(),
             cancel: &filament_exact::Cancel::new(),
+            execution_backend: None,
+            execution_backends: None,
             #[cfg(feature = "test-support")]
             plan_fault: None,
         },
@@ -2306,6 +2339,8 @@ pub fn run_with_plan_fault(
             providers: Vec::new(),
             options: &ProviderOptions::default(),
             cancel: &filament_exact::Cancel::new(),
+            execution_backend: None,
+            execution_backends: None,
             plan_fault: Some(fault),
         },
     )
@@ -2397,6 +2432,41 @@ pub fn run_with_providers_and_limits_and_overrides(
             providers,
             options,
             cancel,
+            execution_backend: None,
+            execution_backends: None,
+            #[cfg(feature = "test-support")]
+            plan_fault: None,
+        },
+    )
+}
+
+/// Run with a caller-selected execution backend and its supplied implementation.
+/// The choice is written to the checked call, and only that backend is made
+/// available to the spine. When the backend reports an unsupported entry, the
+/// typed refusal is returned without interpreter substitution.
+#[implements("FR-296-AC-4")]
+pub fn run_with_execution_backend_and_providers_and_limits_and_overrides(
+    path: &Path,
+    limits: RunLimits,
+    overrides: &RequestOverrides<'_>,
+    negotiate: &dyn Negotiate,
+    providers: Vec<fsl_analyze::analyze::Engine>,
+    options: &ProviderOptions,
+    execution_backend: fsl_replay::ExecutionBackendChoice,
+    execution_backends: &fsl_eval::execution::SuppliedBackends<'_>,
+    cancel: &filament_exact::Cancel,
+) -> std::result::Result<RunResult, Box<RunError>> {
+    run_configured(
+        path,
+        limits,
+        overrides,
+        Settlement {
+            negotiate,
+            providers,
+            options,
+            cancel,
+            execution_backend: Some(execution_backend),
+            execution_backends: Some(execution_backends),
             #[cfg(feature = "test-support")]
             plan_fault: None,
         },
@@ -2409,6 +2479,8 @@ struct Settlement<'a> {
     providers: Vec<fsl_analyze::analyze::Engine>,
     options: &'a ProviderOptions,
     cancel: &'a filament_exact::Cancel,
+    execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
+    execution_backends: Option<&'a fsl_eval::execution::SuppliedBackends<'a>>,
     #[cfg(feature = "test-support")]
     plan_fault: Option<&'a fsl_analyze::plan_search::PlanFault>,
 }
@@ -2426,6 +2498,8 @@ fn run_configured(
         providers,
         options,
         cancel,
+        execution_backend,
+        execution_backends,
         #[cfg(feature = "test-support")]
         plan_fault,
     } = settlement;
@@ -2524,7 +2598,13 @@ fn run_configured(
     };
     let prepared = prepare_run_with_overrides(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
-    execute_prepared(prepared, &settle).map_err(|cause| Box::new(RunError { cause, sources }))
+    execute_prepared(
+        prepared,
+        &settle,
+        execution_backend,
+        execution_backends,
+    )
+    .map_err(|cause| Box::new(RunError { cause, sources }))
 }
 
 #[cfg(feature = "quire-extraction")]
@@ -5041,6 +5121,17 @@ impl RequestOverrides<'_> {
         named.then_some(limits)
     }
 
+    /// The caller's population-binding limits for a call snapshot.
+    fn population_admission_limits(
+        &self,
+    ) -> fsl_semantics::model::population::PopulationAdmissionLimits {
+        let mut limits = fsl_semantics::model::population::PopulationAdmissionLimits::default();
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
+        }
+        limits
+    }
+
     /// `request`'s accounting limits with each counter the caller names
     /// replaced.
     fn accounting_over(
@@ -5089,9 +5180,13 @@ fn request_with_overrides<T: wire::ClocksRequest>(
 }
 
 fn request<T: wire::RequestKind>(bytes: &[u8]) -> Result<T> {
+    request_with_format(bytes, T::FORMAT)
+}
+
+fn request_with_format<T: wire::RequestKind>(bytes: &[u8], format: WireFormat) -> Result<T> {
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
-    if envelope.format != T::FORMAT.as_str() {
-        return Err(request_shape::not_read(T::FORMAT, &envelope.format));
+    if envelope.format != format.as_str() {
+        return Err(request_shape::not_read(format, &envelope.format));
     }
     let Object(request): Object<T> = serde_json::from_str(envelope.request.get())?;
     request.validate()?;
@@ -5832,6 +5927,7 @@ fn prepare_complete_run(
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
+            admission_limits: overrides.population_admission_limits(),
             relationship_selection: call.relationships.clone(),
             relationship_extents,
             relationship_navigation,
@@ -5940,7 +6036,13 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     })
 }
 
-fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Result<RunResult> {
+#[implements("FR-296-AC-4")]
+fn execute_prepared(
+    prepared: PreparedRun,
+    settle: &settle::Settle<'_>,
+    execution_backend: Option<fsl_replay::ExecutionBackendChoice>,
+    execution_backends: Option<&fsl_eval::execution::SuppliedBackends<'_>>,
+) -> Result<RunResult> {
     let prepared = match prepared {
         PreparedRun::Function(prepared) => prepared,
         PreparedRun::TlLowering(prepared) => return execute_lowering(*prepared),
@@ -5979,7 +6081,10 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
             return Ok(result);
         }
     };
-    let prepared = *prepared.data;
+    let mut prepared = *prepared.data;
+    if let Some(execution_backend) = execution_backend {
+        prepared.call.backend = execution_backend;
+    }
     let source = &prepared.source;
     let compile_failure = |refusal: Box<fsl_replay::spine::RunRefusal>| match *refusal {
         fsl_replay::spine::RunRefusal::Compile(compile_refusal) => {
@@ -5992,12 +6097,49 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
     // evaluation is the same with and without them.
     let call_cancel = filament_exact::Cancel::new();
     let objects = fsl_semantics::model::object_environment::ObjectEnvironment::default();
-    let run = |catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>| match (
-        catalog,
-        prepared.integer_division,
-    ) {
-        (Some(catalog), Some(integer_division)) => {
-            fsl_replay::spine::run_with_profile_catalog_and_integer_division(
+    let run = |catalog: Option<&fsl_semantics::library::bundle::DefinitionCatalog>| {
+        if let Some(backends) = execution_backends {
+            return fsl_replay::backends::run_with_backends(
+                source.source().identity().clone(),
+                package_name(source.source().identity()),
+                source.source().path(),
+                source.source().text().as_bytes(),
+                &prepared.packages,
+                &prepared.dependencies,
+                prepared.limits,
+                &prepared.call,
+                &objects,
+                backends,
+                &fsl_eval::execution::PrepareLimits::default(),
+                catalog.map(|catalog| fsl_replay::spine::ProfileCatalogInput {
+                    catalog,
+                    limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                }),
+                prepared.integer_division,
+                &call_cancel,
+            );
+        }
+        match (catalog, prepared.integer_division) {
+            (Some(catalog), Some(integer_division)) => {
+                fsl_replay::spine::run_with_profile_catalog_and_integer_division(
+                    source.source().identity().clone(),
+                    package_name(source.source().identity()),
+                    source.source().path(),
+                    source.source().text().as_bytes(),
+                    &prepared.packages,
+                    &prepared.dependencies,
+                    prepared.limits,
+                    &prepared.call,
+                    &objects,
+                    fsl_replay::spine::ProfileCatalogInput {
+                        catalog,
+                        limits: fsl_semantics::library::bundle::PackageLimits::default(),
+                    },
+                    integer_division,
+                    &call_cancel,
+                )
+            }
+            (Some(catalog), None) => fsl_replay::spine::run_with_profile_catalog(
                 source.source().identity().clone(),
                 package_name(source.source().identity()),
                 source.source().path(),
@@ -6011,38 +6153,21 @@ fn execute_prepared(prepared: PreparedRun, settle: &settle::Settle<'_>) -> Resul
                     catalog,
                     limits: fsl_semantics::library::bundle::PackageLimits::default(),
                 },
-                integer_division,
                 &call_cancel,
-            )
+            ),
+            (None, _) => fsl_replay::spine::run(
+                source.source().identity().clone(),
+                package_name(source.source().identity()),
+                source.source().path(),
+                source.source().text().as_bytes(),
+                &prepared.packages,
+                &prepared.dependencies,
+                prepared.limits,
+                &prepared.call,
+                &objects,
+                &call_cancel,
+            ),
         }
-        (Some(catalog), None) => fsl_replay::spine::run_with_profile_catalog(
-            source.source().identity().clone(),
-            package_name(source.source().identity()),
-            source.source().path(),
-            source.source().text().as_bytes(),
-            &prepared.packages,
-            &prepared.dependencies,
-            prepared.limits,
-            &prepared.call,
-            &objects,
-            fsl_replay::spine::ProfileCatalogInput {
-                catalog,
-                limits: fsl_semantics::library::bundle::PackageLimits::default(),
-            },
-            &call_cancel,
-        ),
-        (None, _) => fsl_replay::spine::run(
-            source.source().identity().clone(),
-            package_name(source.source().identity()),
-            source.source().path(),
-            source.source().text().as_bytes(),
-            &prepared.packages,
-            &prepared.dependencies,
-            prepared.limits,
-            &prepared.call,
-            &objects,
-            &call_cancel,
-        ),
     };
     let Some(selection) = &prepared.requirements else {
         // FR-960: a call without `requirements` settles no item, and its run
@@ -6429,10 +6554,10 @@ mod tests {
         ));
     }
 
-    /// FR-866 / FR-869: a raised `s1.input_bytes` raises check's source read
+ /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
-    #[trace("FR-866", "TC-2457")]
+    #[trace("TC-2457")]
     fn check_source_read_ceiling_never_undercuts_the_s1_limit() {
         assert_eq!(check_source_read_ceiling(0), TOTAL_BYTES);
         assert_eq!(check_source_read_ceiling(TOTAL_BYTES), TOTAL_BYTES);

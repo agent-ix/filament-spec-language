@@ -259,7 +259,7 @@ pub struct ProtocolPathRef {
 }
 
 /// One transition and destination in a shared protocol path chain.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ProtocolPathNode {
     /// The preceding path node.
     pub previous: Option<std::sync::Arc<ProtocolPathNode>>,
@@ -270,6 +270,38 @@ pub struct ProtocolPathNode {
     /// Canonical identity of the destination candidate.
     pub candidate_key: Vec<u8>,
 }
+
+impl std::fmt::Debug for ProtocolPathNode {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        use fsl_foundation::walk::{debug_tree, DebugField, DebugNode};
+        enum Node<'a> {
+            Path(&'a ProtocolPathNode),
+            Previous(Option<&'a ProtocolPathNode>),
+        }
+        debug_tree(f, Node::Path(self), |node| match node {
+            Node::Path(path) => DebugNode::record(
+                "ProtocolPathNode",
+                [
+                    (
+                        "previous",
+                        DebugField::Node(Node::Previous(path.previous.as_deref())),
+                    ),
+                    ("transition", DebugField::Value(path.transition.as_ref())),
+                    ("candidate", DebugField::Value(path.candidate.as_ref())),
+                    ("candidate_key", DebugField::Value(&path.candidate_key)),
+                ],
+            ),
+            Node::Previous(Some(path)) => {
+                DebugNode::tuple("Some", [DebugField::Node(Node::Path(path))])
+            }
+            Node::Previous(None) => DebugNode::unit("None"),
+        })
+    }
+}
+
+#[cfg(test)]
+mod owned_operation_tests;
 
 impl Drop for ProtocolPathNode {
     /// A closure path is a chain of `previous` links, as long as the path.

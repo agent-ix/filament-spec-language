@@ -265,12 +265,11 @@ fn version(arguments: &[&str]) -> (u8, Value) {
     }
 }
 
-/// FR-287: `version` accepts exactly `--format json` and `--kind`
+/// `version` accepts exactly `--format json` and `--kind`
 /// with one of the five inventory lists, each alone and together; an
 /// unknown option, a repeated option, an option without its value, a
 /// format other than `json` and an unknown list each refuse, exit 20.
 #[test]
-#[trace("FR-287")]
 fn version_accepts_exactly_its_documented_options() {
     let lists = ["editions", "profiles", "families", "features", "consumers"];
     let (exit, whole) = version(&[]);

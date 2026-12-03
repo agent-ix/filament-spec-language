@@ -372,7 +372,7 @@ pub(crate) fn tied() -> World {
 /// recomputes, closed modulo the rank/slot of completed jobs, at the default
 /// work limit; each node is a union of refined regions the checker
 /// established itself.
-#[trace("TC-371", "FR-418-AC-13")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
 #[test]
 fn the_recomputed_periodic_certificate_is_accepted() {
     for claim in ["SFp", "SEdf"] {
@@ -545,7 +545,7 @@ fn template_edge(certificate: &Certificate, action: fsl_replay::TaskTransitionAc
 
 /// FR-418-AC-12 (matcher): an edge whose label the recomputation does not
 /// produce leaves its source node without the recomputed successor.
-#[trace("TC-371", "FR-418-AC-12")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-12")]
 #[test]
 fn a_forged_template_leaves_the_successor_missing() {
     let world = solo();
@@ -575,7 +575,7 @@ fn a_forged_template_leaves_the_successor_missing() {
 
 /// FR-418-AC-13 (matcher): an activation whose rank is beyond the
 /// recomputed live-job range is not produced by the recomputation (ZC-24).
-#[trace("TC-371", "FR-418-AC-13")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
 #[test]
 fn an_out_of_range_activation_rank_leaves_the_successor_missing() {
     let world = solo();
@@ -597,7 +597,7 @@ fn an_out_of_range_activation_rank_leaves_the_successor_missing() {
 /// The certificate is canonical (ruling U5): an edge or node the
 /// recomputation does not produce is rejected, and a removed edge leaves
 /// its node's successor missing.
-#[trace("TC-371", "FR-418-AC-19")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-19")]
 #[test]
 fn the_certificate_is_the_reachable_closure() {
     let world = solo();
@@ -651,7 +651,7 @@ fn the_certificate_is_the_reachable_closure() {
 
 /// Two releases at one instant are two source edges, fired in either order;
 /// removing one interleaving leaves the node's successor missing.
-#[trace("TC-371", "FR-418-AC-13")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
 #[test]
 fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
     let world = tied();
@@ -701,7 +701,7 @@ fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
 /// A node that does not cover the initial zero valuation is
 /// `initial-missing`; a successor outside its target's zone is
 /// `successor-missing` (two DBM columns swapped).
-#[trace("TC-371", "FR-418-AC-2")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-2")]
 #[test]
 fn a_node_that_does_not_cover_is_rejected() {
     let world = solo();
@@ -756,7 +756,7 @@ fn a_node_that_does_not_cover_is_rejected() {
 
 /// ZC-18's ready-order tamper: the queue order is part of the node key, so
 /// a node whose ready order is reversed is not the recomputed successor.
-#[trace("TC-371", "FR-418-AC-12")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-12")]
 #[test]
 fn a_reversed_ready_order_is_not_the_recomputed_key() {
     let world = tied();
@@ -783,7 +783,7 @@ fn a_reversed_ready_order_is_not_the_recomputed_key() {
 /// `b`) whatever the declaration order (`b`, `a`); the reversed first
 /// dispatch edge is rejected, and a `policy` member is not a
 /// `TaskProductCertificate`.
-#[trace("TC-371", "FR-418-AC-12")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-12")]
 #[test]
 fn an_edf_tie_dispatches_the_canonically_first_task() {
     let world = tied();
@@ -868,7 +868,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
 /// ADR-026 TD-6 on the quotient: a `locked` node that reaches time
 /// divergence is `bad-state`; an `admitted` witness that idles where time
 /// cannot pass forever fails.
-#[trace("TC-371", "FR-418-AC-2")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-2")]
 #[test]
 fn divergence_and_the_admitted_witness_are_replayed_on_the_quotient() {
     let world = solo();
@@ -897,7 +897,7 @@ fn divergence_and_the_admitted_witness_are_replayed_on_the_quotient() {
 
 /// A work limit below the graph's size settles
 /// `incomplete` naming `max_check_work`, never an acceptance.
-#[trace("TC-371", "FR-418-AC-20")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
 #[test]
 fn a_work_limit_below_the_graph_is_incomplete() {
     let world = solo();
@@ -921,7 +921,7 @@ fn a_work_limit_below_the_graph_is_incomplete() {
 /// Ruling U6: a dual-WCET set with a mode switch is not covered by the
 /// closed finite product, so its check settles `certificate-unchecked`
 /// whatever the certificate says.
-#[trace("TC-371", "FR-418-AC-21")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-21")]
 #[test]
 fn a_mixed_criticality_set_is_certificate_unchecked() {
     let world = world_for(
@@ -1016,7 +1016,7 @@ fn no_release_certificate(world: &World, claim_name: &str) -> Certificate {
 /// reachable checked task release is accepted; a positive cap or empty
 /// `queue_bounds` is malformed at `task_product`; a reachable release is
 /// `successor-missing` at the node.
-#[trace("TC-371", "FR-418-AC-14")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-14")]
 #[test]
 fn a_no_release_closure_is_accepted_only_when_no_release_is_reachable() {
     let world = no_release();
@@ -1112,7 +1112,7 @@ pub(crate) fn over_utilised() -> World {
 /// A reachable deadline miss is `bad-state` when its node is not locked
 /// (the `here.missed` rule), and `certificate-unchecked` when the node is
 /// locked on a real miss node.
-#[trace("TC-371", "FR-418-AC-2")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-2")]
 #[test]
 fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
     let world = over_utilised();
@@ -1190,7 +1190,7 @@ fn zeno_with(park: bool) -> World {
 /// (the Zeno `tick` cycle) is not an `admitted` witness: the rule is the
 /// ordinary checker's `advancing_cycle`, not any quotient cycle through a
 /// positive delay.
-#[trace("TC-371", "FR-418-AC-2")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-2")]
 #[test]
 fn a_zeno_region_cycle_is_not_an_admitted_witness() {
     let world = zeno();
@@ -1227,7 +1227,7 @@ pub(crate) fn releasable() -> World {
 /// is accepted, and the same certificate (equal but for the claim it names)
 /// over the source that binds the release is `successor-missing`, so the
 /// reachable release is the only defect.
-#[trace("TC-371", "FR-418-AC-14")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-14")]
 #[test]
 fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
     let free = no_release();
@@ -1291,7 +1291,7 @@ fn a_reachable_release_is_the_only_defect_of_a_no_release_closure() {
 
 /// FR-418-AC-14: scheduler clock metadata under the no-release method is
 /// refused as a malformed `task_product`.
-#[trace("TC-371", "FR-418-AC-14")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-14")]
 #[test]
 fn a_no_release_closure_refuses_scheduler_clock_metadata() {
     let world = no_release();
@@ -1395,7 +1395,7 @@ fn two_region_node(built: &Built) -> Option<(usize, Vec<usize>)> {
 /// FR-418-AC-18: a target whose `Z` is the union of two whole refined
 /// regions covers a successor in either of them; the same node reduced to
 /// one region alone leaves the other region's successor missing.
-#[trace("TC-371", "FR-418-AC-18")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-18")]
 #[test]
 fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not() {
     let (world, claim, built, node, regions) = [
@@ -1465,7 +1465,7 @@ fn rows(rows: &[[i64; 6]]) -> Zone {
 /// round the period. The zones are over the clocks `a.arrival`,
 /// `a.slot0.service`, `a.slot0.deadline`, `a.slot1.service` and
 /// `a.slot1.deadline`; only the state keys are taken from the recomputation.
-#[trace("TC-371", "FR-418-AC-13")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
 #[test]
 fn a_hand_written_certificate_for_one_periodic_task_is_accepted() {
     let world = solo();
@@ -1547,7 +1547,7 @@ fn a_hand_written_certificate_for_one_periodic_task_is_accepted() {
 /// A node must be closed under delay within its key: narrowed to the one
 /// region the discrete edges enter, only its delay successors escape, and
 /// the node itself (not a predecessor) is `successor-missing`.
-#[trace("TC-371", "FR-418-AC-2")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-2")]
 #[test]
 fn a_node_not_closed_under_delay_is_successor_missing_at_itself() {
     let world = solo();

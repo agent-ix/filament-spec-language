@@ -176,6 +176,7 @@ fn settle_generated_claim(
         &[],
         &routed,
         settle,
+        fsl_replay::Operation::Analyze,
     )?;
     Ok(Some(settled))
 }

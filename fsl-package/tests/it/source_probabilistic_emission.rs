@@ -106,6 +106,12 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
     let identities = constructed
         .to_bytes(&checked)
         .expect("the identity rows serialize");
+    ReadIdentityRows::read(
+        &identities,
+        &checked,
+        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+    )
+    .expect("the complete source identity-row join admits the package");
     (
         wire,
         serde_json::from_slice(&identities).expect("identity JSON"),
@@ -567,38 +573,51 @@ fn quantities(term: &Value, found: &mut Vec<(String, Value)>) {
     }
 }
 
-/// FSpec FR-640 Reader rule 3 reads a workload's operation names as distinct,
-/// so a workload on a subtype of two parents that each declare `x` weighs two
-/// operations of one name: S3 admits it (FR-185-AC-14) and S4 refuses it at
-/// the workload's span rather than write rows the strict read refuses without
-/// a locus (QSL-2707).
-#[trace("TC-2062", "FR-185-AC-12")]
+/// Operation identity is the declaring node and name: unrelated ancestors'
+/// `x` operations survive emission, the strict read and the source identity
+/// join as distinct weights alongside the subtype's own `y`.
+#[trace("TC-620", "FR-185-AC-14")]
+#[trace("TC-1408", "FR-569-AC-16")]
 #[test]
-fn a_workload_weighing_two_operations_of_one_name_is_refused_at_its_span() {
-    let source = "object B { n: Integer; operation x() modifies self.n; }\n\
-        object C { m: Integer; operation x() modifies self.m; }\n\
-        object D extends B, C { operation y() modifies self.n; }\n\
-        workload W on D { weight D::y = 1; weight B::x = 1; weight C::x = 1; }\n";
-    let package = check(source).unwrap_or_else(|refusals| panic!("S3 admits: {refusals:?}"));
-    let refusal = emit_checked(&package, EmitLimits::new(10_000_000))
-        .expect_err("a repeated operation name is refused");
-    let EmitRefusal::ProbabilisticModelNotEmitted {
-        declaration,
-        feature,
-        region,
-        ..
-    } = &refusal
-    else {
-        panic!("a located probabilistic refusal: {refusal:?}");
+fn a_workload_weighing_equal_operation_names_on_distinct_types_emits_and_joins() {
+    let package = check(&format!(
+        "{DIAMOND}workload W on D {{ weight D::y = 1; weight B::x = 1; weight C::x = 1; }}\n"
+    ))
+    .unwrap_or_else(|refusals| panic!("S3 admits: {refusals:?}"));
+    let (wire, identities) = emitted_and_joined(&package);
+    let workloads = probabilistic(&wire, "workload");
+    let [workload] = workloads.as_slice() else {
+        panic!("one emitted workload: {workloads:?}");
     };
-    assert_eq!(declaration, "W");
-    assert_eq!(*feature, ProbabilisticFeature::Workload);
-    let text = format!("{HEADER}{source}");
-    let label = text
-        .get(region.start() as usize..region.end() as usize)
-        .expect("the region lies in the unit");
-    assert!(label.contains('W'), "{label}");
-    assert!(!refusal.to_string().contains("Span {"), "{refusal}");
+    assert_eq!(first_reference(workload), source_node(&wire, "D"));
+    let weights = workload["body"]["members"][2]["value"]["members"]
+        .as_array()
+        .expect("weights");
+    assert_eq!(weights.len(), 3);
+    let objects = identities["source_objects"].as_array().expect("objects");
+    assert_eq!(objects.len(), 3);
+    for (declaring, operation) in [("B", "x"), ("C", "x"), ("D", "y")] {
+        let node = source_node(&wire, declaring);
+        let weight = weights
+            .iter()
+            .find(|row| {
+                row["members"][0]["value"]["target"] == *node
+                    && row["members"][1]["value"]["value"] == operation
+            })
+            .unwrap_or_else(|| panic!("a weight for {declaring}::{operation}: {weights:?}"));
+        assert_eq!(weight["members"][2]["value"]["value"], "1");
+        let object = objects
+            .iter()
+            .find(|row| row["structural_node"] == *node)
+            .unwrap_or_else(|| panic!("identity rows for {declaring}: {objects:?}"));
+        assert_eq!(object["source_identity"], declaring);
+        let operations = object["operations"].as_array().expect("own operations");
+        assert_eq!(operations.len(), 1, "{declaring}");
+        assert_eq!(
+            operations[0]["identity"],
+            format!("{declaring}::{operation}")
+        );
+    }
 }
 
 /// `units`, each a source identity and its text, assembled as one package
@@ -725,17 +744,40 @@ fn the_declarations_of_each_unit_of_a_package_are_emitted_on_its_own_types() {
 #[trace("TC-2062", "FR-185-AC-12")]
 #[test]
 fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
-    let second = "object B { n: Integer; operation x() modifies self.n; }\n\
-        object C { m: Integer; operation x() modifies self.m; }\n\
-        object D extends B, C { operation y() modifies self.n; }\n\
-        workload W on D { weight D::y = 1; weight B::x = 1; weight C::x = 1; }\n";
+    // A declared Float64 field selects the IEEE policy for the support literal;
+    // the probabilistic node vocabulary still has no float support spelling.
+    let second =
+        "object B { n: Integer; reading: Float64; operation x(k: Float64) modifies self.n; }\n\
+        random B::x(k) ~ { float64(bits: 0x3ff0000000000000): 1 };\n";
     let package = check_units(&[("test:first", FIRST_UNIT), ("test:second", second)])
         .unwrap_or_else(|refusals| panic!("S3 admits: {refusals:?}"));
+    let random = package
+        .graph()
+        .probabilistic_model()
+        .random_parameters()
+        .iter()
+        .find(|random| random.operation().name() == "x")
+        .expect("the later unit's checked random parameter");
+    assert_eq!(random.support().len(), 1);
+    assert!(matches!(
+        &random.support()[0].value.0,
+        filament_exact::Value::Float(_)
+    ));
+    assert!(random.node_key(package.graph().package_name()).is_none());
     let refusal = emit_checked(&package, EmitLimits::new(10_000_000))
-        .expect_err("a repeated operation name is refused");
-    let EmitRefusal::ProbabilisticModelNotEmitted { region, .. } = &refusal else {
+        .expect_err("a Float64 random parameter has no probabilistic node encoding");
+    let EmitRefusal::ProbabilisticModelNotEmitted {
+        declaration,
+        feature,
+        region,
+        ..
+    } = &refusal
+    else {
         panic!("a located probabilistic refusal: {refusal:?}");
     };
+    assert_eq!(declaration, "x(k)");
+    assert_eq!(*feature, ProbabilisticFeature::RandomParameter);
+    assert_eq!(region.source().authority(), "agent-ix");
     assert_eq!(region.source().identity(), "test:second");
     let text = format!(
         "{}{second}",
@@ -748,7 +790,14 @@ fn a_refusal_in_a_later_unit_is_located_in_that_unit() {
     let label = text
         .get(region.start() as usize..region.end() as usize)
         .expect("the region lies in the second unit");
-    assert!(label.contains('W'), "{label}");
+    assert_eq!(
+        label,
+        "random B::x(k) ~ { float64(bits: 0x3ff0000000000000): 1 };"
+    );
+    let message = refusal.to_string();
+    assert!(message.contains("x(k)"), "{message}");
+    assert!(!message.contains("Span {"), "{message}");
+    assert!(!message.contains("RawSourceRef"), "{message}");
 }
 
 const OWN_A: &str = "object A { n: Integer; operation t(k: Int[1, 3]) modifies self.n; }\n\

@@ -353,11 +353,11 @@ fn workflow_role_parity(ws: &Workspace, path: &std::path::Path, expected: &str) 
 #[trace(
     "TC-2958",
     "FR-940-AC-6",
-    "FR-531",
     "FR-208-AC-2",
     "FR-208-AC-3",
     "FR-850"
 )]
+
 #[test]
 fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
     use fsl_eval::simulation::protocol::StepKind;
@@ -391,9 +391,101 @@ fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
     workflow_role_parity(&ws, &path, "proved");
 }
 
+/// FR-205-AC-1: source and checked-package execution derive a whole-model
+/// role's binding from the selected model when the request omits `roles`.
+#[trace("FR-205-AC-1")]
+#[test]
+fn package_protocol_binds_a_whole_model_role_without_caller_roles() {
+    let ws = Workspace::new("package-whole-model-role");
+    let path = workflow_roles_request(&ws, 1, "workflow", false, "", "closing");
+    let unit = std::fs::read_to_string(ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace(
+            "role Worker each M::Cell from cells max 1 lifetime workflow;",
+            "role Worker on M;",
+        );
+    ws.write("program.fsl", unit.as_bytes());
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
+    request["request"]["invocation"] = json!({
+        "authority": "agent-ix",
+        "identity": "ix://test/analyze-invocation",
+        "revision_namespace": "git",
+        "revision": "0123456789abcdef0123456789abcdef01234567"
+    });
+    ws.write("analyze.json", request.to_string().as_bytes());
+
+    let graph = workflow_role_graph(&ws, &path);
+    assert!(
+        !graph.is_empty(),
+        "both routes construct the protocol system"
+    );
+    workflow_role_parity(&ws, &path, "proved");
+
+    let bind_invocation = |ws: &Workspace, path: &std::path::Path| {
+        let mut request: Value = serde_json::from_slice(&std::fs::read(path).expect("the request"))
+            .expect("request JSON");
+        request["request"]["invocation"] = json!({
+            "authority": "agent-ix",
+            "identity": "ix://test/analyze-invocation",
+            "revision_namespace": "git",
+            "revision": "0123456789abcdef0123456789abcdef01234567"
+        });
+        ws.write("analyze.json", request.to_string().as_bytes());
+    };
+    let assert_role_mapping_refusal = |run: &Run| {
+        let item = run.item(0);
+        assert_eq!(item["category"], "refusal", "{}", run.document());
+        assert_eq!(
+            item["record"]["diagnostic"]["code"],
+            "invalid_runtime_input",
+            "{}",
+            run.document()
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"],
+            "wrong-role-mapping",
+            "{}",
+            run.document()
+        );
+    };
+
+    let explicit_ws = Workspace::new("package-whole-model-role-explicit");
+    let explicit_path = workflow_roles_request(&explicit_ws, 1, "workflow", false, "", "closing");
+    let explicit_unit = std::fs::read_to_string(explicit_ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace(
+            "role Worker each M::Cell from cells max 1 lifetime workflow;",
+            "role Worker on M;",
+        );
+    explicit_ws.write("program.fsl", explicit_unit.as_bytes());
+    let mut explicit_request: Value =
+        serde_json::from_slice(&std::fs::read(&explicit_path).expect("the request"))
+            .expect("request JSON");
+    explicit_request["request"]["items"][0]["temporal"]["subject"]["protocol"]["roles"]["Worker"] =
+        json!({"type": "model-binding", "selection": "test/fill"});
+    explicit_ws.write("analyze.json", explicit_request.to_string().as_bytes());
+    bind_invocation(&explicit_ws, &explicit_path);
+    assert_role_mapping_refusal(&analyze(&explicit_path));
+    assert_role_mapping_refusal(&package_run(&explicit_ws, &explicit_path));
+
+    let bounded_ws = Workspace::new("package-bounded-role-needs-binding");
+    let bounded_path = workflow_roles_request(&bounded_ws, 1, "workflow", false, "", "closing");
+    let bounded_unit = std::fs::read_to_string(bounded_ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace(
+            "role Worker each M::Cell from cells max 1 lifetime workflow;",
+            "role Worker on M::Cell;",
+        );
+    bounded_ws.write("program.fsl", bounded_unit.as_bytes());
+    bind_invocation(&bounded_ws, &bounded_path);
+    assert_role_mapping_refusal(&analyze(&bounded_path));
+    assert_role_mapping_refusal(&package_run(&bounded_ws, &bounded_path));
+}
+
 /// The bound changes real reachable actors; owned attempts retain their actor
 /// identity in both graphs, and a blocked continuation replays without source.
-#[trace("TC-2958", "FR-940-AC-6", "FR-208", "FR-208-AC-2", "FR-206", "FR-850")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-2", "FR-850")]
 #[test]
 #[trace("FR-1048-AC-5")]
 fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
@@ -424,7 +516,7 @@ fn package_workflow_roles_bounds_instances_and_executes_owned_attempts() {
 
 /// An empty selected universe cannot manufacture an actor, and malformed caller
 /// role bindings retain the source route's typed refusal before exploration.
-#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-5", "FR-531", "FR-850")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-5", "FR-850")]
 #[test]
 #[trace("FR-1048-AC-5")]
 fn package_workflow_roles_empty_universe_and_binding_refusal() {
@@ -528,6 +620,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             workers: 1,
             temporal_clock_selections: &[],
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -707,7 +800,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
 }
 
 /// Scope and until lifetimes retain the source route's settlement and replay.
-#[trace("TC-2958", "FR-940-AC-6", "FR-531", "FR-208", "FR-1048-AC-5")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-1048-AC-5")]
 #[test]
 fn package_role_scope_and_until_lifetimes_preserve_source_settlement() {
     for lifetime in ["scope", "until(true)"] {
@@ -1041,11 +1134,11 @@ fn repeat_parity(ws: &Workspace, path: &std::path::Path) -> Value {
     "FR-940-AC-6",
     "FR-206-AC-5",
     "FR-383-AC-6",
-    "FR-218",
-    "FR-531",
-    "FR-390",
     "FR-850"
 )]
+
+
+
 #[test]
 fn package_repeat_reads_the_earlier_receive_on_entry_and_revisit() {
     for (name, guard, expected) in [
@@ -1083,7 +1176,7 @@ fn package_repeat_reads_the_earlier_receive_on_entry_and_revisit() {
 }
 
 /// A Decimal capture's exact type projects independently of Repeat execution.
-#[trace("TC-2958", "FR-531", "FR-390", "FR-940-AC-6")]
+#[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn package_decimal_capture_empty_run_preserves_source_result() {
     let ws = Workspace::new("package-decimal-capture-empty-run");
@@ -1092,7 +1185,7 @@ fn package_decimal_capture_empty_run_preserves_source_result() {
 }
 
 /// An enclosing optional Decimal keeps its original unsupported type projection.
-#[trace("TC-2958", "FR-531", "FR-390", "FR-940-AC-6")]
+#[trace("TC-2958", "FR-940-AC-6")]
 #[test]
 fn package_decimal_capture_nested_type_preserves_projection_refusal() {
     let ws = Workspace::new("package-decimal-capture-nested-type");
@@ -1262,7 +1355,7 @@ fn package_repeat_blocked_attempt_preserves_replay_refusal() {
 }
 
 /// Application-bearing proofs are selected and executed from admitted bytes.
-#[trace("TC-2958", "FR-940-AC-6", "FR-730", "FR-1048-AC-4")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-1048-AC-4")]
 #[test]
 fn package_repeat_proof_executes_from_admitted_bytes() {
     let ws = Workspace::new("package-repeat-proof");
@@ -1732,7 +1825,7 @@ fn receive_fifo_receive(name: &str, send: &str, binder: &str, constraint: &str) 
 }
 
 /// The FIFO example's receive evaluates both scalar and reference-valued keys.
-#[trace("TC-2958", "FR-940-AC-6", "FR-383-AC-4", "FR-383-AC-7", "FR-390")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-383-AC-4", "FR-383-AC-7")]
 #[test]
 fn package_receive_fifo_runs_the_complete_example_body() {
     for (name, key, delivery, finish, expected) in [
@@ -2341,6 +2434,7 @@ fn capacity_outcome(
             workers: 1,
             temporal_clock_selections: &[],
             item: fsl_replay::ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -2877,7 +2971,7 @@ fn package_channel_send_invalid_capacity_records_match_source() {
 }
 
 /// The original inside/after and SC/TSO combinations execute on both routes.
-#[trace("TC-2958", "FR-940", "FR-894", "FR-205", "FR-533")]
+#[trace("TC-2958")]
 #[test]
 fn package_channel_send_parallel_combinations_match_both_routes() {
     use fsl_package::{
@@ -2970,7 +3064,7 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
 
 /// Equal payloads from nested branches retain their authored static paths
 /// in queues, transition identities and identity-label canonical graphs.
-#[trace("TC-2958", "FR-940-AC-6", "FR-894", "FR-205", "FSpec-FR-425")]
+#[trace("TC-2958", "FR-940-AC-6", "FSpec-FR-425")]
 #[test]
 fn package_parallel_send_preserves_message_identity() {
     use fsl_eval::simulation::protocol::{Sc, StepKind};
@@ -3070,7 +3164,7 @@ fn package_parallel_send_preserves_message_identity() {
 
 /// A projection of the model's singleton bounded Tally payload survives strict
 /// admission and has the same analysis record through both public routes.
-#[trace("TC-2958", "FR-940-AC-6", "FR-093", "FR-094", "FSpec-FR-322-AC-31")]
+#[trace("TC-2958", "FR-940-AC-6", "FSpec-FR-322-AC-31")]
 #[test]
 fn package_send_preserves_bounded_tally_projection() {
     let ws = Workspace::new("package-send-bounded-tally-projection");
@@ -3126,7 +3220,7 @@ fn package_send_preserves_bounded_tally_projection() {
 
 /// A compact package frame treats only the real over binder as receiver;
 /// an aliased capture instead reads every matching object, even at slot 0.
-#[trace("TC-2958", "FR-940-AC-6", "FR-220-AC-15", "FR-155", "FSpec-FR-425")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-220-AC-15", "FSpec-FR-425")]
 #[test]
 fn package_parallel_send_preserves_weak_model_reads() {
     use fsl_eval::simulation::protocol::{Ra, Tso};
@@ -3230,7 +3324,7 @@ fn package_parallel_send_preserves_weak_model_reads() {
 
 /// A genuine mixed deadlock reproduces, and refusing its replay byte budget
 /// retains the same typed code/cause on both intake routes.
-#[trace("TC-2958", "FR-940-AC-22", "FR-206-AC-4", "FR-894")]
+#[trace("TC-2958", "FR-940-AC-22", "FR-206-AC-4")]
 #[test]
 fn package_parallel_send_preserves_replay_and_refusal() {
     let run = format!(
@@ -4285,7 +4379,7 @@ fn bad_package_memory_entries_refuse_the_whole_request() {
 }
 
 /// A valid memory entry for another protocol leaves this subject's identity alone.
-#[trace("TC-2959", "FR-1033", "FR-850-AC-11")]
+#[trace("TC-2959", "FR-850-AC-11")]
 #[test]
 fn another_protocols_memory_does_not_change_the_package_subject() {
     let run = sb_run("", "release", "acquire");

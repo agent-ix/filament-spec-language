@@ -83,12 +83,23 @@ fn run_letters(
     letters: &Letters,
     limits: ModelCheckLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
+    run_letters_with_spill(world, index, keys, letters, limits, None)
+}
+
+fn run_letters_with_spill(
+    world: &World,
+    index: usize,
+    keys: &[&str],
+    letters: &Letters,
+    limits: ModelCheckLimits,
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let clause = &world.clauses[index];
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
             fingerprint: None,
-            spill_memory_ceiling_bytes: None,
+            spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
             subject: world.subject(keys, UNLIMITED),
@@ -1427,6 +1438,47 @@ fn a_liveness_clause_is_decided_with_or_without_a_guarded_activation() {
         ),
         "{refusal:?}"
     );
+}
+
+/// FR-126-AC-34/FR-159: the model TP-4 liveness product preserves its
+/// component certificate and outcome when its frontier and seen set spill.
+#[trace("TC-3245", "FR-126-AC-34", "FR-159-AC-2")]
+#[test]
+fn model_tp4_liveness_product_spill_preserves_certificate() {
+    let world = counter_world(
+        INFINITE,
+        &[Clause {
+            activation: ORIGIN,
+            formula: "always eventually holds(c.value = 3)",
+        }],
+    );
+    let letters = Letters::new(&world.clauses[0], vec![value(|v| Some(v == 3))]);
+    let exact = run_letters_with_spill(
+        &world,
+        0,
+        &["c"],
+        &letters,
+        ModelCheckLimits::default(),
+        None,
+    )
+    .expect("model TP-4 in memory");
+    let spilled = run_letters_with_spill(
+        &world,
+        0,
+        &["c"],
+        &letters,
+        ModelCheckLimits::default(),
+        Some(1024),
+    )
+    .expect("model TP-4 spills its resident stores");
+    assert_eq!(spilled, exact);
+    assert!(matches!(
+        spilled,
+        ModelCheckOutcome::Holds {
+            certificate: fsl_replay::ProofCertificate::Component(_),
+            ..
+        }
+    ));
 }
 
 /// FR-126-AC-6's empty-prefix row: from an initial state whose `pre`

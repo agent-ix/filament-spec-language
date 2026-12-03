@@ -16,6 +16,7 @@
 //! queued entry a `head` or `tail` selector removed for it.
 
 use filament_exact::Value;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::protocol::{ChannelDelivery, ChannelOverflow, LossSelector};
 use fsl_semantics::source::ProtocolNodeId;
 use ix_trace_rs::implements;
@@ -26,14 +27,14 @@ use super::identity::{
 };
 use super::memory::MemoryModel;
 use super::program::{Channel, ChannelKey, Cursor, Message};
-use super::steps::{jcs, Gathered, Reader};
+use super::steps::{jcs_with_identity, Gathered, Reader};
 use super::{
     broken, undetermined, Bound, Entry, FifoKey, Instance, ProtocolRefusal, ProtocolState,
     ProtocolSystem, QueueKey,
 };
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::{value_enc, Enc};
-use crate::simulation::model::{ModelFinding, ModelSimState};
+use crate::simulation::model::{ModelFinding, ModelKeyExpansionError, ModelSimState};
 
 /// How many entries of `queue` ahead of `position` have the bytes of the one
 /// at `position`.
@@ -120,14 +121,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The queue `payload` goes to on channel `channel`: its FIFO key's
     /// value for a `fifo` channel, none for an `unordered` one. `Err` holds
     /// the finding of a key the evaluator does not decide.
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-259-AC-6", "FR-259-AC-7")]
     fn queue_key(
         &self,
         channel: usize,
         payload: &Value,
         observed: &ModelSimState,
         node: ProtocolNodeId,
-    ) -> Result<Result<QueueKey, ModelFinding>, ExpansionStop> {
+        identity: IdentityLimits,
+    ) -> Result<Result<QueueKey, ModelFinding>, ModelKeyExpansionError> {
         let key = self
             .program
             .channels
@@ -171,7 +173,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => evaluation,
                     crate::value::ProtocolSlotEvaluation::Unavailable { .. } => {
-                        return Err(broken())
+                        return Err(broken().into())
                     }
                 }
             }
@@ -182,7 +184,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 Ok(Ok(QueueKey {
                     channel,
                     fifo: Some(FifoKey {
-                        bytes: jcs(&enc)?,
+                        bytes: jcs_with_identity(&enc, identity)?,
                         enc,
                     }),
                 }))
@@ -193,6 +195,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-3: one step per payload of the channel's type that satisfies the
     /// constraint, unless its queue is at capacity under `block`.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn send(
         &self,
         state: &ProtocolState<M>,
@@ -201,7 +204,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         after: Cursor,
         gathered: &mut Gathered<M>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ModelKeyExpansionError> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?;
         let text = self.program.text(node)?.to_owned();
@@ -245,7 +248,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 pending.next_delivery,
                 instance.next_deliveries.get(&message_occurrence).copied(),
             );
-            let key = match self.queue_key(message.channel, &payload, &state.model, node)? {
+            let key = match self.queue_key(
+                message.channel,
+                &payload,
+                &state.model,
+                node,
+                gathered.identity,
+            )? {
                 Ok(key) => key,
                 Err(finding) => {
                     gathered.findings.push(finding);
@@ -306,7 +315,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             )? {
                 continue;
             }
-            let key = match self.queue_key(message.channel, &payload, &state.model, node)? {
+            let key = match self.queue_key(
+                message.channel,
+                &payload,
+                &state.model,
+                node,
+                gathered.identity,
+            )? {
                 Ok(key) => key,
                 Err(finding) => {
                     gathered.findings.push(finding);
@@ -353,7 +368,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 message: message_occurrence.clone(),
                 delivery: 0,
                 payload: payload.clone(),
-                bytes: jcs(&enc)?,
+                bytes: jcs_with_identity(&enc, gathered.identity)?,
                 enc,
                 carried: self.memory.send(&state.memory, path),
             };
@@ -466,12 +481,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// Expand one interval count for a payload, preserving blocked work on
     /// the sending thread until a receive frees capacity.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn send_interval_count(
         &self,
         state: &ProtocolState<M>,
         gathered: &mut Gathered<M>,
         send: IntervalSend<'_, '_>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ModelKeyExpansionError> {
         let IntervalSend {
             ordinal,
             path,
@@ -512,7 +528,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 message: message.clone(),
                 delivery,
                 payload: payload.clone(),
-                bytes: jcs(&enc)?,
+                bytes: jcs_with_identity(&enc, gathered.identity)?,
                 enc,
                 carried: self.memory.send(&state.memory, path),
             };
@@ -671,6 +687,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// head of each `fifo` queue of the channel, any entry of an
     /// `unordered` one. The entry is removed and the binder bound to its
     /// payload.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn receive(
         &self,
         state: &ProtocolState<M>,
@@ -679,12 +696,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         node: ProtocolNodeId,
         after: Cursor,
         gathered: &mut Gathered<M>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ModelKeyExpansionError> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?.name.clone();
         let text = self.program.text(node)?.to_owned();
         let instance = Self::instance(state, ordinal)?;
-        for (at, entry) in self.deliverable(Some(&state.memory), instance, message)? {
+        for (at, entry) in
+            self.deliverable(Some(&state.memory), instance, message, gathered.identity)?
+        {
             if !self.admits(
                 Reader {
                     instance,
@@ -766,11 +785,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// What makes `entry` one choice among a queue's entries: its bytes and,
     /// under a model that carries a race summary, its carried view.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn choice(
         &self,
         memory: Option<&M::Component>,
         entry: &Entry,
-    ) -> Result<Vec<u8>, ProtocolRefusal> {
+        allowance: IdentityLimits,
+    ) -> Result<Vec<u8>, ModelKeyExpansionError> {
         let mut identity = entry.bytes.clone();
         if let Some(race) = entry
             .carried
@@ -778,7 +799,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .zip(memory)
             .and_then(|(carried, memory)| self.memory.carried_choice_key(memory, carried))
         {
-            identity.extend(jcs(&race.0)?);
+            identity.extend(jcs_with_identity(&race.0, allowance)?);
         }
         Ok(identity)
     }
@@ -787,12 +808,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// with its queue and position; `memory` tells entries of equal bytes
     /// apart by their carried views, and `None` only asks whether any
     /// is deliverable.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn deliverable<'i>(
         &self,
         memory: Option<&M::Component>,
         instance: &'i Instance,
         message: &Message<'_>,
-    ) -> Result<Vec<Delivery<'i>>, ProtocolRefusal> {
+        identity: IdentityLimits,
+    ) -> Result<Vec<Delivery<'i>>, ModelKeyExpansionError> {
         let mut found: Vec<Deliverable<'i>> = Vec::new();
         for (key, queue) in &instance.queues {
             if key.channel != message.channel {
@@ -811,7 +834,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .send_ordered;
             let mut previous: Option<Vec<u8>> = None;
             for (position, entry) in candidates {
-                let identity = self.choice(memory, entry)?;
+                let identity = self.choice(memory, entry, identity)?;
                 // A send-ordered queue keeps equal entries at different
                 // positions apart, except that taking either of two
                 // adjacent equal entries leaves one sequence (PS-7).
@@ -837,16 +860,21 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// behind another send's head of a `fifo` queue; `displaced` when none of
     /// its send's entries is queued and the last step of `prefix` that took
     /// one off the channel was a loss; else `empty-queue`.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn receive_cause(
         &self,
         instance: &Instance,
         ordinal: u64,
         node: ProtocolNodeId,
         prefix: &[&ProtocolTransition],
-    ) -> Result<WaitCause, ProtocolRefusal> {
+        identity: IdentityLimits,
+    ) -> Result<WaitCause, ModelKeyExpansionError> {
         let message = self.message(node)?;
         let channel = self.channel_of(node)?.name.clone();
-        if !self.deliverable(None, instance, message)?.is_empty() {
+        if !self
+            .deliverable(None, instance, message, identity)?
+            .is_empty()
+        {
             return Ok(WaitCause::Constraint);
         }
         let queued = instance
@@ -916,11 +944,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// ST-5: every `duplicate` and `lose` its channels' delivery premises
     /// admit, over every queue of every live instance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn channel_steps(
         &self,
         state: &ProtocolState<M>,
         gathered: &mut Gathered<M>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ModelKeyExpansionError> {
         for (ordinal, instance) in &state.instances {
             for (key, queue) in &instance.queues {
                 let channel = self
@@ -952,7 +981,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         let duplicate = Entry {
                             delivery: next_delivery,
                             enc: encoded.clone(),
-                            bytes: jcs(&encoded)?,
+                            bytes: jcs_with_identity(&encoded, gathered.identity)?,
                             ..entry.clone()
                         };
                         if key.fifo.is_some() || channel.send_ordered {
@@ -970,7 +999,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     for (kind, changed, delivery) in variants {
                         let bytes: Vec<Vec<u8>> = changed
                             .iter()
-                            .map(|queued| self.choice(Some(&state.memory), queued))
+                            .map(|queued| {
+                                self.choice(Some(&state.memory), queued, gathered.identity)
+                            })
                             .collect::<Result<_, _>>()?;
                         if results
                             .iter()

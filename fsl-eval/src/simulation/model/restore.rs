@@ -63,7 +63,7 @@ pub enum ModelRestoreError {
     #[error("model restoration scalar admission stopped: {0:?}")]
     Accounting(Box<filament_exact::Incomplete>),
 }
-#[implements("FR-120-AC-42")]
+#[implements("FR-120-AC-42", "FR-259-AC-7")]
 fn read_error(error: quire_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         quire_canonical::ReadError::Allocation { requested } => {
@@ -1165,6 +1165,27 @@ mod purpose_tests {
         assert_eq!(
             budget.meter.consumed(filament_exact::LimitKind::WorkUnits),
             7
+        );
+    }
+}
+
+#[cfg(test)]
+mod identity_resource_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("TC-729")]
+    #[test]
+    fn model_restore_reader_keeps_allocation_distinct_from_malformed() {
+        let error = read_error(
+            quire_canonical::ReadError::Allocation { requested: 4096 },
+            IdentityLimits { input_bytes: 1000 },
+        );
+        assert_eq!(
+            error,
+            ModelRestoreError::Key(ModelKeyError::Encoding(
+                crate::simulation::EncodingRefusal::Allocation { requested: 4096 },
+            ))
         );
     }
 }

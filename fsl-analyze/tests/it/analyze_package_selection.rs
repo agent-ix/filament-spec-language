@@ -1142,10 +1142,10 @@ fn a_package_simulation_follows_a_supported_clause() {
     }
 }
 
-/// FR-730 loop items run over checked source; until the package contract
+/// loop items run over checked source; until the package contract
 /// admits their item kinds, either spelling refuses the entire package
 /// request as unsupported, before resolving or running any claim.
-#[trace("TC-2022", "FR-730", "FR-850", "FR-940")]
+#[trace("TC-2022", "FR-850")]
 #[test]
 fn package_loop_proof_kinds_refuse_typed_unsupported() {
     let ws = Workspace::new("package-loop-proof-wire");

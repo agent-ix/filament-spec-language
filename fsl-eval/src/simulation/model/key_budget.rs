@@ -81,6 +81,25 @@ pub enum ModelKeyExpansionError {
     Expansion(crate::simulation::ExpansionStop),
 }
 
+impl From<crate::simulation::ExpansionStop> for ModelKeyExpansionError {
+    fn from(stop: crate::simulation::ExpansionStop) -> Self {
+        Self::Expansion(stop)
+    }
+}
+impl From<EncodingRefusal> for ModelKeyExpansionError {
+    fn from(error: EncodingRefusal) -> Self {
+        Self::Key(ModelKeyError::Encoding(error))
+    }
+}
+impl From<crate::simulation::protocol::ProtocolRefusal> for ModelKeyExpansionError {
+    fn from(error: crate::simulation::protocol::ProtocolRefusal) -> Self {
+        match error {
+            crate::simulation::protocol::ProtocolRefusal::Encoding(error) => error.into(),
+            other => Self::Expansion(other.into()),
+        }
+    }
+}
+
 pub(super) trait KeyPolicy {
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop>;
     fn work(&self, units: u64) -> Result<(), crate::simulation::ExpansionStop>;

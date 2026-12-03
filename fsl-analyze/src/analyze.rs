@@ -1204,7 +1204,11 @@ impl EngineBounds {
     /// the item set is left as written: over a timed model it states a
     /// `zone_check.*` bound (FR-239 "Budget sources").
     #[implements("FR-255-AC-49")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn apply_to_temporal(&self, form: &mut TemporalItem) {
+        if let Some(bound) = self.get(Setting::IdentityInputBytes) {
+            form.limits.identity.input_bytes = bound;
+        }
         use fsl_replay::ModelCheckLimit as Limit;
         use Setting as S;
         let narrow = |bound: u64| usize::try_from(bound).unwrap_or(usize::MAX);
@@ -1964,14 +1968,23 @@ impl AnalyzeRefusal {
     /// cause, and no item, with the empty `aggregate` and `registry` FR-621
     /// requires of every `analyze` document.
     pub fn document(&self) -> OutcomeDocument {
-        self.refusal_document().with_empty_analyze_members()
+        self.document_for(Operation::Analyze)
+    }
+
+    /// The typed whole-request refusal for the selected lifecycle operation.
+    /// Prove shares the analyze preflight causes but writes its own operation
+    /// identity and required empty aggregate/registry members.
+    #[implements("FSpec-FR-833-AC-20")]
+    pub fn document_for(&self, operation: Operation) -> OutcomeDocument {
+        self.refusal_document(operation)
+            .with_empty_lifecycle_members()
     }
 
     #[implements("FR-110-AC-16")]
-    fn refusal_document(&self) -> OutcomeDocument {
+    fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::EffectDecision(refusal) => {
-                OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
+                OutcomeDocument::new(operation, None, Category::Refusal)
                     .with_diagnostics(vec![refusal.diagnostic()])
             }
             Self::Document(failure) => {
@@ -1986,14 +1999,12 @@ impl AnalyzeRefusal {
                     }
                     AdmissionFailure::Fault(fault) => fault.category(),
                 };
-                let document = refusal_document(Operation::Analyze, failure, failure.to_string());
-                OutcomeDocument::new(Operation::Analyze, None, category)
+                let document = refusal_document(operation, failure, failure.to_string());
+                OutcomeDocument::new(operation, None, category)
                     .with_diagnostics(document.diagnostics().to_vec())
             }
-            Self::Binding(failure) => {
-                refusal_document(Operation::Analyze, failure, failure.to_string())
-                    .with_last_stage(Some(OutcomeStage::S4))
-            }
+            Self::Binding(failure) => refusal_document(operation, failure, failure.to_string())
+                .with_last_stage(Some(OutcomeStage::S4)),
             Self::Package(refusal) => {
                 let mut diagnostic = OutcomeDiagnostic::new(
                     if refusal.code == fsl_foundation::Code::MissingImport {
@@ -2015,40 +2026,29 @@ impl AnalyzeRefusal {
                         serde_json::Value::String(pointer.clone()),
                     )])));
                 }
-                OutcomeDocument::new(
-                    Operation::Analyze,
-                    Some(OutcomeStage::S4),
-                    refusal.code.category(),
-                )
-                .with_diagnostics(vec![diagnostic])
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), refusal.code.category())
+                    .with_diagnostics(vec![diagnostic])
             }
-            Self::HostAllocationFailed(_failure) => OutcomeDocument::new(
-                Operation::Analyze,
-                Some(OutcomeStage::S4),
-                Category::InternalFailure,
-            )
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                None,
-                fsl_foundation::Code::RuntimeInvariant.as_str(),
-                None,
-                self.to_string(),
-            )]),
-            Self::Emission(cause) => {
-                let code = cause.code();
-                OutcomeDocument::new(Operation::Analyze, None, code.category()).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
+            Self::HostAllocationFailed(_failure) => {
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), Category::InternalFailure)
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
                         None,
-                        code.as_str(),
+                        fsl_foundation::Code::RuntimeInvariant.as_str(),
                         None,
                         self.to_string(),
-                    )],
-                )
+                    )])
+            }
+            Self::Emission(cause) => {
+                let code = cause.code();
+                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(None, code.as_str(), None, self.to_string()),
+                ])
             }
             Self::EngineConflict { .. }
             | Self::CallerBound { .. }
             | Self::InvocationInvalid
             | Self::InvocationRequired => OutcomeDocument::new(
-                Operation::Analyze,
+                operation,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),
             )
@@ -2061,8 +2061,8 @@ impl AnalyzeRefusal {
             Self::Provision(refusal) => {
                 let catalog = refusal.catalog_code();
                 let category = exit_category_of(&catalog).unwrap_or(Category::Refusal);
-                OutcomeDocument::new(Operation::Analyze, Some(OutcomeStage::S4), category)
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), category).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
                         Some(catalog.cause()),
                         catalog.code(),
                         None,
@@ -2071,7 +2071,8 @@ impl AnalyzeRefusal {
                     .with_selection(
                         (catalog == CatalogCode::new("missing_import", "missing-selection"))
                             .then_some(fsl_replay::outcome::hint::MissingSelection::Source),
-                    )])
+                    )],
+                )
             }
         }
     }
@@ -2768,6 +2769,8 @@ pub(crate) struct FiniteHyperReport {
 
 /// The FR-281 "Engine refusals" table's rows.
 pub(crate) enum Refusal {
+    /// Canonical identity resource refusal, preserved through provider settlement.
+    Identity(fsl_eval::simulation::EncodingRefusal),
     /// Original typed catalog/codec output refusal, retained through settlement.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// A replay-document allocator stopped this item before replay settlement.
@@ -4542,6 +4545,35 @@ fn settle(
                 None,
             )
         }
+        EngineReport::Refused(Refusal::Identity(error)) => {
+            use filament_semantic_value::catalog::CatalogCoded;
+            use fsl_eval::simulation::EncodingRefusal;
+            let terminal_record = match error {
+                EncodingRefusal::Limit(limit) => {
+                    let detail = limit
+                        .catalog_fields()
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(name, value)| (name.to_owned(), serde_json::json!(value)))
+                        .collect();
+                    TerminalRecord::incomplete(
+                        index,
+                        backend,
+                        IncompleteCause::LimitReached {
+                            limit: fsl_replay::ModelCheckLimit::IdentityInputBytes,
+                            value: limit.configured_bound(),
+                            required: None,
+                        },
+                    )
+                    .with_diagnostic_detail(detail)
+                }
+                EncodingRefusal::Allocation { requested } => {
+                    TerminalRecord::allocation_failed(index, backend, requested)
+                }
+                EncodingRefusal::NoEncoding(_) => TerminalRecord::failed(index, backend),
+            };
+            record(terminal(terminal_record), None)
+        }
         EngineReport::Refused(Refusal::ReferenceOutput(error)) => {
             use fsl_eval::simulation::model::ModelKeyError;
             use fsl_replay::{ReferenceCodecError, ReferenceOutputError};
@@ -6236,7 +6268,7 @@ mod proof_value_tests {
 
 #[cfg(test)]
 mod host_allocation_tests {
-    use super::AnalyzeRefusal;
+    use super::{AnalyzeRefusal, EngineBounds, Setting};
     use filament_contract_model::{
         CheckedPackageHostAllocationFailed, NativeJoinLocus, NativeJoinLocusSource,
         PackageReadStage,
@@ -6266,5 +6298,18 @@ mod host_allocation_tests {
         assert!(diagnostic.message().contains("Envelope"));
         assert!(diagnostic.message().contains("32 bytes"));
         assert_eq!(diagnostic.locus(), None);
+    }
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn provider_temporal_identity_setting_is_forwarded_without_clamping() {
+        let mut bounds = EngineBounds::default();
+        assert_eq!(
+            bounds.temporal_item().limits.identity.input_bytes,
+            16_777_216
+        );
+        for bound in [0, 1, 16_777_217, u64::MAX] {
+            assert!(bounds.set(Setting::IdentityInputBytes, bound));
+            assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
+        }
     }
 }

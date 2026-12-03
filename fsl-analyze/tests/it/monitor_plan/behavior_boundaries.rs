@@ -17,7 +17,6 @@ fn derived(
     .map(|(plan, _)| plan)
 }
 
-#[trace("FR-251")]
 #[test]
 fn exact_fractional_bounds_convert_to_each_targets_tick_unit() {
     let (package, _) = checked_clause_in(
@@ -57,7 +56,6 @@ fn exact_fractional_bounds_convert_to_each_targets_tick_unit() {
     }
 }
 
-#[trace("FR-251")]
 #[test]
 fn buffer_capacity_rounds_up_after_both_tick_cover_and_uncertainty() {
     let (package, _) = checked_clause_in("once[0 ms, 2 ms] holds(c.versionNumber = 2)", "", true);
@@ -106,7 +104,6 @@ fn counter_gap_admission_distinguishes_the_last_tick_from_a_full_wrap() {
     }
 }
 
-#[trace("FR-251")]
 #[test]
 fn invalid_rate_uncertainty_and_unit_never_produce_a_plan() {
     let (package, _) = checked_clause_in("once[0 ms, 1 ms] holds(c.versionNumber = 2)", "", true);

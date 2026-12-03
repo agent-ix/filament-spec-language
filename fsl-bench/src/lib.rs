@@ -51,19 +51,26 @@ pub mod check;
 #[cfg(feature = "counters")]
 pub mod counters;
 pub mod deep_input;
+pub mod eval_checked;
+#[cfg(any(feature = "grammar-generator", test))]
+pub mod grammar_generator;
 pub mod format_idempotent;
 pub mod kernel;
 pub mod mc;
 pub mod model;
 pub mod package;
+pub mod package_read;
 pub mod parse;
 pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
+pub mod protocol_source;
 pub mod recursion;
 pub mod request_intake;
 pub mod rss;
+pub mod snapshot_json;
 pub mod temporal_trace;
 pub mod text_cluster;
 pub mod timed_idle;
+pub mod typed_expression;
 pub mod world;

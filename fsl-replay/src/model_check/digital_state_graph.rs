@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-243's integer-clock reading of a timed state graph.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ClockValuation, TimedState, TimedStop, TimedSystem, UndecidedReading,
 };
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::StateKeyMap;
 use fsl_eval::simulation::TransitionSystem;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -99,7 +99,7 @@ pub fn explore_digital_state_graph(
         undefined: Vec::new(),
         unit: unit.clone(),
     };
-    let mut indices = HashMap::<StateKey, usize>::new();
+    let mut indices = StateKeyMap::<usize>::default();
     let mut queue = VecDeque::new();
     for initial in timed
         .initial()
@@ -206,7 +206,7 @@ fn insert_state(
     state: TimedState,
     max_states: u64,
     graph: &mut DigitalStateGraph,
-    indices: &mut HashMap<StateKey, usize>,
+    indices: &mut StateKeyMap<usize>,
     queue: &mut VecDeque<usize>,
 ) -> Result<usize, DigitalGraphLimit> {
     let key = timed

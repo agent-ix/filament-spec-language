@@ -65,7 +65,7 @@ mod source_journeys {
     /// Source, model, observations and request paths are read in place from
     /// their owning repository; none is copied into the language repository.
     #[test]
-    #[trace("FR-330", "FR-328", "FR-329", "NFR-003-M-1", "NFR-003-M-2")]
+    #[trace("NFR-003-M-1", "NFR-003-M-2")]
     fn rover_examples_match_baseline() {
         let root = rover_root();
         for (case, exit, result) in [
@@ -166,7 +166,6 @@ mod source_journeys {
     }
 
     #[test]
-    #[trace("FR-330", "FR-328", "FR-329")]
     fn bounded_nested_and_derived_next_have_real_trace_verdicts() {
         let directory = tempfile::tempdir().unwrap();
         for (clause, trace, exit, expected) in [
@@ -278,7 +277,6 @@ mod source_journeys {
     }
 
     #[test]
-    #[trace("FR-330")]
     fn an_unknown_observation_key_is_not_an_empty_or_false_trace() {
         let directory = tempfile::tempdir().unwrap();
         let path = source_request(
@@ -304,7 +302,6 @@ mod source_journeys {
     }
 
     #[test]
-    #[trace("FR-330", "FR-327")]
     fn authored_event_clock_compiles_and_settles_the_closed_window() {
         let directory = tempfile::tempdir().unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/temporal");

@@ -203,6 +203,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 /// # Errors
 /// [`CheckCause::UnsupportedFeature`] at `location` when the unit's type
 /// environment cannot take the declarations.
+#[implements("FR-663-AC-4")]
 #[ix_trace_rs::string_edge]
 #[implements(
     "FSpec-FR-808-AC-1",
@@ -389,21 +390,12 @@ pub(crate) fn declare(
                     .plan_parameter_origins
                     .get(&(declaring.clone(), name.clone(), parameter.clone()))
                     .and_then(|origin| {
-                        let source = origin.get("source")?;
-                        let path = source.get("path")?.as_str()?;
-                        let artifact = source.get("sourceIdentity")?.as_str()?;
-                        let point = |line, column| {
-                            Some(fsl_foundation::SourcePoint {
-                                line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
-                                column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
-                            })
-                        };
-                        let start = point("startLine", "startColumn")?;
-                        let end = point("endLine", "endColumn").unwrap_or(start);
+                        let (path, artifact, span) =
+                            super::refusal::imported_source_location(origin)?;
                         Some(Box::new(super::refusal::PlanParameterOrigin {
                             artifact: artifact.to_owned(),
                             path: path.to_owned(),
-                            span: fsl_foundation::SourceCoordinates { start, end },
+                            span,
                             original: origin.clone(),
                         }))
                     });

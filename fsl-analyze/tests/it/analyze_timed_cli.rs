@@ -324,9 +324,9 @@ fn max_clocks_is_read_on_a_timed_subject_and_unrouted_on_an_untimed_one() {
     assert_eq!(untimed.item(0)["record"]["result"], "unsupported");
 }
 
-/// FR-852: a state-graph claim over a timed subject routes to EN-6 and
+/// a state-graph claim over a timed subject routes to EN-6 and
 /// proves with a certified zone graph and an exact-delay witness.
-#[trace("TC-2412", "FR-852")]
+#[trace("TC-2412")]
 #[test]
 fn a_state_graph_claim_over_a_timed_subject_proves_on_zones() {
     let (run, items) = run(

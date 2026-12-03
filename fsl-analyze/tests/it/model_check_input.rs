@@ -253,7 +253,7 @@ fn package_dense_union_clock_matches_source_guard_presence_and_reset() {
 mod mutation;
 
 /// Dense delay tables preserve the original clock identities and exact valuations.
-#[trace("FR-940-AC-6", "FR-120")]
+#[trace("FR-940-AC-6")]
 #[test]
 fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     use filament_exact::{Integer, Rational};

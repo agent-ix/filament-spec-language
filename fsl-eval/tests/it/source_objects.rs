@@ -1106,11 +1106,11 @@ fn a_source_member_of_a_model_type_is_admitted_by_that_types_bound() {
     );
 }
 
-/// FR-106: an `ix://` name resolves only among model declarations, so one
+/// an `ix://` name resolves only among model declarations, so one
 /// that spells a source declaration (`ix://source/<package>/Order`) names
 /// nothing, in a population position and as an object's type, whether or not
 /// the package also selects a model.
-#[trace("FR-106", "FR-569-AC-9", "TC-1408")]
+#[trace("FR-569-AC-9", "TC-1408")]
 #[test]
 fn an_ix_name_spelling_a_source_declaration_is_refused() {
     let source_ix = |name: &str| format!("ix://source/{}/{name}", crate::TEST_PACKAGE_NAME);

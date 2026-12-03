@@ -42,13 +42,13 @@
 //! lets a cycle of `H` that no `from` node reaches be certified.
 
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use filament_exact::{Cancel, ObjectReference, ValueType};
 use fsl_eval::simulation::model::{
     ModelSimState, ModelSystem, NoClaimInstances, PredicateReading, TerminalClass,
 };
-use fsl_eval::simulation::{StateKey, TransitionSystem};
+use fsl_eval::simulation::{StateKey, StateKeyMap, StateKeySet, TransitionSystem};
 use fsl_semantics::check::{CheckedStateGraphClaim, PredicateRole, StateGraphForm};
 
 use crate::certificate::check::{
@@ -331,7 +331,7 @@ impl Check<'_, '_> {
 
     fn run(&self, form: &StateGraphForm) -> Step<()> {
         self.poll()?;
-        let mut initial = BTreeMap::new();
+        let mut initial = StateKeyMap::default();
         for state in self.system.try_initial().map_err(|stop| {
             super::check::expansion_halt(&stop, self.budgets, Checker::StateGraph)
         })? {
@@ -340,18 +340,25 @@ impl Check<'_, '_> {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )?;
             let key = StateKey::from_canonical_bytes(bytes);
-            initial.entry(key).or_insert(state);
+            if !initial.contains_key(&key) {
+                initial.insert(key, state);
+            }
         }
-        if let Some(missing) = initial.keys().find(|state_key| !self.member(state_key)) {
+        if let Some(missing) = initial
+            .keys()
+            .into_iter()
+            .find(|state_key| !self.member(state_key))
+        {
             return Err(reject(CertificateRule::InitialMissing, (*missing).clone()));
         }
         let mut reached = self.explore(&initial)?;
-        self.read_predicates(reached.iter_mut())?;
+        self.read_predicates(reached.iter_mut().into_iter())?;
         match form {
             StateGraphForm::Possible { .. } => {
                 let ranks = self.ranks()?;
                 if let Some(missing) = initial
                     .keys()
+                    .into_iter()
                     .find(|state_key| !ranks.contains_key(state_key))
                 {
                     return Err(reject(CertificateRule::RankMissing, missing.clone()));
@@ -360,7 +367,7 @@ impl Check<'_, '_> {
             }
             StateGraphForm::AlwaysPossible { .. } => {
                 let ranks = self.ranks()?;
-                if let Some((missing, _)) = reached.iter().find(|(state_key, state)| {
+                if let Some((missing, _)) = reached.iter().into_iter().find(|(state_key, state)| {
                     state.holds(PredicateRole::From) && !ranks.contains_key(state_key)
                 }) {
                     return Err(reject(CertificateRule::RankMissing, missing.clone()));
@@ -375,16 +382,13 @@ impl Check<'_, '_> {
     /// `SuccessorMissing` then `BadState` at the first failing state in
     /// certificate order.
     #[implements("FR-169-AC-11", "FR-169-AC-18")]
-    fn explore(
-        &self,
-        initial: &BTreeMap<StateKey, ModelSimState>,
-    ) -> Step<BTreeMap<StateKey, Reached>> {
-        let mut reached: BTreeMap<StateKey, Reached> = BTreeMap::new();
+    fn explore(&self, initial: &StateKeyMap<ModelSimState>) -> Step<StateKeyMap<Reached>> {
+        let mut reached: StateKeyMap<Reached> = StateKeyMap::default();
         let mut queue = VecDeque::new();
-        let mut leaves = BTreeSet::new();
-        let mut bad = BTreeSet::new();
+        let mut leaves = StateKeySet::default();
+        let mut bad = StateKeySet::default();
         let mut edges: usize = 0;
-        for (state_key, state) in initial {
+        for (state_key, state) in initial.iter() {
             self.admit(&reached)?;
             reached.insert(
                 state_key.clone(),
@@ -460,17 +464,17 @@ impl Check<'_, '_> {
                 entry.successors = successors;
             }
         }
-        if let Some(first) = leaves.first() {
-            return Err(reject(CertificateRule::SuccessorMissing, first.clone()));
+        if let Some(first) = leaves.iter().next() {
+            return Err(reject(CertificateRule::SuccessorMissing, (*first).clone()));
         }
-        if let Some(first) = bad.first() {
-            return Err(reject(CertificateRule::BadState, first.clone()));
+        if let Some(first) = bad.iter().next() {
+            return Err(reject(CertificateRule::BadState, (*first).clone()));
         }
         Ok(reached)
     }
 
     /// Charge one more reached state against `max_states`.
-    fn admit(&self, reached: &BTreeMap<StateKey, Reached>) -> Step<()> {
+    fn admit(&self, reached: &StateKeyMap<Reached>) -> Step<()> {
         if reached.len() >= self.limits.limits.max_states {
             return Err(stopped(
                 ModelCheckLimit::MaxStates,
@@ -515,7 +519,7 @@ impl Check<'_, '_> {
         Ok(())
     }
 
-    fn ranks(&self) -> Step<BTreeMap<StateKey, u32>> {
+    fn ranks(&self) -> Step<StateKeyMap<u32>> {
         self.certificate
             .ranks
             .iter()
@@ -525,12 +529,8 @@ impl Check<'_, '_> {
 
     /// `RankBroken`: a reached ranked state with `d = 0` where the target
     /// fails, or with `d > 0` and no successor ranked `d - 1`.
-    fn check_ranks(
-        &self,
-        reached: &BTreeMap<StateKey, Reached>,
-        ranks: &BTreeMap<StateKey, u32>,
-    ) -> Step<()> {
-        for (state_key, state) in reached {
+    fn check_ranks(&self, reached: &StateKeyMap<Reached>, ranks: &StateKeyMap<u32>) -> Step<()> {
+        for (state_key, state) in reached.iter() {
             let Some(d) = ranks.get(state_key) else {
                 continue;
             };
@@ -550,14 +550,14 @@ impl Check<'_, '_> {
 
     /// `OrderBroken`, then `CountBroken`, over the reached states in
     /// certificate order (module docs, "Counts").
-    fn check_counts(&self, reached: &BTreeMap<StateKey, Reached>) -> Step<()> {
-        let counts: BTreeMap<StateKey, (u8, u64)> = self
+    fn check_counts(&self, reached: &StateKeyMap<Reached>) -> Step<()> {
+        let counts: StateKeyMap<(u8, u64)> = self
             .certificate
             .counts
             .iter()
             .map(|(index, count, order)| Ok((self.state_at(*index)?, (*count, *order))))
             .collect::<Step<_>>()?;
-        for (state_key, state) in reached {
+        for (state_key, state) in reached.iter() {
             let Some((count, order)) = counts.get(state_key) else {
                 continue;
             };
@@ -573,7 +573,7 @@ impl Check<'_, '_> {
                 return Err(reject(CertificateRule::OrderBroken, state_key.clone()));
             }
         }
-        for (state_key, state) in reached {
+        for (state_key, state) in reached.iter() {
             let count = counts.get(state_key).map_or(0, |(count, _)| *count);
             let expected = if state.holds(PredicateRole::Target) {
                 1

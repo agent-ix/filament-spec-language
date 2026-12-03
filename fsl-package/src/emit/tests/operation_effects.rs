@@ -754,3 +754,134 @@ fn the_member_is_the_only_difference_from_the_package_without_it() {
     );
     assert_eq!(nodes(&with.wire), nodes(&without));
 }
+
+#[trace("FR-496-AC-5", "FR-531-AC-65", "FR-531-AC-68")]
+#[test]
+fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
+    use filament_exact::{Cancel, CancelCause};
+    #[derive(Default)]
+    struct Spend<'a> {
+        work: u64,
+        storage: u64,
+        stop: Option<&'a Cancel>,
+    }
+    impl EmitProbe for Spend<'_> {
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
+            if matches!(
+                event,
+                EmitProbeEvent::PhaseStarted(S4Phase::ProducerTemporalClaimTerm)
+            ) {
+                if let Some(cancel) = self.stop {
+                    cancel.cancel(CancelCause::Requested);
+                }
+            }
+        }
+        fn use_location_spend(&mut self, work: u64, storage: u64) {
+            self.work = work;
+            self.storage = storage;
+        }
+    }
+    let document = document(&OPERATIONS, false);
+    let clauses = fixture::posts(&OPERATIONS);
+    let decodes = |tag: CheckedNodeTag, form: &str| {
+        !(tag == CheckedNodeTag::Relation && form == "relationship")
+            && CheckedNodeKind::decode(tag, form).is_some()
+    };
+    let run = |limits: EmitLimits, cancel: &Cancel, probe: &mut Spend<'_>| {
+        let (package, _) = compile(&document, &clauses);
+        emit_package_nodes(
+            &package,
+            |location| package.graph().region(location),
+            |_| None,
+            cancel,
+            &decodes,
+            &[],
+            limits,
+            false,
+            None,
+            probe,
+        )
+    };
+    let mut spend = Spend::default();
+    let (expected, _) = run(EmitLimits::fixture(), &Cancel::new(), &mut spend).unwrap();
+    assert!(!expected.omitted.is_empty());
+    let exact = EmitLimits::fixture().with_use_location_limits(spend.work, spend.storage);
+    let (actual, _) = run(exact, &Cancel::new(), &mut Spend::default()).unwrap();
+    assert_eq!(actual.package().bytes(), expected.package().bytes());
+    for (work, storage, kind) in [
+        (
+            spend.work - 1,
+            spend.storage,
+            filament_contract_model::NativeJoinChargeKind::Work,
+        ),
+        (
+            spend.work,
+            spend.storage - 1,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+        ),
+        (
+            0,
+            spend.storage,
+            filament_contract_model::NativeJoinChargeKind::Work,
+        ),
+        (
+            spend.work,
+            0,
+            filament_contract_model::NativeJoinChargeKind::Storage,
+        ),
+    ] {
+        let refusal = run(
+            EmitLimits::fixture().with_use_location_limits(work, storage),
+            &Cancel::new(),
+            &mut Spend::default(),
+        )
+        .unwrap_err();
+        let (native, _) = refusal
+            .native_use_charge()
+            .expect("the original first unpaid charge");
+        assert_eq!(native.kind, kind);
+        assert!(native.amount > 0);
+        let EmitRefusal::UseLocationLimit { limit, .. } = refusal else {
+            panic!("the original limit envelope is retained");
+        };
+        assert_eq!(
+            limit.setting(),
+            if kind == filament_contract_model::NativeJoinChargeKind::Work {
+                fsl_foundation::Setting::EmitUseLocationWorkUnits
+            } else {
+                fsl_foundation::Setting::EmitUseLocationStorage
+            }
+        );
+        assert_eq!(
+            limit.configured_bound(),
+            if kind == filament_contract_model::NativeJoinChargeKind::Work {
+                work
+            } else {
+                storage
+            }
+        );
+        assert!(limit.actual() > u128::from(limit.configured_bound()));
+    }
+    let before = Cancel::new();
+    before.cancel(CancelCause::Requested);
+    assert!(matches!(
+        run(exact, &before, &mut Spend::default()),
+        Err(EmitRefusal::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
+    let during = Cancel::new();
+    assert!(matches!(
+        run(
+            exact,
+            &during,
+            &mut Spend {
+                stop: Some(&during),
+                ..Spend::default()
+            }
+        ),
+        Err(EmitRefusal::Cancelled {
+            cause: CancelCause::Requested
+        })
+    ));
+}

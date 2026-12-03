@@ -32,8 +32,10 @@ use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
 mod model_read;
+mod native_owned;
 use crate::shared_wire::StateLocus;
 pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
+pub(super) use native_owned::decode_native;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -423,6 +425,7 @@ fn dimension(value: ContradictedDimension) -> &'static str {
 }
 
 /// The `variant` spelling and payload of a trace refusal other than `Fault`.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
     let wire = |variant| TemporalWire::TraceRefused {
         variant,
@@ -482,9 +485,9 @@ fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
         TemporalTraceRefusal::SameStampOrderUnavailable { position } => {
             positioned("same-stamp-order-unavailable", *position)
         }
-        TemporalTraceRefusal::NativeConstruction(_) | TemporalTraceRefusal::Fault(_) => {
-            return None
-        }
+        TemporalTraceRefusal::NativeConstruction(_)
+        | TemporalTraceRefusal::Encoding(_)
+        | TemporalTraceRefusal::Fault(_) => return None,
     })
 }
 
@@ -771,7 +774,7 @@ pub(super) fn verdict_wire(
 }
 
 /// The `temporal` member and `outcome` of a trace refusal, or `None` for a
-/// `Fault`, which is written as an internal failure.
+/// fault or encoding failure, which the disposition writer handles directly.
 pub(super) fn refusal_wire(refusal: &TemporalTraceRefusal) -> Option<(TemporalWire, Outcome)> {
     let wire = trace_variant(refusal)?;
     let code = refusal.catalog_code();
@@ -1342,7 +1345,7 @@ pub struct FairnessOperationRead {
 }
 
 /// FR-201's recursive effective identity as read.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(
     dead_code,

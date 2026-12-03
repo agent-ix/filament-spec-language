@@ -60,6 +60,29 @@ pub const CLAUSE_TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 /// takes a finite default, and a caller with a larger subject raises it.
 pub const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
 
+/// A negotiated temporal form already carries its effective item profile.
+/// Caller settings supply the identity allowance only when that form is absent.
+#[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+fn effective_identity_limits(
+    temporal: Option<&TemporalItem>,
+    limits: &AnalyzeLimits,
+) -> filament_semantic_value::identity_limits::IdentityLimits {
+    temporal.map_or_else(
+        || super::reference_output::identity_limits(limits),
+        |form| form.limits.identity,
+    )
+}
+
+#[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+fn owned_model<'a>(
+    simulation: ModelSimulationRequest<'a>,
+    temporal: Option<&TemporalItem>,
+    limits: &AnalyzeLimits,
+) -> Result<ModelSystem<'a>, fsl_semantics::model::observation::AdmissionFailure> {
+    ModelSystem::new(simulation)
+        .map(|system| system.with_identity_limits(effective_identity_limits(temporal, limits)))
+}
+
 /// The budgets of one authored-clause run.
 #[derive(Clone, Copy, Debug)]
 pub struct ClauseLimits {
@@ -216,6 +239,7 @@ impl<'a> ClauseSubject<'a> {
     /// settles it by `settle_model_check` (FR-127), replaying a
     /// counterexample through the production `replay_model_trace`.
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -239,11 +263,17 @@ impl<'a> ClauseSubject<'a> {
                         return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
                     }
                 }
-                let system = match ModelSystem::new(subject.simulation()) {
+                let system = match owned_model(
+                    subject.simulation(),
+                    subject.temporal.as_ref(),
+                    &subject.limits,
+                ) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let Ok(letters) = system.clause_letters(subject.node) else {
+                let Ok(letters) =
+                    system.clause_letters_with_identity(subject.node, system.identity_limits())
+                else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let item = || ModelCheckItem::Clause {
@@ -275,6 +305,10 @@ impl<'a> ClauseSubject<'a> {
                                 .map(|temporal| temporal.limits)
                                 .unwrap_or(ModelCheckLimits {
                                     limits: subject.run.limits,
+                                    identity: effective_identity_limits(
+                                        subject.temporal.as_ref(),
+                                        &subject.limits,
+                                    ),
                                     ..ModelCheckLimits::default()
                                 }),
                             reductions: subject
@@ -338,15 +372,18 @@ impl<'a> ClauseSubject<'a> {
     /// # Errors
     ///
     /// [`ReplayRefusal`] as `replay_model_trace` refuses it.
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
-        let system = ModelSystem::new(self.simulation())
+        let system = owned_model(self.simulation(), self.temporal.as_ref(), &self.limits)
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&self.proof_bounds);
-        let letters = system.clause_letters(self.node).map_err(|_| broken())?;
+        let letters = system
+            .clause_letters_with_identity(self.node, system.identity_limits())
+            .map_err(|_| broken())?;
         let original = self.replay(payload, &letters);
         match letters.take_use_failure() {
             Some(failure) => Err(ReplayRefusal::ConsumingUse {
@@ -382,6 +419,7 @@ impl<'a> ClauseSubject<'a> {
     }
     /// FR-128's replay of `payload` over the same source and subject.
     #[implements("FR-621-AC-31", "FR-128-AC-18")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,
@@ -421,11 +459,11 @@ impl<'a> ClauseSubject<'a> {
             }
             None => return replay_over(&inputs, shape, payload, letters),
         };
-        let system = ModelSystem::new(self.simulation())
+        let system = owned_model(self.simulation(), self.temporal.as_ref(), &self.limits)
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&self.proof_bounds);
         let letters = system
-            .clause_letters(self.node)
+            .clause_letters_with_identity(self.node, system.identity_limits())
             .map_err(|_| fault("clause-letters"))?;
         fsl_replay::replay_checked_source_model_trace(
             self.package,
@@ -1041,6 +1079,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// on EN-1 and settles it as [`ClauseSubject::item`] settles the source
     /// form, replaying a counterexample from the package bytes.
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1064,13 +1103,19 @@ impl<'a> PackageClauseSubject<'a> {
                         return EngineReport::Refused(Refusal::Unsupported(super::items::NOT_YET));
                     }
                 }
-                let system = match ModelSystem::new(subject.simulation()) {
+                let system = match owned_model(
+                    subject.simulation(),
+                    subject.temporal.as_ref(),
+                    &subject.limits,
+                ) {
                     Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let Ok(letters) = system
-                    .package_clause_letters_for_use(&subject.source_clause, &subject.occurrence)
-                else {
+                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                    &subject.source_clause,
+                    &subject.occurrence,
+                    system.identity_limits(),
+                ) else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let item = || ModelCheckItem::Clause {
@@ -1101,6 +1146,10 @@ impl<'a> PackageClauseSubject<'a> {
                                 .map(|temporal| temporal.limits)
                                 .unwrap_or(ModelCheckLimits {
                                     limits: subject.run.limits,
+                                    identity: effective_identity_limits(
+                                        subject.temporal.as_ref(),
+                                        &subject.limits,
+                                    ),
                                     ..ModelCheckLimits::default()
                                 }),
                             reductions: subject
@@ -1194,16 +1243,21 @@ impl<'a> PackageClauseSubject<'a> {
     /// # Errors
     ///
     /// [`ReplayRefusal`] as `replay_model_trace_from_package` refuses it.
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
-        let system = ModelSystem::new(self.simulation())
+        let system = owned_model(self.simulation(), self.temporal.as_ref(), &self.limits)
             .map_err(ReplayRefusal::Admission)?
             .with_proof_bounds(&self.proof_bounds);
         let letters = system
-            .package_clause_letters_for_use(&self.source_clause, &self.occurrence)
+            .package_clause_letters_for_use_with_identity(
+                &self.source_clause,
+                &self.occurrence,
+                system.identity_limits(),
+            )
             .map_err(|_| broken())?;
         let original = self.replay(payload, &letters);
         match letters.take_use_failure() {
@@ -1335,6 +1389,7 @@ impl<'a> PackageProtocolWork<'a> {
     #[implements("FR-159-AC-2", "FR-159-AC-3")]
     #[implements("FR-1048-AC-4")]
     #[implements("FR-1051-AC-4")]
+    #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {
@@ -1502,12 +1557,12 @@ impl<'a> PackageProtocolWork<'a> {
                 } else { None };
                 drop(program);
                 let simulation = self.simulation();
-                let system = match ModelSystem::new(simulation.clone()) {
+                let system = match owned_model(simulation.clone(), Some(&self.form), &self.limits) {
                     Ok(system) => system,
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
                 let clause_letters = match self.clause.as_ref() {
-                    Some(clause) => match system.package_clause_letters_for_use(clause, &self.occurrence) {
+                    Some(clause) => match system.package_clause_letters_for_use_with_identity(clause, &self.occurrence, system.identity_limits()) {
                         Ok(letters) => Some(letters),
                         Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     },
@@ -1558,6 +1613,7 @@ impl<'a> PackageProtocolWork<'a> {
                     temporal_clock_selections: &[],
                     subject: run_subject,
                     item: make_item(),
+                    constraint: self.form.reductions.constraint.as_deref(),
                     max_depth: self.clause.as_ref().and(self.form.max_depth),
                     max_store_buffer: self.form.max_store_buffer,
                     max_messages: self.form.max_messages,
@@ -1587,7 +1643,6 @@ impl<'a> PackageProtocolWork<'a> {
                     max_messages: self.form.max_messages,
                     max_live_instances: self.form.max_live_instances,
                 };
-                let constraint = self.form.reductions.constraint.clone();
                 let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>| {
                     self.replay(&trace, letters, payload)
                 });
@@ -1598,7 +1653,6 @@ impl<'a> PackageProtocolWork<'a> {
                         engines: self.limits.engines,
                         replay,
                     },
-                    constraint.as_deref(),
                     &self.form.reductions,
                     cancel,
                 );
@@ -1702,6 +1756,80 @@ mod tests {
 
     use super::*;
     use crate::analyze::DeadlineSupply;
+
+    #[trace("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn owned_clause_models_keep_effective_item_identity_limits() {
+        use filament_semantic_value::checking::CheckMode;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_eval::simulation::{EncodingRefusal, TransitionSystem};
+        use fsl_foundation::Setting;
+
+        let document = crate::counter::symmetric_document();
+        let package = crate::counter::package_with_mode(
+            &document,
+            crate::counter::CONTRACT,
+            CheckMode::Linked,
+        );
+        let mut documents = crate::counter::Documents::new(document);
+        let initial = vec![documents.start("owned-identity", &[("a", 0)])];
+        let subject = crate::counter::subject(
+            &package,
+            &documents,
+            initial,
+            &["a"],
+            crate::counter::UNLIMITED,
+        );
+        let defaults = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        let baseline = owned_model(subject.simulation.clone(), None, &defaults)
+            .expect("the counter model admits");
+        let state = baseline.initial().into_iter().next().expect("one root");
+        let expected = baseline
+            .encoded_state_key(&state, baseline.identity_limits())
+            .expect("the complete canonical root");
+        let exact = u64::try_from(expected.as_bytes().len()).expect("small counter key");
+        let large = IdentityLimits::default().input_bytes + 1;
+        for (item_bound, caller_bound, selected) in [
+            (Some(0), Some(large), 0),
+            (Some(exact - 1), Some(large), exact - 1),
+            (Some(exact), Some(0), exact),
+            (Some(large), None, large),
+            (
+                Some(IdentityLimits::default().input_bytes),
+                Some(0),
+                IdentityLimits::default().input_bytes,
+            ),
+            (None, Some(exact - 1), exact - 1),
+            (None, None, IdentityLimits::default().input_bytes),
+        ] {
+            let mut limits = defaults.clone();
+            if let Some(bound) = caller_bound {
+                assert!(limits.engines.set(Setting::IdentityInputBytes, bound));
+            }
+            let temporal = item_bound.map(|bound| {
+                let mut form = TemporalItem::default();
+                form.limits.identity.input_bytes = bound;
+                form
+            });
+            let system = owned_model(subject.simulation.clone(), temporal.as_ref(), &limits)
+                .expect("the owned item model admits");
+            assert_eq!(system.identity_limits().input_bytes, selected);
+            let result = system.encoded_state_key(&state, system.identity_limits());
+            if selected >= exact {
+                assert_eq!(result.expect("the complete key fits"), expected);
+            } else {
+                let Err(EncodingRefusal::Limit(limit)) = result else {
+                    panic!("the actual owned state writer must enforce its selected budget");
+                };
+                assert_eq!(limit.setting(), Setting::IdentityInputBytes);
+                assert_eq!(limit.configured_bound(), selected);
+                assert!(limit.actual() > u128::from(selected));
+                if selected == exact - 1 {
+                    assert_eq!(limit.actual(), u128::from(exact));
+                }
+            }
+        }
+    }
 
     /// Read the actual package produced at Source replay's emission seam. An
     /// untimed replay outcome alone cannot detect a substituted clock authority.

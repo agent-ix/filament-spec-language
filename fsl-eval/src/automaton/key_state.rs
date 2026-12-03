@@ -17,6 +17,7 @@ use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, UnaryTemporal,
 };
 use filament_semantic_value::bound::TemporalUpper;
+use ix_trace_rs::implements;
 use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key::{ascending, canonical, decimal, decimal_wide, exactly, KeyRefusal, SubjectKind};
@@ -447,11 +448,12 @@ fn path_enc(path: &[u64]) -> Enc {
 
 /// `items` as an array sorted by complete canonical octets, without
 /// duplicates.
+#[implements("FR-259-AC-7")]
 fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
         let octets = quire_canonical::to_vec(&item, Limits::new(max_bytes))
-            .map_err(|_| KeyRefusal::Encoding)?;
+            .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))?;
         keyed.push((octets, item));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -763,6 +765,7 @@ fn set<'d, T>(
 ///
 /// The facts are compared as the canonical sets they encode to, so the order
 /// they were given in does not matter.
+#[implements("FR-259-AC-7")]
 fn same_facts(
     left: &Configuration,
     right: &Configuration,
@@ -774,7 +777,8 @@ fn same_facts(
             return Err(KeyRefusal::Encoding);
         };
         members.remove(0);
-        quire_canonical::to_vec(&enc, Limits::new(max_bytes)).map_err(|_| KeyRefusal::Encoding)
+        quire_canonical::to_vec(&enc, Limits::new(max_bytes))
+            .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
     };
     Ok(facts(left)? == facts(right)?)
 }

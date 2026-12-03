@@ -40,6 +40,7 @@ mod package_protocol_forms;
 mod prob_world;
 mod probabilistic_request_support;
 mod protocol_analysis_differential;
+mod protocol_analysis_vectors;
 mod protocol_bounded_lasso;
 mod protocol_bounded_support;
 mod protocol_compensation;
@@ -124,6 +125,12 @@ mod repeat_guard;
 mod schedulability;
 mod schedulability_routing;
 mod simulation_findings;
+mod stack_safe_certificate_routes;
+#[allow(
+    dead_code,
+    reason = "shared deep fixture helpers span split integration binaries"
+)]
+mod stack_safe_support;
 mod stack_safe_zone_live;
 mod state_graph;
 mod state_graph_certificate;

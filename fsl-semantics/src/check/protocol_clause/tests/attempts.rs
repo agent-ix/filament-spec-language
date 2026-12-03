@@ -195,7 +195,7 @@ fn an_attempt_naming_a_missing_operation_refuses_at_its_name() {
 
 /// SR-770 FND-006: a unit with a bad state clause and a bad attempt
 /// reports both in one assembly refusal, not only the clause.
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn a_bad_clause_and_a_bad_attempt_refuse_together_at_assembly() {
     let source = format!(

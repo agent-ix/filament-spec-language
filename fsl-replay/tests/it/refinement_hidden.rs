@@ -512,12 +512,12 @@ fn an_undecided_successor_elsewhere_does_not_make_an_any_step_undetermined() {
     assert_eq!(sides(&world, &revealed), ["0"]);
 }
 
-/// FR-141 (TC-546): in an `any` row an undecided successor whose visible part
+/// (TC-546): in an `any` row an undecided successor whose visible part
 /// is the mapped one, beside an accepted one, leaves the set unknown. The
 /// abstract `show` postcondition `refused(1 - 2 * self.side) = 1 and ..` holds
 /// for the `side` 0 candidate and is refused (not undefined, ADR-018 UE-6) for
 /// `side` 1, and both complete the mapped `reveal` to `face` 0.
-#[trace("TC-546", "FR-141")]
+#[trace("TC-546")]
 #[test]
 fn an_undecided_matching_successor_beside_an_accepted_one_is_undetermined() {
     let unit = Unit::coin_with_contracts(

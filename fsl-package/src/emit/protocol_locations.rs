@@ -602,7 +602,7 @@ mod tests {
     /// A count's retained collection has query and equality operands at
     /// distinct checked locations; rows preserve each operand's own visit
     /// location and application (FR-383-AC-35).
-    #[trace("FR-383", "FR-383-AC-35", "TC-1063")]
+    #[trace("FR-383-AC-35", "TC-1063")]
     #[test]
     fn query_and_equality_keep_actual_parent_operands_and_checked_locations() {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();

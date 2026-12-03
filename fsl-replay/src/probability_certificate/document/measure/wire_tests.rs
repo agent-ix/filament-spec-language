@@ -5,6 +5,8 @@
 use super::*;
 use ix_trace_rs::trace;
 
+mod owned_operation_tests;
+
 fn limits() -> ProbabilityDocumentLimits {
     ProbabilityDocumentLimits {
         bytes: 1_000_000,

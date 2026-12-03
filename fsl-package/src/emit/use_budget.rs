@@ -18,6 +18,19 @@ pub(super) struct UseEmissionBudget<'a> {
 }
 
 impl<'a> UseEmissionBudget<'a> {
+    /// Admit the original known-size metadata container and slots before allocation.
+    #[implements("FR-531-AC-68")]
+    pub(super) fn metadata_items(
+        &mut self,
+        count: usize,
+        locus: SourceUseLocus,
+    ) -> Result<(), EmitRefusal> {
+        self.poll()?;
+        crate::native_row::items(&mut self.ledger, native_locus(locus), count)
+            .map_err(|error| self.denied(error, locus))?;
+        self.poll()
+    }
+
     #[implements("FR-531-AC-68")]
     pub(super) fn new(limits: EmitLimits, cancel: &'a Cancel) -> Self {
         Self {

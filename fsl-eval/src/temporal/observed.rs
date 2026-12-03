@@ -224,6 +224,7 @@ pub(super) trait NoteUndefined {
 
 /// The outcome of the timed clause `clause` over the stamps of a trace, its
 /// letters read through `letters` (FR-234, FR-283).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn timed_result<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
@@ -279,6 +280,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::NativeConstruction(outcome)) => {
                         return Err(TemporalRefusal::NativeConstruction(outcome))
                     }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -313,6 +317,9 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::NativeConstruction(outcome)) => {
                         return Err(TemporalRefusal::NativeConstruction(outcome))
                     }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -330,6 +337,7 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     LetterStop::NativeConstruction(outcome) => {
                         TemporalRefusal::NativeConstruction(outcome)
                     }
+                    LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
                         "temporal.timed",
@@ -584,6 +592,7 @@ fn evaluate_observed_goal(
         stopped: None,
         undefined: None,
         absent: &[],
+        max_window_values: DEFAULT_MAX_WINDOW_VALUES,
         classes: &[],
         silent_from,
         fixed: BTreeMap::new(),
@@ -626,6 +635,8 @@ fn evaluate_observed_goal(
 /// What a finite-window run reads of each atom beyond the observations.
 #[derive(Clone, Copy, Debug)]
 pub struct WindowValuations<'a> {
+    /// The caller's bound on values retained by one aggregate window (FR-194).
+    pub max_window_values: u64,
     /// The `(position, atom node)` valuations absent from the admitted
     /// observations.
     pub absent: &'a [(u64, u64)],
@@ -698,6 +709,22 @@ pub fn evaluate_sampled_finite_window(
     )
 }
 
+/// The aggregate window follows the clause's selected position or timestamp profile.
+#[implements("FR-194-AC-2", "FR-194-AC-14")]
+fn aggregate_window_trace(
+    clause: &TemporalClauseNode,
+    trace: &TimestampedTrace,
+) -> Result<WindowTrace, super::window::WindowRefusal> {
+    if clause.clause().evaluator_view().profile() == TemporalProfile::EventPositionFalseExtension {
+        Ok(WindowTrace::positions(
+            u64::try_from(trace.len()).unwrap_or(u64::MAX),
+        ))
+    } else {
+        trace.timed_window_trace()
+    }
+}
+
+#[implements("FR-194-AC-2", "FR-194-AC-3")]
 fn evaluate_window_over(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,
@@ -717,6 +744,7 @@ fn evaluate_window_over(
         stopped: None,
         undefined: None,
         absent: valuations.absent,
+        max_window_values: valuations.max_window_values,
         classes: valuations.classes,
         silent_from: valuations.silent_from,
         fixed: BTreeMap::new(),
@@ -734,7 +762,7 @@ fn evaluate_window_over(
         .iter()
         .any(|node| matches!(node, FormulaNode::Aggregate));
     if aggregated {
-        match trace.timed_window_trace() {
+        match aggregate_window_trace(clause, trace) {
             Ok(windows) => letters.windows = Some(windows),
             Err(refusal) => {
                 return ObservedWindowRun {
@@ -797,6 +825,7 @@ impl CarriedWindow {
     /// are admitted; its silent samples are read as FR-504 reads them. A run
     /// a condition stopped leaves the state as it was, so the next step reads
     /// the stop again as the batch run does.
+    #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-820-AC-1")]
     pub fn evaluate(
         &mut self,
         package: &CheckedPackage,
@@ -850,6 +879,7 @@ impl CarriedWindow {
             stopped: None,
             undefined: None,
             absent: valuations.absent,
+            max_window_values: valuations.max_window_values,
             classes: valuations.classes,
             silent_from: valuations.silent_from,
             fixed: BTreeMap::new(),
@@ -861,14 +891,13 @@ impl CarriedWindow {
         // admitted trace, so a carried run reads the contents the one-shot
         // run reads.
         let evaluator_clause = clause.clause().evaluator_view();
-        if evaluator_clause.profile() == TemporalProfile::TimestampedEventFiniteWindow
-            && evaluator_clause
-                .formula()
-                .nodes()
-                .iter()
-                .any(|node| matches!(node, FormulaNode::Aggregate))
+        if evaluator_clause
+            .formula()
+            .nodes()
+            .iter()
+            .any(|node| matches!(node, FormulaNode::Aggregate))
         {
-            match trace.timed_window_trace() {
+            match aggregate_window_trace(clause, trace) {
                 Ok(windows) => letters.windows = Some(windows),
                 Err(refusal) => {
                     return ObservedWindowRun {
@@ -997,6 +1026,8 @@ pub(super) struct ObservedLetters<'a> {
     /// The `(position, atom node)` valuations the finite-window input names
     /// as absent from the admitted observation (FSpec FR-160).
     absent: &'a [(u64, u64)],
+    /// The run's bound on values retained by one aggregate window.
+    max_window_values: u64,
     /// Each node's atom class (empty: every node is its own atom).
     classes: &'a [usize],
     /// The first silent sample, where every `holds` atom reads false.
@@ -1029,6 +1060,7 @@ impl<'a> ObservedLetters<'a> {
             stopped: None,
             undefined: None,
             absent: &[],
+            max_window_values: DEFAULT_MAX_WINDOW_VALUES,
             classes: &[],
             silent_from: None,
             fixed: BTreeMap::new(),
@@ -1399,6 +1431,7 @@ impl ObservedLetters<'_> {
     /// FR-194 "Evaluation": the window aggregate atom `atom` at `position`,
     /// its window read over the record samples, `visit` charged once for each
     /// window position (FR-194 "Evaluation", work).
+    #[implements("FR-194-AC-3")]
     fn read_aggregate(
         &mut self,
         atom: FormulaNodeId,
@@ -1468,7 +1501,7 @@ impl ObservedLetters<'_> {
         let valuation = aggregate.evaluate_valuation_with_visits(
             windows,
             &mut source,
-            DEFAULT_MAX_WINDOW_VALUES,
+            self.max_window_values,
             position,
             meter,
             visit,
@@ -1987,6 +2020,7 @@ pub fn observed_valuation(
         stopped: None,
         undefined: None,
         absent: &[],
+        max_window_values: DEFAULT_MAX_WINDOW_VALUES,
         classes: &[],
         silent_from: None,
         fixed: BTreeMap::new(),
@@ -2883,51 +2917,88 @@ pub fn letters_valuation<L: TemporalLetters>(
 }
 
 /// FR-820 "Summarized positions": the letter of the position `at` of a carried
-/// timestamped clause state, read while the samples of the position's window
+/// clause state, read while the samples of the position's window
 /// are still held: each `holds` atom and each window aggregate atom, the
-/// aggregate read against the stamps of `trace`. `None` for a clause with a
-/// guard or captures, and for a reading that does not reduce to a letter (an
-/// undefined atom or a refused condition), which keep the sample. `absent`
+/// aggregate read against the selected profile's positions or stamps of `trace`.
+/// `Ok(None)` for a clause with a guard or captures, and for a reading that
+/// does not reduce to a letter, which keep the sample. `valuations.absent`
 /// names the `(position, atom)` valuations the observations hold none of: a
 /// window holding such a member, or an anchor missing an atom, reads no
-/// letter (FR-194-AC-17), so it keeps its sample.
+/// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
+/// applies when reducing an anchor to its letter.
+/// Meter denial is returned to the caller; other non-letter readings keep
+/// their sample for the clause's ordinary evaluation.
+///
+/// # Errors
+///
+/// The caller's meter denial, including cancellation, before a letter is returned.
+#[implements(
+    "FR-194-AC-2",
+    "FR-194-AC-3",
+    "FR-820-AC-2",
+    "FR-643-AC-12",
+    "FR-820-AC-3"
+)]
 pub fn read_anchor_letter(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,
     tape: &super::tape::LetterTape,
     trace: &TimestampedTrace,
     at: u64,
-    absent: &[(u64, u64)],
+    valuations: WindowValuations<'_>,
     meter: &mut Meter,
-) -> Option<TapeLetter> {
+) -> Result<Option<TapeLetter>, filament_exact::Incomplete> {
     let checked = clause.clause().evaluator_view();
     if !checked.captures().is_empty()
         || matches!(checked.activation(), Activation::Each { guarded: true })
     {
-        return None;
+        return Ok(None);
     }
+    let (Ok(len), Ok(windows)) = (
+        u64::try_from(trace.len()),
+        aggregate_window_trace(clause, trace),
+    ) else {
+        return Ok(None);
+    };
     let mut letters = ObservedLetters::over(
         package,
         clause,
         ObservedPositions::Tape(tape),
-        TemporalTrace::Finite {
-            len: u64::try_from(trace.len()).ok()?,
-        },
+        TemporalTrace::Finite { len },
     );
-    letters.absent = absent;
-    letters.windows = Some(trace.timed_window_trace().ok()?);
+    letters.absent = valuations.absent;
+    letters.max_window_values = valuations.max_window_values;
+    letters.windows = Some(windows);
     let evaluator_clause = clause.clause().evaluator_view();
     let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();
     for (index, node) in formula.nodes().iter().enumerate() {
         if matches!(node, FormulaNode::Holds | FormulaNode::Aggregate) {
-            let id = formula.node_id(index)?;
-            if absent.contains(&(at, u64::try_from(index).ok()?)) {
-                return None;
+            let (Some(id), Ok(atom)) = (formula.node_id(index), u64::try_from(index)) else {
+                return Ok(None);
+            };
+            if valuations.absent.contains(&(at, atom)) {
+                return Ok(None);
             }
-            let reading = letters.atom(id, TemporalPosition::new(at), meter).ok()?;
-            atoms.push((index, super::tape::TapeReading::of(&reading)?));
+            let reading = match letters.atom(id, TemporalPosition::new(at), meter) {
+                Ok(reading) => reading,
+                Err(LetterStop::Incomplete(incomplete)) => {
+                    return Err(incomplete);
+                }
+                Err(LetterStop::Encoding(_)) => return Ok(None),
+                Err(
+                    LetterStop::FamilyIncomplete(_)
+                    | LetterStop::WindowLimit(_)
+                    | LetterStop::Window(_)
+                    | LetterStop::Fault(_)
+                    | LetterStop::Refused,
+                ) => return Ok(None),
+            };
+            let Some(reading) = super::tape::TapeReading::of(&reading) else {
+                return Ok(None);
+            };
+            atoms.push((index, reading));
         }
     }
-    Some(TapeLetter::new(atoms, None, false))
+    Ok(Some(TapeLetter::new(atoms, None, false)))
 }

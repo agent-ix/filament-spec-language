@@ -179,7 +179,7 @@ fn with_record(functions: Vec<FunctionDeclaration>) -> CheckedPackage {
 }
 
 /// Repeated text in a record constructor keeps its position through strict read-back.
-#[trace("TC-416", "FR-093")]
+#[trace("TC-416")]
 #[test]
 fn repeated_record_operands_keep_identity_when_reordered() {
     let declarations = [

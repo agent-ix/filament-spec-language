@@ -1537,9 +1537,8 @@ fn reidentified(
     offered
 }
 
-/// FR-202's checked-subject subsystem entry: "exhaustion and cancellation
+/// the requirement's checked-subject subsystem entry: "exhaustion and cancellation
 /// retain the actual typed `incomplete` cause" (no AC states it yet).
-#[trace("FR-202")]
 #[test]
 fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     use std::sync::atomic::AtomicUsize;
@@ -2053,7 +2052,7 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
     }
 }
 
-#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18", "FR-200")]
+#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18")]
 #[test]
 fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_component_is_fair() {
     let world = World::new(&toggling(&format!(
@@ -2150,7 +2149,7 @@ fn mixed(optimum: ProductAction, omitted: ProductAction) -> ProbabilisticSchedul
     ProbabilisticSchedulerChoice::Randomized(vec![(optimum, quarters(3)), (omitted, quarters(1))])
 }
 
-#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18", "FR-200")]
+#[trace("FSpec-TC-362", "FSpec-FR-412-AC-27", "FSpec-FR-411-AC-18")]
 #[test]
 fn an_every_scheduler_long_run_claim_settles_refuted_with_its_scheduler_witness() {
     let world = World::new(&architecture(

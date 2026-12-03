@@ -110,6 +110,32 @@ This check is crate-level only: it establishes that an edge into FSL exists at
 all, not that the edge's caller code stays inside the layer-6 `replay` facade.
 [FR-060](FR-060-check-fsl-api-surface-boundary.md) verifies the latter.
 
+## Repository layering policy
+
+The architecture tool SHALL read `spec/architecture/layering.toml` as the
+single authority for workspace crate dependency rules. ADR-011 describes the
+stage and module design; its crate dependency summaries refer to this policy.
+The policy records every workspace package, its layer, qualified-core status,
+and allowed normal, dev and build dependency package names. A dev rule adds
+test-only edges to the normal allow-list; build rules are explicit. Existing
+exact normal-dependency tables remain exact, including third-party packages.
+Other rules govern workspace packages and the explicitly named external layer
+packages; third-party dependencies are otherwise outside the layer graph.
+
+The local `arch-lint layering --fsl <path>` check SHALL inspect every declared
+Cargo dependency, including optional, renamed and target-specific dependencies,
+using package identity rather than its Rust import alias. It checks declarations
+without feature or target filtering. Thus a permitted feature-gated edge remains
+permitted while a forbidden edge cannot disappear when its feature is disabled.
+
+The check SHALL fail with a diagnostic for a missing or malformed policy,
+unknown policy fields or versions, duplicate package rules or edges, unknown
+allow-list targets, a missing or new workspace package, and every forbidden
+edge. A missing policy or incomplete coverage SHALL NOT produce success.
+`make arch-lint-layering` SHALL run the local check independently of existing
+aggregate checks. The cross-repository direction check remains
+a separate command requiring the other repositories' checkouts.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -124,6 +150,10 @@ all, not that the edge's caller code stays inside the layer-6 `replay` facade.
 | FR-059-AC-9 | A resolved RT dependency on the git-sourced `filament-semantic-value` yields no edge and no finding; resolved RT dependencies on `fsl-eval` and on `fsl-semantics`, from the same FSL source, each yield an RT → FSL edge reported as an FB-05 violation. | Test (TC-156) |
 | FR-059-AC-10 | A graph in which CG has normal dependencies on `fsl-replay` and on `fsl-eval`, both sourced from the FSL repository, on `filament-semantic-value` sourced from `agent-ix/filament-semantic-value`, and on `filament-eval` and `filament-eval-corpus` sourced from `agent-ix/filament-eval`, reports exactly one FB-05 violation, the CG → FSL edge via `fsl-eval`; the same graph without the `fsl-eval` dependency reports FB-05 clean. | Test (TC-156) |
 | FR-059-AC-11 | Run against the real, current-head resolution of filament-contract-codegen's manifest, every CG normal dependency sourced from the FSL repository, `agent-ix/filament-semantic-value` or `agent-ix/filament-eval` is `fsl-replay`, `fsl-package`, `filament-semantic-value` or a crate of `agent-ix/filament-eval`; its only CG → FSL normal edges are via `fsl-replay` and `fsl-package`, and the check reports no FB-05 edge from CG. | Test (TC-156) |
+| FR-059-AC-12 | The layering command reads the policy at runtime: removing a permitted edge causes a real workspace manifest using that edge to fail, and restoring it passes. Normal, build and dev dependencies are distinguished, including the existing dev-only edges and exact normal tables. | Test |
+| FR-059-AC-13 | The layering command rejects a missing policy, unknown fields or version, duplicate package rules or edges, and unknown allow-list targets with a diagnostic rather than accepting an empty or partial policy. | Test |
+| FR-059-AC-14 | Every workspace package has exactly one policy rule; removing a rule, adding an unclassified member, or naming a nonexistent workspace package fails with that package's name. | Test |
+| FR-059-AC-15 | Forbidden optional, target-specific, renamed, normal and build dependencies fail naming the depending package, dependency package and kind; an allowed dev-only dependency passes as dev and fails as normal or build. | Test |
 
 ## Dependencies
 

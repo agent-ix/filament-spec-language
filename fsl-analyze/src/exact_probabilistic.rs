@@ -923,6 +923,9 @@ pub enum ProductRefusal {
     /// The original typed refusal while preparing backend reference evidence.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// A native key operation stopped under the original document allowance.
+    #[error(transparent)]
+    Document(Box<fsl_replay::ProbabilityDocumentError>),
     /// A contract conjunction was undecided at a state (FR-187). Boxed to
     /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]

@@ -159,7 +159,7 @@ mod catalogue_verdicts {
 
     /// FR-951-AC-1/2 and FR-124-AC-3: every catalogue model's invariant and
     /// deadlock verdicts agree with the separately enumerated Rust relation.
-    #[trace("T-074", "FR-951-AC-1", "FR-951-AC-2", "FR-124-AC-3")]
+    #[trace("FR-951-AC-1", "FR-951-AC-2", "FR-124-AC-3")]
     #[test]
     fn safety_and_deadlock_verdicts_equal_the_enumerator() {
         for case in Case::catalogue() {
@@ -219,7 +219,7 @@ mod catalogue_verdicts {
 
     /// FR-951-AC-2: the independent enumerator confirms the no-lock
     /// counterexample ends in a state that violates the declared invariant.
-    #[trace("T-074", "FR-951-AC-2")]
+    #[trace("FR-951-AC-2")]
     #[test]
     fn false_invariant_negative_is_a_real_reference_violation() {
         let case = Case::catalogue()
@@ -249,7 +249,7 @@ mod catalogue_verdicts {
 
     /// The negative control proves the comparison catches a test-only
     /// wrapper that inverts one real checker verdict.
-    #[trace("T-074", "FR-951-AC-1")]
+    #[trace("FR-951-AC-1")]
     #[test]
     fn a_test_only_verdict_flip_is_detected() {
         let case = Case::catalogue()
@@ -270,7 +270,7 @@ mod catalogue_verdicts {
     /// FR-128-AC-1/3: the false-invariant finite path, the left-fork
     /// deadlock path, and the unfair lasso all replay edge-by-edge through
     /// the subject and every edge also belongs to the independent relation.
-    #[trace("T-074", "FR-128-AC-1", "FR-128-AC-3")]
+    #[trace("FR-128-AC-1", "FR-128-AC-3")]
     #[test]
     fn every_counterexample_replays() {
         let no_lock = Case::catalogue()
@@ -497,7 +497,7 @@ mod catalogue_verdicts {
 
     /// FR-166-AC-1 and FR-168-AC-1/3: possible, always-possible and unique
     /// path answers for the one-field counter match independent graph queries.
-    #[trace("T-074", "FR-166-AC-1", "FR-168-AC-1", "FR-168-AC-3")]
+    #[trace("FR-166-AC-1", "FR-168-AC-1", "FR-168-AC-3")]
     #[test]
     fn state_graph_query_answers_equal_the_enumerator() {
         use fsl_replay::StateGraphOutcome;
@@ -597,7 +597,7 @@ mod catalogue_verdicts {
     /// checks the temporal property on each lasso. For the token ring the
     /// sole weakly fair operation is continuously enabled and every cycle
     /// takes it, so fairness-on and fairness-off have the same result.
-    #[trace("T-074", "FR-126-AC-3")]
+    #[trace("FR-126-AC-3")]
     #[test]
     fn liveness_verdicts_equal_the_lasso_enumerator() {
         use filament_exact::Meter;

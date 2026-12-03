@@ -60,6 +60,7 @@ pub use general_long_run::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
 };
+pub use key::digital_probability_product_key_with_delay;
 pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;
@@ -1263,11 +1264,42 @@ fn decode_key_with(
     decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
 }
 
+struct KeyTransport {
+    bytes: Vec<u8>,
+    document: quire_canonical::Document,
+    parts: [quire_canonical::NodeId; 8],
+}
+
+impl KeyTransport {
+    fn parts(&self) -> [quire_canonical::NodeRef<'_>; 8] {
+        std::array::from_fn(|index| {
+            self.document
+                .node(self.parts[index])
+                .expect("transport parts name nodes in their own document")
+        })
+    }
+
+    fn into_key(self) -> ProbabilityProductKey {
+        ProbabilityProductKey::from_canonical_bytes(self.bytes)
+    }
+}
+
+#[implements("FR-920-AC-7")]
 fn decode_key_admitting(
     text: &str,
     limits: ProbabilityDocumentLimits,
     admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let transport = read_key_transport(text, limits)?;
+    admit(&transport.parts())?;
+    Ok(transport.into_key())
+}
+
+#[implements("FR-920-AC-7")]
+fn read_key_transport(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+) -> Result<KeyTransport, ProbabilityDocumentError> {
     let bytes = URL_SAFE_NO_PAD
         .decode(text)
         .map_err(|_| ProbabilityDocumentError::Malformed)?;
@@ -1307,8 +1339,13 @@ fn decode_key_admitting(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    admit(&parts)?;
-    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+    let part_ids = std::array::from_fn(|index| parts[index].id());
+    drop(parts);
+    Ok(KeyTransport {
+        bytes,
+        document: key,
+        parts: part_ids,
+    })
 }
 
 fn ordered(
@@ -1888,7 +1925,7 @@ fn read_document_profile(
             }
         }
     }
-    ordered(value_keys.into_iter()).map_err(|error| {
+    ordered(value_keys).map_err(|error| {
         if cyclic_mdp {
             ProbabilityDocumentError::MalformedMember("values")
         } else {
@@ -2866,7 +2903,7 @@ fn check_document_bytes(
             limits,
             cancel,
             &mut meter,
-            &control,
+            control,
         );
     }
     fair_control.phase(fairness::BoundedFairProbabilityPhase::Equality)?;
@@ -3017,19 +3054,19 @@ fn check_document_bytes(
             ));
         }
     }
-    let mut check = check_document_equalities(
-        &graph,
-        &values,
+    let mut check = check_document_equalities(EqualityCheck {
+        graph: &graph,
+        values: &values,
         objective,
-        &bound,
+        bound: &bound,
         relation,
-        &named,
-        reward.as_ref(),
+        named: &named,
+        reward: reward.as_ref(),
         limits,
         cancel,
-        &mut meter,
+        meter: &mut meter,
         control,
-    )?;
+    })?;
     if document.cyclic_dtmc && event.is_some() {
         let claim_bound = match &claim.form {
             ProbForm::Reach { bound, .. } => bound,
@@ -3392,19 +3429,36 @@ fn check_dtmc_expected_reward_exact(
     Ok(check)
 }
 
-fn check_document_equalities(
-    graph: &CheckerGraph,
-    values: &BTreeMap<ProbabilityProductKey, Rational>,
+struct EqualityCheck<'a, 'control> {
+    graph: &'a CheckerGraph,
+    values: &'a BTreeMap<ProbabilityProductKey, Rational>,
     objective: ProbabilityObjective,
-    bound: &Bound,
+    bound: &'a Bound,
     relation: ValueRelation,
-    named: &BTreeSet<ProbabilityProductKey>,
-    reward: Option<&super::reward::RewardGraph>,
+    named: &'a BTreeSet<ProbabilityProductKey>,
+    reward: Option<&'a super::reward::RewardGraph>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    control: &super::reward::RewardControl<'_>,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    control: &'a super::reward::RewardControl<'control>,
+}
+
+fn check_document_equalities(
+    input: EqualityCheck<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let EqualityCheck {
+        graph,
+        values,
+        objective,
+        bound,
+        relation,
+        named,
+        reward,
+        limits,
+        cancel,
+        meter,
+        control,
+    } = input;
     for (key, state) in &graph.states {
         poll(cancel)?;
         if !named.contains(key) {
@@ -4339,19 +4393,22 @@ mod tests {
             let cancel = Cancel::new();
             let mut meter =
                 filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
-            check_document_equalities(
-                &graph,
-                &values,
-                ProbabilityObjective::Minimum,
-                &Bound::AtLeast(rational(1)),
-                ValueRelation::Exact,
-                &BTreeSet::from([root.clone(), target.clone()]),
-                None,
+            let control = super::super::reward::RewardControl::new(&cancel);
+            let named = BTreeSet::from([root.clone(), target.clone()]);
+            let bound = Bound::AtLeast(rational(1));
+            check_document_equalities(EqualityCheck {
+                graph: &graph,
+                values: &values,
+                objective: ProbabilityObjective::Minimum,
+                bound: &bound,
+                relation: ValueRelation::Exact,
+                named: &named,
+                reward: None,
                 limits,
-                &cancel,
-                &mut meter,
-                &super::super::reward::RewardControl::new(&cancel),
-            )
+                cancel: &cancel,
+                meter: &mut meter,
+                control: &control,
+            })
         };
         assert!(matches!(
             check(limits()).unwrap(),

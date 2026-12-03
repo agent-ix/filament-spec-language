@@ -5,8 +5,10 @@
 //! `undefined-evaluation` counterexample.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::{fmt, marker::PhantomData};
 
 use filament_exact::Rational;
+use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use fsl_semantics::check::{
     CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridActivation, HybridClock,
     HybridFormula, HybridInterval, LogicOp,
@@ -160,7 +162,6 @@ impl Records {
 }
 
 /// A claim formula over expanded atoms.
-#[derive(Clone, Debug)]
 pub(super) enum Formula {
     Atom(usize),
     Not(Box<Formula>),
@@ -182,6 +183,126 @@ pub(super) enum Formula {
         right: Box<Formula>,
     },
 }
+
+struct CopyFormula<'a>(PhantomData<&'a Formula>);
+
+impl<'a> Fold for CopyFormula<'a> {
+    type Node = &'a Formula;
+    type Frame = (&'a Formula, Option<Window>);
+    type Out = Formula;
+    type Err = std::convert::Infallible;
+
+    #[implements("FR-356-AC-14")]
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<Self::Frame, Self::Out>, Self::Err> {
+        let window = match node {
+            Formula::Unary { window, .. } | Formula::Binary { window, .. } => Some(window.clone()),
+            Formula::Atom(_) | Formula::Not(_) | Formula::Logic(..) => None,
+        };
+        match node {
+            Formula::Atom(index) => return Ok(Entered::Done(Formula::Atom(*index))),
+            Formula::Not(operand) | Formula::Unary { operand, .. } => kids.push(&**operand),
+            Formula::Logic(_, left, right) | Formula::Binary { left, right, .. } => {
+                kids.extend([&**left, &**right])
+            }
+        }
+        Ok(Entered::Open((node, window)))
+    }
+
+    #[implements("FR-356-AC-14")]
+    fn exit(
+        &mut self,
+        (node, window): Self::Frame,
+        kids: &mut [Self::Out],
+    ) -> Result<Self::Out, Self::Err> {
+        let mut kids = kids
+            .iter_mut()
+            .map(|kid| std::mem::replace(kid, Formula::Atom(0)));
+        let mut next = || Box::new(kids.next().expect("each formula operand was copied"));
+        Ok(match node {
+            Formula::Atom(_) => unreachable!("atoms finish on entry"),
+            Formula::Not(_) => Formula::Not(next()),
+            Formula::Logic(op, ..) => Formula::Logic(*op, next(), next()),
+            Formula::Unary {
+                past, universal, ..
+            } => Formula::Unary {
+                window: window.expect("a unary frame copied its window before its operand"),
+                past: *past,
+                universal: *universal,
+                operand: next(),
+            },
+            Formula::Binary { past, dual, .. } => Formula::Binary {
+                window: window.expect("a binary frame copied its window before its operands"),
+                past: *past,
+                dual: *dual,
+                left: next(),
+                right: next(),
+            },
+        })
+    }
+}
+
+impl Clone for Formula {
+    #[implements("FR-356-AC-14")]
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut CopyFormula(PhantomData), self);
+        copy
+    }
+}
+
+impl fmt::Debug for Formula {
+    #[implements("FR-356-AC-14")]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, self, |node| match node {
+            Self::Atom(index) => DebugNode::tuple("Atom", [DebugField::Value(index)]),
+            Self::Not(operand) => DebugNode::tuple("Not", [DebugField::Node(&**operand)]),
+            Self::Logic(op, left, right) => DebugNode::tuple(
+                "Logic",
+                [
+                    DebugField::Value(op),
+                    DebugField::Node(&**left),
+                    DebugField::Node(&**right),
+                ],
+            ),
+            Self::Unary {
+                window,
+                past,
+                universal,
+                operand,
+            } => DebugNode::record(
+                "Unary",
+                [
+                    ("window", DebugField::Value(window)),
+                    ("past", DebugField::Value(past)),
+                    ("universal", DebugField::Value(universal)),
+                    ("operand", DebugField::Node(&**operand)),
+                ],
+            ),
+            Self::Binary {
+                window,
+                past,
+                dual,
+                left,
+                right,
+            } => DebugNode::record(
+                "Binary",
+                [
+                    ("window", DebugField::Value(window)),
+                    ("past", DebugField::Value(past)),
+                    ("dual", DebugField::Value(dual)),
+                    ("left", DebugField::Node(&**left)),
+                    ("right", DebugField::Node(&**right)),
+                ],
+            ),
+        })
+    }
+}
+
+#[cfg(test)]
+mod owned_operation_tests;
 
 impl Drop for Formula {
     fn drop(&mut self) {

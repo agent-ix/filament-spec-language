@@ -13,7 +13,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, TerminalClass,
     TimedSystem,
 };
-use fsl_eval::simulation::{StateKey, TransitionSystem};
+use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedStatePredicate, HyperForm, PredicateRole,
@@ -420,9 +420,10 @@ pub fn replay_model_graph_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages =
-        fsl_semantics::model::intake::package_input_shared(request.byte_provision().package_documents())
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
+    let packages = fsl_semantics::model::intake::package_input_shared(
+        request.byte_provision().package_documents(),
+    )
+    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = caller.spine.imports;
     let mut budget = read_limits
@@ -1567,7 +1568,8 @@ fn explore_closure(
         )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
-    let mut seen = BTreeMap::from([(key.clone(), initial.clone())]);
+    let mut seen = StateKeyMap::default();
+    seen.insert(key.clone(), initial.clone());
     let mut queue = VecDeque::from([(key, initial.clone())]);
     let mut transitions = 0usize;
     while let Some((key, state)) = queue.pop_front() {

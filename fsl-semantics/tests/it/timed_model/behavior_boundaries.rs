@@ -28,7 +28,6 @@ fn fractional_disjunction_retains_both_clock_parts_and_their_data_guard() {
     );
 }
 
-#[trace("FR-230")]
 #[test]
 fn reversing_a_clock_comparison_mirrors_all_five_relations_exactly() {
     let document = rpc_document(&["x"]);

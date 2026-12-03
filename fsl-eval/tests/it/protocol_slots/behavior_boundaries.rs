@@ -81,7 +81,6 @@ fn completed(output: ProtocolSlotEvaluation) -> Value {
     value
 }
 
-#[trace("FR-390")]
 #[test]
 fn activation_helper_calls_match_the_complete_boolean_truth_table() {
     let package = boolean_package();
@@ -186,7 +185,6 @@ fn recovery_uses_each_supplied_frozen_capture_and_activation_flag() {
     }
 }
 
-#[trace("FR-390")]
 #[test]
 fn a_helper_call_resumes_only_with_a_sufficient_fresh_work_budget() {
     let package = boolean_package();

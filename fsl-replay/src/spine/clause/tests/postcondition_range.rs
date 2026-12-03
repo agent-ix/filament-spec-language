@@ -1128,10 +1128,12 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         })
         .collect();
     assert_eq!(undetermined.len(), 101, "{:?}", expanded.findings.first());
-    let candidates: BTreeSet<_> = undetermined
+    let mut candidates: Vec<_> = undetermined
         .iter()
         .map(|(_, candidate)| candidate.clone())
         .collect();
+    candidates.sort();
+    candidates.dedup();
     assert_eq!(candidates.len(), 101);
     assert!(expanded.successors.iter().all(|(transition, _)| {
         transition
@@ -1140,7 +1142,7 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
     }));
 }
 
-#[trace("TC-1416", "FR-577-AC-34")]
+#[trace("TC-1416")]
 #[test]
 fn parameter_facts_follow_the_result_slot_of_a_postcondition() {
     let bank = Bank {
@@ -1178,7 +1180,7 @@ fn guarded_function(guard: &str, value: &str) -> String {
     )
 }
 
-#[trace("TC-1416", "FR-577-AC-35")]
+#[trace("TC-1416")]
 #[test]
 fn a_bound_refines_neither_a_sum_nor_a_difference_written_backwards() {
     for (guard, value) in [

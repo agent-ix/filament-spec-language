@@ -43,7 +43,6 @@ fn replay_rederives_each_blocked_thread_location_and_reason() {
     ));
 }
 
-#[trace("FR-217")]
 #[test]
 fn an_untimed_protocol_refuses_delay_on_each_step_and_at_the_endpoint() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);

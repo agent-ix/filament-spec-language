@@ -407,7 +407,8 @@ pub struct PackageDeclarations {
     pub(crate) source_owners: BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     /// Source reference for each ordinary function form, by declaration
     /// index, retained for owner-aware occurrence regions.
-    pub(crate) function_sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
+    pub(crate) function_sources:
+        BTreeMap<usize, Option<fsl_foundation::source::provenance::RawSourceRef>>,
     /// The package's name: the package manifest's top-level `name`, required
     /// on every compile or check request (FR-091-OQ-3). It is the `package`
     /// of every source-owned declared or derived node key. A unit label
@@ -524,14 +525,17 @@ pub struct PackageDeclarations {
     pub synthesized_spans: BTreeMap<usize, fsl_foundation::Span>,
     /// FR-569: the span of each source-declared `operation` member, by the
     /// operation's key. The FR-091 assembler fills it.
-    pub(super) source_operation_spans:
-        BTreeMap<filament_checked::key::DeclarationKey, fsl_foundation::Span>,
+    pub(super) source_operation_spans: BTreeMap<
+        filament_checked::key::DeclarationKey,
+        (fsl_foundation::Span, Option<RawSourceRef>),
+    >,
     /// FR-569: the span of the declaration of each source operation's body and
     /// effective-precondition function, by index into [`Self::functions`]. It
     /// places the function's `declaration` occurrence only; positions inside
     /// the function resolve as FR-096 states.
     /// `link_dispatch` fills it.
-    pub(super) clause_declaration_spans: BTreeMap<usize, fsl_foundation::Span>,
+    pub(super) clause_declaration_spans:
+        BTreeMap<usize, (fsl_foundation::Span, Option<RawSourceRef>)>,
     /// FR-096-AC-1, ADR-013 C-21: the map of a body embedded in a document.
     /// The spans above are body offsets; with a map, each region resolves
     /// under the document's `RawSourceRef`, shifted by the body's offset in
@@ -678,6 +682,9 @@ pub struct PackageDeclarations {
     /// declaration order, each resolved to its operation's `DeclarationKey`
     /// by the FR-091 assembler. At most one per key.
     pub operation_bodies: Vec<super::OperationBodyDeclaration>,
+    /// Original authoring source, retained by resolved body identity, never its local label.
+    pub(super) operation_body_sources:
+        BTreeMap<filament_checked::key::DeclarationKey, RawSourceRef>,
     /// FR-103, FR-302: the effective view of each selected `model`
     /// declaration, by its alias, with `has_body` set from the unit's
     /// `operation-body` declarations that resolved into it. A model no body
@@ -831,7 +838,7 @@ impl PackageDeclarations {
             source: source.clone(),
             sources: vec![source],
             source_owners: BTreeMap::new(),
-            function_sources: Vec::new(),
+            function_sources: BTreeMap::new(),
             package_name: package_name.into(),
             protocol_profile: None,
             header_layers: Vec::new(),
@@ -905,6 +912,7 @@ impl PackageDeclarations {
             emit_unwritten_refinements: false,
             emit_unwritten_protocols: false,
             operation_bodies: Vec::new(),
+            operation_body_sources: BTreeMap::new(),
             selected_views: BTreeMap::new(),
             identity,
         }

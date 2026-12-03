@@ -26,6 +26,7 @@
 //! Evaluation keeps an explicit frame stack: a formula of any depth, and any
 //! window length, evaluates without recursion.
 
+use ix_trace_rs::implements;
 use std::collections::{HashMap, HashSet};
 
 use filament_checked::model::temporal::{
@@ -115,10 +116,12 @@ pub(super) enum Stop {
     ConditionRefused(TemporalPosition),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
+    Encoding(crate::simulation::EncodingRefusal),
     Fault(InternalFault),
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::NativeConstruction(outcome) => Self::NativeConstruction(outcome),
@@ -126,6 +129,7 @@ impl From<LetterStop> for Stop {
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Window(refusal),
+            LetterStop::Encoding(error) => Self::Encoding(error),
             LetterStop::Fault(fault) => Self::Fault(fault),
             // Only `read_letters`, which knows the position, receives a
             // refused condition; any other read of a letter is a fault.
@@ -407,6 +411,8 @@ pub enum DecisiveStop {
     Incomplete(Incomplete),
     /// The atom returned a semantic family incomplete result.
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
+    /// Canonical identity encoding refused the selected caller allowance.
+    Encoding(crate::simulation::EncodingRefusal),
     /// The descent broke an evaluator invariant.
     Fault(InternalFault),
 }
@@ -444,6 +450,7 @@ pub(super) fn run_seeking<L: TemporalLetters>(
     (outcome, decisive, inactive)
 }
 
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn run_goal<L: TemporalLetters>(
     clause: Subject<'_>,
     trace: TemporalTrace,
@@ -506,6 +513,7 @@ fn run_goal<L: TemporalLetters>(
         Err(Stop::WindowLimit(limit)) => Ok(TemporalOutcome::WindowLimitReached(limit)),
         Err(Stop::Window(refusal)) => Err(TemporalRefusal::Window(refusal)),
         Err(Stop::NativeConstruction(outcome)) => Err(TemporalRefusal::NativeConstruction(outcome)),
+        Err(Stop::Encoding(error)) => Err(TemporalRefusal::Encoding(error)),
         Err(Stop::Fault(internal)) => Err(TemporalRefusal::Fault(internal)),
     }
 }
@@ -1186,11 +1194,13 @@ impl<'a> Evaluator<'a> {
     /// position it is visited at, to the `holds` atom that decides it. `None`
     /// when the descent meets `not`, a constant, a position before the trace
     /// or one past a false-extended trace.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn descend(&mut self, at: i128) -> DecisiveSearch {
         self.descend_from(at).map_err(|stop| match stop {
             Stop::NativeConstruction(outcome) => DecisiveStop::NativeConstruction(outcome),
             Stop::Incomplete(incomplete) => DecisiveStop::Incomplete(incomplete),
             Stop::FamilyIncomplete(cause) => DecisiveStop::FamilyIncomplete(cause),
+            Stop::Encoding(error) => DecisiveStop::Encoding(error),
             Stop::Fault(internal) => DecisiveStop::Fault(internal),
             Stop::ConditionRefused(_) | Stop::WindowLimit(_) | Stop::Window(_) => {
                 DecisiveStop::Fault(fault("decisive-descent-reads-no-letter"))

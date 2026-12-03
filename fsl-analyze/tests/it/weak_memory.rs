@@ -40,8 +40,8 @@ use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
-    TerminalValue, UndecidedCause,
+    ReductionCause, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
+    TemporalCounterexample, TerminalValue, UndecidedCause,
 };
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
 use fsl_route::model_request::ModelRequest;
@@ -201,6 +201,7 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
                     clause: sc.checked().graph().temporal_clauses()[0].clause(),
                     letters: sc.letters,
                 },
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -357,6 +358,7 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
             temporal_clock_selections: &temporal_clock_selections,
             subject: case.subject(&tso),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer,
             max_messages: None,
@@ -1833,6 +1835,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
             .expect("a step over a weak parallel carries its memory component");
         let text: Json = serde_json::from_str(component.as_str()).expect("JSON");
         assert_eq!(text, memory_member(&system, &state));
+
         carried.push(buffers(&state));
     }
     let empty = BTreeMap::from([("left".to_owned(), vec![]), ("right".to_owned(), vec![])]);
@@ -2043,6 +2046,56 @@ fn three_unfenced_stores_are_cut_at_bound_two_and_whole_at_bound_three() {
             reached: false,
         })
     );
+}
+
+/// FR-225-AC-4: with `Zero` and a TSO store buffer of two, a state whose only
+/// enabled step is the third store is a constraint boundary, not a deadlock;
+/// it contributes no stutter successor.
+#[trace("TC-670", "FR-225-AC-4")]
+#[test]
+fn third_store_at_the_tso_bound_is_not_a_deadlock_or_stutter() {
+    let run = format!(
+        "parallel Both {{ branch left sequence L {{ {} {} {} }} \
+         branch right sequence R {{ {} {} {} }} }} join all [left, right];",
+        attempt("Sx", "w", "Cell::set", "release", "IsX, StoreOne"),
+        attempt("Sy", "w", "Cell::setw", "release", "IsXw, FlagOne"),
+        attempt("Sz", "w", "Cell::set", "release", "IsY, StoreOne"),
+        attempt("Lx", "c", "Core::read1", "acquire", "ReadsX1, Read1"),
+        attempt("Ly", "c", "Core::read2", "acquire", "ReadsX2, ReadFlag2"),
+        attempt("Lz", "c", "Core::read3", "acquire", "ReadsY3, Read3"),
+    );
+    let body = format!(
+        "{}constraint Zero using v on M::Cell at current {{ self.v <= 0 }}\n",
+        sb_unit(&run)
+    );
+    let case = Case::with_three_cells(&body);
+    let selection = [select("SB::Both", MemoryModelName::Tso)];
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: case.temporal_clock_selections(),
+        subject: case.subject(&selection),
+        item: ModelCheckItem::DeadlockFreedom,
+        constraint: Some("Zero"),
+        max_depth: None,
+        max_store_buffer: Some(2),
+        max_messages: None,
+        max_live_instances: None,
+        limits: ModelCheckLimits::default(),
+        ignore_memory_constraints: false,
+    };
+    let outcome = check_protocol(request, &Cancel::new()).expect("the protocol admits");
+    let ModelCheckOutcome::Reduction {
+        cause: ReductionCause::ConstraintReached { boundary_states },
+        stats,
+    } = outcome
+    else {
+        panic!("the third-store boundary is not a deadlock: {outcome:?}");
+    };
+    assert_eq!(boundary_states, 8);
+    assert!(stats.bound_limited > 0, "{stats:?}");
+    assert_eq!(stats.stutter_edges, 0, "{stats:?}");
 }
 
 /// A protocol system under `Sc` refuses a subject that resolves a
@@ -2482,6 +2535,7 @@ fn a_send_waits_for_its_threads_buffer() {
 /// through `mem(x)` (FR-229-AC-4's `tso` half); `join` is enabled by both
 /// buffers.
 #[trace("TC-666")]
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
 #[test]
 fn tso_steps_carry_store_buffer_footprints() {
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
@@ -2519,6 +2573,47 @@ fn tso_steps_carry_store_buffer_footprints() {
     let (sx, stored) = step_from(&forked, &|transition| {
         transition.node() == Some("Both/left/L/Sx")
     });
+    let reported = system
+        .reported_with_identity(
+            sx.clone(),
+            &stored,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("stored weak step reports");
+    let component = reported
+        .memory_component()
+        .expect("weak step carries actual memory");
+    let text: Json = serde_json::from_str(component.as_str()).expect("component JSON");
+    assert_eq!(text, memory_member(&system, &stored));
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    let exact = u64::try_from(component.as_str().len()).expect("complete carried memory length");
+    for bound in [exact, IdentityLimits::default().input_bytes, u64::MAX] {
+        let reported = system
+            .reported_with_identity(sx.clone(), &stored, IdentityLimits { input_bytes: bound })
+            .expect("complete carried memory fits");
+        assert_eq!(reported.memory_component(), Some(component));
+    }
+    for bound in [0, exact - 1] {
+        let denied = system.reported_with_identity(
+            sx.clone(),
+            &stored,
+            IdentityLimits { input_bytes: bound },
+        );
+        let Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Limit(limit),
+            ),
+        )) = denied
+        else {
+            panic!("reported weak memory retains the selected identity byte refusal");
+        };
+        assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+        assert_eq!(limit.configured_bound(), bound);
+        assert!(limit.actual() > u128::from(bound));
+        if bound == exact - 1 {
+            assert_eq!(limit.actual(), u128::from(exact));
+        }
+    }
     let store = system.footprint(&forked, &sx).expect("a footprint");
     assert!(store.writes.contains(&buffer("left")), "{store:?}");
     assert!(!store.writes.contains(&x), "{store:?}");
@@ -2772,6 +2867,7 @@ fn the_memory_bound_settles_before_the_instance_bound() {
                 temporal_clock_selections: two.temporal_clock_selections(),
                 subject: two.subject(&tso),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: Some(max_depth),
                 max_store_buffer: None,
                 max_messages: None,
