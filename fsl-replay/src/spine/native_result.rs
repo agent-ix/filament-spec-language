@@ -3079,17 +3079,14 @@ impl Disposition {
                         use filament_semantic_value::catalog::CatalogCoded;
                         let catalog = refusal.catalog_code();
                         let fields = match error {
-                            fsl_eval::simulation::EncodingRefusal::Limit(limit) => limit
-                                .catalog_fields()
-                                .unwrap_or_default()
-                                .into_iter()
-                                .map(|(key, value)| (key.to_owned(), value))
-                                .collect(),
+                            fsl_eval::simulation::EncodingRefusal::Limit(limit) => {
+                                limit.catalog_fields().unwrap_or_default()
+                            }
                             fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
-                                BTreeMap::from([("requested".to_owned(), requested.to_string())])
+                                BTreeMap::from([("requested", requested.to_string())])
                             }
                             fsl_eval::simulation::EncodingRefusal::NoEncoding(reason) => {
-                                BTreeMap::from([("reason".to_owned(), reason.clone())])
+                                BTreeMap::from([("reason", reason.clone())])
                             }
                         };
                         result.refusal = Some(
