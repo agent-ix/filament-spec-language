@@ -2222,7 +2222,7 @@ struct PackageAggregateSource<'a, 'p> {
 }
 
 impl PackageAggregateSource<'_, '_> {
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-76", "FR-531-AC-77")]
     fn boolean(
         &mut self,
         slot: fsl_package::CheckedUseLocationSlot,
@@ -2246,7 +2246,7 @@ impl PackageAggregateSource<'_, '_> {
 }
 
 impl WindowSource for PackageAggregateSource<'_, '_> {
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-76", "FR-531-AC-77")]
     fn admits(
         &mut self,
         position: TemporalPosition,
@@ -2262,7 +2262,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             )?
             .unwrap_or(WindowRead::Defined(true)))
     }
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-77")]
     fn value(
         &mut self,
         position: TemporalPosition,
@@ -2285,7 +2285,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             ))),
         }
     }
-    #[implements("FR-531-AC-76")]
+    #[implements("FR-531-AC-77")]
     fn predicate(
         &mut self,
         position: TemporalPosition,
