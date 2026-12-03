@@ -138,6 +138,75 @@ fn policy_holds(
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// Every transition identity of the running protocol threads, including
+    /// disabled model applications at attempt nodes (FR-156). The ordinary
+    /// expansion contains only enabled steps; the POR candidate also needs
+    /// the disabled attempts whose enabling footprints an enabled step may
+    /// affect.
+    pub fn transition_identities(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
+        let expansion = self.expand_bounded(state)?.0;
+        let mut identities: Vec<ProtocolTransition> = expansion
+            .successors
+            .iter()
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        let model_identities = self.model.transition_identities(&state.model)?;
+        for instance in state.instances.values() {
+            for (path, thread) in &instance.threads {
+                if thread.disposition != Disposition::Running {
+                    continue;
+                }
+                let Rest::Node(node) = thread.rest else {
+                    continue;
+                };
+                let Some(attempt) = self.program.attempts.get(&node) else {
+                    continue;
+                };
+                let Some(operation) = self
+                    .model
+                    .operation_text(attempt.declaring.clone(), &attempt.operation)
+                else {
+                    return Err(super::broken());
+                };
+                let text = self.program.text(node).map_err(|_| super::broken())?;
+                for application in &model_identities {
+                    if application.operation() != operation {
+                        continue;
+                    }
+                    let Some(receiver) = application
+                        .receiver()
+                        .and_then(super::super::model::encode::parse_reference)
+                    else {
+                        return Err(super::broken());
+                    };
+                    let arguments = application
+                        .arguments()
+                        .iter()
+                        .map(|argument| {
+                            serde_json::from_str(argument)
+                                .map(Enc::Json)
+                                .map_err(|_| super::broken())
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    identities.push(ProtocolTransition::attempt(
+                        path.clone(),
+                        text.to_owned(),
+                        application.clone(),
+                        reference_enc(&receiver),
+                        arguments,
+                        None,
+                    ));
+                }
+            }
+        }
+        identities.sort();
+        identities.dedup();
+        Ok(identities)
+    }
+
     /// FR-148/FR-379: classify one admitted protocol state using the same
     /// bounded expansion and terminal predicate used by the ordinary
     /// protocol subject interface.

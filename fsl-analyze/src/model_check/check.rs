@@ -86,7 +86,7 @@ use std::sync::Mutex;
 
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_exact::{Cancel, Incomplete, Meter};
-use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -111,10 +111,10 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
-    ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit, ExpansionStop, FairLoop,
-    InitialStateRefusal, Location, NotSimulated, OfferedReductions, Permutation, RequiresBound,
-    SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem, ZeroProgress,
-    ZeroProgressError,
+    any_affects, independent, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionLimit,
+    ExpansionStop, FairLoop, InitialStateRefusal, Location, NotSimulated, OfferedReductions,
+    Permutation, RequiresBound, SubjectSystem, SubjectTransition, SymmetryGroup, TransitionSystem,
+    ZeroProgress, ZeroProgressError,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
 use fsl_foundation::budget::{Budget, BudgetStop};
@@ -1409,6 +1409,7 @@ fn check_safety<'a>(
             constraint: None,
             boundary: 0,
             chooser: None,
+            reduction_applied: false,
             memory_bound: None,
             bound_limited: BTreeSet::new(),
             message_bound: None,
@@ -1610,7 +1611,13 @@ pub(crate) fn check_protocol_retaining(
     }
     if let ModelCheckItem::Clause { clause, .. } = request.item {
         if clause.property_form() == Some(PropertyForm::Liveness) {
-            return check_protocol_liveness(request, constraint, cancel, retained);
+            return check_protocol_liveness(
+                request,
+                constraint,
+                reductions.partial_order,
+                cancel,
+                retained,
+            );
         }
     }
     let max_automaton_states = request.limits.max_automaton_states;
@@ -1734,6 +1741,7 @@ pub(crate) fn check_protocol_retaining(
         max_automaton_states,
         instance_bound,
         constraint,
+        partial_order: reductions.partial_order,
     };
     let memory = SubjectMemory::of(
         &subject.memory,
@@ -1842,6 +1850,7 @@ fn new_protocol_system<'a, M: MemoryModel>(
 fn check_protocol_liveness(
     request: ProtocolCheckRequest<'_>,
     constraint: Option<&str>,
+    partial_order: bool,
     cancel: &Cancel,
     retained: &Budget,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
@@ -1928,6 +1937,7 @@ fn check_protocol_liveness(
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
                         constraint,
+                        partial_order,
                         retained,
                     },
                     cancel,
@@ -1957,6 +1967,7 @@ fn check_protocol_liveness(
                         ignore_memory_constraints: request.ignore_memory_constraints,
                         instance_bound,
                         constraint,
+                        partial_order,
                         retained,
                     },
                     cancel,
@@ -1981,6 +1992,7 @@ fn check_protocol_liveness(
                     ignore_memory_constraints: request.ignore_memory_constraints,
                     instance_bound,
                     constraint,
+                    partial_order,
                     retained,
                 },
                 cancel,
@@ -2048,6 +2060,8 @@ struct ProtocolRun<'r> {
     instance_bound: Option<InstanceBound>,
     /// The request's state constraint (FR-158).
     constraint: Option<&'r str>,
+    /// Apply the partial-order chooser after the preservation pre-check.
+    partial_order: bool,
 }
 
 impl ProtocolRun<'_> {
@@ -2100,12 +2114,15 @@ impl ProtocolRun<'_> {
             Item::Clause { .. } => system
                 .fairness_set_with_targets(self.item.fairness(), self.item.protocol_fairness())?,
         };
+        let ample = self
+            .partial_order
+            .then(|| protocol_ample_of(system, self.item, self.constraint))
+            .transpose()?;
         let mut run = Run {
             system,
             fairness: &fairness,
-            reducer: self
-                .constraint
-                .map(|_| system as &dyn Reducer<ProtocolState<M>>),
+            reducer: (self.constraint.is_some() || self.partial_order)
+                .then_some(system as &dyn Reducer<ProtocolState<M>>),
             item: self.item,
             workers: self.workers,
             limits: self.limits,
@@ -2141,7 +2158,8 @@ impl ProtocolRun<'_> {
             group: SymmetryGroup::default(),
             constraint: self.constraint,
             boundary: 0,
-            chooser: None,
+            chooser: ample.as_ref().map(|ample| ample as &dyn Chooser<_, _>),
+            reduction_applied: false,
             memory_bound: bound,
             bound_limited: BTreeSet::new(),
             message_bound: system.channel_message_bound().map(|value| MemoryBound {
@@ -2227,13 +2245,16 @@ pub(super) fn protocol_reduction_precheck(
                 form: form.property_form(),
             })));
         }
-        if let Some(reduction) = reduce::unoffered_for(reductions, OfferedReductions::NONE) {
+        let offered = OfferedReductions {
+            partial_order: true,
+            ..OfferedReductions::NONE
+        };
+        if let Some(reduction) = reduce::unoffered_for(reductions, offered) {
             return Ok(Some(settled(ReductionCause::Unsupported { reduction })));
         }
-        // A newly offered reduction must be applied; it cannot be silently dropped.
-        return Err(fault(
-            "protocol-offered-reductions-require-an-applied-reducer",
-        ));
+        if reductions.symmetry.is_empty() {
+            return Ok(None);
+        }
     }
     Ok(None)
 }
@@ -2433,6 +2454,7 @@ fn check_reduced<'a>(
                 constraint: reductions.constraint.as_deref(),
                 boundary: 0,
                 chooser: ample.as_ref().map(|ample| ample as &dyn Chooser<_, _>),
+                reduction_applied: false,
                 memory_bound: None,
                 bound_limited: BTreeSet::new(),
                 message_bound: None,
@@ -2777,6 +2799,194 @@ impl Chooser<ModelSimState, ModelTransition> for ModelAmple<'_, '_> {
         enabled.dedup();
         self.por.ample(state, &enabled, fresh)
     }
+}
+
+/// Protocol ample sets use identity-only `ProtocolSystem::footprint` hooks.
+/// The checked model and temporal letters provide the item's read set; steps
+/// whose protocol or memory effects are state-dependent carry a conservative
+/// global location from the protocol system's static hook.
+struct ProtocolAmple<'r, 'a, M: MemoryModel + Sync> {
+    system: &'r ProtocolSystem<'a, M>,
+    atom_reads: BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
+    bindings: Vec<ModelInstance>,
+    constraint_reads: BTreeSet<Location>,
+    has_fairness: bool,
+}
+
+impl<M> Chooser<ProtocolState<M>, ProtocolTransition> for ProtocolAmple<'_, '_, M>
+where
+    M: MemoryModel + Sync,
+    M::Component: Send + Sync,
+{
+    fn expand_batch(
+        &self,
+        states: Vec<ProtocolState<M>>,
+        workers: usize,
+    ) -> Vec<Result<Expansion<ProtocolTransition, ProtocolState<M>, ModelFinding>, ExpansionStop>>
+    {
+        parallel_map(states, workers, |state| self.system.successors(&state))
+    }
+
+    fn choose(
+        &self,
+        state: &ProtocolState<M>,
+        enabled: &[ProtocolTransition],
+        fresh: &dyn Fn(&ProtocolTransition) -> bool,
+    ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
+        let mut enabled = enabled.to_vec();
+        enabled.sort();
+        enabled.dedup();
+        if enabled.len() <= 1 || self.has_fairness {
+            return Ok(enabled);
+        }
+        let all = self.system.transition_identities(state)?;
+        let footprints = all
+            .iter()
+            .map(|transition| {
+                self.system
+                    .por_footprint(transition)
+                    .map_err(|_| ExpansionStop {
+                        cause: CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        ),
+                        limit: None,
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut read = self.constraint_reads.clone();
+        for binding in &self.bindings {
+            read.extend(self.system.model().atom_locations(
+                &self.atom_reads,
+                binding,
+                state.model(),
+            ));
+        }
+        // ModelLetters exposes model-location reads. It does not expose
+        // protocol-position anchors, so an empty model read set is treated
+        // as visible everywhere, preserving soundness for anchor-only items.
+        let visible: Vec<bool> = if read.is_empty() {
+            vec![true; all.len()]
+        } else {
+            footprints
+                .iter()
+                .map(|footprint| any_affects(&footprint.writes, &read))
+                .collect()
+        };
+        let is_enabled: Vec<bool> = all
+            .iter()
+            .map(|transition| enabled.binary_search(transition).is_ok())
+            .collect();
+        let mut best: Option<Vec<usize>> = None;
+        for seed in 0..all.len() {
+            if !is_enabled[seed] {
+                continue;
+            }
+            let candidate = protocol_candidate(seed, &is_enabled, &footprints);
+            let part: Vec<_> = candidate
+                .iter()
+                .enumerate()
+                .filter_map(|(index, member)| (*member && is_enabled[index]).then_some(index))
+                .collect();
+            if part.len() >= enabled.len()
+                || best.as_ref().is_some_and(|held| held.len() <= part.len())
+                || part
+                    .iter()
+                    .any(|index| visible[*index] || !fresh(&all[*index]))
+            {
+                continue;
+            }
+            best = Some(part);
+        }
+        let chosen = best.map_or(enabled, |part| {
+            part.into_iter().map(|index| all[index].clone()).collect()
+        });
+        Ok(chosen)
+    }
+}
+
+fn protocol_candidate(
+    seed: usize,
+    enabled: &[bool],
+    footprints: &[fsl_eval::simulation::Footprint],
+) -> Vec<bool> {
+    let mut members = vec![false; footprints.len()];
+    members[seed] = true;
+    let mut pending = vec![seed];
+    while let Some(member) = pending.pop() {
+        for other in 0..footprints.len() {
+            if members[other] {
+                continue;
+            }
+            let brought = if enabled[member] {
+                !independent(&footprints[member], &footprints[other])
+            } else {
+                any_affects(&footprints[other].writes, &footprints[member].enabling)
+            };
+            if brought {
+                members[other] = true;
+                pending.push(other);
+            }
+        }
+    }
+    members
+}
+
+fn protocol_ample_of<'r, 'a, M>(
+    system: &'r ProtocolSystem<'a, M>,
+    item: &Item<'_>,
+    constraint: Option<&str>,
+) -> Result<ProtocolAmple<'r, 'a, M>, ModelCheckRefusal>
+where
+    M: MemoryModel + Sync,
+    M::Component: Send + Sync,
+{
+    let (atom_reads, bindings, fairness) = match item {
+        Item::Clause {
+            bindings,
+            letters,
+            atoms,
+            when,
+            captured,
+            fairness,
+            protocol_fairness,
+            ..
+        } => {
+            let mut reads = BTreeSet::new();
+            for node in atoms {
+                reads.extend(
+                    letters
+                        .reads(EvaluatorFormulaNodeId::from_arena_index(node.index()))
+                        .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
+                );
+            }
+            if when.is_some() || *captured != CaptureSite::Never {
+                reads.extend(
+                    letters
+                        .activation_reads()
+                        .map_err(|refusal| ModelCheckRefusal::Footprint(refusal.into()))?,
+                );
+            }
+            (
+                reads,
+                bindings.clone(),
+                !fairness.is_empty() || !protocol_fairness.is_empty(),
+            )
+        }
+        _ => (BTreeSet::new(), Vec::new(), false),
+    };
+    let constraint_reads = constraint
+        .map(|name| system.model().constraint_reads(name))
+        .transpose()
+        .map_err(ModelCheckRefusal::Footprint)?
+        .unwrap_or_default();
+    Ok(ProtocolAmple {
+        system,
+        atom_reads,
+        bindings,
+        constraint_reads,
+        has_fairness: fairness,
+    })
 }
 
 /// The inputs of ample-set choice for `item` over `system` under the state
@@ -3207,6 +3417,8 @@ struct Run<'r, S: SubjectSystem + RetainedTransitionSystem> {
     /// The ample-set choice when partial-order reduction is selected
     /// (FR-156); `None` for a subject that offers none.
     chooser: Option<&'r dyn Chooser<S::State, S::TransitionId>>,
+    /// Whether a chooser actually omitted an enabled transition.
+    reduction_applied: bool,
     /// The memory bound the subject's memory model runs under (ADR-025
     /// MB-2); `None` for one with no bound.
     memory_bound: Option<MemoryBound>,
@@ -3907,6 +4119,13 @@ where
                     fingerprint_key_inputs: self.fingerprint_key_inputs,
                     stats: self.stats(),
                 }
+            } else if self.reduction_applied {
+                ModelCheckOutcome::HoldsReduced {
+                    reductions: vec![AppliedReduction::PartialOrder {
+                        proviso: Proviso::BreadthFirstRevisit,
+                    }],
+                    stats: self.stats(),
+                }
             } else {
                 let stats = self.stats();
                 let certificate = self.certificate(instances)?;
@@ -4350,6 +4569,7 @@ where
         let chosen = chooser
             .choose(state, &enabled, &|transition| !reaches_known(transition))
             .map_err(|stop| self.expansion_stop(stop))?;
+        self.reduction_applied |= chosen.len() < enabled.len();
         let kept: Vec<bool> = steps
             .iter()
             .map(|step| {

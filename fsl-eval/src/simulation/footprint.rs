@@ -77,6 +77,8 @@ impl Location {
     /// [`ProtocolLocation::meets`] states.
     pub fn meets(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Protocol(ProtocolLocation::Global), _)
+            | (_, Self::Protocol(ProtocolLocation::Global)) => true,
             (Self::Protocol(location), Self::Protocol(other)) => location.meets(other),
             (Self::Protocol(_), _) | (_, Self::Protocol(_)) => false,
             (
