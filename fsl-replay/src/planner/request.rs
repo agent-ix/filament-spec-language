@@ -1796,7 +1796,7 @@ mod held_slot_tests {
             let Value::Object(top) = &document else {
                 panic!("an object");
             };
-            admit_parsed(&declaration, top, Some(&owner))
+            admit_parsed(&declaration, top, Some(&owner), Budget::default())
         };
         let request = held_request(&declaration, &graphs);
         read(&request).expect("assumed held key and proof are admitted");
