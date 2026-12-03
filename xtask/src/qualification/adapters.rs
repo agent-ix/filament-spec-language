@@ -237,6 +237,7 @@ impl<'a> Inputs<'a> {
 }
 
 /// Execute a corpus native-compile request through the public command route.
+#[implements("FR-660-AC-3")]
 fn compile_native_request(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
@@ -333,6 +334,7 @@ fn compile_native_request(
     }
 }
 
+#[implements("FR-350-AC-26")]
 fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
     let path = Path::new(value);
     if path.as_os_str().is_empty()
@@ -522,6 +524,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     })
 }
 
+#[implements("FR-350-AC-26", "FR-350-AC-8")]
 pub(super) fn execute(
     vector: &Vector,
     root: &Path,
