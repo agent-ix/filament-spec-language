@@ -332,6 +332,7 @@ impl Budget<'_> {
     }
 
     /// Copy existing canonical key octets through the original byte owner.
+    #[implements("FR-204-AC-45")]
     pub(super) fn key_copy(
         &mut self,
         key: &ProbabilityProductKey,
