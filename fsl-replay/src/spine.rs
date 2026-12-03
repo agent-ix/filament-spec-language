@@ -53,11 +53,11 @@ use fsl_semantics::model::refusal::MemberPath;
 use ix_trace_rs::implements;
 
 mod clocks;
+#[cfg(feature = "filament-extraction")]
+mod filament_fences;
 mod lifecycle;
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 mod native_fences;
-#[cfg(feature = "quire-extraction")]
-mod quire_fences;
 mod relationships;
 /// FR-527's TL mapping table and the native valuation a TL cross-evaluation
 /// reads (FR-757, FR-931), for the command adapter's correspondence stage.
@@ -70,20 +70,20 @@ pub use crate::spine_eval_api::{
 pub use call::relationship_call_outcome;
 pub(crate) use clocks::ClockLocator;
 pub use clocks::{InvalidClock, RequestClocks};
+#[cfg(feature = "filament-extraction")]
+pub use filament_fences::{
+    check_fences, FenceArtifact, FenceCheckRequest, FenceDiagnostic, FenceReport, FenceResult,
+    FilamentFenceCheckCause,
+};
 pub use fsl_package::checked_views::{
     support_of as tl_support_of, Closure as TlClosure, Support as TlSupport, Target as TlTarget,
     Unmatched as TlUnmatched,
 };
 pub use fsl_package::TemporalClockSelection;
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 pub use native_fences::{
     check_native_fences, CheckLimits, FenceCheckCause, NativeFenceDiagnostic, NativeFenceReport,
     NativeFenceRequest, NativeFenceResult, NativeFenceUnit,
-};
-#[cfg(feature = "quire-extraction")]
-pub use quire_fences::{
-    check_fences, FenceArtifact, FenceCheckRequest, FenceDiagnostic, FenceReport, FenceResult,
-    QuireFenceCheckCause,
 };
 pub use relationships::package_selection as relationship_package_selection;
 pub use relationships::{
@@ -4309,7 +4309,7 @@ mod tests {
     /// now resolves an attempt's own operation at assembly (E3),
     /// mirroring a `pre`/`post` clause's own resolution, so this undeclared
     /// model now refuses there rather than only at the check stage's own
- /// anchor pass -- an earlier, stronger catch of the same defect,
+    /// anchor pass -- an earlier, stronger catch of the same defect,
     /// not a weaker one.
     #[test]
     fn a_protocol_naming_an_undeclared_model_does_not_compile_silently() {

@@ -1299,7 +1299,7 @@ fn caller_overrides_reach_ordinary_clause_runs() {
 }
 
 /// The same caller overrides reach an extracted Markdown clause run.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("FR-640-AC-14", "FR-651-AC-1")]
 fn caller_overrides_reach_extracted_clause_runs() {

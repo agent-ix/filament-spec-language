@@ -275,7 +275,7 @@ impl std::fmt::Display for OperationName {
 /// FR-109 Inputs' unit: the program source, or an I3 extracted source.
 ///
 /// `#[non_exhaustive]`: the `Extracted` variant exists only under the
-/// `quire-extraction` feature, and Cargo unifies features across a build,
+/// `filament-extraction` feature, and Cargo unifies features across a build,
 /// so a downstream match must not rely on which variants it sees.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -294,7 +294,7 @@ pub enum ClauseRunSource {
     /// identity and path, is the unit `compile` reads. Its declared fence language
     /// must be `ix:native`, or the run reports
     /// [`ClauseDisposition::UnknownLanguage`] at stage `compile`.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     Extracted(fsl_source::ExtractedSource),
 }
 
@@ -321,7 +321,7 @@ impl ClauseRunSource {
                 bytes,
                 language: None,
             },
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::Extracted(extracted) => {
                 let map = extracted.map();
                 let body = map.body();

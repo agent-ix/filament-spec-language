@@ -778,7 +778,7 @@ pub(super) fn run_bytes(
             "synthesis extension inputs are not supported",
         ));
     }
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     if request
         .program
         .as_ref()

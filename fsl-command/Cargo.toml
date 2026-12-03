@@ -9,8 +9,8 @@ description = "Non-core bounded request-file intake and typed command orchestrat
 
 [features]
 # FR-031 and FR-662: command requests can carry Markdown extraction records.
-default = ["quire-extraction"]
-quire-extraction = ["dep:fsl-source", "fsl-replay/quire-extraction", "fsl-inspect/quire-extraction"]
+default = ["filament-extraction"]
+filament-extraction = ["dep:fsl-source", "fsl-replay/filament-extraction", "fsl-inspect/filament-extraction"]
 test-support = ["fsl-package/test-support", "fsl-replay/test-support", "fsl-analyze/test-support"]
 
 [dependencies]
@@ -29,7 +29,7 @@ fsl-inspect = { path = "../fsl-inspect" }
 fsl-route = { path = "../fsl-route" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package" }
-fsl-source = { path = "../fsl-source", optional = true, features = ["quire-extraction"] }
+fsl-source = { path = "../fsl-source", optional = true, features = ["filament-extraction"] }
 filament-contract-model = { workspace = true }
 filament-exact = { workspace = true }
 # ADR-030 D-1: the export lowering walks and stores its trees without

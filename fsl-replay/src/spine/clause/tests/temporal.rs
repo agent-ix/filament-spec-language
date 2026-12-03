@@ -819,7 +819,7 @@ pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> Clau
             path,
             bytes,
         } => temporal_clock_selections(identity, path, bytes),
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         ClauseRunSource::Extracted(extracted) => {
             let body = extracted.map().body();
             temporal_clock_selections(body.identity(), body.path(), body.text().as_bytes())
@@ -1711,7 +1711,7 @@ fn a_window_aggregate_over_a_model_subject_is_refused_at_compile() {
     let request = finite(Unit::AggregateModel, "Window", &[0, 1, 2]);
     let text = match &request.source {
         ClauseRunSource::Program { bytes, .. } => String::from_utf8(bytes.clone()).expect("utf-8"),
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         ClauseRunSource::Extracted(_) => panic!("a program source"),
     };
     let report = run_clause(request).expect("a well-formed request always reports");
@@ -2616,7 +2616,7 @@ fn a_guarded_on_each_clause_over_a_finite_trace_is_evaluated_at_its_guard() {
 fn program_source_bytes(request: &mut ClauseRunRequest) -> &mut Vec<u8> {
     match &mut request.source {
         ClauseRunSource::Program { bytes, .. } => bytes,
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         ClauseRunSource::Extracted(_) => panic!("a program source"),
     }
 }

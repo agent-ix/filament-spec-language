@@ -28,8 +28,8 @@ yields, as the unit of a spine clause run (FR-109): spine compile (S1 to S4)
 under the body's own identity, then the clause run. The report shall name
 the original document and the body, and shall carry the extraction record
 below. FSL has two entries to this run, and both are present in every build
-in which `fsl-replay` is built with its feature `quire-extraction` (for the
-`run` command, `--features fsl-replay/quire-extraction`; ADR-011
+in which `fsl-replay` is built with its feature `filament-extraction` (for the
+`run` command, `--features fsl-replay/filament-extraction`; ADR-011
 §7.3 X-4):
 
 - in process, `fsl_replay::spine::run_clause` with an I3 extracted source;
@@ -40,7 +40,7 @@ in which `fsl-replay` is built with its feature `quire-extraction` (for the
   only through that reader.
 
 The command owner, `fsl-command`, builds `fsl-replay` with
-`quire-extraction` in its default build, so the driver's `run` verb reaches
+`filament-extraction` in its default build, so the driver's `run` verb reaches
 the extraction mode with no build option. Checking every native fence of a
 document at once is
 [FR-662](FR-662-check-every-native-fence-of-a-markdown-specification.md)'s
@@ -142,7 +142,7 @@ mode before it reads any dependent file:
   other than one, then the command shall refuse `extraction-clause-count`,
   with `details` `{"actual": n}` for the number it carries.
 - If a request carries `extraction` to a command whose `fsl-replay` is built
-  without `quire-extraction`, then the reader shall refuse `invalid-request`
+  without `filament-extraction`, then the reader shall refuse `invalid-request`
   at stage `request`, naming `extraction`, as an unknown member.
 
 The request reader (FR-312, `read_clause_run_request`) shall build the
@@ -189,7 +189,7 @@ start at zero.
 | FR-031-AC-2 | A selected clause the document does not hold and an unavailable extraction each end with FR-030's error, retaining the original identity, the selection and Quire's actual outcome, with no compile, no `package_id` and no truth; a body in an `ix:formal` fence refuses at compile with `unknown_language`, exit 20. | Test (TC-109) |
 | FR-031-AC-3 | An original over its byte or line limit, a body run with `work_units` 0, and a body compiled under `SpineLimits` whose checking limit is one below the body's checking work each report incomplete with that limit's typed cause; the same request with default limits then succeeds. | Test (TC-109) |
 | FR-031-AC-4 | The report of AC-1's healthy run names the body identity (`agent-ix`, its body identity) and the original document identity, and its extraction record holds Quire's unchanged `ClausesOutcome` and the verified map. | Test (TC-109) |
-| FR-031-AC-5 | Through the command built with `--features fsl-replay/quire-extraction`, a `1-draft` clause-run request whose `extraction` body record names `authority` `agent-ix`, `identity` `b`, and `document` `B` runs, and its `/2` document's `extraction` member renders the native identity (`agent-ix`, `b`) and the formal identity (`B`). The same request without the body's `authority`, or without its `document`, refuses `invalid-request` at stage `request`, exit 20. The same first request through the command built with no features refuses `invalid-request` at stage `request`, naming `extraction`, exit 20, empty stdout. | Test (TC-430) |
+| FR-031-AC-5 | Through the command built with `--features fsl-replay/filament-extraction`, a `1-draft` clause-run request whose `extraction` body record names `authority` `agent-ix`, `identity` `b`, and `document` `B` runs, and its `/2` document's `extraction` member renders the native identity (`agent-ix`, `b`) and the formal identity (`B`). The same request without the body's `authority`, or without its `document`, refuses `invalid-request` at stage `request`, exit 20. The same first request through the command built with no features refuses `invalid-request` at stage `request`, naming `extraction`, exit 20, empty stdout. | Test (TC-430) |
 | FR-031-AC-6 | With every model file the request names absent, a request carrying `extraction` and `package` refuses `extraction-package-conflict` from the request reader; one with no `clauses` binding and one with two refuse `extraction-clause-count` with `details` `{"actual": 0}` and `{"actual": 2}`; one carrying `call` in place of `clause`, and a compile request carrying `extraction`, refuse `extraction-requires-run`; each at stage `request`, exit 20, empty stdout, with no file read beyond the request. A `null` `extraction`, a positional `body` and an unknown member in `body` each refuse `invalid-request` naming the member. | Test (TC-109) |
 | FR-031-AC-7 | A clause-only context that Quire's validator rejects refuses `invalid-quire-context` at stage `quire-context`, exit 20, with Quire's producer diagnostics unchanged in `details`; an unavailable extraction through the command writes the command-error envelope at stage `quire` retaining the original identity, the binding and Quire's outcome. | Test (TC-109) |
 | FR-031-AC-8 | Over an indented CRLF fence preceded on its lines by the two-byte character `é`, a body whose second line holds an ill-typed expression refuses at compile `ill_typed` with its body span unchanged and the original regions the map gives, each region's byte offsets equal to the body offsets plus the fence's original offset and indentation; a body refusal spanning the final CRLF the map deletes carries every original region of the span; a package-encoding refusal carries no original region; a malformed original-to-body map refuses before compile with FR-030's correspondence error. | Test (TC-109) |

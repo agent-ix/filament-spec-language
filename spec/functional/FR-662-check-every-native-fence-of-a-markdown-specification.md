@@ -41,7 +41,7 @@ them, and both are present in the command owner's default build:
   declared object types.
 - **Run.** FR-031's extraction mode of the `run` command runs one selected
   clause of the document. `fsl-command` SHALL build `fsl-replay` with its
-  `quire-extraction` feature in its default build, so a `native-run/1`
+  `filament-extraction` feature in its default build, so a `native-run/1`
   clause-run request carrying `program.extraction` reaches extraction
   through the driver's `run` verb with no build option. A build of
   `fsl-replay` without the feature keeps FR-100's request-stage refusal of

@@ -1065,14 +1065,14 @@ pub enum RunCause {
         actual: usize,
     },
     /// FR-031-AC-7: Quire rejected the clause-only semantic context.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[error("Quire rejected the clause-only context")]
     InvalidQuireContext {
         /// Unchanged diagnostics returned by Quire's semantic-block validator.
         diagnostics: Vec<fsl_source::SemanticFailure>,
     },
     /// FR-031: extraction failed after the request's Quire context validated.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[error("{message}")]
     ExtractionFailure {
         /// FR-030's catalog code.
@@ -1338,7 +1338,7 @@ pub(super) fn package_read_limit_details(
     details
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 /// Stage that refused a Markdown extraction request.
 #[derive(Clone, Copy, Debug)]
 pub enum ExtractionFailureStage {
@@ -1475,9 +1475,9 @@ impl RunCause {
             Self::ExtractionRequiresRun => Code::ExtractionRequiresRun,
             Self::ExtractionPackageConflict => Code::ExtractionPackageConflict,
             Self::ExtractionClauseCount { .. } => Code::ExtractionClauseCount,
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::InvalidQuireContext { .. } => Code::InvalidQuireContext,
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::ExtractionFailure { code, .. } => *code,
             Self::Spine(failure) => failure.refusal.code(),
             Self::SpineInputLocus { failure, .. } => failure.refusal.code(),
@@ -1955,7 +1955,7 @@ impl RunError {
                     ),
                 ])
             }
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             RunCause::ExtractionFailure { stage, details, .. } => {
                 let mut details = details.clone();
                 details.insert(
@@ -2031,7 +2031,7 @@ impl RunError {
                     ),
                 ])
             }
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             RunCause::InvalidQuireContext { .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
@@ -2575,7 +2575,7 @@ fn run_configured(
                 {
                     Ok((Some(result), engines))
                 } else {
-                    #[cfg(feature = "quire-extraction")]
+                    #[cfg(feature = "filament-extraction")]
                     if let Some(result) = run_extracted_clause_bytes(
                         directory,
                         bytes,
@@ -2602,7 +2602,7 @@ fn run_configured(
         .map_err(|cause| Box::new(RunError { cause, sources }))
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn run_extracted_clause_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -2956,7 +2956,7 @@ fn check_argv(
     }))
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements(
     "FR-355-AC-1",
     "FR-355-AC-2",
@@ -3039,8 +3039,8 @@ fn check_fences_argv(
         fsl_replay::spine::CheckLimits::default(),
         &filament_exact::Cancel::new(),
     ) {
-        Ok(report) => fsl_replay::OutcomeDocument::from_quire_fences(&report.into_value()),
-        Err(failure) => fsl_replay::OutcomeDocument::from_quire_fence_failure(&failure),
+        Ok(report) => fsl_replay::OutcomeDocument::from_filament_fences(&report.into_value()),
+        Err(failure) => fsl_replay::OutcomeDocument::from_filament_fence_failure(&failure),
     };
     let exit_code = outcome.category().exit_code();
     let document = serde_json::to_value(&outcome).map_err(RunCause::Output)?;
@@ -3053,7 +3053,7 @@ fn check_fences_argv(
     })
 }
 
-#[cfg(not(feature = "quire-extraction"))]
+#[cfg(not(feature = "filament-extraction"))]
 fn check_fences_argv(
     _directory: &Path,
     _root: &str,
@@ -3063,11 +3063,11 @@ fn check_fences_argv(
 ) -> Result<RunResult> {
     Err(RunCause::ClauseRequest {
         member: "--fences".to_owned(),
-        reason: "this build has no Quire extraction (feature quire-extraction)".to_owned(),
+        reason: "this build has no Quire extraction (feature filament-extraction)".to_owned(),
     })
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn check_markdown_argv(
     directory: &Path,
     authority: &str,
@@ -3087,7 +3087,7 @@ fn check_markdown_argv(
     })
 }
 
-#[cfg(not(feature = "quire-extraction"))]
+#[cfg(not(feature = "filament-extraction"))]
 fn check_markdown_argv(
     _directory: &Path,
     _authority: &str,
@@ -3097,8 +3097,9 @@ fn check_markdown_argv(
 ) -> Result<RunResult> {
     Err(RunCause::ClauseRequest {
         member: "--markdown".to_owned(),
-        reason: "this build of fsl-command has no Markdown extraction (feature quire-extraction)"
-            .to_owned(),
+        reason:
+            "this build of fsl-command has no Markdown extraction (feature filament-extraction)"
+                .to_owned(),
     })
 }
 
@@ -3119,7 +3120,7 @@ fn check_argv_refusal() -> RunCause {
 
 /// FR-662, FSpec FR-563: check every `ix:native` fence of one Markdown
 /// document, naming each body `<identity>#<clause id>`.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn check_markdown_document(
     directory: &Path,
     authority: &str,
@@ -3368,22 +3369,22 @@ fn read_clause_run_request_bytes(
         if request.package.is_some() {
             package_run::validate_request(&request)?;
         }
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         if let Some(program) = &request.program {
             check_extraction_clause_count(program)?;
         }
         return Err(request_shape::no_run_member());
     }
     let program = required_program(&request)?;
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     if program.extraction.is_some() && request.package.is_some() {
         return Err(RunCause::ExtractionPackageConflict);
     }
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     if program.extraction.is_some() && request.call.is_some() {
         return Err(RunCause::ExtractionRequiresRun);
     }
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     check_extraction_clause_count(program)?;
     let clause = request
         .clause
@@ -3414,7 +3415,7 @@ fn read_clause_run_request_bytes(
     };
     reject_current_parameters_before_sources(&mut intake, request.clause.as_ref())?;
     let source = intake.source(&program.source, "program.source")?;
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     if let Some(extraction) = &program.extraction {
         let binding = &program.clauses[0];
         let context = fsl_source::clause_context(&binding.package, source.source())
@@ -3448,7 +3449,7 @@ fn read_clause_run_request_bytes(
     } else {
         require_native_header(source.source())?;
     }
-    #[cfg(not(feature = "quire-extraction"))]
+    #[cfg(not(feature = "filament-extraction"))]
     require_native_header(source.source())?;
     clause::read(
         &mut intake,
@@ -3460,7 +3461,7 @@ fn read_clause_run_request_bytes(
     )
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn extraction_failure(error: Box<fsl_source::Error>) -> Result<RunCause> {
     let code = error.code();
     let stage = match &error.cause {
@@ -3535,7 +3536,7 @@ fn extraction_failure(error: Box<fsl_source::Error>) -> Result<RunCause> {
     })
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 fn extraction_record(
     source: &fsl_replay::spine::ClauseRunSource,
@@ -6299,7 +6300,7 @@ fn selects_no_run_member(request: &wire::Request) -> bool {
 }
 
 /// FR-031-AC-6: an extracted program carries exactly one clause binding.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn check_extraction_clause_count(program: &wire::Program) -> Result<()> {
     if program.extraction.is_some() && program.clauses.len() != 1 {
         return Err(RunCause::ExtractionClauseCount {
@@ -6433,7 +6434,7 @@ mod tests {
     /// FR-267-AC-17, FSpec FR-352-AC-13: an extraction whose source map has
     /// no segments is refused naming `extraction.map.segments`, an invalid
     /// request at exit 20, and writes no extraction record.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[trace("FR-267-AC-17")]
     #[test]
     fn an_extraction_with_no_map_segments_is_refused_at_the_member() {
@@ -6834,8 +6835,8 @@ mod host_allocation_tests {
     }
 }
 
-#[cfg(all(test, feature = "quire-extraction"))]
-mod quire_fence_route_tests {
+#[cfg(all(test, feature = "filament-extraction"))]
+mod filament_fence_route_tests {
     use super::*;
     use ix_trace_rs::trace;
     use std::fs;
