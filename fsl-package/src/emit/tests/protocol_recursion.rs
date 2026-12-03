@@ -802,7 +802,8 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
     assert_eq!(limit.setting(), fsl_foundation::Setting::I2Nodes);
     let raised = V2ReadLimits::fixture()
         .with_artifact_bytes(usize::MAX)
-        .with_nodes(100_000);
+        .with_nodes(100_000)
+        .with_work(1 << 30);
     let raised_read = read_v2(emission.package.bytes(), library(), raised, &evidence);
     assert!(
         matches!(raised_read, Read::Verified { .. }),
