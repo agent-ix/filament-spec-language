@@ -4819,7 +4819,11 @@ impl<'c> Builder<'_, '_, 'c> {
                     filament_exact::RationalArithmetic::Divide(total, &scale),
                     &mut meter,
                 )?;
-                let mut used = self.working_bytes.get();
+                let working_bytes = self
+                    .working_bytes
+                    .as_ref()
+                    .ok_or_else(|| fault("legacy-working-storage-exists"))?;
+                let mut used = working_bytes.get();
                 let mut admission = fsl_replay::ProbabilityKeyAdmission::new(
                     &mut meter,
                     &mut used,
@@ -4836,7 +4840,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     self.cancel,
                 )
                 .map_err(|error| ProductRefusal::Document(Box::new(admission.refusal(error))));
-                self.working_bytes.set(used);
+                working_bytes.set(used);
                 return result.map_err(Halt::from);
             }
             super::product_key::digital(input)
