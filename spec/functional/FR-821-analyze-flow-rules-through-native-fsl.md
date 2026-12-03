@@ -115,7 +115,7 @@ is not an input to `fsl analyze`.
   claims and their request items.
 - Quire [FR-096](ix://agent-ix/quire-rs/FR-096) owns the `quire.flow-report/v1`
   rules, vocabularies, facts, denials and remediation data. Its report-lowering
-  note describes the retired `quire.contract-package/v1` path; this requirement
+  note describes the retired `filament.contract-package/v1` path; this requirement
   uses the current source-driven native FSL analysis path instead.
 - **Capability gap:** FR-290 specifies per-item cvc5-primary/Z3 cross-check
   outcomes, including solver disagreement, in `filament-outcome/1`. That SMT
