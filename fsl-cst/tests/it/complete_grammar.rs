@@ -111,6 +111,8 @@ const ACCEPTED_PRODUCTIONS: &[Production] = &[
     Production::HexDigit,
     Production::EnumValue,
     Production::CollectionValue,
+    Production::MapValue,
+    Production::MapEntry,
     Production::RecordValue,
     Production::FieldValue,
     Production::TupleValue,
