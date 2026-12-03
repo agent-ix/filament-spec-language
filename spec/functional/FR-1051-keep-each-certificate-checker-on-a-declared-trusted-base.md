@@ -328,12 +328,14 @@ interface data definition:
 - `fsl_eval::simulation::model::task_product::CriticalityMode`
 - `fsl_eval::simulation::model::task_product::TaskProductClock`
 - `fsl_eval::simulation::model::task_product::TaskProductClockKind`
+- `fsl_eval::simulation::model::task_product::TaskProductJob`
 - `fsl_eval::simulation::model::task_product::TaskProductModeSwitch`
 - `fsl_eval::simulation::model::task_product::TaskProductPlan`
 - `fsl_eval::simulation::model::task_product::TaskProductPlanRefusal`
 - `fsl_eval::simulation::model::task_product::TaskProductRelease`
 - `fsl_eval::simulation::model::task_product::TaskProductTask`
 - `fsl_eval::simulation::model::task_product::TaskTransitionAction`
+- `fsl_eval::simulation::model::task_product::TaskTransitionIdentity`
 - `fsl_eval::value::collections::Halt`
 - `fsl_eval::value::collections::Shape`
 - `fsl_eval::value::collections::Spec`
@@ -363,6 +365,10 @@ data. They admit neither `TaskAutomaton` nor `TaskProductSystem`, nor task
 selection, plan construction, scheduling, rank, lowering, transition, key or
 replay methods. Producer and checker derive those rules independently over
 the same native storage.
+The exact fairness constructor `fsl_eval::fairness::graph::Vertex::new` is
+C-2 supplied-member assembly: its body only stores the caller's index in the
+native `Vertex`. It derives no graph membership, edge, fairness constraint or
+judgement. No other `Vertex` or `Graph` method is admitted by this recording.
 The value entries retain only supplied collection/composite state and typed
 outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.
