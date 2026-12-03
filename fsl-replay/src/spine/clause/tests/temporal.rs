@@ -631,18 +631,6 @@ fn request(
     assert!(text.contains(header), "{text}");
     let mut text = text.replacen(header, &format!("{header}{}", unit.profile()), 1);
     text.push_str(unit.clauses());
-    if text.contains("refusingCount(") {
-        text.push_str("function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
-    }
-    if text.contains("InUnitAny(") {
-        text.push_str(
-            "function InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
-             function InUnitAny using v(x: Int[0, 3]): Boolean pure { InUnit(x) }\n",
-        );
-    }
-    if text.contains("temporal_mod_undefined(") {
-        text.push_str(TEMPORAL_MOD_UNDEFINED);
-    }
     let documents: Vec<(DocumentRef, Vec<u8>)> = values
         .iter()
         .enumerate()
@@ -666,6 +654,18 @@ fn request(
             })
             .collect::<Vec<_>>()
             .join("\n");
+    }
+    if text.contains("refusingCount(") {
+        text.push_str("\nfunction refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
+    }
+    if text.contains("InUnitAny(") {
+        text.push_str(
+            "\nfunction InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
+             function InUnitAny using v(x: Int[0, 3]): Boolean pure { InUnit(x) }\n",
+        );
+    }
+    if text.contains("temporal_mod_undefined(") {
+        text.push_str(TEMPORAL_MOD_UNDEFINED);
     }
     let mut request =
         config_version_request_for(text, packages, "counter-temporal.native", selection);
