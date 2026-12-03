@@ -114,7 +114,7 @@ fn root_extraction_feature_and_dependency_are_absent_but_replay_owners_remain() 
     assert!(!root["features"]
         .as_object()
         .unwrap()
-        .contains_key("quire-extraction"));
+        .contains_key("filament-extraction"));
     assert!(!root["dependencies"]
         .as_array()
         .unwrap()
@@ -123,9 +123,9 @@ fn root_extraction_feature_and_dependency_are_absent_but_replay_owners_remain() 
     assert!(source["features"]
         .as_object()
         .unwrap()
-        .contains_key("quire-extraction"));
+        .contains_key("filament-extraction"));
     assert!(replay["features"]
         .as_object()
         .unwrap()
-        .contains_key("quire-extraction"));
+        .contains_key("filament-extraction"));
 }

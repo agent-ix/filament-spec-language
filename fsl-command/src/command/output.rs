@@ -378,7 +378,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 serde_json::json!(actual),
             )])),
         ),
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         RunCause::InvalidQuireContext { diagnostics } => (
             types::Stage::QuireContext,
             types::Details::Object(serde_json::Map::from_iter([(
@@ -386,7 +386,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 serde_json::json!(diagnostics),
             )])),
         ),
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         RunCause::ExtractionFailure { stage, details, .. } => (
             match stage {
                 super::ExtractionFailureStage::Quire => types::Stage::Quire,
@@ -786,7 +786,7 @@ pub(super) fn clause_report(
     clause_result(&report, selection, &bytes)
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 pub(super) fn clause_report_with_extraction(
     mut report: fsl_replay::spine::ClauseRunReport,
@@ -836,7 +836,7 @@ fn clause_result(
     })
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn extraction_original_regions(
     report: &fsl_replay::spine::ClauseRunReport,
     selection: &fsl_replay::spine::ClauseRunSelection,
@@ -852,7 +852,7 @@ fn extraction_original_regions(
     extraction_regions_for_locus(locus, record, map)
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 fn extraction_regions_for_locus(
     locus: Value,
@@ -913,7 +913,7 @@ fn extraction_regions_for_locus(
     }
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 fn invalid_extraction_source_map(
     record: &fsl_replay::spine::ExtractionRecord,
@@ -1013,7 +1013,7 @@ fn spine_origin(origin: &filament_semantic_value::location::ExpressionOwner) -> 
     }
 }
 
-#[cfg(all(test, feature = "quire-extraction"))]
+#[cfg(all(test, feature = "filament-extraction"))]
 mod extraction_tests {
     use super::{extraction_regions_for_locus, RunCause};
     use crate::command::ExtractionFailureStage;

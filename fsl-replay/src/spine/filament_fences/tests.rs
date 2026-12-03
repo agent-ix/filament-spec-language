@@ -9,7 +9,7 @@ use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Setting, Source, SourceIdentity, Span};
 use ix_trace_rs::trace;
 
-use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, QuireFenceCheckCause};
+use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, FilamentFenceCheckCause};
 
 const ROOT: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -65,7 +65,7 @@ fn run(
     entries: &[Entry],
     limits: CheckLimits,
     cancel: &Cancel,
-) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<QuireFenceCheckCause>> {
+) -> Result<super::FenceReport, fsl_foundation::diagnostic::StageFailure<FilamentFenceCheckCause>> {
     let artifacts: Vec<_> = entries
         .iter()
         .map(|entry| FenceArtifact {
@@ -395,7 +395,7 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
         matches!(
             &extraction,
             Err(fsl_foundation::diagnostic::StageFailure::Refused(
-                QuireFenceCheckCause::Extraction(_)
+                FilamentFenceCheckCause::Extraction(_)
             ))
         ),
         "duplicate Quire extraction did not refuse the inventory: {extraction:#?}"
@@ -413,7 +413,7 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
             &Cancel::new(),
         ),
         Err(fsl_foundation::diagnostic::StageFailure::Refused(
-            QuireFenceCheckCause::Intake(_)
+            FilamentFenceCheckCause::Intake(_)
         ))
     ));
 

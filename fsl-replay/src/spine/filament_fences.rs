@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-355: check Quire fences as state invariants over an explicit artifact inventory.
+//! FR-355: check Filament fences as state invariants over an explicit artifact inventory.
 
 use std::path::{Path, PathBuf};
 
@@ -74,7 +74,7 @@ pub struct FenceReport {
 
 /// A failure that prevents producing any fence report.
 #[derive(Debug, thiserror::Error)]
-pub enum QuireFenceCheckCause {
+pub enum FilamentFenceCheckCause {
     /// FCD or FR-056 refused the complete inventory.
     #[error("inventory intake failed: {0}")]
     Intake(#[source] Box<InventoryPackageFailure>),
@@ -92,7 +92,7 @@ pub enum QuireFenceCheckCause {
     MissingPackage,
 }
 
-impl QuireFenceCheckCause {
+impl FilamentFenceCheckCause {
     /// Stable catalog code of a whole-inventory refusal.
     #[implements("FR-355-AC-7")]
     pub fn code(&self) -> Code {
@@ -127,7 +127,7 @@ pub fn check_fences(
     request: &FenceCheckRequest<'_>,
     limits: CheckLimits,
     cancel: &Cancel,
-) -> Result<Staged<FenceReport>, StageFailure<QuireFenceCheckCause>> {
+) -> Result<Staged<FenceReport>, StageFailure<FilamentFenceCheckCause>> {
     if let Some(cause) = cancel.cause() {
         return Err(StageFailure::Cancelled(cause));
     }
@@ -148,7 +148,7 @@ pub fn check_fences(
             return Err(StageFailure::Limit(limit));
         }
         Err(failure) => {
-            return Err(StageFailure::Refused(QuireFenceCheckCause::Intake(
+            return Err(StageFailure::Refused(FilamentFenceCheckCause::Intake(
                 Box::new(failure),
             )));
         }
@@ -168,18 +168,18 @@ pub fn check_fences(
             artifact.input.bytes,
             artifact.input.bytes.len(),
         )
-        .map_err(|diagnostic| StageFailure::Refused(QuireFenceCheckCause::Source(diagnostic)))?;
+        .map_err(|diagnostic| StageFailure::Refused(FilamentFenceCheckCause::Source(diagnostic)))?;
         let context =
             fsl_source::clause_context(&package_identity, &original).map_err(|failures| {
-                StageFailure::Refused(QuireFenceCheckCause::Context(format!("{failures:?}")))
+                StageFailure::Refused(FilamentFenceCheckCause::Context(format!("{failures:?}")))
             })?;
-        let fences = fsl_source::extract_quire_fences(
+        let fences = fsl_source::extract_filament_fences(
             &original,
             &context,
             &package_identity,
             limits.extraction,
         )
-        .map_err(|error| StageFailure::Refused(QuireFenceCheckCause::Extraction(error)));
+        .map_err(|error| StageFailure::Refused(FilamentFenceCheckCause::Extraction(error)));
         with_verified_fences(fences, |fences| {
             for (index, fence) in fences.into_iter().enumerate() {
                 if cancel.poll() {
@@ -329,7 +329,7 @@ fn synthetic_invariant(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = {package:?};\n"
     );
     unit.push_str(&format!(
-        "invariant QuireFence{index} using v on {alias}::{object_type} at current {{\n"
+        "invariant FilamentFence{index} using v on {alias}::{object_type} at current {{\n"
     ));
     let body_offset = unit.len();
     unit.push_str(body);
@@ -398,7 +398,7 @@ fn result_for_failure(
     body_offset: usize,
     checked: &Result<Staged<super::CheckedUnit>, super::FrontEndFailure>,
 ) -> FenceResult {
-    // `fsl_source::extract_quire_fences` returns only after `body_map` has
+    // `fsl_source::extract_filament_fences` returns only after `body_map` has
     // constructed this map through `SourceMap::verify`; all offset translation
     // is deliberately downstream of that verified boundary.
     let outcome = crate::OutcomeDocument::from_check(checked);
@@ -472,7 +472,7 @@ fn result_for_failure(
 #[implements("FR-355-AC-6", "FR-355-AC-7")]
 fn whole_failure_ref(
     failure: &super::FrontEndFailure,
-) -> Option<StageFailure<QuireFenceCheckCause>> {
+) -> Option<StageFailure<FilamentFenceCheckCause>> {
     match failure {
         StageFailure::Cancelled(cause) => Some(StageFailure::Cancelled(*cause)),
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {

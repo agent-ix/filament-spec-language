@@ -13,11 +13,11 @@ description = "ADR-011 §6.1 layer 6: the CG-facing replay facade -- the TK-01 r
 [features]
 default = []
 test-support = ["fsl-package/test-support"]
-# ADR-011 §6.1 layer-6 row: "I3 under feature `quire-extraction`". FR-109's
+# ADR-011 §6.1 layer-6 row: "I3 under feature `filament-extraction`". FR-109's
 # `run_clause` accepts an I3 extracted source (`fsl_source::ExtractedSource`)
 # as its unit only with this feature. It gates the adapter alone: the result
 # reader and writer handle `extraction` in every build.
-quire-extraction = ["dep:fsl-source", "fsl-source/quire-extraction"]
+filament-extraction = ["dep:fsl-source", "fsl-source/filament-extraction"]
 # FR-237's test seams and the explicit FSL emitter probe. Only dev-dependencies
 # enable this feature in test targets.
 # The benchmark-only, caller-owned source parser invocation counter.

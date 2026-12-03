@@ -11,11 +11,11 @@ pub(super) use fsl_foundation::wire_format::WireFormat as Format;
 pub(super) enum Stage {
     File,
     Request,
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     QuireContext,
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     ExtractionSelection,
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     Quire,
     Output,
     Intake,
@@ -32,11 +32,11 @@ impl Serialize for Stage {
         serializer.serialize_str(match self {
             Self::File => "file",
             Self::Request => "request",
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::QuireContext => "quire-context",
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::ExtractionSelection => "extraction-selection",
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::Quire => "quire",
             Self::Output => "output",
             Self::Intake => "intake",

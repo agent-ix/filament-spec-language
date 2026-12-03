@@ -5,7 +5,7 @@
 //! and yield S0 bytes plus a document `SourceMap`. Quire retains Markdown, availability
 //! and schema ownership. This adapter never reaches the native compiler; the join lives
 //! in `fsl-replay`'s spine clause runner. Every dependency, `fsl-foundation` (layer F)
-//! and quire-rs among them, is behind this crate's `quire-extraction` feature. Without
+//! and quire-rs among them, is behind this crate's `filament-extraction` feature. Without
 //! that feature the crate is empty.
 //!
 //! `fsl-replay` runs the extraction only through this crate. It also names quire-rs
@@ -13,7 +13,7 @@
 //! layer-6 row). quire-rs is also built transitively through FCD's
 //! `agent-ix-extraction-frontend` (`model::intake`).
 
-#![cfg(feature = "quire-extraction")]
+#![cfg(feature = "filament-extraction")]
 
 use quire_rs::semantic::{extract_clauses, SourceLocus};
 use quire_rs::semantic::{read_semantic_block, BundleIndex};
@@ -422,7 +422,7 @@ pub struct NativeFence {
 
 /// One Filament-language fence extracted from an artifact's original bytes.
 #[derive(Debug)]
-pub struct QuireFence {
+pub struct FilamentFence {
     /// The Quire clause heading that owns this fence.
     pub clause: String,
     /// First body line in the original document.
@@ -444,12 +444,12 @@ pub struct QuireFence {
     "FR-355-AC-10"
 )]
 #[ix_trace_rs::string_edge]
-pub fn extract_quire_fences(
+pub fn extract_filament_fences(
     original: &Source,
     context: &SemanticContext,
     package: &str,
     limits: Limits,
-) -> Result<Vec<QuireFence>, Box<Error>> {
+) -> Result<Vec<FilamentFence>, Box<Error>> {
     let selection = Selection {
         clause_id: String::new(),
         package: package.to_owned(),
@@ -520,7 +520,7 @@ pub fn extract_quire_fences(
                 }));
             }
         };
-        fences.push(QuireFence {
+        fences.push(FilamentFence {
             clause: clause.clause_id.clone(),
             first_line: source_span.start_line.saturating_add(1),
             map,
