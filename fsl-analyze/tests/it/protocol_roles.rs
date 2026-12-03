@@ -1217,6 +1217,31 @@ fn protocol_liveness_worker_modes_preserve_the_result() {
     }
 }
 
+/// TC-3303 exercises the protocol liveness SCC path with a source-backed
+/// checked package, which supplies the temporal source forms required by
+/// liveness classification.
+#[trace("TC-3303")]
+#[test]
+fn source_backed_protocol_liveness_reaches_the_scc_decision() {
+    let run = format!(
+        "sequence Main {{ {} }}",
+        attempt("T", "setTwo", "TwoPre, TwoPost", "t", "true")
+    );
+    let claim = "temporal Live using t0 over (k: M::Cell) clock \"model-steps\" \\
+                 on origin { always eventually holds(k.v = 2) }\n";
+    let world = World::new(&(unit(ORIGIN, "", "", &run) + claim), &["c"], &[0]);
+    let letters = CellV {
+        holds: |value| value == 2,
+    };
+    let item = world.claim(&letters);
+
+    assert!(world.subject().model.simulation.source_package().is_some());
+    assert!(matches!(
+        world.check(item, None, None),
+        ModelCheckOutcome::Holds { .. }
+    ));
+}
+
 /// FR-255-AC-42: retained protocol successors include their memory component
 /// and the owned protocol instance map, beyond the canonical state key.
 #[trace("FR-255-AC-42")]

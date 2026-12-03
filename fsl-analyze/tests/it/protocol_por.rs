@@ -224,20 +224,24 @@ fn independent_protocol_refutations_replay_on_source_and_package_routes() {
         let prefix = item["counterexample"]["prefix"]
             .as_array()
             .expect("a concrete counterexample prefix");
-        assert_eq!(prefix.len(), 1, "{item}");
-        assert_eq!(prefix[0]["transition"]["step"], "attempt", "{item}");
+        assert_eq!(prefix.len(), 3, "{item}");
+        assert_eq!(prefix[0]["transition"]["step"], "fork", "{item}");
+        assert_eq!(prefix[0]["transition"]["node"], "Main/Both", "{item}");
+        assert_eq!(prefix[1]["transition"]["step"], "attempt", "{item}");
+        assert_eq!(prefix[1]["transition"]["node"], "Main/Both/r/R/B", "{item}");
+        assert_eq!(prefix[2]["transition"]["step"], "attempt", "{item}");
         assert!(
-            prefix[0]["transition"]["node"]
+            prefix[2]["transition"]["node"]
                 .as_str()
                 .expect("transition node")
                 .ends_with("/A"),
-            "the first visible violation is attempt(A): {item}"
+            "attempt(A) is the first visible violation: {item}"
         );
         assert_eq!(
-            prefix[0]["transition"]["receiver"]["identity"], "a",
+            prefix[2]["transition"]["receiver"]["identity"], "61",
             "{item}"
         );
-        let state = crate::analyze_cli_support::decoded_state(&prefix[0]["post_state"]);
+        let state = crate::analyze_cli_support::decoded_state(&prefix[2]["post_state"]);
         assert_eq!(
             state["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][0]["value"]
                 ["value"],

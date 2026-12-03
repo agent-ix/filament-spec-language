@@ -239,6 +239,68 @@ fn attempts_on_one_cell_are_dependent_and_on_two_cells_independent() {
     assert!(visible(b_on_d, &b, &over_d));
 }
 
+/// FR-162-AC-8 / TC-3303: the state-free protocol hook preserves the exact
+/// checked writes and the disabled attempt's enabling footprint used by the
+/// FR-156 candidate closure.
+#[trace("TC-3303", "FR-162-AC-8", "FR-216-AC-5")]
+#[test]
+fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
+    let run = format!(
+        "sequence Main {{ parallel Both {{ \
+         branch left {} branch right {} branch waiting {} }} \
+         join all [left, right, waiting]; }}",
+        attempt("A", "inc", "IncPre, IncPost", "a", "true"),
+        attempt("B", "inc", "IncPre, IncPost", "b", "true"),
+        attempt("C", "inc", "CPre, IncPost", "c", "true"),
+    );
+    let unit = Cells::new(
+        &(contracts("self.v = 0")
+            + "pre CPre using v on M::Cell::inc { self.v = 1 }\n"
+            + &protocol("P", "", &run, "d")),
+        &["c", "d"],
+    );
+    let system = sc_system(&unit.subject("P"));
+    let reached = reachable(&system);
+    let at = forked(&system, &reached);
+    let (c, d) = (cell(&system, "c"), cell(&system, "d"));
+    let identities = system
+        .transition_identities(&reached[at].state)
+        .expect("enabled and disabled identities");
+    let footprint = |node: &str, writes: &BTreeSet<Location>| {
+        let mut matching: Vec<_> = identities
+            .iter()
+            .filter(|identity| identity.node().is_some_and(|path| last(identity) == node))
+            .filter_map(|identity| {
+                let footprint = system.por_footprint(identity).expect("static footprint");
+                (footprint.writes == *writes).then_some(footprint)
+            })
+            .collect();
+        assert_eq!(matching.len(), 1, "one {node} with writes {writes:?}");
+        matching.remove(0)
+    };
+    let a_writes = BTreeSet::from([field(&c, "v")]);
+    let b_writes = BTreeSet::from([field(&d, "v")]);
+    let a = footprint("A", &a_writes);
+    let b = footprint("B", &b_writes);
+    let mut c_matches: Vec<_> = identities
+        .iter()
+        .filter(|identity| identity.node().is_some_and(|_| last(identity) == "C"))
+        .filter_map(|identity| {
+            let footprint = system.por_footprint(identity).expect("static footprint");
+            (footprint.enabling.contains(&field(&c, "v"))).then_some((identity, footprint))
+        })
+        .collect();
+    assert_eq!(c_matches.len(), 1, "one disabled C on c");
+    let (c_identity, c_footprint) = c_matches.remove(0);
+    let thread = c_identity.thread().expect("C has a thread");
+    assert_eq!(
+        c_footprint.enabling,
+        BTreeSet::from([field(&c, "v"), ctl(thread)])
+    );
+    assert!(any_affects(&a.writes, &c_footprint.enabling));
+    assert!(!any_affects(&b.writes, &c_footprint.enabling));
+}
+
 /// FR-216-AC-2: in ADR-027 §7, `fork(Both)` writes `ctl` of the root,
 /// `left` and `right` and `inst` of `Both`; `join(Both)` reads `inst` of
 /// `Both`; `fork`, `join` and `finish` are invisible to `always holds(k.v <=

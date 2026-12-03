@@ -436,11 +436,5 @@ fn replay_protocol(
         &super::clause_item::clock_selections(inputs.package, inputs.provision),
         inputs.limits.replay,
     );
-    if std::env::var_os("QSL4088_DEBUG_REPLAY").is_some() {
-        eprintln!(
-            "QSL-4088 protocol replay over={:?} prefix={:?} result={result:?}",
-            payload.over_binding, payload.prefix
-        );
-    }
     result
 }

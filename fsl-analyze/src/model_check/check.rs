@@ -4542,7 +4542,10 @@ where
         for (_, key, transition, state, permutation) in steps.iter() {
             let node = Node {
                 state: Some(Box::new(state.clone())),
-                identity: NodeIdentity::Memory(Vec::new()),
+                // C3 reads each candidate's letter before selection. Give
+                // that temporary node its actual state identity so atom
+                // readings from one candidate cannot be reused for another.
+                identity: NodeIdentity::Memory(self.state_identity(key)),
                 depth: depth.saturating_add(1),
                 distance: self.distance_after(at, transition.as_ref()),
                 parent: Some((at, transition.clone().into())),
@@ -5377,13 +5380,6 @@ where
                             )
                             .into(),
                         })?;
-                    if std::env::var_os("QSL4088_DEBUG_REPLAY").is_some() {
-                        eprintln!(
-                            "QSL-4088 atom depth={} parent={:?} binding={binding:?} reading={reading:?}",
-                            node.depth,
-                            node.parent.as_ref().map(|(at, _)| *at)
-                        );
-                    }
                     if self.spill_memory_ceiling_bytes.is_some() {
                         reading
                     } else {
@@ -5905,6 +5901,61 @@ mod worker_determinism_tests {
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("TC-3303", "FR-162-AC-8", "FR-156")]
+    fn protocol_candidate_closure_keeps_b_alone_and_bringing_a_with_disabled_c() {
+        let location = |name: &str| {
+            Location::Protocol(fsl_eval::simulation::protocol::ProtocolLocation::Control(
+                ThreadPath::root(0).child("Main/Both", name, 0),
+            ))
+        };
+        let (a, b, c) = (location("A"), location("B"), location("C"));
+        let footprints = vec![
+            fsl_eval::simulation::Footprint {
+                reads: BTreeSet::new(),
+                writes: BTreeSet::from([a.clone()]),
+                enabling: BTreeSet::new(),
+            },
+            fsl_eval::simulation::Footprint {
+                reads: BTreeSet::new(),
+                writes: BTreeSet::from([b]),
+                enabling: BTreeSet::new(),
+            },
+            fsl_eval::simulation::Footprint {
+                reads: BTreeSet::from([a.clone()]),
+                writes: BTreeSet::new(),
+                enabling: BTreeSet::from([a, c]),
+            },
+        ];
+        let enabled = [true, true, false];
+        assert_eq!(
+            protocol_candidate(1, &enabled, &footprints),
+            [false, true, false]
+        );
+        assert_eq!(
+            protocol_candidate(0, &enabled, &footprints),
+            [true, false, true]
+        );
+
+        // The claim reads A's location, so the A-seeded candidate is visible;
+        // the fresh, proper B-seeded candidate is the selected ample set.
+        let visible = [true, false, false];
+        let selected = (0..enabled.len())
+            .filter(|seed| enabled[*seed])
+            .map(|seed| protocol_candidate(seed, &enabled, &footprints))
+            .filter_map(|candidate| {
+                let part: Vec<_> = candidate
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(index, member)| (*member && enabled[index]).then_some(index))
+                    .collect();
+                (part.len() == 1 && part.iter().all(|index| !visible[*index])).then_some(part)
+            })
+            .min_by_key(Vec::len)
+            .expect("one fresh invisible proper candidate");
+        assert_eq!(selected, [1]);
+    }
 
     #[test]
     #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-35")]
