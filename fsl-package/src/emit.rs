@@ -3604,7 +3604,9 @@ fn omissions(
 ) -> Result<Vec<(usize, OmittedNode)>, EmitRefusal> {
     let mut omitted: Vec<Option<OmissionCause>> = vec![None; candidates.order.len()];
     for (position, candidate) in candidates.values().enumerate() {
-        omitted[position] = if !candidate.form_is_supported(decodes) {
+        omitted[position] = if candidates.unwritten_clauses.contains(&candidate.key) {
+            Some(OmissionCause::NoClauseNode)
+        } else if !candidate.form_is_supported(decodes) {
             Some(OmissionCause::UnsupportedForm {
                 node_tag: candidate.node.node_tag(),
                 semantic_form: candidate.node.semantic_form(),
@@ -8707,6 +8709,8 @@ fn ir_decodes(tag: CheckedNodeTag, semantic_form: &str) -> bool {
 struct Candidates<'g> {
     order: Vec<Candidate<'g>>,
     index: HashMap<NodeKey, usize>,
+    // Original CW-05 compiler facts, consumed by the same omission closure.
+    unwritten_clauses: HashSet<NodeKey>,
 }
 
 struct InternedNode<'g> {
@@ -8726,7 +8730,11 @@ impl<'g> Candidates<'g> {
             .zip(&order)
             .map(|(position, candidate)| (candidate.key.clone(), position))
             .collect();
-        Self { order, index }
+        Self {
+            order,
+            index,
+            unwritten_clauses: HashSet::new(),
+        }
     }
 
     fn contains(&self, key: &NodeKey) -> bool {
@@ -8777,7 +8785,6 @@ fn candidates_of<'g>(
     let mut candidates: Vec<Candidate<'g>> = graph
         .semantic_graph()
         .nodes()
-        .filter(|node| !unwritten_clauses.contains(&node.key()))
         .map(|node| {
             let occurrences = recorded.remove(&node.key()).unwrap_or_default();
             Candidate::of(ids, foreign, &local, node, occurrences)
@@ -8898,7 +8905,9 @@ fn candidates_of<'g>(
         let at = candidates.partition_point(|existing| existing.key < candidate.key);
         candidates.insert(at, candidate);
     }
-    Ok(Candidates::new(candidates))
+    let mut candidates = Candidates::new(candidates);
+    candidates.unwritten_clauses = unwritten_clauses;
+    Ok(candidates)
 }
 
 /// The temporal profile the lock selects for the clock-reading control nodes
