@@ -274,7 +274,7 @@ fn component_slots(
 
 /// [`hold`] for a composition item: the ids of a component slot are held in
 /// the component's graph, every other id in `graph`.
-#[implements("FR-621-AC-17", "FR-621-AC-31")]
+#[implements("FR-621-AC-17", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_composition(
     value: &Value,
     graph: &WireGraph,

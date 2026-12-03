@@ -28,6 +28,7 @@ use filament_contract_model::{
     NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 /// Why a node id could not be converted.
@@ -1141,6 +1142,7 @@ pub fn check_component_key_package(
 /// Check the slot indices against the owning declaration's derived vector.
 /// Equality also binds each index to that declaration's component guarantee,
 /// rather than resolving an integer in a package's semantic graph.
+#[implements("FR-530-AC-10", "FR-1044-AC-15")]
 fn check_component_assumptions(key: &serde_json::Value, expected: &[usize]) -> Result<(), String> {
     let Some(carried) = key.pointer(ASSUMPTIONS) else {
         return if expected.is_empty() {
@@ -1173,6 +1175,7 @@ fn check_component_assumptions(key: &serde_json::Value, expected: &[usize]) -> R
 /// # Errors
 ///
 /// [`ComponentKeyRefusal`].
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
 pub fn component_key_structural(
     graph: &WireGraph,
     package: Option<&str>,
@@ -1202,6 +1205,7 @@ pub fn component_key_structural(
 /// # Errors
 ///
 /// The message of the first id that has no held form.
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
 pub fn component_key_held(
     graph: &WireGraph,
     key: &serde_json::Value,

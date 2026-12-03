@@ -6135,7 +6135,7 @@ fn refuse_clock_claim_items(
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
-#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,

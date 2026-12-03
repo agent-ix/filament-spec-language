@@ -997,6 +997,7 @@ fn held_scope<'a>(
 /// derived one) for an identity of another package than its component's,
 /// whose component package has no graph among `graphs`, or whose ids do not
 /// resolve in it.
+#[implements("FR-530-AC-8", "FR-530-AC-10")]
 fn resolve_held_slots(scope: &HeldScope<'_>, slots: &[Value]) -> Result<Vec<Value>, Fault> {
     use fsl_semantics::check::wire_id::{
         check_component_key_package, component_key_structural, key_holds_index_segment,

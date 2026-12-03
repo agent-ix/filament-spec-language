@@ -299,6 +299,7 @@ impl CompositionFacts {
     /// The declaration-derived peer slot indices for the slot at `at`
     /// (FSpec FR-491 "Assumption binding"); empty
     /// for a slot of another role.
+    #[implements("FR-530-AC-10")]
     fn assumed_at<'a>(&'a self, slots: &[SlotFacts], at: usize) -> &'a [usize] {
         let Some(slot) = slots.get(at) else {
             return &[];

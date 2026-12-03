@@ -596,6 +596,7 @@ fn proof_bound_wire(
 /// position in this request; `backend` is written only when the analyze
 /// request named one, since the named backend is part of request identity
 /// (FR-331 "Identity and validation").
+#[implements("FR-1044-AC-11")]
 fn request_item_wire(
     graph: &WireGraph,
     components: &BTreeMap<String, WireGraph>,
@@ -1827,6 +1828,7 @@ pub(crate) fn settle_record(
 /// request's `dependencies` carry. Assumptions remain the slot indices
 /// derived from this composition's declaration.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1044-AC-11", "FR-1044-AC-15")]
 fn component_premises(
     graphs: &BTreeMap<String, WireGraph>,
     packages: &fsl_semantics::check::ComponentPackages,
