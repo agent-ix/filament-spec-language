@@ -118,8 +118,8 @@ use fsl_eval::simulation::model::{
     ModelSystem,
 };
 use fsl_eval::simulation::protocol::{
-    protocol_constraints, FairnessOrigin, MemoryModel, ProtocolFairness, ProtocolState,
-    ProtocolSystem, ProtocolTransition,
+    protocol_constraints, visible as protocol_visible, AnchorName, ClaimReads, FairnessOrigin,
+    MemoryModel, ProtocolFairness, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
 use fsl_eval::simulation::ConstraintValue;
 use fsl_eval::simulation::StateKey;
@@ -1120,6 +1120,7 @@ where
             product,
             atom_reads,
             constraint_reads,
+            anchor_reads: product.anchor_reads.clone(),
             has_fairness: !run.fairness.is_empty(),
         };
         retained(run, product, &binding.group, Some(&ample), limits)
@@ -1826,6 +1827,9 @@ struct LassoSystem<'r, S: LiveSubject> {
     letters: &'r dyn ModelLetters,
     binding: &'r ModelInstance,
     atoms: Vec<EvaluatorFormulaNodeId>,
+    /// Protocol-anchor reads derived from the checked source atoms, or
+    /// unknown when an atom form has no supported anchor derivation.
+    anchor_reads: Option<BTreeSet<AnchorName>>,
     automaton: RefCell<PropertyAutomaton>,
     start: StateId,
     readings: RefCell<BTreeMap<(StateKey, bool), Reading>>,
@@ -2819,6 +2823,8 @@ where
     product: &'p LassoSystem<'r, ProtocolSystem<'s, M>>,
     atom_reads: BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
     constraint_reads: BTreeSet<fsl_eval::simulation::Location>,
+    /// Unknown anchor reads conservatively make every transition visible.
+    anchor_reads: Option<BTreeSet<AnchorName>>,
     has_fairness: bool,
 }
 
@@ -2866,13 +2872,18 @@ where
             self.product.binding,
             state.model.model(),
         ));
-        let visible: Vec<bool> = if read.is_empty() {
-            vec![true; all.len()]
-        } else {
-            footprints
-                .iter()
-                .map(|footprint| any_affects(&footprint.writes, &read))
-                .collect()
+        let visible: Vec<bool> = match self.anchor_reads.as_ref() {
+            Some(anchors) => {
+                let claim = ClaimReads {
+                    locations: read,
+                    anchors: anchors.clone(),
+                };
+                all.iter()
+                    .zip(&footprints)
+                    .map(|(transition, footprint)| protocol_visible(transition, footprint, &claim))
+                    .collect()
+            }
+            None => vec![true; all.len()],
         };
         let is_enabled: Vec<bool> = all
             .iter()
@@ -3762,6 +3773,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             Err(other) => return Err(LivenessRefusal::from(other).into()),
         };
         let atoms = automaton.atoms().to_vec();
+        let source_atoms: Vec<_> = atoms
+            .iter()
+            .map(|atom| SourceFormulaNodeId::from_arena_index(atom.index()))
+            .collect();
+        let anchor_reads = super::check::protocol_anchor_reads(self.clause, &source_atoms);
         let mut product = LassoSystem {
             system: self.system,
             #[cfg(feature = "engine-probe")]
@@ -3769,6 +3785,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             letters: self.letters,
             binding: &binding.instance,
             atoms,
+            anchor_reads,
             automaton: RefCell::new(automaton),
             start,
             readings: RefCell::new(BTreeMap::new()),

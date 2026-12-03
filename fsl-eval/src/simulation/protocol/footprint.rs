@@ -471,7 +471,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let after_attempt = self
             .program
             .settle_walk(super::program::Cursor::Exit(node))?;
-        if after_attempt.ends && !after_attempt.stops {
+        if after_attempt.ends {
             return Ok(global_footprint());
         }
         let model = self

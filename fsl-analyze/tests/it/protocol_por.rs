@@ -17,14 +17,16 @@ fn body(claim: &str) -> String {
         "pre LeftPre using v on M::ACell::inc {{ self.w = 0 }}\n\
          post IncPostA using v on M::ACell::inc {{ self.v - pre(self.v) = 1 }}\n\
          pre RightPre using v on M::BCell::inc {{ self.w = 1 }}\n\
+         pre WaitPre using v on M::ACell::touch {{ self.v = 1 }}\n\
          post IncPostB using v on M::BCell::inc {{ self.v - pre(self.v) = 1 }}\n\
          protocol Independent using pp over (k: M::ACell) on origin {{\
-           role left on M::ACell; role right on M::BCell;\
+           role left on M::ACell; role right on M::BCell; role waiting on M::ACell;\
            scheduling adversarial;\
            run sequence Main {{ parallel Both memory sc {{\
              branch l sequence L {{ attempt A by left on M::ACell::inc contracts [LeftPre, IncPostA] as (outA: Boolean) {{ true }}; event DoneA by left as (doneA: Boolean) {{ true }}; }}\
              branch r sequence R {{ attempt B by right on M::BCell::inc contracts [RightPre, IncPostB] as (outB: Boolean) {{ true }}; event DoneB by right as (doneB: Boolean) {{ true }}; }}\
-           }} join all [l, r]; }}\
+             branch wait sequence W {{ attempt C by waiting on M::ACell::touch contracts [WaitPre] as (outC: Boolean) {{ true }}; event DoneC by waiting as (doneC: Boolean) {{ true }}; }}\
+           }} join all [l, r, wait]; }}\
            finish Done as (done: Boolean) {{ true }};\
          }}\
          temporal StableA using t0 over (a: M::ACell) clock \"model-steps\" on origin {{ {claim} }}\n"
@@ -131,7 +133,7 @@ fn both_routes(claim: &str, reductions: Value) -> (Run, Run) {
             "subject": {"protocol": {
                 "protocol": "Independent",
                 "over": {"reference": {"population": format!("ix://{PACKAGE}/a_cells"), "key": "a"}},
-                "roles": {"left": binding(), "right": binding()},
+                "roles": {"left": binding(), "right": binding(), "waiting": binding()},
             }},
             "items": [{"claim": "StableA", "reductions": reductions}],
         }),
@@ -162,7 +164,7 @@ fn states(run: &Run) -> u64 {
 
 #[trace("TC-3303", "FR-162-AC-6", "FR-162-AC-7")]
 #[test]
-fn independent_protocol_attempts_are_reduced_on_source_and_package_routes() {
+fn independent_protocol_attempts_with_disabled_c_are_reduced_on_both_routes() {
     let (reduced_source, reduced_package) =
         both_routes("always holds(a.v <= 1)", json!({"partial_order": true}));
     let (full_source, full_package) = both_routes("always holds(a.v <= 1)", json!({}));
@@ -230,12 +232,9 @@ fn independent_protocol_refutations_replay_on_source_and_package_routes() {
         assert_eq!(prefix[1]["transition"]["step"], "attempt", "{item}");
         assert_eq!(prefix[1]["transition"]["node"], "Main/Both/r/R/B", "{item}");
         assert_eq!(prefix[2]["transition"]["step"], "attempt", "{item}");
-        assert!(
-            prefix[2]["transition"]["node"]
-                .as_str()
-                .expect("transition node")
-                .ends_with("/A"),
-            "attempt(A) is the first visible violation: {item}"
+        assert_eq!(
+            prefix[2]["transition"]["node"], "Main/Both/l/L/A",
+            "attempt(A) is the exact final transition in the full prefix: {item}"
         );
         assert_eq!(
             prefix[2]["transition"]["receiver"]["identity"], "61",

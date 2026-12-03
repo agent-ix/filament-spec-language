@@ -12,11 +12,11 @@ use std::collections::BTreeSet;
 
 use filament_exact::{ObjectReference, ValueType};
 use fsl_eval::automaton::translate;
-use fsl_eval::model_subject::{ProtocolSubject, RoleBinding};
-use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::model_subject::{ModelInstance, ProtocolSubject, RoleBinding};
+use fsl_eval::simulation::model::{ModelSystem, PopulationUniverse};
 use fsl_eval::simulation::protocol::{
-    visible, AnchorName, ClaimReads, ParallelInstance, ProtocolLocation, ProtocolState,
-    ProtocolSystem, ProtocolTransition, ReachRefusal, Sc, StepKind, ThreadPath,
+    visible, AnchorName, ClaimReads, ParallelInstance, PositionAnchor, ProtocolLocation,
+    ProtocolState, ProtocolSystem, ProtocolTransition, ReachRefusal, Sc, StepKind, ThreadPath,
 };
 use fsl_eval::simulation::{
     any_affects, independent, Footprint, Limit, Location, TransitionSystem,
@@ -26,12 +26,13 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use crate::fill::{
-    attempt, contracts, fill_unit, instance, key, model_subject, package, protocol, reachable,
-    sc_system, source_memory, Documents, Reached, PACKAGE,
+    attempt, contracts, document, fill_unit, instance, key, model_subject, package, package_over,
+    protocol, reachable, sc_system, source_memory, Documents, Reached, PACKAGE,
 };
 use crate::protocol_compensation as compensation;
 use crate::protocol_roles as roles;
 use crate::protocol_system::touch;
+use std::collections::BTreeMap;
 
 /// A unit checked over cells `keys`, each from `v = 0` and `w = 0`.
 struct Cells {
@@ -239,6 +240,18 @@ fn attempts_on_one_cell_are_dependent_and_on_two_cells_independent() {
     assert_eq!(over_d.locations, BTreeSet::from([field(&d, "v")]));
     assert!(!visible(a_on_c, &a, &over_d));
     assert!(visible(b_on_d, &b, &over_d));
+
+    let mixed_model_and_anchor = ClaimReads {
+        locations: over_d.locations.clone(),
+        anchors: BTreeSet::from([AnchorName::Operation(match a_on_c.anchor() {
+            PositionAnchor::Operation(operation) => operation.to_owned(),
+            _ => panic!("attempts carry operation anchors"),
+        })]),
+    };
+    assert!(
+        visible(a_on_c, &a, &mixed_model_and_anchor),
+        "a model read must not hide a matching protocol-operation anchor"
+    );
 }
 
 /// FR-162-AC-8 / TC-3303: the state-free protocol hook preserves the exact
@@ -251,24 +264,158 @@ fn attempts_on_one_cell_are_dependent_and_on_two_cells_independent() {
 fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let run = format!(
         "sequence Main {{ parallel Both {{ \
-         branch left sequence L {{ {} event DoneA by w as (doneA: Boolean) {{ true }}; }} \
-         branch right sequence R {{ {} event DoneB by w as (doneB: Boolean) {{ true }}; }} \
-         branch waiting sequence W {{ {} event DoneC by w as (doneC: Boolean) {{ true }}; }} }} \
+        branch left sequence L {{ {} event DoneA by left as (doneA: Boolean) {{ true }}; }} \
+         branch right sequence R {{ {} event DoneB by right as (doneB: Boolean) {{ true }}; }} \
+         branch waiting sequence W {{ {} event DoneC by waiting as (doneC: Boolean) {{ true }}; }} }} \
          join all [left, right, waiting]; }}",
-        attempt("A", "inc", "IncPre, IncPost", "a", "true"),
-        attempt("B", "inc", "IncPre, IncPost", "b", "true"),
-        attempt("C", "inc", "CPre, IncPost", "c", "true"),
+        "attempt A by left on M::ACell::inc contracts [APre, APost] as (a: Boolean) { true };",
+        "attempt B by right on M::BCell::setTwo contracts [BPre, BPost] as (b: Boolean) { true };",
+        "attempt C by waiting on M::ACell::touch contracts [CPre] as (c: Boolean) { true };",
     );
-    let unit = Cells::new(
-        &(contracts("self.v = 0")
-            + "pre CPre using v on M::Cell::inc { self.v = 1 }\n"
-            + &protocol("P", "", &run, "d")),
-        &["c", "d"],
-    );
-    let system = sc_system(&unit.subject("P"));
+    let text = "pre APre using v on M::ACell::inc { self.w = 0 }\n".to_owned()
+        + "post APost using v on M::ACell::inc { self.v - pre(self.v) = 1 }\n"
+        + "pre BPre using v on M::BCell::setTwo { self.w = 1 }\n"
+        + "post BPost using v on M::BCell::setTwo { self.v = 2 }\n"
+        + "pre CPre using v on M::ACell::touch { self.v = 1 }\n"
+        + &format!(
+            "protocol P using pp over (k: M::ACell) on origin {{\n\
+             role left on M::ACell; role right on M::BCell; role waiting on M::ACell;\n\
+             run {run}\nfinish Done as (d: Boolean) {{ true }};\n}}\n"
+        );
+    // Separate checked receiver types give the production chooser one A and
+    // one B identity while retaining the exact A(a.v)/B(b.v) AC footprints.
+    let mut domain: serde_json::Value = serde_json::from_slice(&document()).expect("domain");
+    let base_type = domain["types"]
+        .as_array()
+        .expect("types")
+        .iter()
+        .find(|ty| ty["identity"] == format!("ix://{PACKAGE}/Cell"))
+        .expect("Cell type")
+        .clone();
+    let base_population = domain["populations"]
+        .as_array()
+        .expect("populations")
+        .iter()
+        .find(|population| population["identity"] == format!("ix://{PACKAGE}/cells"))
+        .expect("cells population")
+        .clone();
+    fn replace_text(value: &mut serde_json::Value, from: &str, to: &str) {
+        match value {
+            serde_json::Value::String(text) => *text = text.replace(from, to),
+            serde_json::Value::Array(values) => {
+                values
+                    .iter_mut()
+                    .for_each(|value| replace_text(value, from, to));
+            }
+            serde_json::Value::Object(values) => {
+                values
+                    .values_mut()
+                    .for_each(|value| replace_text(value, from, to));
+            }
+            _ => {}
+        }
+    }
+    for (type_name, population_name) in [("ACell", "a_cells"), ("BCell", "b_cells")] {
+        let mut ty = base_type.clone();
+        replace_text(
+            &mut ty,
+            &format!("ix://{PACKAGE}/Cell"),
+            &format!("ix://{PACKAGE}/{type_name}"),
+        );
+        domain["types"].as_array_mut().expect("types").push(ty);
+        let mut population = base_population.clone();
+        replace_text(
+            &mut population,
+            &format!("ix://{PACKAGE}/cells"),
+            &format!("ix://{PACKAGE}/{population_name}"),
+        );
+        replace_text(
+            &mut population,
+            &format!("ix://{PACKAGE}/Cell"),
+            &format!("ix://{PACKAGE}/{type_name}"),
+        );
+        domain["populations"]
+            .as_array_mut()
+            .expect("populations")
+            .push(population);
+    }
+    let domain = serde_json::to_vec(&domain).expect("domain serializes");
+    let mut documents = Documents {
+        packages: fsl_semantics::model::intake::package_input([domain.as_slice()])
+            .expect("checked domain package"),
+        snapshots: BTreeMap::new(),
+    };
+    let snapshot = serde_json::json!({
+        "format": "filament.state.snapshot/v1",
+        "identity": {"authority": "test", "identity": "s0"},
+        "observation": "current", "model": {"identity": PACKAGE},
+        "anchor": {"kind": "initialization", "name": "start"},
+        "populations": [
+            {"population": format!("ix://{PACKAGE}/a_cells"), "complete": true,
+             "objects": [{"key": "c", "type": format!("ix://{PACKAGE}/ACell"),
+               "fields": {"v": {"integer": "0"}, "w": {"integer": "0"}}}]},
+            {"population": format!("ix://{PACKAGE}/b_cells"), "complete": true,
+             "objects": [{"key": "d", "type": format!("ix://{PACKAGE}/BCell"),
+               "fields": {"v": {"integer": "0"}, "w": {"integer": "1"}}}]},
+            {"population": format!("ix://{PACKAGE}/idles"), "complete": true, "objects": []}
+        ]
+    });
+    let snapshot = serde_json::to_vec(&snapshot).expect("snapshot serializes");
+    let initial = fsl_semantics::model::observation::document_reference(&snapshot)
+        .expect("snapshot reference");
+    documents.snapshots.insert(initial.clone(), snapshot);
+    let checked = package_over(domain, "package", "", &text);
+    let mut model = model_subject(&checked, &documents, vec![initial], &[]);
+    model.simulation.universes = vec![
+        PopulationUniverse {
+            population: key("a_cells"),
+            keys: vec!["c".to_owned()],
+        },
+        PopulationUniverse {
+            population: key("b_cells"),
+            keys: vec!["d".to_owned()],
+        },
+        PopulationUniverse {
+            population: key("idles"),
+            keys: Vec::new(),
+        },
+    ];
+    let subject = ProtocolSubject {
+        model,
+        protocol: "P".to_owned(),
+        over: ModelInstance {
+            population: key("a_cells"),
+            key: "c".to_owned(),
+        },
+        roles: ["left", "right", "waiting"]
+            .into_iter()
+            .map(|role| RoleBinding {
+                role: role.to_owned(),
+                model: PACKAGE.to_owned(),
+            })
+            .collect(),
+        capacities: Vec::new(),
+        memory: source_memory(&checked, "P"),
+    };
+    let system = sc_system(&subject);
     let reached = reachable(&system);
     let at = forked(&system, &reached);
-    let (c, d) = (cell(&system, "c"), cell(&system, "d"));
+    let (c, d) = (
+        system
+            .model()
+            .object_reference(&key("ACell"), "c")
+            .expect("ACell receiver c"),
+        system
+            .model()
+            .object_reference(&key("BCell"), "d")
+            .expect("BCell receiver d"),
+    );
+    let model_field = |object: &ObjectReference, ty: &str, name: &str| Location::Field {
+        object: object.clone(),
+        field: key(&format!("{ty}/{name}")),
+    };
+    let a_v = model_field(&c, "ACell", "v");
+    let b_v = model_field(&d, "BCell", "v");
     let identities = system
         .transition_identities(&reached[at].state)
         .expect("enabled and disabled identities");
@@ -302,8 +449,8 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
         );
         matching.remove(0)
     };
-    let a_writes = BTreeSet::from([field(&c, "v")]);
-    let b_writes = BTreeSet::from([field(&d, "v")]);
+    let a_writes = BTreeSet::from([a_v.clone()]);
+    let b_writes = BTreeSet::from([b_v.clone()]);
     let a = footprint("A", &a_writes);
     let b = footprint("B", &b_writes);
     let mut c_matches: Vec<_> = identities
@@ -311,7 +458,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
         .filter(|identity| identity.node().is_some_and(|_| last(identity) == "C"))
         .filter_map(|identity| {
             let footprint = system.por_footprint(identity).expect("static footprint");
-            (footprint.enabling.contains(&field(&c, "v"))).then_some((identity, footprint))
+            (footprint.enabling.contains(&a_v)).then_some((identity, footprint))
         })
         .collect();
     assert_eq!(c_matches.len(), 1, "one disabled C on c");
@@ -319,7 +466,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let thread = c_identity.thread().expect("C has a thread");
     assert_eq!(
         field_locations(&c_footprint.enabling),
-        BTreeSet::from([field(&c, "v")])
+        BTreeSet::from([a_v.clone()])
     );
     assert_eq!(
         c_footprint
@@ -337,10 +484,108 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             .filter(|location| matches!(location, Location::Membership { .. }))
             .cloned()
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from([member(&c)])
+        BTreeSet::from([Location::Membership {
+            population: key("a_cells"),
+            object: c.clone(),
+        }])
     );
     assert!(any_affects(&a.writes, &c_footprint.enabling));
     assert!(!any_affects(&b.writes, &c_footprint.enabling));
+
+    let mut enabled = reached[at]
+        .steps
+        .iter()
+        .map(|(transition, _)| transition.clone())
+        .collect::<Vec<_>>();
+    enabled.sort();
+    enabled.dedup();
+    let selected = fsl_analyze::model_check::choose_protocol_ample_for_test(
+        &system,
+        &reached[at].state,
+        &enabled,
+        ClaimReads {
+            locations: BTreeSet::from([a_v]),
+            anchors: BTreeSet::new(),
+        },
+        &|_| true,
+    )
+    .expect("the production chooser forms an ample set");
+    let identity_footprints = identities
+        .iter()
+        .map(|identity| {
+            (
+                identity,
+                system.por_footprint(identity).expect("static footprint"),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        selected.iter().map(last).collect::<Vec<_>>(),
+        ["B"],
+        "fresh B is the selected proper ample set; A brings disabled C; enabled={enabled:?}; identities={identity_footprints:#?}"
+    );
+    let a_transition = enabled
+        .iter()
+        .find(|transition| transition.node().is_some_and(|node| node.ends_with("/A")))
+        .expect("enabled attempt A");
+    let a_operation = match a_transition.anchor() {
+        PositionAnchor::Operation(operation) => operation.to_owned(),
+        _ => panic!("attempt A carries an operation anchor"),
+    };
+    let mixed_claim_selection = fsl_analyze::model_check::choose_protocol_ample_for_test(
+        &system,
+        &reached[at].state,
+        &enabled,
+        ClaimReads {
+            locations: BTreeSet::from([b_v]),
+            anchors: BTreeSet::from([AnchorName::Operation(a_operation)]),
+        },
+        &|_| true,
+    )
+    .expect("the production chooser handles mixed model and anchor reads");
+    assert_eq!(
+        mixed_claim_selection.len(),
+        enabled.len(),
+        "mixed model and protocol-anchor reads make both matching transitions visible"
+    );
+}
+
+/// FR-162-AC-8: an attempt followed by a guarded settling choice can either
+/// end its branch or reach another step. Its state-free footprint must cover
+/// the shared disposition effect of the ending arm, even though another arm
+/// stops at an event.
+#[trace("TC-3303", "FR-162-AC-8", "FR-216-AC-5")]
+#[test]
+fn por_footprint_is_global_when_conditional_settling_can_end() {
+    let run = format!(
+        "sequence Main {{ parallel Both {{ \
+         branch work sequence Work {{ {} choice Decide by w visible () {{ \
+         case end when {{ true }} sequence End {{ }} \
+         case next when {{ false }} sequence Next {{ \
+         event Done by w as (done: Boolean) {{ true }}; }} }} }} \
+         branch other sequence Other {{ event OtherDone by w as (other: Boolean) {{ true }}; }} }} \
+         join all [work, other]; }}",
+        attempt("A", "inc", "IncPre, IncPost", "c", "true"),
+    );
+    let unit = Cells::new(
+        &(contracts("self.v = 0") + &protocol("P", "", &run, "true")),
+        &["c"],
+    );
+    let system = sc_system(&unit.subject("P"));
+    let reached = reachable(&system);
+    let at = forked(&system, &reached);
+    let identities = system
+        .transition_identities(&reached[at].state)
+        .expect("attempt identity");
+    let attempt = identities
+        .iter()
+        .find(|identity| identity.kind() == StepKind::Attempt && last(identity) == "A")
+        .expect("enabled attempt A");
+
+    let footprint = system.por_footprint(attempt).expect("static POR footprint");
+    let global = Location::Protocol(ProtocolLocation::Global);
+    assert!(footprint.writes.contains(&global), "{footprint:?}");
+    assert!(footprint.reads.contains(&global), "{footprint:?}");
 }
 
 /// FR-216-AC-2: in ADR-027 §7, `fork(Both)` writes `ctl` of the root,

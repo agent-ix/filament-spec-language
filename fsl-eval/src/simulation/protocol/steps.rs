@@ -143,6 +143,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// expansion contains only enabled steps; the POR candidate also needs
     /// the disabled attempts whose enabling footprints an enabled step may
     /// affect.
+    #[implements("FR-162-AC-8")]
     pub fn transition_identities(
         &self,
         state: &ProtocolState<M>,

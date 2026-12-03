@@ -104,10 +104,10 @@ use fsl_eval::simulation::model::{
     ModelFinding, ModelSimState, ModelSystem, TerminalClass,
 };
 use fsl_eval::simulation::protocol::{
-    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound, Capacities,
-    DataRace, MemoryModel, PackageProtocolProgram, ProtocolFairnessError, ProtocolRefusal,
-    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
-    WeakAccessShape,
+    check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
+    visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
+    PackageProtocolProgram, ProtocolFairnessError, ProtocolRefusal, ProtocolState, ProtocolSystem,
+    ProtocolTransition, Sc, SubjectMemory, UnboundCapacity, WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -128,7 +128,9 @@ use fsl_replay::{
     ReductionCause, RunStats, Step as FoldStep, SymmetryRefusal, TemporalCounterexample,
     Translation, UndecidedCause, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_semantics::check::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
+use fsl_semantics::check::{
+    Activation, CaptureSite, CheckedTemporalClause, FormulaNode, FormulaNodeId, TemporalProfile,
+};
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 use smallvec::SmallVec;
@@ -453,6 +455,9 @@ enum Item<'a> {
         protocol_fairness: Vec<filament_checked::model::protocol::CheckedProtocolFairness>,
         /// The `holds` atom each letter atom reads: atom `i` is `atoms[i]`.
         atoms: Vec<FormulaNodeId>,
+        /// Anchor reads derived from each checked atom; `None` when an atom
+        /// form has no supported anchor-read derivation.
+        anchor_reads: Option<BTreeSet<AnchorName>>,
         /// The atom true where a guarded `on each` clause's `when`
         /// condition holds.
         when: Option<Atom>,
@@ -2810,6 +2815,9 @@ struct ProtocolAmple<'r, 'a, M: MemoryModel + Sync> {
     atom_reads: BTreeSet<fsl_semantics::check::footprint::SymbolicLocation>,
     bindings: Vec<ModelInstance>,
     constraint_reads: BTreeSet<Location>,
+    /// `None` means the item's protocol-anchor reads could not be ruled out;
+    /// chooser visibility then conservatively includes every transition.
+    anchor_reads: Option<BTreeSet<AnchorName>>,
     has_fairness: bool,
 }
 
@@ -2863,16 +2871,21 @@ where
                 state.model(),
             ));
         }
-        // ModelLetters exposes model-location reads. It does not expose
-        // protocol-position anchors, so an empty model read set is treated
-        // as visible everywhere, preserving soundness for anchor-only items.
-        let visible: Vec<bool> = if read.is_empty() {
-            vec![true; all.len()]
-        } else {
-            footprints
-                .iter()
-                .map(|footprint| any_affects(&footprint.writes, &read))
-                .collect()
+        // ModelLetters' checked holds footprints are model locations. Protocol
+        // anchor reads are carried separately so a mixed claim cannot hide an
+        // anchor-changing transition behind a non-empty model read set.
+        let visible: Vec<bool> = match self.anchor_reads.as_ref() {
+            Some(anchors) => {
+                let claim = ClaimReads {
+                    locations: read,
+                    anchors: anchors.clone(),
+                };
+                all.iter()
+                    .zip(&footprints)
+                    .map(|(transition, footprint)| protocol_visible(transition, footprint, &claim))
+                    .collect()
+            }
+            None => vec![true; all.len()],
         };
         let is_enabled: Vec<bool> = all
             .iter()
@@ -2904,6 +2917,32 @@ where
         });
         Ok(chosen)
     }
+}
+
+/// Calls the production protocol ample chooser with explicit checked reads
+/// and successor freshness. Used by focused integration tests of disabled
+/// attempt closure.
+#[cfg(feature = "test-support")]
+pub fn choose_protocol_ample_for_test<M>(
+    system: &ProtocolSystem<'_, M>,
+    state: &ProtocolState<M>,
+    enabled: &[ProtocolTransition],
+    claim: ClaimReads,
+    fresh: &dyn Fn(&ProtocolTransition) -> bool,
+) -> Result<Vec<ProtocolTransition>, ExpansionStop>
+where
+    M: MemoryModel + Sync,
+    M::Component: Send + Sync,
+{
+    let ample = ProtocolAmple {
+        system,
+        atom_reads: BTreeSet::new(),
+        bindings: Vec::new(),
+        constraint_reads: claim.locations,
+        anchor_reads: Some(claim.anchors),
+        has_fairness: false,
+    };
+    Chooser::choose(&ample, state, enabled, fresh)
 }
 
 #[implements("FR-162-AC-8")]
@@ -2944,11 +2983,12 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
-    let (atom_reads, bindings, fairness) = match item {
+    let (atom_reads, bindings, fairness, anchor_reads) = match item {
         Item::Clause {
             bindings,
             letters,
             atoms,
+            anchor_reads,
             when,
             captured,
             fairness,
@@ -2974,9 +3014,12 @@ where
                 reads,
                 bindings.clone(),
                 !fairness.is_empty() || !protocol_fairness.is_empty(),
+                anchor_reads.clone(),
             )
         }
-        _ => (BTreeSet::new(), Vec::new(), false),
+        // Non-clause items do not provide checked holds atoms from which the
+        // absence of anchor reads can be established.
+        _ => (BTreeSet::new(), Vec::new(), false, None),
     };
     let constraint_reads = constraint
         .map(|name| system.model().constraint_reads(name))
@@ -2988,8 +3031,30 @@ where
         atom_reads,
         bindings,
         constraint_reads,
+        // Protocol fairness (the other source of anchor observations)
+        // disables POR through `fairness` above.
+        anchor_reads,
         has_fairness: fairness,
     })
+}
+
+/// Derive the protocol-anchor reads of the checked atoms used by the model
+/// checker. Constants and `holds` expressions are model-state atoms; an
+/// aggregate or any other atom form has no anchor derivation here.
+#[implements("FR-162-AC-8")]
+pub(super) fn protocol_anchor_reads(
+    clause: &CheckedTemporalClause,
+    atoms: &[FormulaNodeId],
+) -> Option<BTreeSet<AnchorName>> {
+    atoms
+        .iter()
+        .all(|atom| {
+            matches!(
+                clause.formula().nodes().get(atom.index()),
+                Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. })
+            )
+        })
+        .then(BTreeSet::new)
 }
 
 /// The inputs of ample-set choice for `item` over `system` under the state
@@ -3241,16 +3306,19 @@ fn prepare(
         Activation::Origin => closure_shape(&evaluator_clause).map(|(_, upper, _)| upper),
         Activation::Each { .. } => None,
     };
+    let atoms: Vec<_> = automaton
+        .atoms()
+        .iter()
+        .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
+        .collect();
+    let anchor_reads = protocol_anchor_reads(clause, &atoms);
     let prepared = Item::Clause {
         bindings: Vec::new(),
         letters,
         fairness: clause.fairness().to_vec(),
         protocol_fairness: evaluator_clause.protocol_fairness().to_vec(),
-        atoms: automaton
-            .atoms()
-            .iter()
-            .map(|atom| FormulaNodeId::from_arena_index(atom.index()))
-            .collect(),
+        atoms,
+        anchor_reads,
         when: automaton.when(),
         captured: clause.capture_site(),
         live: automaton.live(),
@@ -4015,6 +4083,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-162-AC-6", "FR-162-AC-7")]
     fn decide_inner(
         &mut self,
         instances: &[Instance],
@@ -5905,61 +5974,6 @@ mod worker_determinism_tests {
     use fsl_replay::{ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome};
     use fsl_route::reductions::Reductions;
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("TC-3303", "FR-162-AC-8", "FR-156")]
-    fn protocol_candidate_closure_keeps_b_alone_and_bringing_a_with_disabled_c() {
-        let location = |name: &str| {
-            Location::Protocol(fsl_eval::simulation::protocol::ProtocolLocation::Control(
-                fsl_eval::simulation::protocol::ThreadPath::root(0).child("Main/Both", name, 0),
-            ))
-        };
-        let (a, b, c) = (location("A"), location("B"), location("C"));
-        let footprints = vec![
-            fsl_eval::simulation::Footprint {
-                reads: BTreeSet::new(),
-                writes: BTreeSet::from([a.clone()]),
-                enabling: BTreeSet::new(),
-            },
-            fsl_eval::simulation::Footprint {
-                reads: BTreeSet::new(),
-                writes: BTreeSet::from([b]),
-                enabling: BTreeSet::new(),
-            },
-            fsl_eval::simulation::Footprint {
-                reads: BTreeSet::from([a.clone()]),
-                writes: BTreeSet::new(),
-                enabling: BTreeSet::from([a, c]),
-            },
-        ];
-        let enabled = [true, true, false];
-        assert_eq!(
-            protocol_candidate(1, &enabled, &footprints),
-            [false, true, false]
-        );
-        assert_eq!(
-            protocol_candidate(0, &enabled, &footprints),
-            [true, false, true]
-        );
-
-        // The claim reads A's location, so the A-seeded candidate is visible;
-        // the fresh, proper B-seeded candidate is the selected ample set.
-        let visible = [true, false, false];
-        let selected = (0..enabled.len())
-            .filter(|seed| enabled[*seed])
-            .map(|seed| protocol_candidate(seed, &enabled, &footprints))
-            .filter_map(|candidate| {
-                let part: Vec<_> = candidate
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, member)| (*member && enabled[index]).then_some(index))
-                    .collect();
-                (part.len() == 1 && part.iter().all(|index| !visible[*index])).then_some(part)
-            })
-            .min_by_key(Vec::len)
-            .expect("one fresh invisible proper candidate");
-        assert_eq!(selected, [1]);
-    }
 
     #[test]
     #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-35")]
