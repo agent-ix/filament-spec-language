@@ -48,6 +48,13 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "certificate_check"
+path = "fuzz_targets/certificate_check.rs"
+test = false
+doc = false
+bench = false
+
 [lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
@@ -58,6 +65,13 @@ all = "deny"
 [[bin]]
 name = "temporal_trace"
 path = "fuzz_targets/temporal_trace.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "protocol_source"
+path = "fuzz_targets/protocol_source.rs"
 test = false
 doc = false
 bench = false

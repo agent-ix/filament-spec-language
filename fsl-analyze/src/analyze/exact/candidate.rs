@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::exact_probabilistic::{action_steps, policy_action, ProbStateId};
-use filament_exact::Integer;
 use fsl_replay::ProbabilityKeyAdmission;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -94,7 +93,7 @@ impl<'a> CandidateBudget<'a> {
     }
 }
 
-#[implements("FR-203-AC-29")]
+#[implements("FR-203-AC-29", "FR-201-AC-44", "FSpec-FR-412-AC-45")]
 pub(super) fn values(
     product: &ProbProduct,
     bindings: &[fsl_replay::ClaimBinding],
@@ -113,10 +112,6 @@ pub(super) fn values(
     if bindings.is_empty() {
         for (state, value) in product.states.iter().zip(values) {
             let ExtRational::Finite(value) = value else {
-                rows.push(ExactProbabilityValue {
-                    state: budget.key(None, &state.model)?,
-                    value: Rational::from_integer(Integer::from(0_i64)),
-                });
                 continue;
             };
             budget.reserve(rational_bytes(value))?;
@@ -159,10 +154,6 @@ pub(super) fn values(
                     continue;
                 }
                 let ExtRational::Finite(value) = value else {
-                    rows.push(ExactProbabilityValue {
-                        state: budget.key(Some(&binding.reference), &state.model)?,
-                        value: Rational::from_integer(Integer::from(0_i64)),
-                    });
                     continue;
                 };
                 budget.reserve(rational_bytes(value))?;

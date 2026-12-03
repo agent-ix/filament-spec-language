@@ -453,13 +453,28 @@ pub(crate) fn package_over_with_mode(
     body: &str,
     mode: CheckMode,
 ) -> CheckedPackage {
-    let graph = declarations_over(document, package_name, profiles, body)
+    package_source_over(
+        document,
+        package_name,
+        &unit_text_with(profiles, body),
+        mode,
+    )
+}
+
+/// Compile exact source bytes against the supplied domain package.
+pub(crate) fn package_source_over(
+    document: Vec<u8>,
+    package_name: &str,
+    text: &str,
+    mode: CheckMode,
+) -> CheckedPackage {
+    let graph = declarations_from_source(document, package_name, text)
         .check(
             mode,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
-        .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
+        .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
     CheckedPackage::link(graph)
 }
 
@@ -499,8 +514,15 @@ fn declarations_over(
     profiles: &str,
     body: &str,
 ) -> PackageDeclarations {
+    declarations_from_source(document, package_name, &unit_text_with(profiles, body))
+}
+
+fn declarations_from_source(
+    document: Vec<u8>,
+    package_name: &str,
+    text: &str,
+) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let text = unit_text_with(profiles, body);
     let packages = package_input([document.as_slice()]).unwrap();
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,

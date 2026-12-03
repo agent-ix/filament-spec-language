@@ -895,6 +895,24 @@ pub enum PlanStopCause {
     FamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
+impl PlanStopCause {
+    /// Preserve a semantic family cause in the planning result.
+    #[implements("FR-090-AC-27")]
+    pub(crate) fn from_family_incomplete(
+        cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
+    ) -> Self {
+        Self::FamilySemanticIncomplete(cause)
+    }
+}
+
+/// Map the shared clause outcome into this route's family-incomplete stop.
+#[implements("FR-090-AC-27")]
+pub(crate) fn family_incomplete_stop(
+    outcome: &fsl_eval::simulation::model::ClauseOutcome,
+) -> Option<PlanStopCause> {
+    outcome.map_family_incomplete(|cause| PlanStopCause::from_family_incomplete(cause.clone()))
+}
+
 /// The search and objective-exclusion counts (FSpec FR-801, FR-802).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PlanExplored {
@@ -1194,7 +1212,7 @@ pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 .to_owned(),
         },
         RuleStop::Cancelled(cause) => PlanStopCause::Cancelled(cause),
-        RuleStop::FamilyIncomplete(cause) => PlanStopCause::FamilySemanticIncomplete(cause),
+        RuleStop::FamilyIncomplete(cause) => PlanStopCause::from_family_incomplete(cause),
     }
 }
 
@@ -1591,7 +1609,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &outcome {
                         fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(_) => {
                             // A contract with no value is no disabled
@@ -1611,9 +1629,11 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
-                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(cause) => Err(
-                            Stop::Cause(PlanStopCause::FamilySemanticIncomplete(cause.clone())),
-                        ),
+                        fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
+                            Err(Stop::Cause(family_incomplete_stop(&outcome).expect(
+                                "family-incomplete outcome maps to a semantic stop",
+                            )))
+                        }
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean
@@ -1788,7 +1808,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             if self.undefined.is_none() {
                                 self.state_key(state).map(|key| {
@@ -1805,8 +1825,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
                             }))
                         }
-                        ClauseOutcome::FamilyIncomplete(cause) => Err(Stop::Cause(
-                            PlanStopCause::FamilySemanticIncomplete(cause.clone()),
+                        ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
+                            family_incomplete_stop(&outcome)
+                                .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)

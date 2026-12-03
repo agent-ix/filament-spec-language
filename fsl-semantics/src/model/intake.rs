@@ -52,8 +52,8 @@ use agent_ix_extraction_frontend::{
     assemble, extract, is_blocked, lower_bundle, resolve, validate, Bundle, Diagnostic, Envelope,
     ModuleManifest, Refusal,
 };
-use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use agent_ix_semantic_ir::json::{Json, ReadLimits};
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use serde_json::Value;
 
 use crate::model::domain_package::{
@@ -659,7 +659,7 @@ pub struct PackageDocument {
 
 #[derive(Default)]
 struct SemanticReadIndex {
-    reference_types: HashSet<String>,
+    reference_types: HashSet<DeclarationKey>,
     option_inners: HashMap<String, String>,
     member_options: HashMap<String, OwnedMemberOption>,
 }
@@ -673,6 +673,7 @@ impl SemanticReadIndex {
     #[implements("NFR-141-AC-5")]
     fn from_bundle(bundle: &Json) -> Option<Self> {
         let document = agent_ix_semantic_ir::rules::Document::read(bundle)?;
+        let package_identity = bundle.get("package")?.get("identity")?.as_str()?;
         let mut index = Self::default();
         for definition in document.types {
             let Some(identity) = definition.get("identity").and_then(Json::as_str) else {
@@ -683,7 +684,9 @@ impl SemanticReadIndex {
                 Some(agent_ix_semantic_ir::rules::Resolved::Node(node))
                     if node.get("kind").and_then(Json::as_str) == Some("reference")
             ) {
-                index.reference_types.insert(identity.to_owned());
+                index
+                    .reference_types
+                    .insert(declaration_key(package_identity, identity));
             }
             if let Some(inner) = document.option_inner(identity) {
                 index
@@ -7064,7 +7067,13 @@ fn read_type_node(
             }
         }
         let target = ctx.str_field("target")?;
-        if semantic.is_some_and(|index| index.reference_types.contains(target)) {
+        let target_key =
+            type_identity_segment(package, target).map(|_| declaration_key(package, target));
+        if semantic.is_some_and(|index| {
+            target_key
+                .as_ref()
+                .is_some_and(|target| index.reference_types.contains(target))
+        }) {
             return Err(ctx
                 .malformed_in(
                     "target",

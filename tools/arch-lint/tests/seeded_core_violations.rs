@@ -11,17 +11,13 @@ use std::process::{Command, Output};
 
 use ix_trace_rs::trace;
 
-const CORE: [&str; 9] = [
-    "fsl-foundation",
-    "fsl-cst",
-    "fsl-source",
-    "fsl-forms",
-    "fsl-semantics",
-    "fsl-package",
-    "fsl-eval",
-    "fsl-route",
-    "fsl-replay",
-];
+fn core_crates() -> Vec<String> {
+    arch_lint::layering::Policy::parse(include_str!("../../../spec/architecture/layering.toml"))
+        .expect("valid repository policy")
+        .core_crates()
+        .map(str::to_owned)
+        .collect()
+}
 
 /// `(crate, dependency)` edges of a clean core, none above the core.
 const CLEAN_EDGES: [(&str, &str); 3] = [
@@ -47,7 +43,13 @@ fn stub_workspace(extra_edges: &[(&str, &str)]) -> tempfile::TempDir {
 fn stub_workspace_with(extra_crates: &[&str], extra_edges: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temp dir");
     let root = dir.path().join("fsl");
-    let mut members: Vec<&str> = CORE.to_vec();
+    write(
+        &root,
+        "spec/architecture/layering.toml",
+        include_str!("../../../spec/architecture/layering.toml"),
+    );
+    let core = core_crates();
+    let mut members: Vec<&str> = core.iter().map(String::as_str).collect();
     members.push("fsl-analyze");
     let list: Vec<String> = members.iter().map(|name| format!("\"{name}\"")).collect();
     write(
@@ -264,4 +266,32 @@ fn every_seeded_ambient_category_fails_and_exclusions_pass() {
     write(&root(&dir), "fsl-eval/src/lib.rs", AMBIENT_EXCLUSIONS);
     let output = qualified_core(&root(&dir));
     assert_eq!(output.status.code(), Some(0), "{}", stdout(&output));
+}
+
+#[trace("FR-059-AC-12", "FR-284-AC-1")]
+#[test]
+fn qualified_core_membership_is_read_from_the_runtime_policy() {
+    let dir = stub_workspace(&[("fsl-eval", "fsl-analyze")]);
+    let root = root(&dir);
+    let denied = qualified_core(&root);
+    assert_eq!(denied.status.code(), Some(1), "{}", stdout(&denied));
+    assert!(
+        stdout(&denied).contains("(fsl-eval, fsl-analyze)"),
+        "{}",
+        stdout(&denied)
+    );
+    let path = root.join("spec/architecture/layering.toml");
+    let policy = fs::read_to_string(&path).unwrap();
+    let changed = policy.replace(
+        "name = \"fsl-analyze\"\nlayer = \"A\"\ncore = false",
+        "name = \"fsl-analyze\"\nlayer = \"A\"\ncore = true",
+    );
+    assert_ne!(
+        policy, changed,
+        "fixture must change qualified-core membership"
+    );
+    fs::write(path, changed).unwrap();
+    let admitted = qualified_core(&root);
+    assert_eq!(admitted.status.code(), Some(0), "{}", stdout(&admitted));
+    assert!(stdout(&admitted).contains("Direction: PASS"));
 }

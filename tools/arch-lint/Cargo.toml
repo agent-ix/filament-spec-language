@@ -21,6 +21,10 @@ path = "lib.rs"
 name = "arch-lint"
 path = "main.rs"
 
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
 [dependencies]
 serde_json = { version = "1.0.151" }
 serde = { version = "1.0.228", features = ["derive"] }
