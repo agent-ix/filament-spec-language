@@ -349,6 +349,8 @@ fn execute_configured(
         Option<qualification::ParityRunner<'_>>,
     ) -> Result<qualification::Execution>,
 ) -> Result<qualification::Execution> {
+    #[cfg(not(feature = "test-support"))]
+    let _ = inputs;
     #[cfg(feature = "test-support")]
     let replacement = inputs.matrix.as_deref();
     #[cfg(not(feature = "test-support"))]
