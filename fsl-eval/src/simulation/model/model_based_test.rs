@@ -4823,6 +4823,7 @@ fn temporal_result(
             states: &states,
             node,
             capture_values: BTreeMap::new(),
+            selected_activation: None,
         };
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {
@@ -4968,6 +4969,7 @@ pub fn read_clause(
             states,
             node,
             capture_values: BTreeMap::new(),
+            selected_activation: None,
         };
         let outcome = if closed
             && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
@@ -5023,6 +5025,8 @@ struct ModelTemporalLetters<'l, 's, 'a> {
     node: &'l TemporalClauseNode,
     /// Capture values fixed at each origin or activating position.
     capture_values: BTreeMap<u64, Vec<Value>>,
+    /// The on-each activation whose captures subsequent atoms read.
+    selected_activation: Option<u64>,
 }
 
 impl ModelTemporalLetters<'_, '_, '_> {
@@ -5058,8 +5062,10 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
             fsl_semantics::source::CaptureSite::Origin => 0,
-            fsl_semantics::source::CaptureSite::Never
-            | fsl_semantics::source::CaptureSite::Activations => position.index(),
+            fsl_semantics::source::CaptureSite::Never => position.index(),
+            fsl_semantics::source::CaptureSite::Activations => {
+                self.selected_activation.unwrap_or_else(|| position.index())
+            }
         };
         let captures = self
             .capture_values
@@ -5095,6 +5101,24 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
             .map_err(crate::temporal::LetterStop::from)?;
         self.capture_values.insert(position.index(), values);
         Ok(reading)
+    }
+
+    #[implements("FSpec-FR-803-AC-2")]
+    fn select_activation(
+        &mut self,
+        activation: crate::temporal::TemporalPosition,
+    ) -> Result<(), crate::temporal::LetterStop> {
+        let position = activation.index();
+        if !self.capture_values.contains_key(&position) {
+            return Err(crate::temporal::LetterStop::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-based-test",
+                    "captured-activation-has-retained-values",
+                ),
+            ));
+        }
+        self.selected_activation = Some(position);
+        Ok(())
     }
 
     fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {

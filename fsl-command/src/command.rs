@@ -917,11 +917,18 @@ pub enum RunCause {
         /// Why the member is refused.
         reason: String,
     },
-    /// A well-typed source objective whose numeric planning family is unavailable.
+    /// A well-typed plan source form whose supported evaluator cannot
+    /// completely construct its candidate set.
     #[error("{}", .diagnostic.message)]
     SynthesisUnsupported {
         /// The refusal at the authored objective expression.
         diagnostic: Box<Diagnostic>,
+        /// The unbuilt feature, when FR-272 requires it in the typed cause.
+        feature: Option<String>,
+        /// The owning declaration, when FR-272 requires it in the typed cause.
+        declaration: Option<String>,
+        /// The exact selected profile, when FR-272 requires it in the typed cause.
+        profile: Option<String>,
     },
     /// The original typed admission defect of the authored initial snapshot.
     #[error("initial snapshot {file} refused: {}/{}", .record.catalog.code(), .record.catalog.cause())]
@@ -1717,7 +1724,23 @@ impl RunError {
                     ),
                 ])
             }
-            RunCause::SynthesisUnsupported { diagnostic, .. } => {
+            RunCause::SynthesisUnsupported {
+                diagnostic,
+                feature,
+                declaration,
+                profile,
+            } => {
+                let details = feature
+                    .as_ref()
+                    .zip(declaration.as_ref())
+                    .zip(profile.as_ref())
+                    .map(|((feature, declaration), profile)| {
+                        serde_json::Map::from_iter([
+                            ("feature".to_owned(), serde_json::json!(feature)),
+                            ("declaration".to_owned(), serde_json::json!(declaration)),
+                            ("profile".to_owned(), serde_json::json!(profile)),
+                        ])
+                    });
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some("not-yet-implemented"),
@@ -1727,7 +1750,8 @@ impl RunError {
                             span: diagnostic.span,
                         }),
                         diagnostic.message.clone(),
-                    ),
+                    )
+                    .with_details(details),
                 ])
             }
             RunCause::Native(diagnostic) => {
