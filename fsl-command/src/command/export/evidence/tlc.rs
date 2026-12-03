@@ -470,49 +470,125 @@ impl ValueParser<'_> {
     }
 
     fn value(&mut self) -> bool {
-        self.skip_space();
-        match self.bytes.get(self.cursor).copied() {
-            Some(b'{') => self.sequence(b'{', b'}'),
-            Some(b'<') if self.bytes.get(self.cursor + 1) == Some(&b'<') => {
-                self.cursor += 2;
-                self.sequence_body(b">>")
-            }
-            Some(b'"') => self.string(),
-            Some(byte) if byte.is_ascii_digit() => self.number(),
-            Some(byte) if byte.is_ascii_alphabetic() || byte == b'_' => self.name(),
-            _ => false,
-        }
-    }
+        let mut sequences: Vec<SequenceFrame> = Vec::new();
+        let mut value_required = true;
 
-    fn sequence(&mut self, open: u8, close: u8) -> bool {
-        if self.bytes.get(self.cursor) != Some(&open) {
-            return false;
-        }
-        self.cursor += 1;
-        self.sequence_body(&[close])
-    }
-
-    fn sequence_body(&mut self, close: &[u8]) -> bool {
-        self.skip_space();
-        if self.bytes[self.cursor..].starts_with(close) {
-            self.cursor += close.len();
-            return true;
-        }
         loop {
-            if !self.value() {
-                return false;
-            }
-            self.skip_space();
-            if self.bytes.get(self.cursor) == Some(&b',') {
-                self.cursor += 1;
+            if value_required {
+                self.skip_space();
+
+                if let Some(sequence) = sequences.last().copied() {
+                    if sequence.state == SequenceState::FirstOrClose
+                        && self.starts_with(sequence.close)
+                    {
+                        self.advance(sequence.close.len());
+                        sequences.pop();
+                        if let Some(parent) = sequences.last_mut() {
+                            parent.state = SequenceState::AfterValue;
+                            value_required = false;
+                            continue;
+                        }
+                        return true;
+                    }
+                    if sequence.state == SequenceState::ValueRequired
+                        && self.starts_with(sequence.close)
+                    {
+                        return false;
+                    }
+                }
+
+                match self.bytes.get(self.cursor).copied() {
+                    Some(b'{') => {
+                        self.cursor += 1;
+                        if sequences.try_reserve(1).is_err() {
+                            return false;
+                        }
+                        sequences.push(SequenceFrame {
+                            close: SequenceClose::Set,
+                            state: SequenceState::FirstOrClose,
+                        });
+                    }
+                    Some(b'<') if self.bytes.get(self.cursor + 1) == Some(&b'<') => {
+                        self.cursor += 2;
+                        if sequences.try_reserve(1).is_err() {
+                            return false;
+                        }
+                        sequences.push(SequenceFrame {
+                            close: SequenceClose::Tuple,
+                            state: SequenceState::FirstOrClose,
+                        });
+                    }
+                    Some(b'"') => {
+                        if !self.string() {
+                            return false;
+                        }
+                        if let Some(sequence) = sequences.last_mut() {
+                            sequence.state = SequenceState::AfterValue;
+                            value_required = false;
+                        } else {
+                            return true;
+                        }
+                    }
+                    Some(byte) if byte.is_ascii_digit() => {
+                        if !self.number() {
+                            return false;
+                        }
+                        if let Some(sequence) = sequences.last_mut() {
+                            sequence.state = SequenceState::AfterValue;
+                            value_required = false;
+                        } else {
+                            return true;
+                        }
+                    }
+                    Some(byte) if byte.is_ascii_alphabetic() || byte == b'_' => {
+                        if !self.name() {
+                            return false;
+                        }
+                        if let Some(sequence) = sequences.last_mut() {
+                            sequence.state = SequenceState::AfterValue;
+                            value_required = false;
+                        } else {
+                            return true;
+                        }
+                    }
+                    _ => return false,
+                }
                 continue;
             }
-            if self.bytes[self.cursor..].starts_with(close) {
-                self.cursor += close.len();
+
+            self.skip_space();
+            let Some(sequence) = sequences.last_mut() else {
+                return false;
+            };
+            if self.starts_with(sequence.close) {
+                let close_len = sequence.close.len();
+                self.advance(close_len);
+                sequences.pop();
+                if let Some(parent) = sequences.last_mut() {
+                    parent.state = SequenceState::AfterValue;
+                    continue;
+                }
                 return true;
+            }
+            if self.bytes.get(self.cursor) == Some(&b',') {
+                self.cursor += 1;
+                sequence.state = SequenceState::ValueRequired;
+                value_required = true;
+                continue;
             }
             return false;
         }
+    }
+
+    fn starts_with(&self, close: SequenceClose) -> bool {
+        match close {
+            SequenceClose::Set => self.bytes.get(self.cursor) == Some(&b'}'),
+            SequenceClose::Tuple => self.bytes[self.cursor..].starts_with(b">>"),
+        }
+    }
+
+    fn advance(&mut self, count: usize) {
+        self.cursor += count;
     }
 
     fn number(&mut self) -> bool {
@@ -558,6 +634,34 @@ impl ValueParser<'_> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct SequenceFrame {
+    close: SequenceClose,
+    state: SequenceState,
+}
+
+#[derive(Clone, Copy)]
+enum SequenceClose {
+    Set,
+    Tuple,
+}
+
+impl SequenceClose {
+    fn len(self) -> usize {
+        match self {
+            Self::Set => 1,
+            Self::Tuple => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SequenceState {
+    FirstOrClose,
+    ValueRequired,
+    AfterValue,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -595,6 +699,21 @@ mod tests {
         ] {
             assert!(Config::parse(invalid).is_err(), "{invalid:?}");
         }
+    }
+
+    #[test]
+    #[trace("FR-1022-AC-16")]
+    fn deeply_nested_constant_values_are_parsed_without_recursion() {
+        let depth = 100_000;
+        let mut valid = String::with_capacity(depth * 2 + 1);
+        valid.push_str(&"{".repeat(depth));
+        valid.push('1');
+        valid.push_str(&"}".repeat(depth));
+        assert!(closed_value(&valid));
+
+        let mut malformed = valid;
+        malformed.pop();
+        assert!(!closed_value(&malformed));
     }
 
     #[test]
