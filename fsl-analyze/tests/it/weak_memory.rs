@@ -2086,7 +2086,7 @@ fn third_store_at_the_tso_bound_is_not_a_deadlock_or_stutter() {
     };
     let outcome = check_protocol(request, &Cancel::new()).expect("the protocol admits");
     let ModelCheckOutcome::Reduction {
-        cause: ReductionCause::ConstraintReached { boundary_states },
+        cause: fsl_replay::ReductionCause::ConstraintReached { boundary_states },
         stats,
     } = outcome
     else {
