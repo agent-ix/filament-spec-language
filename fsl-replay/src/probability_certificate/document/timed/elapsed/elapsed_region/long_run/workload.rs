@@ -526,7 +526,8 @@ pub(in crate::probability_certificate) mod tests {
                 serde_json::json!([crate::timed_world::boolean_parameter("a", "which")]);
             let later = if outside_positive {
                 "pre Later using v on M::Call::later { self.x >= 0 ms }\n\
-                 post LaterSame using v on M::Call::later { true }\n"
+                 post LaterSame using v on M::Call::later { true }\n\
+                 delay M::Call::later ~ discrete { 2 ms: 1 };\n"
             } else {
                 ""
             };
@@ -536,10 +537,12 @@ pub(in crate::probability_certificate) mod tests {
                 ""
             };
             let body=format!("{}\
-                pre A using v on M::Call::a {{ self.phase = 0 and self.x = 1 ms }}\n\
+                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
                 post TookA using v on M::Call::a {{ self.late = (pre(self.late) or not which) and self.retried = (pre(self.retried) or which) }}\n\
-                pre B using v on M::Call::b {{ self.phase = 0 and self.x = 1 ms }}\n\
+                pre B using v on M::Call::b {{ self.phase = 0 }}\n\
                 post TookB using v on M::Call::b {{ self.phase = 1 }}\n\
+                delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+                delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
                 {later}\
                 workload Zero on M {{ weight Call::a = 0; weight Call::b = 0; {later_weight} }}\n\
                 workload Unit on M {{ weight Call::a = 1; weight Call::b = 1; {later_weight} }}\n\
@@ -568,9 +571,28 @@ pub(in crate::probability_certificate) mod tests {
             let initial = budget.initial_states(&timed).unwrap().remove(0);
             let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
             let source = SourceContext::new(&timed, &grid.caps, grid.scale);
-            let inventory =
-                plans::eligible_racers_at_point(&ready, &initial, &[], &source, &mut budget)
-                    .unwrap();
+            let racers =
+                given::conditioned_racers_at_point(&ready, &initial, &source, &mut budget).unwrap();
+            let mut vectors = Vec::new();
+            given::public_vectors(&racers, &mut budget, |vector, mass, _| {
+                assert_eq!(mass, fraction(1, 1));
+                vectors.push(vector);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(
+                vectors.len(),
+                1,
+                "the original Given timing fixes this native race"
+            );
+            let inventory = plans::eligible_racers_at_point(
+                &ready,
+                &initial,
+                &vectors[0],
+                &source,
+                &mut budget,
+            )
+            .unwrap();
             assert_eq!(
                 inventory
                     .iter()
@@ -744,12 +766,15 @@ pub(in crate::probability_certificate) mod tests {
         document["types"][1]["operations"][0]["params"] =
             serde_json::json!([crate::timed_world::boolean_parameter("p", "which")]);
         let body=format!("{}\
-            pre P using v on M::Call::p {{ not self.late and self.x = 1 ms }}\n\
+            pre P using v on M::Call::p {{ not self.late }}\n\
             post PDone using v on M::Call::p {{ self.late = true }}\n\
-            pre Z using v on M::Call::z {{ self.x = 1 ms }}\n\
+            pre Z using v on M::Call::z {{ true }}\n\
             post ZSame using v on M::Call::z {{ true }}\n\
-            pre Resume using v on M::Call::resume {{ self.x = 1 ms }}\n\
+            pre Resume using v on M::Call::resume {{ true }}\n\
             post Resumed using v on M::Call::resume {{ self.late = false }}\n\
+            delay M::Call::p ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::z ~ discrete {{ 1 ms: 1 }};\n\
+            delay M::Call::resume ~ discrete {{ 1 ms: 1 }};\n\
             workload Mixed on M {{ weight Call::p = 4; weight Call::z = 0; weight Call::resume = 0; }}\n\
             probabilistic Law using inf on M under Mixed on origin {{\
             long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",crate::timed_world::DENSE);
@@ -776,8 +801,23 @@ pub(in crate::probability_certificate) mod tests {
         let initial = budget.initial_states(&timed).unwrap().remove(0);
         let ready = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
         let source = SourceContext::new(&timed, &grid.caps, grid.scale);
+        let racers =
+            given::conditioned_racers_at_point(&ready, &initial, &source, &mut budget).unwrap();
+        let mut vectors = Vec::new();
+        given::public_vectors(&racers, &mut budget, |vector, mass, _| {
+            assert_eq!(mass, fraction(1, 1));
+            vectors.push(vector);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            vectors.len(),
+            1,
+            "the original Given timing fixes this native race"
+        );
         let inventory =
-            plans::eligible_racers_at_point(&ready, &initial, &[], &source, &mut budget).unwrap();
+            plans::eligible_racers_at_point(&ready, &initial, &vectors[0], &source, &mut budget)
+                .unwrap();
         assert_eq!(inventory.len(), 4);
         let due = inventory
             .iter()
@@ -1272,72 +1312,81 @@ pub(in crate::probability_certificate) mod tests {
     #[trace("FR-204-AC-20", "FSpec-FR-725-AC-20")]
     #[test]
     fn actual_workload_post_uniqueness_distinguishes_clock_effects_with_equal_data() {
-        for distinct in [false, true] {
-            let document = crate::timed_world::document(&["x"], &[("a", &["x"])]);
-            let post = if distinct {
-                "self.x = 0 ms or self.x = 1 ms"
-            } else {
-                "self.x = 0 ms"
-            };
-            let body = format!(
-                "{}\
+        let document = crate::timed_world::document(&["x"], &[("a", &["x"]), ("b", &["x"])]);
+        let body = format!(
+            "{}\
                 pre A using v on M::Call::a {{ self.x >= 0 ms }}\n\
-                post APost using v on M::Call::a {{ {post} }}\n\
-                workload W on M {{ weight Call::a = 1; }}\n\
+                post APost using v on M::Call::a {{ self.x = 0 ms }}\n\
+                pre B using v on M::Call::b {{ self.x >= 0 ms }}\n\
+                post BPost using v on M::Call::b {{ self.x = 1 ms }}\n\
+                workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
                 probabilistic Law using inf on M under W on origin {{\
                 long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
-                crate::timed_world::DENSE
-            );
-            let world =
-                crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
-            let system = world.system();
-            let claim = &world.package.graph().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-            let cancel = crate::Cancel::new();
-            let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
-            let mut storage = 0;
-            let mut budget = Budget {
-                limits,
-                cancel: &cancel,
-                meter: &mut meter,
-                storage: &mut storage,
-            };
-            let initial = budget.initial_states(&timed).unwrap().remove(0);
-            let caps = [2];
-            let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
-            let source = SourceContext::new(&timed, &caps, 1);
-            let point = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
-            let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
-            let choices =
-                physical_choices_at_point(&point, &templates, &timed, &mut budget).unwrap();
-            let posts = &choices[0].draws[0].posts;
-            if distinct {
-                assert!(posts.len() >= 2);
-                let keys = posts
-                    .iter()
-                    .map(|post| discrete_key(&timed, post.post(), &mut budget).unwrap())
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(
-                    keys.len(),
-                    1,
-                    "data post identity alone does not establish PM3"
-                );
-                let effects = posts
-                    .iter()
-                    .map(|post| post.reset(point.clocks()).values().to_vec())
-                    .collect::<BTreeSet<_>>();
-                assert!(
-                    effects.len() > 1,
-                    "actual physical effects differ at the same current point"
-                );
-            }
-            assert_eq!(
-                qualify_post_effects(&frame, Some(&point), &choices, &source, &mut budget).is_ok(),
-                !distinct
-            );
-        }
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = &world.package.graph().probabilistic_model().claims()[0];
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = crate::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let caps = [2];
+        let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
+        let source = SourceContext::new(&timed, &caps, 1);
+        let point = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+        let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
+        let choices = physical_choices_at_point(&point, &templates, &timed, &mut budget).unwrap();
+        assert_eq!(choices.len(), 2);
+        let left = &choices
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/a"))
+            .unwrap()
+            .draws[0]
+            .posts[0];
+        let right = &choices
+            .iter()
+            .find(|choice| choice.identity.operation.contains("Call/b"))
+            .unwrap()
+            .draws[0]
+            .posts[0];
+        let keys = [left, right]
+            .iter()
+            .map(|post| discrete_key(&timed, post.post(), &mut budget).unwrap())
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            keys.len(),
+            1,
+            "data post identity alone does not establish PM3"
+        );
+        let effects = [left, right]
+            .iter()
+            .map(|post| post.reset(point.clocks()).values().to_vec())
+            .collect::<BTreeSet<_>>();
+        assert!(
+            effects.len() > 1,
+            "actual physical effects differ at the same current point"
+        );
+        assert!(
+            same_effect(&frame, Some(&point), left, left, &timed, 1, &mut budget).unwrap(),
+            "the native effect comparator recognizes one unchanged physical effect"
+        );
+        assert!(
+            !same_effect(&frame, Some(&point), left, right, &timed, 1, &mut budget).unwrap(),
+            "equal native data keys cannot equate these two actual clock effects"
+        );
+        qualify_post_effects(&frame, Some(&point), &choices, &source, &mut budget).unwrap();
+        // Each admitted operation has one post. The negative assertion
+        // above exercises their original shared physical-effect comparator.
     }
 
     pub(in crate::probability_certificate) fn terminal_mass(

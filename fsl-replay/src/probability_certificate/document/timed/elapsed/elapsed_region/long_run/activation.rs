@@ -266,15 +266,25 @@ mod tests {
     fn actual_activation_keeps_unread_target_then_exact_failure_phase_and_locus() {
         let document = crate::timed_world::document(&["x"], &[("raise", &["late"])]);
         let body=format!("{}\
+            function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
             pre Raise using v on M::Call::raise {{ self.x > 0 ms }}\n\
             post Raised using v on M::Call::raise {{ self.late = true }}\n\
             probabilistic Later using inf on M under every scheduler on each (q: M::Call) when (q.late) {{\
-            long_run_fraction holds(1 div q.phase > 0) weighted by delay <= rational(1,2) }}\n\
+            long_run_fraction holds(quotient(q.phase) > 0) weighted by delay <= rational(1,2) }}\n\
             probabilistic Immediate using inf on M under every scheduler on each (q: M::Call) when (true) {{\
-            long_run_fraction holds(1 div q.phase > 0) weighted by delay <= rational(1,2) }}\n\
-            probabilistic GuardUndefined using inf on M under every scheduler on each (q: M::Call) when (1 div q.phase > 0) {{\
+            long_run_fraction holds(quotient(q.phase) > 0) weighted by delay <= rational(1,2) }}\n\
+            probabilistic GuardUndefined using inf on M under every scheduler on each (q: M::Call) when (quotient(q.phase) > 0) {{\
             long_run_fraction holds(false) weighted by delay <= rational(1,2) }}\n",crate::timed_world::DENSE);
-        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let profiles = format!(
+            "{}profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            crate::timed_hand_models::PROFILES
+        );
+        let world = crate::timed_world::world_with_mode(
+            &document,
+            &profiles,
+            &body,
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
         let system = world.system();
         let claims = world.package.graph().probabilistic_model().claims();
         let later = claims.iter().find(|claim| claim.name == "Later").unwrap();

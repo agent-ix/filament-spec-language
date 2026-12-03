@@ -700,7 +700,7 @@ mod tests {
     fn actual_free_assignment_precedes_every_positive_current_draw() {
         for compatible in [false, true] {
             let modified: &[&str] = if compatible {
-                &["phase", "x"]
+                &["phase", "retried", "x"]
             } else {
                 &["phase"]
             };
@@ -711,20 +711,15 @@ mod tests {
             document["types"][1]["operations"][0]["params"] =
                 serde_json::json!([crate::timed_world::boolean_parameter("choose", "hit")]);
             let post = if compatible {
-                "if hit then self.phase = 1 and (self.x = 0 ms or self.x = 1 ms) else self.phase = 2 and (self.x = 2 ms or self.x = 1 ms)"
+                "(if hit then self.phase = 1 else self.phase = 2) and self.x = 0 ms"
             } else {
                 "if hit then self.phase = 1 else self.phase = 2"
             };
-            let invariants = if compatible {
-                "time invariant First when { self.phase = 1 } { self.x <= 1 ms }\n\
-                 time invariant Second when { self.phase = 2 } { self.x >= 1 ms }\n"
-            } else {
-                "time invariant First when { self.phase = 1 } { self.x < 1 ms }\n\
-                 time invariant Second when { self.phase = 2 } { self.x > 1 ms }\n"
-            };
+            let invariants = "time invariant First when { self.phase = 1 } { self.x <= 1 ms }\n\
+                            time invariant Second when { self.phase = 2 } { self.x <= 0 ms }\n";
             let body = format!(
                 "{}\
-                pre Ready using v on M::Call::choose {{ self.x > 0 ms and self.x < 2 ms }}\n\
+                pre Ready using v on M::Call::choose {{ self.x >= 0 ms }}\n\
                 post Chosen using v on M::Call::choose {{ {post} }}\n\
                 {invariants}\
                 random M::Call::choose(hit) ~ {{ true: 1, false: 1 }};\n\
@@ -752,9 +747,9 @@ mod tests {
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
-            let caps = [3];
-            let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
-            let source = super::super::SourceContext::new(&timed, &caps, 1);
+            let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
+            let frame = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+            let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
             let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
             assert_eq!(templates.len(), 1);
             assert_eq!(
@@ -779,14 +774,23 @@ mod tests {
                     "one fixed pre-wait law permits draw-dependent legal post effects"
                 );
                 assert_eq!(plans[0].choices[0].draws.len(), 2);
-                let effects = plans[0].choices[0]
-                    .draws
-                    .iter()
-                    .flat_map(|draw| draw.posts.iter())
-                    .flat_map(|post| post.resets().iter().map(|(_, value)| value.clone()))
-                    .collect::<std::collections::BTreeSet<_>>();
-                assert!(effects.contains(&fraction(0,1))&&effects.contains(&fraction(2,1)),
-                    "different legal post resets follow the public draw without changing the proposal");
+                for draw in &plans[0].choices[0].draws {
+                    let data = draw
+                        .posts
+                        .iter()
+                        .map(|post| {
+                            super::super::discrete_key(&timed, post.post(), &mut budget).unwrap()
+                        })
+                        .collect::<std::collections::BTreeSet<_>>();
+                    assert!(data.len()>=2,"each public draw permits genuine native data post alternatives without changing its pre-wait proposal");
+                    assert!(
+                        draw.posts.iter().all(|post| post
+                            .resets()
+                            .iter()
+                            .all(|(_, value)| value == &fraction(0, 1))),
+                        "the admitted reset remains one common top-level constant assignment"
+                    );
+                }
                 assert_eq!(
                     plans[0].given_probability,
                     fraction(1, 1),
@@ -794,7 +798,13 @@ mod tests {
                 );
                 assert!(!plans[0].alternatives.is_empty(),"all legal causal post completions remain existential alternatives in the same history");
             } else {
-                assert!(plans.is_empty(),"observing the favourable draw cannot select a different pre-wait proposal for the other positive draw");
+                let half = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+                assert!(
+                    !timed.steps(&half).unwrap().is_empty(),
+                    "the favourable actual draw has a genuine physical post at1/2"
+                );
+                assert!(plans.is_empty(),"the fixed observed proposal1/2 cannot satisfy the other positive draw, whose post invariant requires proposal0");
+                assert!(!laws_at_fire(&frame,&initial,&[],&fraction(0,1),std::slice::from_ref(&templates[0].schedule),&source,&mut budget).unwrap().is_empty(),"a proposal0 law exists; the rejection concerns the observed fixed assignment, not all proposal values");
             }
         }
     }
