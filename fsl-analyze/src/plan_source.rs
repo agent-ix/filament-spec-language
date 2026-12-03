@@ -62,13 +62,17 @@ pub enum PlanSourceError {
     },
     /// A result type has no declared finite domain and its checked operation
     /// contract does not prove a finite candidate set.
-    #[error("native operation `{operation}` has no complete finite result domain")]
+    #[error(
+        "native operation `{operation}` has no complete finite result domain for {result_type}"
+    )]
     UnsupportedResultDomain {
         /// The operation whose declared result cannot be enumerated.
         operation: String,
+        /// The declared result's FSL type spelling.
+        result_type: String,
         /// The result-bearing contract predicate, or the nearest available
         /// source locus when the model result declaration has no source map.
-        location: filament_semantic_value::location::ExpressionLocation,
+        location: Box<filament_semantic_value::location::ExpressionLocation>,
         /// The selected plan declaration that owns the refusal.
         declaration: String,
         /// The exact selected profile identity.
@@ -260,13 +264,22 @@ impl<'a> SourcePlan<'a> {
                         .to_owned();
                     return Err(PlanSourceError::UnsupportedResultDomain {
                         operation: operation.name.clone(),
-                        location: system
-                            .native_result_contract_locus(
-                                package,
-                                &operation.declaring,
-                                &operation.name,
-                            )
-                            .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
+                        result_type: fsl_semantics::model::spelling::fsl_spelling(
+                            &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(
+                                Box::new(result.clone()),
+                            ),
+                            &Default::default(),
+                            None,
+                        ),
+                        location: Box::new(
+                            system
+                                .native_result_contract_locus(
+                                    package,
+                                    &operation.declaring,
+                                    &operation.name,
+                                )
+                                .unwrap_or_else(|| synthesis.satisfies().root().location().clone()),
+                        ),
                         declaration: synthesis.name().to_owned(),
                         profile,
                     });

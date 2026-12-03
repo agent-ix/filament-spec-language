@@ -2615,11 +2615,18 @@ fn transfer_run_over(
     supply_spec: bool,
     closure_unit: bool,
 ) -> (u8, Value) {
+    let limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::I2WorkUnits,
+        fsl_bench::package::read_limits().work,
+    )]);
     transfer_run_declaring(
         members,
         supply_spec,
         &transfer_declarations(closure_unit),
-        &Default::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
     )
 }
 
