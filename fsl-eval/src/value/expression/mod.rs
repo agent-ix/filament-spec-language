@@ -21,7 +21,8 @@ use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
 pub(crate) use bare::evaluate_state_clause_with_types;
 pub(crate) use bare::{
-    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_relation_tuple,
+    evaluate_model_capture as evaluate_bare_model_capture, evaluate_model_holds_for_use_with_types,
+    evaluate_model_holds_with_types, evaluate_model_relation_tuple,
 };
 mod causes;
 #[cfg(feature = "test-support")]

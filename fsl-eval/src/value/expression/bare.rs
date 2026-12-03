@@ -102,11 +102,33 @@ fn evaluate_model_term(
     reference_bindings: &crate::simulation::model::ReferenceBindings,
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
+    evaluate_model_term_in_world(
+        World::Bytes(world),
+        term,
+        over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_model_term_in_world(
+    world: World<'_>,
+    term: &BareClauseTerm,
+    over: &Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
     let arguments = clause_arguments(term, over, captures)?;
     let reads = BTreeMap::new();
-    let mut machine =
-        Machine::with_world(World::Bytes(world), objects, None, Some(&reads), meter, &[])
-            .with_reference_bindings(reference_bindings);
+    let mut machine = Machine::with_world(world, objects, None, Some(&reads), meter, &[])
+        .with_reference_bindings(reference_bindings);
     if let Some(population) = absent_population {
         let Value::Reference(key) = over else {
             return Err(CallFailure::Fault(InternalFault::new(
@@ -127,6 +149,95 @@ fn evaluate_model_term(
             arguments,
         )
         .map_err(CallFailure::Fault)
+}
+
+/// Evaluate a package `holds` projection against the model's admitted type
+/// environment while retaining the package's own enum metadata.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-6", "FR-850-AC-2")]
+pub(crate) fn evaluate_model_holds_with_types(
+    package: &BarePackage<'_>,
+    atom: &super::HoldsAtom,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let term = package
+        .project_holds(&atom.clause, atom.position)
+        .map_err(|failure| refusal(package, failure))?;
+    evaluate_model_term_in_world(
+        World::BytesWithTypes {
+            world: &world,
+            types,
+        },
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+}
+
+/// Evaluate a consuming package `holds` projection against the model's
+/// admitted type environment and the invocation's original native ledger.
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-940-AC-6", "FR-850-AC-2")]
+pub(crate) fn evaluate_model_holds_for_use_with_types(
+    package: &BarePackage<'_>,
+    atom: &super::HoldsAtom,
+    over: Value,
+    absent_population: Option<&str>,
+    captures: &[Value],
+    objects: &ObjectEnvironment,
+    reference_bindings: &crate::simulation::model::ReferenceBindings,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    meter: &mut Meter,
+    claim: &OccurrenceKey,
+    native_budget: &mut fsl_package::NativeJoinBudget,
+) -> Result<Evaluation, super::TemporalUseFailure> {
+    if &atom.clause != claim.node() {
+        return Err(CallFailure::Fault(InternalFault::new(
+            "FR-940",
+            "consuming-claim-matches-clause",
+        ))
+        .into());
+    }
+    let world = package
+        .world()
+        .map_err(|failure| refusal(package, failure))?;
+    let term = package
+        .project_holds_for_use(claim, atom.position, native_budget)
+        .map_err(|failure| match failure {
+            fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                super::TemporalUseFailure::Call(refusal(package, failure))
+            }
+            fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                super::TemporalUseFailure::Use(failure)
+            }
+        })?;
+    evaluate_model_term_in_world(
+        World::BytesWithTypes {
+            world: &world,
+            types,
+        },
+        &term,
+        &over,
+        absent_population,
+        captures,
+        objects,
+        reference_bindings,
+        meter,
+    )
+    .map_err(super::TemporalUseFailure::Call)
 }
 
 /// Evaluate a reader projection over the local frame with the shared
