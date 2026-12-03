@@ -7,7 +7,9 @@ mod input;
 use std::fs;
 use std::path::Path;
 
-use filament_contract_model::{NativeJoinBudget, NativeJoinLocus};
+use filament_contract_model::{
+    CheckedPackageReadLimits, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+};
 use fsl_analyze::monitor_root::{
     AdmittedPlanAuthority, PlanAuthorityValidationCaps, PlanRootRefusal,
 };
@@ -21,7 +23,8 @@ use fsl_semantics::{
 };
 use ix_trace_rs::implements;
 
-use super::{Failure, InputFile, Inputs};
+use super::super::Expected;
+use super::{Execution, Failure, InputFile, InputKind, Inputs, Partition};
 
 /// Native failures remain typed and separate from malformed fixture ingress.
 #[derive(Debug, thiserror::Error)]
@@ -98,4 +101,119 @@ pub(super) fn admit(
         locus,
     )
     .map_err(OwnerRefusal::Authority))
+}
+
+/// Locate exactly one bounded fixture input and reject mixed native/call modes.
+#[implements("FR-1062-AC-1")]
+#[ix_trace_rs::string_edge]
+pub(super) fn request<'a>(
+    inputs: &'a Inputs<'_>,
+) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
+    let mut selected = None;
+    let mut native = false;
+    for (file, bytes) in &inputs.files {
+        if file.kind != InputKind::Input {
+            continue;
+        }
+        let document = fsl_command::unique_json::read(bytes)
+            .map_err(|message| Failure::decode(&file.path, message))?;
+        native |= document
+            .get("format")
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|format| matches!(format, "native-run/1" | "native-analyze/1"));
+        if document.get("fixture").and_then(serde_json::Value::as_str) == Some("plan-authority") {
+            if selected.is_some() {
+                return Err(Failure::decode(
+                    "/input/files",
+                    "multiple plan-authority fixtures",
+                ));
+            }
+            selected = Some((*file, bytes.as_slice()));
+        }
+    }
+    if selected.is_some()
+        && (native
+            || inputs
+                .files
+                .iter()
+                .any(|(file, _)| file.kind == InputKind::Call))
+    {
+        return Err(Failure::decode(
+            "/input/files",
+            "plan authority, native requests and call inputs are exclusive",
+        ));
+    }
+    Ok(selected)
+}
+
+/// Complete fixture execution uses the existing full-value comparator.
+#[implements("FR-1062-AC-1", "FR-1062-AC-2", "FR-1062-AC-3")]
+pub(super) fn execute(
+    inputs: &Inputs<'_>,
+    file: &InputFile,
+    bytes: &[u8],
+    expected: &Expected,
+    compilation: SpineLimits,
+) -> Result<Execution, Failure> {
+    if !matches!(expected, Expected::Value { .. }) {
+        return Err(Failure::decode(
+            "/expected",
+            "typed authority fixtures require a complete expected value observation",
+        ));
+    }
+    let input =
+        input::PlanInput::read(bytes).map_err(|message| Failure::decode("/fixture", message))?;
+    let [max_input_bytes, max_output_bytes, max_depth, max_string_bytes, max_population_entries, max_positions, max_capture_bindings, max_required_sources, max_bundle_components, max_replacements, max_conflicts, max_lineage_children, max_visited_fields] =
+        input.authority_limits;
+    let observation = filament_observation::authority::Limits {
+        max_input_bytes,
+        max_output_bytes,
+        max_depth,
+        max_string_bytes,
+        max_population_entries,
+        max_positions,
+        max_capture_bindings,
+        max_required_sources,
+        max_bundle_components,
+        max_replacements,
+        max_conflicts,
+        max_lineage_children,
+        max_visited_fields,
+    };
+    let [read_bytes, nodes, edges, occurrences, diagnostics, work] = input.read_limits;
+    let validation = PlanAuthorityValidationCaps {
+        read: CheckedPackageReadLimits {
+            bytes: read_bytes,
+            nodes,
+            edges,
+            occurrences,
+            diagnostics,
+            work,
+        },
+        order: quire_canonical::Limits::new(input.order_bytes),
+    };
+    let [work, storage, read_storage] = input.budget;
+    let mut budget = NativeJoinBudget::new(work, storage).with_read_storage_limit(read_storage);
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::ReachedRow(input.locus.0),
+        form: "fsl_authority_selection",
+    };
+    let cancel = Cancel::new();
+    let native = admit(
+        inputs,
+        file,
+        bytes,
+        compilation,
+        observation,
+        validation,
+        &mut budget,
+        locus,
+        &cancel,
+    )?;
+    let actual = super::runtime_authority_observation::observe(&native, &budget)?;
+    Ok(Execution {
+        actual,
+        bytes: None,
+        partition: Partition::Result,
+    })
 }

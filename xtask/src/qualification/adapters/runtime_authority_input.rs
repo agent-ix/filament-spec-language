@@ -19,6 +19,12 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct PlanInput {
+    pub fixture: String,
+    pub authority_limits: [usize; 13],
+    pub read_limits: [u64; 6],
+    pub order_bytes: u64,
+    pub budget: [u64; 3],
+    pub locus: (usize, String),
     pub program: String,
     pub models: Vec<String>,
     pub progress: String,
@@ -44,7 +50,14 @@ impl PlanInput {
     #[implements("FR-1062-AC-1")]
     pub(super) fn read(bytes: &[u8]) -> Result<Self, String> {
         let _ = fsl_command::unique_json::read(bytes)?;
-        serde_json::from_slice(bytes).map_err(|error| error.to_string())
+        let input: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        if input.fixture != "plan-authority" || input.locus.1 != "fsl_authority_selection" {
+            return Err(
+                "expected the plan-authority fixture and its original authority-selection locus"
+                    .to_owned(),
+            );
+        }
+        Ok(input)
     }
 
     /// Every selected byte provision, including optional external event records.
@@ -144,6 +157,9 @@ mod tests {
 
     fn document() -> Value {
         json!({
+            "fixture":"plan-authority", "authority_limits":[1048576,1048576,128,1048576,10000,10000,10000,10000,10000,10000,10000,10000,1000000],
+            "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
+            "order_bytes":1048576, "budget":[100000000,100000000,100000000], "locus":[37,"fsl_authority_selection"],
             "program":"monitor.native", "models":["model.json"],
             "progress":"progress.json", "events":null,
             "source":["original-authority","original-source"],

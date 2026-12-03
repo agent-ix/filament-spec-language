@@ -335,3 +335,113 @@ pub(super) fn observe(
         json!({"owner":"plan-authority","variant":variant,"payload":payload,"budget":budget(ledger)}),
     ))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn expected_claim() -> Value {
+        json!({"owner":"plan-authority","variant":"claim","payload":null,"budget":{
+            "work_limit":7,"storage_limit":11,"read_storage_limit":13,
+            "consumed":{"work":0,"storage":0},"read_storage_consumed":0,
+            "last_success_delta":null,"last_success_read_storage_delta":null,
+            "first_unpaid":null,"first_unpaid_read_storage":null,"first_unpaid_locus":null
+        }})
+    }
+
+    #[test]
+    #[trace("FR-1062-AC-3")]
+    fn original_unit_refusal_and_every_ledger_field_use_complete_comparison() {
+        let ledger = NativeJoinBudget::new(7, 11).with_read_storage_limit(13);
+        let native = Err(OwnerRefusal::Authority(
+            PlanAuthorityQualificationError::PlanAuthority(PlanAuthorityRefusal::Claim),
+        ));
+        let actual = observe(&native, &ledger).unwrap();
+        let expected = expected_claim();
+        assert!(super::super::super::json_equal(&expected, &actual));
+        for pointer in [
+            "/owner",
+            "/variant",
+            "/payload",
+            "/budget/work_limit",
+            "/budget/storage_limit",
+            "/budget/read_storage_limit",
+            "/budget/consumed/work",
+            "/budget/consumed/storage",
+            "/budget/read_storage_consumed",
+            "/budget/last_success_delta",
+            "/budget/last_success_read_storage_delta",
+            "/budget/first_unpaid",
+            "/budget/first_unpaid_read_storage",
+            "/budget/first_unpaid_locus",
+        ] {
+            let mut changed = expected.clone();
+            *changed.pointer_mut(pointer).unwrap() = json!("different-native-field");
+            assert!(
+                !super::super::super::json_equal(&changed, &actual),
+                "{pointer}"
+            );
+        }
+        let other = Err(OwnerRefusal::Authority(
+            PlanAuthorityQualificationError::PlanAuthority(PlanAuthorityRefusal::Source),
+        ));
+        assert!(!super::super::super::json_equal(
+            &expected,
+            &observe(&other, &ledger).unwrap()
+        ));
+    }
+
+    #[test]
+    #[trace("FR-1062-AC-3")]
+    fn original_denial_amount_and_locus_are_observed_without_replenishing_budget() {
+        let mut ledger = NativeJoinBudget::new(7, 11).with_read_storage_limit(13);
+        let at = NativeJoinLocus {
+            source: NativeJoinLocusSource::ReachedRow(37),
+            form: "fsl_authority_selection",
+        };
+        assert!(ledger
+            .accounted_charge(NativeJoinChargeKind::Storage, 14, at)
+            .is_err());
+        let native = Err(OwnerRefusal::Authority(
+            PlanAuthorityQualificationError::PlanAuthority(PlanAuthorityRefusal::Budget {
+                denied: NativeJoinDeniedCharge {
+                    kind: NativeJoinChargeKind::Storage,
+                    amount: 14,
+                },
+                locus: Some(at),
+                configured_bound: 11,
+                consumed: NativeJoinCharge {
+                    work: 0,
+                    storage: 0,
+                },
+            }),
+        ));
+        let actual = observe(&native, &ledger).unwrap();
+        let mut expected = expected_claim();
+        let denial = json!({"kind":"storage","amount":"14"});
+        let location =
+            json!({"source":{"variant":"reached-row","index":37},"form":"fsl_authority_selection"});
+        expected["variant"] = json!("budget");
+        expected["payload"] = json!({"denied":denial,"locus":location,"configured_bound":11,"consumed":{"work":0,"storage":0}});
+        expected["budget"]["first_unpaid"] = denial;
+        expected["budget"]["first_unpaid_locus"] = location;
+        assert!(super::super::super::json_equal(&expected, &actual));
+        for pointer in [
+            "/payload/denied/amount",
+            "/payload/locus/source/index",
+            "/payload/configured_bound",
+            "/budget/first_unpaid/amount",
+            "/budget/first_unpaid_locus/source/index",
+        ] {
+            let mut changed = expected.clone();
+            *changed.pointer_mut(pointer).unwrap() = json!("15");
+            assert!(
+                !super::super::super::json_equal(&changed, &actual),
+                "{pointer}"
+            );
+        }
+        assert_eq!(ledger.storage_limit(), 11);
+        assert_eq!(ledger.consumed().storage, 0);
+    }
+}

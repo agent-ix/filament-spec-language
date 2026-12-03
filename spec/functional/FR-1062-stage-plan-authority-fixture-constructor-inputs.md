@@ -21,6 +21,12 @@ The object has exactly these required members:
 
 | Member | Constructor input |
 | --- | --- |
+| `fixture` | Literal `plan-authority`; this selects the bounded fixture, not a native operation. |
+| `authority_limits` | Thirteen unsigned owner ceilings in the order input bytes, output bytes, depth, string bytes, population entries, positions, capture bindings, required sources, bundle components, replacements, conflicts, lineage children, visited fields. |
+| `read_limits` | Six unsigned owner ceilings in the order bytes, nodes, edges, occurrences, diagnostics, work. |
+| `order_bytes` | Canonical model-step order byte bound. |
+| `budget` | Original work, logical storage and strict-read storage ceilings. |
+| `locus` | Original reached-row index and literal `fsl_authority_selection` form for this bounded fixture. |
 | `program` | Relative source-file path. |
 | `models` | Array of relative complete SemanticIR document paths. |
 | `progress` | Relative owner-defined progress-admission request path. |
@@ -35,9 +41,13 @@ The object has exactly these required members:
 
 Existing owner codecs govern structural nodes, occurrence roles and ordinals,
 and exact rationals. Their domains and canonical spelling remain unchanged.
-Compilation limits, cancellation, observation limits, validation caps, native
-join budget and locus are supplied by the caller; the fixture does not reset,
-replenish or infer them.
+Compilation limits and cancellation are supplied by the executing caller.
+The descriptor supplies explicit constructor arguments for observation limits,
+validation caps, native budget and original reached-row locus. Every ceiling
+is required, including zero; no owner maximum is silently substituted. The
+consumer passes these original native values unchanged and does not replenish
+the ledger. Mixed native-run/native-analyze requests, call input, or multiple
+plan-authority descriptors are ingress failures.
 
 ## Behavior
 
@@ -74,7 +84,10 @@ contains the emitted native plan and implementation graph. The checked tick
 is explicit null or the original numerator and denominator decimal strings.
 The time source retains the original model and structural model node, complete
 dense/tick source including operation and period, unit and structural unit
-node, time dimension and optional tick-operation anchor. Existing node and
+node, time dimension, optional tick-operation key/span/anchor, original source
+span and declared source, and every nominal unit-graph node. Each nominal node
+retains complete key, form, source/model origin, dependencies and complete
+native nominal payload, including owner, exact terms or conversion values. Existing node and
 exact rational codecs govern these fields; no display label replaces identity.
 Constructor-private package and progress capabilities remain typed until
 comparison and are never serialized into trusted tokens.
