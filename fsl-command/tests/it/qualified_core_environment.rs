@@ -262,15 +262,28 @@ fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
     assert!(output.stderr.is_empty(), "core stderr: {:?}", output.stderr);
 
     let stdout = std::str::from_utf8(&output.stdout).expect("test harness output is UTF-8");
-    let lines: Vec<_> = stdout.lines().collect();
-    assert_eq!(lines.len(), 4, "no core stdout is interleaved: {stdout:?}");
-    assert_eq!(lines[0], "running 1 test");
-    assert_eq!(lines[1], format!("test {test_name} ... ok"));
-    assert_eq!(lines[2], "");
+    let stdout = stdout.trim_matches('\n');
+    let ordinary_prefix = format!(
+        "running 1 test\ntest {test_name} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; "
+    );
+    let summary = stdout
+        .strip_prefix(&ordinary_prefix)
+        .expect("ordinary libtest lifecycle output contains no core stdout");
+    let (filtered, elapsed) = summary
+        .split_once(" filtered out; finished in ")
+        .expect("ordinary libtest summary reports filtered tests and elapsed time");
+    let elapsed = elapsed
+        .strip_suffix('s')
+        .expect("ordinary libtest elapsed time is in seconds");
     assert!(
-        lines[3].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; ")
-            && lines[3].contains(" filtered out; finished in "),
-        "the child exits through the completed test harness: {stdout:?}"
+        filtered.parse::<usize>().is_ok(),
+        "filtered test count: {filtered}"
+    );
+    assert!(elapsed.parse::<f64>().is_ok(), "elapsed time: {elapsed}");
+    assert_eq!(
+        stdout,
+        format!("{ordinary_prefix}{filtered} filtered out; finished in {elapsed}s"),
+        "the child exits after the ordinary libtest result without extra stdout"
     );
 
     let child_outcomes: JsonValue = serde_json::from_slice(
