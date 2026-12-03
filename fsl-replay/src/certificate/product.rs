@@ -559,6 +559,7 @@ fn checked_hyper(
     }
 }
 
+#[implements("FR-163-AC-1", "FR-163-AC-2", "FR-163-AC-3", "FR-163-AC-4")]
 fn check(
     request: &HyperOriginals<'_, '_>,
     certificate: &ProductClosureCertificate,
@@ -1104,6 +1105,7 @@ pub struct ProductEvidence<'a, 's> {
     pub cancel: &'a Cancel,
 }
 
+#[implements("FR-163-AC-1", "FR-163-AC-2")]
 fn fairness_graph(
     clause: &CheckedHyperClause,
     systems: &[&ModelSystem<'_>],

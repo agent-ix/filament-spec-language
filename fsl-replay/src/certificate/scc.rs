@@ -650,6 +650,7 @@ pub(crate) struct EmptyProduct;
 /// `product` under the clause's resolved `constraints`, polling `cancel` at
 /// every component, listed state and computed edge. It charges no budget
 /// (see the module doc).
+#[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-3", "FR-339-AC-6", "FR-339-AC-7")]
 pub(crate) fn check_partition<K: CertificateState>(
     product: &ProductGraph<K>,
     components: &[Component<K>],
