@@ -1839,6 +1839,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-76")]
     fn finish_temporal_clause_form<'n, W: FormWork>(
         &self,
         row: &filament_contract_model::TemporalClauseName,

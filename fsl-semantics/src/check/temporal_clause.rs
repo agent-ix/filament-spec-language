@@ -3229,6 +3229,7 @@ impl CheckedFormula {
         Self::of_package_nodes_with_provision(formula, &mut UnmeteredProperty)
     }
 
+    #[implements("FR-531-AC-76")]
     fn of_package_nodes_with_provision<P: PropertyProvision>(
         formula: &[PackageFormulaNode],
         provision: &mut P,
@@ -3414,6 +3415,7 @@ impl CheckedTemporalClause {
     /// # Errors
     ///
     /// Returns the same malformed-arena and domain refusals as [`Self::of_package_form`].
+    #[implements("FR-531-AC-76")]
     pub fn of_package_run_form(
         form: PackageClauseForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
