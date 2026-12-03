@@ -4620,6 +4620,7 @@ impl RegistryEntry {
     ///
     /// # Errors
     /// Returns the original member/type refusal or a tool-label refusal.
+    #[implements("FR-621-AC-34")]
     pub fn read(value: &Value) -> Result<Self, serde_json::Error> {
         #[derive(serde::Deserialize)]
         #[serde(deny_unknown_fields)]
