@@ -5,6 +5,7 @@
 //! engine serves `unsupported`, `tool-unavailable`.
 
 mod false_claim;
+mod reference_class;
 
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
