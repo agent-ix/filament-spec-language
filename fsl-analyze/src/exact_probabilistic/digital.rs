@@ -4429,6 +4429,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Query physical post invariants without expanding its later kernels.
+    #[implements("FR-204-AC-45", "FR-196-AC-21")]
     fn invariants(&self, model: &ModelSimState) -> Step<Vec<PlaceConstraint>> {
         match &self.caller_admission {
             Some(admission) => {
