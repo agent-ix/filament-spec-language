@@ -44,7 +44,8 @@ fn field<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .flat_map(|ty| ty["fields"].as_array_mut().into_iter().flatten())
+        .filter_map(|ty| ty.get_mut("fields").and_then(Value::as_array_mut))
+        .flatten()
         .find(|field| field["name"] == name)
         .unwrap()
 }

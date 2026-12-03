@@ -3133,6 +3133,31 @@ pub enum NavigationBound {
     Ordered,
 }
 
+/// Project a retained admitted origin as its imported path, identity and coordinates.
+/// Missing source coordinates remain unavailable. A partial end pair repeats the
+/// start without changing the retained origin or inventing byte offsets.
+#[ix_trace_rs::string_edge]
+pub fn imported_source_location(
+    origin: &serde_json::Value,
+) -> Option<(&str, &str, fsl_foundation::SourceCoordinates)> {
+    let source = origin.get("source")?;
+    let path = source.get("path")?.as_str()?;
+    let identity = source.get("sourceIdentity")?.as_str()?;
+    let point = |line, column| {
+        Some(fsl_foundation::SourcePoint {
+            line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
+            column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
+        })
+    };
+    let start = point("startLine", "startColumn")?;
+    let end = point("endLine", "endColumn").unwrap_or(start);
+    Some((
+        path,
+        identity,
+        fsl_foundation::SourceCoordinates { start, end },
+    ))
+}
+
 /// The retained authored position of a model operation parameter.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PlanParameterOrigin {

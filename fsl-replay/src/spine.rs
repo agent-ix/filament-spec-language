@@ -1641,24 +1641,12 @@ fn checked_imported_origin(
                     | ModelRefusalCause::EffectEscape { .. }
             ) =>
         {
-            Some(failure.member_origin.as_ref().and_then(|origin| {
-                let source = origin.get("source")?;
-                let path = source.get("path")?.as_str()?;
-                let identity = source.get("sourceIdentity")?.as_str()?;
-                let point = |line, column| {
-                    Some(fsl_foundation::SourcePoint {
-                        line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
-                        column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
-                    })
-                };
-                let start = point("startLine", "startColumn")?;
-                let end = point("endLine", "endColumn").unwrap_or(start);
-                Some((
-                    path,
-                    identity,
-                    fsl_foundation::SourceCoordinates { start, end },
-                ))
-            }))
+            Some(
+                failure
+                    .member_origin
+                    .as_ref()
+                    .and_then(fsl_semantics::check::imported_source_location),
+            )
         }
         _ => None,
     }
