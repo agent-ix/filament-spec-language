@@ -90,10 +90,12 @@ const I2_WORK_UNITS: u64 = 1 << 30;
 /// Strict-read limits shared by the timed package/read axis and its probes:
 /// 2^30 I2 work units, with all byte, storage and structural bounds unchanged.
 #[must_use]
+#[implements("NFR-141-AC-2")]
 pub fn read_limits() -> fsl_package::V2ReadLimits {
     fsl_package::V2ReadLimits::bounded(1 << 24).with_work(I2_WORK_UNITS)
 }
 
+#[implements("NFR-141-AC-3")]
 fn replay_stage_limits() -> std::collections::BTreeMap<String, u64> {
     std::collections::BTreeMap::from([(
         fsl_foundation::Setting::I2WorkUnits.name().to_owned(),
@@ -176,6 +178,7 @@ pub fn invocation_reference() -> fsl_replay::InvocationDocumentRef {
 }
 
 /// Construct the end-to-end replay request for a fixture.
+#[implements("NFR-141-AC-3")]
 pub fn replay_request(
     fixture: &Fixture,
     unit: &str,
@@ -406,6 +409,7 @@ impl NodeKeyParts {
 }
 
 impl ReplayProbeArtifact {
+    #[implements("NFR-141-AC-3", "NFR-141-AC-4")]
     fn into_request(self) -> Result<fsl_replay::ReplayRequestWire, String> {
         let invocation = self.invocation.into_ref();
         if !invocation.is_named() {

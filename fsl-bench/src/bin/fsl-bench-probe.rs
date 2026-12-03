@@ -261,6 +261,7 @@ impl std::fmt::Display for PackageAxis {
     }
 }
 
+#[implements("NFR-141-AC-1", "NFR-141-AC-2")]
 fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let fixture = match package::fixture(count) {
         Ok(fixture) => fixture,

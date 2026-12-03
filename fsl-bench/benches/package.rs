@@ -5,6 +5,7 @@ use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criteri
 use fsl_bench::{package, widen};
 use fsl_package::{emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ fn selected_exact_id(axis: &str, count: usize) -> bool {
     !arguments.iter().any(|argument| argument == "--exact") || filter == &format!("{axis}/{count}")
 }
 
+#[implements("NFR-141-AC-1", "NFR-141-AC-2", "NFR-141-AC-3")]
 fn package_axes(criterion: &mut Criterion) {
     for count in package::EMIT_MODEL_COUNTS {
         if !selected_exact_id("package/emit", count) {
