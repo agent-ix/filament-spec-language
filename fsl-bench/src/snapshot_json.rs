@@ -177,5 +177,6 @@ mod tests {
             );
         };
         assert_eq!(record.catalog.code(), "invalid_runtime_input");
+        assert_eq!(record.catalog.cause(), "invalid-value");
     }
 }
