@@ -240,6 +240,7 @@ impl<'a> ClauseSubject<'a> {
     /// counterexample through the production `replay_model_trace`.
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-621-AC-33")]
     pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
         let subject = self.clone();
         let claim = OccurrenceKey::new(self.node.identity(), self.node.claim().clone());
@@ -1086,6 +1087,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// form, replaying a counterexample from the package bytes.
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-621-AC-33")]
     pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let output_claim = claim.clone();
@@ -1397,6 +1399,7 @@ impl<'a> PackageProtocolWork<'a> {
     #[implements("FR-1048-AC-4")]
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-621-AC-33")]
     fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = self.occurrence.clone();
         let family = match self.form.item_kind {

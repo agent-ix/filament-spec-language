@@ -3318,6 +3318,7 @@ impl OutcomeDocumentRead {
     ///
     /// # Errors
     /// Returns the exact item scope/reference refusal; a node's package does not select a graph.
+    #[implements("FR-621-AC-34")]
     pub fn validate_accounting_references(
         &self,
         own: &fsl_semantics::check::wire_id::WireGraph,
@@ -3471,6 +3472,7 @@ pub enum OutcomeReadError {
 /// pointer, or a typed member decoding error. No partial document is returned.
 #[implements("FR-267-AC-33")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34")]
 pub fn read_outcome_document(bytes: &[u8]) -> Result<OutcomeDocumentRead, OutcomeReadError> {
     let _canonical = quire_canonical::read(bytes, u64::MAX)?;
     let wire: serde_json::Value =

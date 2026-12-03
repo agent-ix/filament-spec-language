@@ -34,7 +34,7 @@ struct Evidence {
 #[implements("FR-203-AC-32")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(super) fn refute(
     system: &ModelSystem<'_>,
     checker: &ProbabilityCheckSubject<'_>,

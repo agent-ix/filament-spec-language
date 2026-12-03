@@ -16,6 +16,7 @@ use fsl_replay::spine::{ProtocolAnalysisRecord, ProtocolRecordError};
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalRecord};
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily};
+use ix_trace_rs::implements;
 
 use super::manifest::BACKEND_ID;
 use super::{
@@ -132,6 +133,7 @@ fn found(artifact: ProtocolAnalysisArtifact) -> EngineReport {
 }
 
 /// Retain one canonical item record across admission, search and final projection.
+#[implements("FR-621-AC-33")]
 fn accounted(
     index: RequestIndex,
     run: impl FnOnce(&mut dyn FnMut(fsl_replay::protocol_analysis::RunBudget)) -> EngineReport,

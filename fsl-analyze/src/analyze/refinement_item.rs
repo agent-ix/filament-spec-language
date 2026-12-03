@@ -125,6 +125,7 @@ struct RefinementTarget<'a> {
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
 #[implements("FR-940-AC-61")]
+#[implements("FR-621-AC-33")]
 fn run(
     index: RequestIndex,
     target: RefinementTarget<'_>,

@@ -52,7 +52,7 @@ fn objective(
 #[implements("FR-877-AC-19")]
 #[implements("FR-877-AC-10", "FR-202-AC-4")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 fn refute_symbolic(
     request: Refutation<'_>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
@@ -278,7 +278,7 @@ fn refute_symbolic(
 #[implements("FR-877-AC-19")]
 #[implements("FR-203-AC-27")]
 #[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,

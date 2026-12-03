@@ -85,6 +85,7 @@ impl<'a> PackageHyperSubject<'a> {
     }
 
     #[implements("FR-940-AC-17", "FR-173-AC-6", "FR-621-AC-25")]
+    #[implements("FR-621-AC-33")]
     fn run(&self, index: RequestIndex, cancel: &Cancel) -> EngineReport {
         let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
         let report = (|| {
@@ -288,6 +289,7 @@ impl<'a> PackageHyperSubject<'a> {
 
     #[implements("FR-940-AC-17", "FR-181-AC-10")]
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-621-AC-33")]
     fn single_existential(
         &self,
         certificate: &fsl_replay::PackageHyperClosureRequest<'_>,

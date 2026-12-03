@@ -445,7 +445,7 @@ impl Walk {
 impl Exploration<'_, '_, '_> {
     /// Explore the subject.
     #[implements("FR-167-AC-8")]
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-33")]
     pub(super) fn run(
         &self,
         initial: Initial,
@@ -967,7 +967,7 @@ impl Exploration<'_, '_, '_> {
     }
 
     #[implements("FR-126-AC-33")]
-    #[implements("FR-286-AC-31")]
+    #[implements("FR-621-AC-33")]
     fn record_identity(
         &self,
         key: &[u8],

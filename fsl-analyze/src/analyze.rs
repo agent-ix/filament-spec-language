@@ -1647,6 +1647,7 @@ pub struct FiniteReplayDetail {
 }
 
 impl ItemDetail {
+    #[implements("FR-621-AC-33")]
     fn of(record: &AnalyzeRecord) -> Self {
         let model = record.model_check.as_deref();
         let protocol = record.protocol_check.as_deref();
@@ -2766,6 +2767,7 @@ pub(crate) struct FiniteHyperReport {
 
 impl EngineReport {
     /// Transform the retained report without dropping its original accounting.
+    #[implements("FR-621-AC-33")]
     pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
         match self {
             Self::Accounted {
@@ -2777,6 +2779,7 @@ impl EngineReport {
     }
 
     /// Carry the shared accounting owner through the existing settlement path.
+    #[implements("FR-621-AC-33")]
     pub(crate) fn with_accounting(
         self,
         accounting: Result<
@@ -2791,6 +2794,7 @@ impl EngineReport {
     }
 
     /// Add a performed stage's parameters to the same canonical capture.
+    #[implements("FR-621-AC-33")]
     pub(crate) fn update_accounting(
         self,
         index: RequestIndex,
@@ -3344,6 +3348,7 @@ pub enum Settlement {
 
 impl AnalyzeRecord {
     /// A record of `settlement` that holds no engine record.
+    #[implements("FR-621-AC-33")]
     fn of(request_index: RequestIndex, settlement: Settlement) -> Self {
         let settled_by = match &settlement {
             Settlement::Disposed(_) => {
@@ -4012,6 +4017,7 @@ fn into_terminal(record: AnalyzeRecord) -> TerminalRecord {
 
 #[implements("FR-281-AC-1")]
 #[implements("FR-226-AC-13", "FR-276-AC-4")]
+#[implements("FR-621-AC-33")]
 fn run(
     engines: &Engines,
     item: AnalyzeItem<'_>,

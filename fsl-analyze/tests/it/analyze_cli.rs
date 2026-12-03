@@ -19,6 +19,7 @@ const DONE: &str = "terminal Done using v on M when { self.value = 3 };\n";
 /// FR-624-AC-1: a malformed document is a named refusal.
 #[trace("TC-1584", "FR-624-AC-1")]
 #[test]
+#[trace("FR-621-AC-34")]
 fn a_malformed_request_is_a_named_refusal() {
     let ws = Workspace::new("cli-malformed");
     let path = ws.write(
@@ -90,6 +91,7 @@ fn analyze_is_routed_and_never_refused_as_not_routed() {
 #[trace("TC-1585", "FR-625-AC-1")]
 #[trace("TC-1585", "FR-625-AC-2")]
 #[test]
+#[trace("FR-621-AC-33", "FR-621-AC-34")]
 fn explicit_state_items_prove_and_refute() {
     let ws = Workspace::new("cli-mc");
     let body = format!("{}{}", bounded(), below_three());
@@ -411,6 +413,7 @@ fn store_buffering_separates_sc_and_tso() {
 /// FR-634-AC-1: enumerating the Counter subject reports coverage and traces.
 #[trace("TC-1594", "FR-634-AC-1")]
 #[test]
+#[trace("FR-621-AC-34")]
 fn simulation_enumerates_the_counter_subject() {
     let ws = Workspace::new("cli-simulation");
     let run = analyze(&counter_request(

@@ -25,7 +25,7 @@ use document::document;
 
 #[implements("FR-204-AC-41", "FR-204-AC-45", "FR-204-AC-46", "FR-922-AC-12")]
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -404,7 +404,7 @@ pub(super) fn bindings(
 /// route.
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
 #[implements("FR-921-AC-33")]
-#[implements("FR-286-AC-31")]
+#[implements("FR-621-AC-33")]
 pub(super) fn outside_stage(
     request: ProductRequest<'_>,
     cancel: &Cancel,
