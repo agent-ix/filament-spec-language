@@ -43,6 +43,130 @@ pub(super) enum QueryRefusal {
     LineageOrQuery(authority::Error),
 }
 
+/// Diagnostics remain tool failures: these native context outcomes have no
+/// complete fixture result projection and cannot settle as semantic negatives.
+#[implements("FR-1063-AC-1")]
+fn construction_diagnostic(error: &NativeRefusal) -> String {
+    match error {
+        NativeRefusal::Producer(error) => format!("producer admission: {error}"),
+        NativeRefusal::Reference(error) => reference_diagnostic(error),
+        NativeRefusal::Authority(error) => format!(
+            "context authority construction: {}: {}; usage={}",
+            error.code().as_str(),
+            error.detail(),
+            json!(error.usage())
+        ),
+    }
+}
+
+#[implements("FR-1063-AC-1")]
+fn reference_diagnostic(error: &filament_observation::ReferenceRefusal) -> String {
+    use filament_observation::ReferenceRefusal;
+    match error {
+        ReferenceRefusal::Empty(component) => format!("runtime reference has empty {component:?}"),
+        ReferenceRefusal::ForeignAuthority => {
+            "runtime reference has foreign producer authority".to_owned()
+        }
+        ReferenceRefusal::WrongSubjectKind => "runtime reference crosses subject kinds".to_owned(),
+        ReferenceRefusal::UnknownRelationshipDeclaration { identity } => {
+            format!("runtime reference names unknown relationship declaration {identity}")
+        }
+        ReferenceRefusal::ReversedEndpoints => {
+            "runtime reference reverses declared relationship endpoints".to_owned()
+        }
+        ReferenceRefusal::WrongEndpointKind { endpoint } => {
+            format!("runtime relationship has wrong {endpoint:?} endpoint kind")
+        }
+    }
+}
+
+#[implements("FR-1063-AC-1")]
+fn required_relationship_diagnostic(
+    required: &filament_observation::RequiredRelationship,
+) -> String {
+    format!(
+        "{} from {:?} to {:?}",
+        required.declaration_identity(),
+        required.source().identity().as_bytes(),
+        required.target().identity().as_bytes()
+    )
+}
+
+#[implements("FR-1063-AC-1")]
+fn admission_diagnostic(outcome: &AdmissionOutcome) -> String {
+    use filament_observation::{IncompleteReason, RefusalCause};
+    match outcome {
+        AdmissionOutcome::Available { observation } => format!(
+            "available observation {} unexpectedly reached unmapped context path",
+            observation.binding().identity.as_str()
+        ),
+        AdmissionOutcome::Incomplete { reasons } => {
+            let reasons = reasons
+                .iter()
+                .map(|reason| match reason {
+                    IncompleteReason::MissingValuation { record } => {
+                        format!("missing valuation for {}", record.as_str())
+                    }
+                    IncompleteReason::MissingMembership => "missing membership".to_owned(),
+                    IncompleteReason::MissingRelationship { required } => format!(
+                        "missing relationship {}",
+                        required_relationship_diagnostic(required)
+                    ),
+                    IncompleteReason::MissingClosure => "missing closure".to_owned(),
+                })
+                .collect::<Vec<_>>();
+            format!("observation admission incomplete: {}", reasons.join("; "))
+        }
+        AdmissionOutcome::Refused { cause } => {
+            let cause = match cause {
+                RefusalCause::InvalidSelection(field) => format!("invalid {field:?} selection"),
+                RefusalCause::ProducerVersion => "unsupported producer version".to_owned(),
+                RefusalCause::BindingMismatch { record, field } => {
+                    format!("record {} mismatches {field:?} binding", record.as_str())
+                }
+                RefusalCause::SubjectMismatch { record } => {
+                    format!("record {} mismatches subject", record.as_str())
+                }
+                RefusalCause::InvalidReference(error) => reference_diagnostic(error),
+                RefusalCause::RelationshipIdentityContradiction { identity } => format!(
+                    "contradicted relationship identity {:?}",
+                    identity.as_bytes()
+                ),
+                RefusalCause::RelationshipConflict { required } => format!(
+                    "conflicting relationship {}",
+                    required_relationship_diagnostic(required)
+                ),
+                RefusalCause::AmbiguousRelationship { required } => format!(
+                    "ambiguous relationship {}",
+                    required_relationship_diagnostic(required)
+                ),
+                RefusalCause::ClockMismatch { record } => {
+                    format!("record {} mismatches clock", record.as_str())
+                }
+                RefusalCause::InvalidWindow => "invalid selected window".to_owned(),
+                RefusalCause::ResourceLimit { limit } => {
+                    format!("observation retention limit {limit:?} exceeded")
+                }
+                RefusalCause::DuplicateRecord { record } => {
+                    format!("duplicate record {}", record.as_str())
+                }
+                RefusalCause::DuplicateMember { record } => {
+                    format!("duplicate member record {}", record.as_str())
+                }
+                RefusalCause::MemberRecordMismatch { member, record } => format!(
+                    "member {} mismatches record {}",
+                    member.as_str(),
+                    record.as_str()
+                ),
+                RefusalCause::DerivedIdentityMismatch { artifact } => {
+                    format!("derived {artifact:?} identity mismatch")
+                }
+            };
+            format!("observation admission refused: {cause}")
+        }
+    }
+}
+
 #[implements("FR-1063-AC-1")]
 fn relative(base: &str, reference: &str) -> Result<String, Failure> {
     let base = super::safe_input_path(base, "/input/files")?;
@@ -272,7 +396,10 @@ pub(super) fn execute(
                 QueryRefusal::Components(error)=>("components",error),
                 QueryRefusal::Bundle(error)=>("bundle",error),
                 QueryRefusal::LineageOrQuery(error)=>("lineage-or-query",error),
-                QueryRefusal::Construction(_) | QueryRefusal::Observation(_) => return Err(Failure::decode("/fixture/comparison","native context-construction payload has no complete query-result observation mapping")),
+                QueryRefusal::Construction(error) => return Err(Failure::decode(
+                    "/fixture/comparison", format!("native context-construction payload has no complete query-result observation mapping; {}", construction_diagnostic(error)))),
+                QueryRefusal::Observation(outcome) => return Err(Failure::decode(
+                    "/fixture/comparison", format!("native observation-admission payload has no complete query-result observation mapping; {}", admission_diagnostic(outcome)))),
             };
             let actual = Deep::new(
                 json!({"owner":"closed-population-query","stage":stage,"error":{"code":error.code().as_str(),"detail":error.detail(),"usage":error.usage()}}),

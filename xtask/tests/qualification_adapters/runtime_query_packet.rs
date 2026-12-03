@@ -132,14 +132,33 @@ fn whole_query_expected_identity_usage_and_participation_mutations_fail_with_cou
             "{pointer} must not decorate the actual owner result"
         );
     }
-    let mut native: Value =
-        serde_json::from_str(original["payload"]["native_bytes"].as_str().unwrap()).unwrap();
+    let original_wire = original["payload"]["native_bytes"].as_str().unwrap();
+    let mut native: Value = serde_json::from_str(original_wire).unwrap();
     let participation = native["outcome"]["participation"].as_array_mut().unwrap();
     assert_eq!(participation.len(), 2);
     participation.swap(0, 1);
+    let start = original_wire.find("\"participation\":[").unwrap() + "\"participation\":[".len();
+    let end = start + original_wire[start..].find("],\"value\":").unwrap();
+    let original_members = &original_wire[start..end];
+    let mut decoder = serde_json::Deserializer::from_str(original_members).into_iter::<Value>();
+    decoder.next().unwrap().unwrap();
+    let split = decoder.byte_offset();
+    assert_eq!(&original_members[split..split + 1], ",");
+    let changed_wire = format!(
+        "{}{},{}{}",
+        &original_wire[..start],
+        &original_members[split + 1..],
+        &original_members[..split],
+        &original_wire[end..]
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(&changed_wire).unwrap(),
+        native
+    );
+    assert_eq!(&changed_wire[..start], &original_wire[..start]);
+    assert_eq!(&changed_wire[end..], &original_wire[end..]);
     let mut changed = original.clone();
-    changed["payload"]["native_bytes"] =
-        json!(serde_json_canonicalizer::to_string(&native).unwrap());
+    changed["payload"]["native_bytes"] = json!(changed_wire);
     fixture.value["vectors"][0]["expected"]["value"] = changed;
     let report = execute(&fixture);
     assert_eq!(report["outcome"], "failed");
@@ -194,4 +213,50 @@ fn independently_changed_query_axes_and_removed_provisions_do_not_pass() {
         report["outcome"], "tool-failure",
         "an unlisted byte provision is ingress, not a semantic query negative"
     );
+}
+
+#[test]
+#[trace("FR-1063-AC-1")]
+fn unmapped_native_context_payloads_remain_actionable_tool_failures() {
+    for (case, diagnostic) in [
+        ("producer", "producer admission:"),
+        ("reference", "runtime reference has empty SubjectKind"),
+        (
+            "retention",
+            "observation admission refused: observation retention limit Records exceeded",
+        ),
+        (
+            "membership",
+            "observation admission incomplete: missing membership",
+        ),
+    ] {
+        let fixture = packet("first-window");
+        if case == "producer" {
+            fs::write(fixture.corpus.join("inputs/producer.original.json"), b"{}").unwrap();
+        } else {
+            let path = fixture.corpus.join("inputs/first-window-context.json");
+            let mut context: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            match case {
+                "reference" => context["root"][0] = json!([]),
+                "retention" => context["resource_limits"][0] = json!(0),
+                "membership" => context["membership_complete"] = json!(false),
+                _ => unreachable!("closed test cases"),
+            }
+            fs::write(path, serde_json::to_vec(&context).unwrap()).unwrap();
+        }
+        let report = execute(&fixture);
+        assert_eq!(report["outcome"], "tool-failure", "{case}: {report}");
+        assert_eq!(report["actual"]["pointer"], "/fixture/comparison");
+        assert!(
+            report["actual"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(diagnostic),
+            "{case}: {report}"
+        );
+        assert!(
+            report["actual"].get("owner").is_none(),
+            "an unmapped context payload cannot become a native query observation"
+        );
+    }
 }
