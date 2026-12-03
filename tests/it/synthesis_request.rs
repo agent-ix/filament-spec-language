@@ -391,7 +391,7 @@ fn native_synthesis_selection_refusal_retains_completed_package_stage() {
 }
 
 #[test]
-#[trace("FR-1037-AC-3")]
+#[trace("FR-1037-AC-3", "FR-1037-AC-4")]
 fn early_synthesis_decoder_refusal_keeps_no_reached_stage() {
     let (exit, document) = synthesis_refusal_document(
         None,
@@ -412,6 +412,32 @@ fn early_synthesis_decoder_refusal_keeps_no_reached_stage() {
     );
     assert_eq!(diagnostic["message"], "invalid synthesis request member /request/synthesis/limits/max_candidates: invalid-value: expected a positive integer");
     assert_eq!(diagnostic["locus"], Value::Null);
+}
+
+#[test]
+#[trace("FR-1037-AC-2", "FR-1037-AC-4")]
+fn native_value_synthesis_late_member_refusal_retains_package_stage() {
+    let unit = pick("Pick * Pick = 49", "");
+    let expected = json!({
+        "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+        "category": "refusal", "items": [], "artifacts": [], "result": null,
+        "diagnostics": [{
+            "cause": "unknown-member", "code": "invalid_runtime_input",
+            "details": {"path": "/request/synthesis/initial"},
+            "hint": "Remove the member that this request format does not define.",
+            "locus": null,
+            "message": "invalid synthesis request member /request/synthesis/initial: unknown-member: the member is not admitted here"
+        }]
+    });
+    for package in [false, true] {
+        let (exit, document) = synthesis_refusal_document(
+            Some(&unit),
+            json!({"declaration": "Pick", "initial": "must-not-be-read.json"}),
+            package,
+        );
+        assert_eq!(exit, 20, "package={package}: {document}");
+        assert_eq!(document, expected, "package={package}");
+    }
 }
 
 fn names(value: &Value, text: &str) {

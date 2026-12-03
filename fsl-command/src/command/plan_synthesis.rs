@@ -234,10 +234,13 @@ pub(super) fn run(
         packages,
         intake,
     } = plan;
-    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)?;
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER)
+        .map_err(request_refusal)
+        .map_err(super::synthesis::after_package_read)?;
     request
         .check_grammar(checked.is_hybrid_plan(), NATIVE_RUN_POINTER)
-        .map_err(request_refusal)?;
+        .map_err(request_refusal)
+        .map_err(super::synthesis::after_package_read)?;
     if checked.is_hybrid_plan() {
         return run_hybrid_plan(
             HybridPlanContext {
@@ -254,13 +257,13 @@ pub(super) fn run(
             started,
         );
     }
-    let lengths = lengths(checked)?;
+    let lengths = lengths(checked).map_err(super::synthesis::after_package_read)?;
     let Some(initial) = request.initial.as_deref() else {
-        return Err(refusal(
+        return Err(super::synthesis::after_package_read(refusal(
             &format!("{NATIVE_RUN_POINTER}/initial"),
             "missing-member",
             "a plan over a state model needs its initial snapshot",
-        ));
+        )));
     };
 
     // The initial snapshot is the plan's initial state and its universe.
@@ -576,10 +579,12 @@ fn run_hybrid_plan(
         return Ok((plan_request::UNSUPPORTED_EXIT, outcome));
     };
     let Some(grid) = request.dwell_grid.as_ref() else {
-        return Err(request_refusal(PlanRequestRefusal {
-            pointer: format!("{NATIVE_RUN_POINTER}/dwell_grid"),
-            cause: super::plan_request::PlanRequestCause::MissingMember,
-        }));
+        return Err(super::synthesis::after_package_read(request_refusal(
+            PlanRequestRefusal {
+                pointer: format!("{NATIVE_RUN_POINTER}/dwell_grid"),
+                cause: super::plan_request::PlanRequestCause::MissingMember,
+            },
+        )));
     };
     let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid) {
         Ok(schedule) => schedule,
