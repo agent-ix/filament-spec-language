@@ -10,16 +10,14 @@ use fsl_semantics::check::{CheckedTemporalClause, TemporalClauseNode, TemporalPr
 
 use super::ClauseRunStage;
 
-/// FR-645's reason tokens, the ones a trace refusal record carries in its
-/// `reason` field.
-pub const REASONS: [&str; 7] = [
+/// Trace-refusal reasons accepted by the evaluated-record form of the
+/// native result reader. Admission records retain their generic fields.
+pub const REASONS: [&str; 5] = [
     "trace-kind-mismatch",
     "empty-finite-trace",
     "empty-lasso-loop",
     "ledger-without-progress",
     "unsupported-window-aggregate",
-    "timed-stamps-decrease",
-    "timed-through-before-last-stamp",
 ];
 
 /// A refusal of the shape or the fit of a supplied trace (FR-645).
@@ -117,8 +115,7 @@ mod timed_tests {
             assert_eq!(decoded.category(), "refusal");
             assert_eq!(decoded.stage(), "admit");
             assert_eq!(decoded.basis(), "unavailable");
-            document["disposition"]["refusal"]["fields"]["reason"] =
-                serde_json::json!("timed-unknown");
+            document["disposition"]["stage"] = serde_json::json!("evaluate");
             assert!(read_native_run_result(&serde_json::to_vec(&document).unwrap()).is_err());
         }
     }

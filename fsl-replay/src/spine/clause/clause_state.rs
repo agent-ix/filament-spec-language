@@ -124,7 +124,7 @@ pub struct ClauseOpen<'a> {
     pub kind: ClauseTraceKind,
     /// Whether the first position is an authoritative origin.
     pub lower_boundary: ProgressLowerBoundary,
-    /// The trace binding of a `Progressed` or `Timestamped` trace.
+    /// The binding asserted by a clock-bearing trace.
     pub binding: Option<TraceBinding>,
     /// How a `Timestamped` trace's stamps cover time.
     pub cover: Option<TimestampedCover>,
@@ -172,12 +172,13 @@ pub enum AdmittedValue<'p> {
 #[derive(Clone, Debug)]
 pub struct Advance {
     /// The clause's report over the positions seen, under the latest
-    /// progress.
+    /// progress or timed completeness boundary.
     pub report: Arc<ClauseRunReport>,
     /// The definite verdict of the clause's profile over the positions seen,
     /// when it has one: FR-504's open-scope reading of an event-position or
     /// fixed-sample clause with a decisive basis, an infinite-trace
-    /// violation, or a decisive finite-window verdict.
+    /// violation, a decisive finite-window verdict, or a timed violation
+    /// (undefined evaluations included).
     pub decided: Option<Arc<ClauseRunReport>>,
 }
 

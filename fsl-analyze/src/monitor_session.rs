@@ -103,7 +103,8 @@ pub struct MonitorOpen<'a> {
     pub kind: MonitorTraceKind,
     /// Whether the first position is an authoritative origin.
     pub lower_boundary: ProgressLowerBoundary,
-    /// The trace binding a `Progressed` or `Timestamped` trace asserts.
+    /// The binding asserted by a clock-bearing trace; a timed trace may
+    /// derive its binding from the authenticated clock row instead.
     pub binding: Option<TraceBinding>,
     /// How a `Timestamped` trace's stamps cover time; exact when absent.
     pub cover: Option<TimestampedCover>,
@@ -113,7 +114,7 @@ pub struct MonitorOpen<'a> {
     pub packages: &'a PackageInput,
     /// The sources the package was checked from.
     pub sources: &'a [fsl_foundation::source::Source],
-    /// The FR-050 clock configurations a progress-carrying kind needs.
+    /// The FR-050 clock configurations a clock-bearing kind needs.
     pub temporal_selections: &'a [fsl_package::TemporalClockSelection],
 }
 
@@ -504,7 +505,7 @@ impl<'a> MonitorSession<'a> {
         }
         let first = request.clauses[0].name.clone();
         // A `Finite` trace needs no binding or emission (FR-820, FR-283-AC-17):
-        // only a progress-carrying kind authenticates, as the batch run does.
+        // clock-bearing kinds authenticate, as the batch run does.
         let authentication =
             if request.kind.carries_progress() || request.kind == MonitorTraceKind::Timed {
                 Some(Arc::new(

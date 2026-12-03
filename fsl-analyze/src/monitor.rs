@@ -81,8 +81,8 @@ pub struct MonitorRequest<'a> {
     /// a refused condition's locus and a named atom are rendered from them.
     pub sources: &'a [Source],
     /// The FR-050 clock configurations the package is emitted with to
-    /// authenticate a `Progressed` or `Timestamped` trace's binding; empty
-    /// for a request with no such trace.
+    /// authenticate a clock-bearing trace's binding; empty for a request
+    /// with no such trace.
     pub temporal_selections: &'a [TemporalClockSelection],
 }
 
