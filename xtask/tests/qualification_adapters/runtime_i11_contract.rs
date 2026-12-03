@@ -26,10 +26,13 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
     let key = include_bytes!(
         "../../../fsl-conformance/tests/fixtures/runtime_i11/initial/idempotency-key.json"
     );
+    // The original RED assembled stale `receipt`; use the actual FR329 member.
+    // Individual independently transcribed T1 bytes remain unchanged. Earlier
+    // missing-call/parity RED established no execution or native receipt admission.
     let input = json!({"contract_version":"filament.effect-decision/v1",
         "decision":object(decision),"authority_grant":object(grant),
         "idempotency_key":std::str::from_utf8(key).unwrap(),
-        "effect_request":object(request),"receipt":object(receipt),
+        "effect_request":object(request),"transport_receipt":object(receipt),
         "lineage":{"retries":[],"duplicates":[],"supersessions":[],"refusals":[]}});
     // The expected value is unreachable: this test requires preflight refusal,
     // and supplies no invented native caller-result or semantic negative oracle.
@@ -43,6 +46,9 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
         ),
         json!({"disposition":"value","value":{}}),
     );
+    fixture.value["vectors"][0]["id"] = json!("V1-RUN-020-unbound-caller");
+    fixture.value["vectors"][0]["capability_id"] = json!("V1-RUN-020");
+    fixture.value["coverage"]["primary"][0]["capability_id"] = json!("V1-RUN-020");
     fixture.file(
         "input",
         "inputs/effect-decision.json",
@@ -77,7 +83,13 @@ fn an_i11_fixture_without_its_isolated_caller_refuses_before_any_report() {
     };
     assert_eq!(error.exit_code(), 2);
     assert!(
-        matches!(error, xtask::error::Error::QualificationHostRefusal { .. }),
+        matches!(
+            error,
+            xtask::error::Error::QualificationHostRefusal {
+                cause: xtask::error::QualificationCause::MissingI11Caller,
+                locus: xtask::error::QualificationLocus::I11Caller,
+            }
+        ),
         "schema, file and ordinary input refusals do not establish a missing-caller contract"
     );
 }

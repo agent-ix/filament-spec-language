@@ -54,6 +54,25 @@ caller's actual shared request/result/refusal types once published, preserving
 caller limits and cancellation. FSL SHALL NOT implement a replacement grant
 predicate, request journal, transport, caller or execution engine.
 
+The explicit native-caller entry SHALL require a registered real caller. Its
+native preparation reads the original descriptor bytes without filesystem I/O
+or effects and enumerates every referenced input before the existing listed-input
+staging operation admits invocation. The caller receives the admitted input
+root and a separate fresh per-vector owned output root for durable history.
+Only the native owner implements persistence, reopening and transport in that
+output root; the consumer defines no replacement journal or permission policy.
+
+The native invocation boundary SHALL distinguish an original semantic
+success/refusal result from an operational fault, including cancellation and
+resource failure. An operational fault, failed native observation projection,
+failed serialization or panic remains a tool failure and SHALL NOT satisfy a
+policy-refusal expectation. This complete-value lane requires Expected::Value;
+it SHALL NOT compare a partial refusal projection. The consumer retains the
+original typed native result or operational fault and both owned roots through
+the existing whole-value comparison and construction of the full vector report.
+The native owner's concrete observation serialization, store and limits remain
+owner contracts; the generic port supplies no substitute output schema.
+
 When the named fixture has no approved isolated caller bound, the shared
 consumer SHALL refuse before corpus, lifecycle-matrix or parity execution with
 the existing qualification preflight refusal and exit 2. It SHALL emit no

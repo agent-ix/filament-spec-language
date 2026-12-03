@@ -25,12 +25,16 @@ mod native_run;
 mod replay;
 mod runtime_authority;
 mod runtime_authority_observation;
+mod runtime_i11;
 mod runtime_query;
 mod runtime_query_components_input;
 mod runtime_query_context_input;
 mod runtime_query_input;
 mod specialized_run;
 
+pub(super) use runtime_i11::{
+    requires_caller as requires_i11_caller, with_settlement as execute_i11_with_settlement,
+};
 pub(super) use specialized_run::requires_host as requires_specialized_host;
 
 pub(super) struct Schemas {

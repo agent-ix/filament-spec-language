@@ -143,11 +143,7 @@ pub trait NativeAnalysis {
     /// preflight. Mixed or ordinary outcomes return `Some(false)`; unavailable
     /// owner classification returns `None`, never permission.
     #[implements("FSpec-FR-336-AC-16", "FSpec-FR-336-AC-17")]
-    fn classify_expected(
-        &self,
-        subject: &Subject,
-        expected: &Expected,
-    ) -> Option<bool>;
+    fn classify_expected(&self, subject: &Subject, expected: &Expected) -> Option<bool>;
 
     /// Analyze one staged request through the host's public operation.
     ///
@@ -310,10 +306,48 @@ pub fn execute(inputs: &QualifyInputs<'_>) -> Result<qualification::Execution> {
 /// # Errors
 /// As [`execute`], including typed refusal when a selected analysis vector
 /// requires an absent host.
-#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11")]
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-6")]
 pub fn execute_with_analysis(
     inputs: &QualifyInputs<'_>,
     analysis: Option<&dyn NativeAnalysis>,
+) -> Result<qualification::Execution> {
+    execute_configured(inputs, |matrix, parity| {
+        qualification::execute_with_host(&inputs.fspec, &inputs.operands, matrix, parity, analysis)
+    })
+}
+
+/// Run qualification with a registered real native I11 caller. The caller's
+/// associated native types remain retained through complete vector settlement.
+/// No integration implementation or default caller is provided by this entry.
+///
+/// # Errors
+/// As [`execute_with_analysis`]. Native operational faults, intake, projection,
+/// serialization and panic failures are vector tool failures, never policy refusals.
+#[implements("FR-1061-AC-5", "FR-1061-AC-6")]
+pub fn execute_with_i11<C: qualification::runtime_i11::NativeI11Caller>(
+    inputs: &QualifyInputs<'_>,
+    analysis: Option<&dyn NativeAnalysis>,
+    caller: &C,
+) -> Result<qualification::Execution> {
+    execute_configured(inputs, |matrix, parity| {
+        qualification::execute_with_i11_host(
+            &inputs.fspec,
+            &inputs.operands,
+            matrix,
+            parity,
+            analysis,
+            caller,
+        )
+    })
+}
+
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-567-AC-11", "FR-1061-AC-5")]
+fn execute_configured(
+    inputs: &QualifyInputs<'_>,
+    run: impl FnOnce(
+        Option<&[MatrixCell]>,
+        Option<qualification::ParityRunner<'_>>,
+    ) -> Result<qualification::Execution>,
 ) -> Result<qualification::Execution> {
     #[cfg(feature = "test-support")]
     let replacement = inputs.matrix.as_deref();
@@ -333,13 +367,7 @@ pub fn execute_with_analysis(
                 None => crate::parity::report_with_inputs(&parity_inputs).map(parity_report_part),
             }
         };
-        return qualification::execute_with_host(
-            &inputs.fspec,
-            &inputs.operands,
-            replacement,
-            Some(&run_parity),
-            analysis,
-        );
+        return run(replacement, Some(&run_parity));
     }
-    qualification::execute_with_host(&inputs.fspec, &inputs.operands, replacement, None, analysis)
+    run(replacement, None)
 }
