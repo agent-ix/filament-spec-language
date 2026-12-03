@@ -56,14 +56,9 @@ fn settle_under(
     limits: &ModelCheckLimits,
     requested: &[ModelCheckLimit],
 ) -> HyperRecord {
-    let subjects = (0..world.clause.aliases().len())
-        .map(|_| world.subject())
-        .collect::<Vec<_>>();
+    let cancel = Cancel::new();
     let certificate = fsl_replay::ProductClosureRequest {
-        package: &world.package,
-        clause: fsl_replay::ProductClosureClause::Hyper(&world.clause),
-        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
-        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
+        subject: world.replay_request(&cancel).subject,
         meter: crate::counter::UNLIMITED,
     };
     settle_hyper_check(
@@ -71,7 +66,7 @@ fn settle_under(
         limits,
         requested,
         Some(&certificate),
-        &Cancel::new(),
+        &cancel,
         |counterexample| world.replay_under(counterexample, limits.max_witness_set),
     )
     .expect("the outcome settles")

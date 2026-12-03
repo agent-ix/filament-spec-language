@@ -45,8 +45,8 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    replay_hyper_trace_tuple, HyperCounterexample, HyperOutcome, HyperReplay, ModelCheckLimits,
-    ModelTraceSettlement, ReplayRefusal, DEFAULT_MAX_WITNESS_SET,
+    replay_hyper_trace_tuple, HyperCounterexample, HyperOutcome, HyperReplayRequest,
+    ModelCheckLimits, ModelTraceSettlement, ReplayRefusal, DEFAULT_MAX_WITNESS_SET,
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{
@@ -780,31 +780,20 @@ impl World {
         let other = second_starts.as_ref().map(|_| other_document(&document));
         let other = other.as_deref();
         let documents: Vec<&[u8]> = std::iter::once(document.as_slice()).chain(other).collect();
-        // IEEE profile selection is package-wide and includes literals in a
-        // hyper clause. Keep that clause in the linked package for IEEE
-        // atom tests so evaluation receives the profile selected by S3.
-        let ieee_package_clause =
-            if declaration.contains("float32(bits:") || declaration.contains("float64(bits:") {
-                format!("{declaration}\n")
-            } else {
-                String::new()
-            };
-        let base = unit_text_with_functions(other, vault, reset, function, &ieee_package_clause);
-        let graph = declarations(&documents, &base)
+        let text =
+            unit_text_with_functions(other, vault, reset, function, &format!("{declaration}\n"));
+        let graph = declarations(&documents, &text)
             .check(
                 mode,
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
             )
-            .unwrap_or_else(|refusals| panic!("{base}: the unit checks: {refusals:?}"));
+            .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
-        let text =
-            unit_text_with_functions(other, vault, reset, function, &format!("{declaration}\n"));
-        let mut checked = check_hyper_clauses(&declarations(&documents, &text));
-        let clause = match checked.pop() {
-            Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
-            other => panic!("{declaration}: one checked hyper clause, not {other:?}"),
+        let [clause] = package.graph().hyper_clauses() else {
+            panic!("{declaration}: one checked hyper clause");
         };
+        let clause = clause.clone();
         let evaluator_clause = clause.evaluator_view();
         let mut snapshots = BTreeMap::new();
         let initial = starts
@@ -1279,54 +1268,50 @@ impl World {
         counterexample: &HyperCounterexample,
         max_witness_set: u64,
     ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-        let seams = self.seams();
-        self.replay_through(counterexample, &seams, &seams, max_witness_set)
+        let cancel = Cancel::new();
+        let mut request = self.replay_request(&cancel);
+        request.max_witness_set = max_witness_set;
+        replay_hyper_trace_tuple(&request, counterexample)
     }
 
-    /// Replay `counterexample` reading the atoms through `letters` and
-    /// `match` through `matcher`, with witness sets of at most
-    /// `max_witness_set` members.
-    pub(crate) fn replay_through(
-        &self,
-        counterexample: &HyperCounterexample,
-        letters: &dyn HyperLetters,
-        matcher: &dyn StepMatch,
-        max_witness_set: u64,
-    ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-        let seams_systems = self.seams();
+    /// Original native inputs of this world's authored checked claim.
+    pub(crate) fn replay_request<'w, 'r>(
+        &'w self,
+        cancel: &'r Cancel,
+    ) -> HyperReplayRequest<'w, 'r> {
         // One binding per object parameter, each to the vault of its alias.
-        let instance: Vec<ParameterBinding> = self
+        let instance = self
             .clause
             .parameters()
             .iter()
-            .map(|parameter| ParameterBinding {
-                parameter: parameter.name.clone(),
-                instance: ModelInstance {
-                    population: if parameter.alias.as_str() == OTHER_ALIAS {
-                        other_key("vaults")
-                    } else {
-                        key("vaults")
-                    },
-                    key: KEY.to_owned(),
-                },
-            })
+            .map(|parameter| (parameter.name.clone(), KEY.to_owned()))
             .collect();
-        replay_hyper_trace_tuple(
-            &HyperReplay {
-                clause: &self.clause,
-                evaluator_clause: self.evaluator_clause.clone(),
-                systems: seams_systems.per_trace(),
-                instance: &instance,
-                letters,
-                matcher,
-                meter: UNLIMITED,
-                max_witness_set,
-                max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
-                    .unwrap_or(u64::MAX),
-                cancel: &Cancel::new(),
+        HyperReplayRequest {
+            subject: fsl_replay::CheckedProductSubject {
+                subjects: self
+                    .clause
+                    .aliases()
+                    .iter()
+                    .map(|_| {
+                        let subject = self.subject();
+                        fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds)
+                            .expect("the alias names its checked owner")
+                    })
+                    .collect(),
+                claim: self
+                    .clause
+                    .assembled_occurrence()
+                    .expect("authored claim occurrence")
+                    .clone(),
+                position_limit: u64::MAX,
             },
-            counterexample,
-        )
+            instance,
+            meter: UNLIMITED,
+            max_witness_set: DEFAULT_MAX_WITNESS_SET,
+            max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
+                .unwrap_or(u64::MAX),
+            cancel,
+        }
     }
 
     /// Explore the self-composition product of the clause (FR-176) with the
