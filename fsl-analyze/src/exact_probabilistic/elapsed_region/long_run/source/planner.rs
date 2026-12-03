@@ -47,20 +47,6 @@ where
             GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => at,
             _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
         };
-        let schedules = match &self.source.positions[physical].control {
-            GeneralLongRunControl::Fire { tie, .. } => tie,
-            GeneralLongRunControl::Tied { remaining, .. } => remaining,
-            _ => return Err(ProbabilityDocumentError::MalformedMember("state").into()),
-        };
-        let bytes = schedules
-            .iter()
-            .try_fold(0_usize, |bytes, schedule| {
-                bytes
-                    .checked_add(std::mem::size_of::<Schedule>())?
-                    .checked_add(schedule.as_bytes().len())
-            })
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-        self.reserve(bytes)?;
         if matches!(
             self.source.positions[physical].control,
             GeneralLongRunControl::Fire { .. }
@@ -70,7 +56,16 @@ where
             else {
                 return Err(ProbabilityDocumentError::MalformedMember("state").into());
             };
-            Ok((key, tie.clone()))
+            let mut copied = Self::retained_buffer(&mut self.admission, tie.len())?;
+            Self::collection_work(&mut self.admission, Some(tie.len()))?;
+            for schedule in tie {
+                copied.push(Self::copy_schedule(
+                    schedule,
+                    &mut self.admission,
+                    self.cancel,
+                )?);
+            }
+            Ok((key, copied))
         } else {
             let GeneralLongRunControl::Tied {
                 fire, remaining, ..
@@ -82,7 +77,16 @@ where
                 &mut self.admission,
                 fire.as_bytes(),
             )?);
-            Ok((fire, remaining.clone()))
+            let mut copied = Self::retained_buffer(&mut self.admission, remaining.len())?;
+            Self::collection_work(&mut self.admission, Some(remaining.len()))?;
+            for schedule in remaining {
+                copied.push(Self::copy_schedule(
+                    schedule,
+                    &mut self.admission,
+                    self.cancel,
+                )?);
+            }
+            Ok((fire, copied))
         }
     }
 
@@ -98,12 +102,6 @@ where
         skipped: &Schedule,
     ) -> Result<(), Error> {
         let geometry = self.cloned_geometry(at)?;
-        self.reserve(
-            remaining
-                .iter()
-                .map(|schedule| std::mem::size_of::<Schedule>() + schedule.as_bytes().len())
-                .sum::<usize>(),
-        )?;
         let mut target = Position {
             model: std::rc::Rc::clone(&self.source.positions[at].model),
             geometry,
@@ -114,11 +112,17 @@ where
                     &mut self.admission,
                     fire.as_bytes(),
                 )?),
-                remaining: remaining
-                    .iter()
-                    .filter(|schedule| *schedule != skipped)
-                    .cloned()
-                    .collect(),
+                remaining: {
+                    Self::collection_work(&mut self.admission, Some(remaining.len()))?;
+                    let mut copied = Vec::new();
+                    for schedule in remaining.iter().filter(|schedule| *schedule != skipped) {
+                        let schedule =
+                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                        Self::reserve_capacity(&mut self.admission, &mut copied, 1)?;
+                        copied.push(schedule);
+                    }
+                    copied
+                },
             },
             tail: self.source.positions[at].tail,
             selected: None,
@@ -367,16 +371,14 @@ where
         let mut tie = Vec::new();
         for (window, due) in windows.iter().zip(tied) {
             self.work(1)?;
-            self.reserve(
-                window
-                    .schedule
-                    .as_bytes()
-                    .len()
-                    .saturating_mul(1 + usize::from(*due)),
-            )?;
-            racers.push(window.schedule.clone());
+            racers.push(Self::copy_schedule(
+                &window.schedule,
+                &mut self.admission,
+                self.cancel,
+            )?);
             if *due {
-                let copied = window.schedule.clone();
+                let copied =
+                    Self::copy_schedule(&window.schedule, &mut self.admission, self.cancel)?;
                 Self::reserve_capacity(&mut self.admission, &mut tie, 1)?;
                 tie.push(copied);
             }
@@ -402,26 +404,35 @@ where
                         .map(|(_, ticks)| *ticks),
                 });
             }
-            self.reserve(
-                given
-                    .iter()
-                    .map(|(schedule, _)| {
-                        schedule.as_bytes().len() + std::mem::size_of::<(Schedule, u64)>()
-                    })
-                    .sum::<usize>()
-                    + tie
-                        .iter()
-                        .map(|schedule| schedule.as_bytes().len() + std::mem::size_of::<Schedule>())
-                        .sum::<usize>(),
-            )?;
             let fire = GeneralLongRunControl::Fire {
                 held: self.source.positions[ready].control.held(),
                 ready: ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
                     &mut self.admission,
                     ready_key.as_bytes(),
                 )?),
-                given: given.to_vec(),
-                tie: tie.clone(),
+                given: {
+                    let mut copied = Self::retained_buffer(&mut self.admission, given.len())?;
+                    Self::collection_work(&mut self.admission, Some(given.len()))?;
+                    for (schedule, delay) in given {
+                        copied.push((
+                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?,
+                            *delay,
+                        ));
+                    }
+                    copied
+                },
+                tie: {
+                    let mut copied = Self::retained_buffer(&mut self.admission, tie.len())?;
+                    Self::collection_work(&mut self.admission, Some(tie.len()))?;
+                    for schedule in &tie {
+                        copied.push(Self::copy_schedule(
+                            schedule,
+                            &mut self.admission,
+                            self.cancel,
+                        )?);
+                    }
+                    copied
+                },
             };
             if let Some(original) = law_cell::strict(
                 &ready_geometry,
@@ -493,7 +504,14 @@ where
             selected: None,
             pending: None,
         };
-        let due = tie.to_vec();
+        let mut due = Self::retained_buffer(&mut self.admission, tie.len())?;
+        for schedule in tie {
+            due.push(Self::copy_schedule(
+                schedule,
+                &mut self.admission,
+                self.cancel,
+            )?);
+        }
         let mut pending = std::collections::VecDeque::new();
         Self::reserve_queue_capacity(&mut self.admission, &mut pending, 1)?;
         pending.push_back((initial, due));
@@ -586,11 +604,12 @@ where
                     selected: None,
                     pending: None,
                 };
-                let next = remaining
-                    .iter()
-                    .filter(|schedule| *schedule != due)
-                    .cloned()
-                    .collect();
+                let mut next = Vec::new();
+                for schedule in remaining.iter().filter(|schedule| *schedule != due) {
+                    let copied = Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                    Self::reserve_capacity(&mut self.admission, &mut next, 1)?;
+                    next.push(copied);
+                }
                 Self::reserve_queue_capacity(&mut self.admission, pending, 1)?;
                 pending.push_back((post, next));
             }
@@ -609,11 +628,16 @@ where
                 for post in draw.posts {
                     self.work(1)?;
                     self.reserve_due(remaining)?;
-                    let next = remaining
+                    let mut next = Vec::new();
+                    for schedule in remaining
                         .iter()
                         .filter(|schedule| *schedule != &law.schedule)
-                        .cloned()
-                        .collect();
+                    {
+                        let copied =
+                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                        Self::reserve_capacity(&mut self.admission, &mut next, 1)?;
+                        next.push(copied);
+                    }
                     Self::reserve_queue_capacity(&mut self.admission, pending, 1)?;
                     pending.push_back((post, next));
                 }
@@ -622,18 +646,10 @@ where
         Ok(())
     }
 
+    /// Visit the complete original due list before constructing its continuation.
     #[implements("FR-204-AC-45")]
     pub(super) fn reserve_due(&mut self, remaining: &[Schedule]) -> Result<(), Error> {
-        let bytes = remaining
-            .iter()
-            .try_fold(0_usize, |bytes, schedule| {
-                bytes
-                    .checked_add(std::mem::size_of::<Schedule>())?
-                    .checked_add(schedule.as_bytes().len())
-            })
-            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
-        self.work(u64::try_from(remaining.len()).unwrap_or(u64::MAX))?;
-        self.reserve(bytes)
+        self.work(u64::try_from(remaining.len()).unwrap_or(u64::MAX))
     }
 
     #[implements("FR-204-AC-45")]

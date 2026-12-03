@@ -218,17 +218,15 @@ where
         indices.resize(racers.len(), 0);
         loop {
             self.work(1)?;
-            self.reserve(
-                racers
-                    .iter()
-                    .map(|(window, _)| window.schedule.as_bytes().len())
-                    .sum(),
-            )?;
             let mut given = Vec::new();
             let mut probability = one();
+            Self::collection_work(&mut self.admission, Some(racers.len()))?;
             for ((window, support), index) in racers.iter().zip(&indices) {
                 let (ticks, weight) = &support[*index];
-                let retained = (window.schedule.clone(), *ticks);
+                let retained = (
+                    Self::copy_schedule(&window.schedule, &mut self.admission, self.cancel)?,
+                    *ticks,
+                );
                 Self::reserve_capacity(&mut self.admission, &mut given, 1)?;
                 given.push(retained);
                 probability =
@@ -278,27 +276,16 @@ where
     #[implements("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
     pub(super) fn commit_given(&mut self, at: usize) -> Result<(), Error> {
         self.record_enabled(at)?;
-        let GeneralLongRunControl::Given { held, ready, given } =
-            &self.source.positions[at].control
+        let original = &self.source.positions[at].control;
+        if !matches!(original, GeneralLongRunControl::Given { .. }) {
+            return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
+        }
+        let GeneralLongRunControl::Given { held, ready, given } = original
+            .clone_with_budget(IdentityLimits::default(), &mut self.admission, self.cancel)
+            .map_err(|error| Error::Document(self.admission.refusal(error)))?
         else {
             return Err(fsl_replay::ProbabilityDocumentError::MalformedMember("state").into());
         };
-        let (held, ready, given) = (
-            *held,
-            fsl_replay::ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
-                &mut self.admission,
-                ready.as_bytes(),
-            )?),
-            given.clone(),
-        );
-        self.reserve(
-            given
-                .iter()
-                .map(|(schedule, _)| {
-                    schedule.as_bytes().len() + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
-                })
-                .sum::<usize>(),
-        )?;
         let bound = given.iter().map(|(_, delay)| *delay).min().ok_or(
             fsl_replay::ProbabilityDocumentError::MalformedMember("state"),
         )?;
@@ -345,15 +332,6 @@ where
             for tie in self.complete_ties_in(ready_at, &geometry, &given)? {
                 self.reserve_region(&geometry.region)?;
                 self.reserve_corners(&geometry.region)?;
-                self.reserve(
-                    given
-                        .iter()
-                        .map(|(schedule, _)| {
-                            schedule.as_bytes().len()
-                                + std::mem::size_of::<(fsl_replay::Schedule, u64)>()
-                        })
-                        .sum::<usize>(),
-                )?;
                 let fire = Position {
                     model: std::rc::Rc::clone(&model),
                     geometry: geometry.clone(),
@@ -363,7 +341,22 @@ where
                         ready: fsl_replay::ProbabilityProductKey::from_canonical_bytes(
                             Self::copy_key_bytes(&mut self.admission, ready.as_bytes())?,
                         ),
-                        given: given.clone(),
+                        given: {
+                            let mut copied =
+                                Self::retained_buffer(&mut self.admission, given.len())?;
+                            Self::collection_work(&mut self.admission, Some(given.len()))?;
+                            for (schedule, delay) in &given {
+                                copied.push((
+                                    Self::copy_schedule(
+                                        schedule,
+                                        &mut self.admission,
+                                        self.cancel,
+                                    )?,
+                                    *delay,
+                                ));
+                            }
+                            copied
+                        },
                         tie,
                     },
                     tail: DigitalTail::Running,

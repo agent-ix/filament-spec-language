@@ -642,6 +642,20 @@ where
             .copied())
     }
 
+    fn copy_schedule(
+        schedule: &Schedule,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+        cancel: &Cancel,
+    ) -> Result<Schedule, Error> {
+        Schedule::read_canonical_with_budget(
+            schedule.as_bytes(),
+            IdentityLimits::default(),
+            admission,
+            cancel,
+        )
+        .map_err(|error| Error::Document(admission.refusal(error)))
+    }
+
     #[implements("FR-204-AC-45")]
     fn copy_key_bytes(
         admission: &mut ProbabilityKeyAdmission<'_>,
@@ -1468,19 +1482,25 @@ where
                 if remaining.is_empty() {
                     self.finish_plan(&mut post)?;
                 } else {
-                    self.reserve(
-                        fire.as_bytes().len()
-                            + remaining
-                                .iter()
-                                .map(|schedule| {
-                                    std::mem::size_of::<Schedule>() + schedule.as_bytes().len()
-                                })
-                                .sum::<usize>(),
-                    )?;
                     post.control = GeneralLongRunControl::Tied {
                         held: post.control.held(),
-                        fire: fire.clone(),
-                        remaining: remaining.clone(),
+                        fire: ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
+                            &mut self.admission,
+                            fire.as_bytes(),
+                        )?),
+                        remaining: {
+                            let mut copied =
+                                Self::retained_buffer(&mut self.admission, remaining.len())?;
+                            Self::collection_work(&mut self.admission, Some(remaining.len()))?;
+                            for schedule in &remaining {
+                                copied.push(Self::copy_schedule(
+                                    schedule,
+                                    &mut self.admission,
+                                    self.cancel,
+                                )?);
+                            }
+                            copied
+                        },
                     };
                 }
                 let identity = self.identity(&law.identity)?;
@@ -4730,6 +4750,387 @@ mod potential_law_tests {
         for case in 5..=8 {
             exercise(case);
         }
+    }
+
+    type CopyKey = fn(
+        &Position,
+        &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
+
+    fn owned_native_schedules() -> Vec<Schedule> {
+        let world = clock_world(false);
+        let cancel = Cancel::new();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let system =
+            ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+        let timed = TimedSystem::new(&system, "M").unwrap();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
+        let initial = timed
+            .initial_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+            .unwrap()
+            .remove(0);
+        let expansion = timed
+            .guarded_expansion_with_budget(
+                initial.discrete(),
+                IdentityLimits::default(),
+                &mut admission,
+                &cancel,
+            )
+            .unwrap()
+            .unwrap();
+        assert!(expansion.undefined.is_none());
+        assert!(expansion.refused.is_none());
+        let mut schedules = std::collections::BTreeMap::new();
+        for step in expansion.steps {
+            let selected = system.scheduled_transition(step.transition()).unwrap();
+            let bytes = system
+                .scheduled_transition_key_bytes_with_budget(
+                    &selected,
+                    IdentityLimits::default(),
+                    &mut admission,
+                    &cancel,
+                )
+                .unwrap();
+            let schedule = Schedule::read_canonical_with_budget(
+                &bytes,
+                IdentityLimits::default(),
+                &mut admission,
+                &cancel,
+            )
+            .unwrap();
+            schedules.entry(bytes).or_insert(schedule);
+        }
+        assert_eq!(
+            schedules.len(),
+            4,
+            "two Clock selectors and two nonrandom Booleans"
+        );
+        schedules.into_values().collect()
+    }
+
+    fn encoded_schedule(schedule: &Schedule) -> Vec<u8> {
+        quire_canonical::to_vec(
+            schedule,
+            quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+        )
+        .unwrap()
+    }
+
+    fn native_copy_history() -> Source {
+        let world = crate::timed_world::general_original_share_world(
+            false,
+            ">= rational(1, 10)",
+            "<= rational(1, 4)",
+        );
+        let cancel = Cancel::new();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let system =
+            ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+        let timed = TimedSystem::new(&system, "M").unwrap();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Upper")
+            .unwrap();
+        let reference = world.reference("c");
+        let instance = system
+            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .unwrap()
+            .into_instances()
+            .pop()
+            .unwrap();
+        let limits = ProbabilityDocumentLimits::for_exact(
+            &crate::exact_probabilistic::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::grid::derive(
+            &timed,
+            claim,
+            &crate::exact_probabilistic::ExactProbLimits::default(),
+            &cancel,
+            &mut admission,
+        )
+        .unwrap();
+        every_free_native(
+            Subject {
+                timed: &timed,
+                claim,
+                instance: Some(instance),
+                binding: Some(&reference),
+                activation: None,
+                grid: &grid,
+            },
+            limits,
+            &cancel,
+            admission,
+        )
+        .expect("the original complete Given and tied source")
+    }
+
+    #[trace("FR-196-AC-25", "FR-196-AC-28", "FR-204-AC-45")]
+    #[test]
+    fn native_schedule_copy_preserves_full_opaque_selectors_and_encoded_document() {
+        let originals = owned_native_schedules();
+        let expected = originals.iter().map(encoded_schedule).collect::<Vec<_>>();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 31;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
+        let copied = originals
+            .iter()
+            .map(|schedule| {
+                Builder::<CopyKey>::copy_schedule(schedule, &mut admission, &cancel).unwrap()
+            })
+            .collect::<Vec<_>>();
+        drop(originals);
+        for (schedule, expected) in copied.iter().zip(&expected) {
+            assert_eq!(schedule.as_bytes(), expected);
+            assert_eq!(
+                encoded_schedule(schedule),
+                *expected,
+                "the separately owned Document must encode the same complete payload"
+            );
+        }
+        assert_eq!(
+            copied
+                .iter()
+                .map(encoded_schedule)
+                .collect::<BTreeSet<_>>()
+                .len(),
+            4,
+            "opaque selectors must not collapse to the nonrandom Boolean identity"
+        );
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn native_schedule_copy_exact_and_short_original_prefix_stop_without_partial_result() {
+        let schedules = owned_native_schedules();
+        let original = &schedules[0];
+        let expected = encoded_schedule(original);
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 31;
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
+            let copied =
+                Builder::<CopyKey>::copy_schedule(original, &mut admission, &cancel).unwrap();
+            assert_eq!(encoded_schedule(&copied), expected);
+        }
+        let native_spent = storage;
+        assert!(native_spent > 31 + u64::try_from(expected.len()).unwrap(),
+            "the original reader owns temporary and retained Document/writer requests, not just bytes");
+        for short in [false, true] {
+            let mut storage = 31;
+            let bound = native_spent - u64::from(short);
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            match (
+                short,
+                Builder::<CopyKey>::copy_schedule(original, &mut admission, &cancel),
+            ) {
+                (false, Ok(copied)) => {
+                    assert_eq!(copied.as_bytes(), expected);
+                    assert_eq!(encoded_schedule(&copied), expected);
+                }
+                (
+                    true,
+                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes,
+                        bound: actual_bound,
+                        actual,
+                    })),
+                ) => {
+                    assert_eq!(actual_bound, bound);
+                    assert_eq!(actual, native_spent);
+                }
+                (_, other) => panic!("complete native copy disposition changed: {other:?}"),
+            }
+            drop(admission);
+            if short {
+                assert!(
+                    storage > 31 && storage < native_spent,
+                    "all admitted partial native work stays spent after late refusal"
+                );
+            } else {
+                assert_eq!(storage, native_spent);
+            }
+            assert_eq!(encoded_schedule(original), expected);
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn native_schedule_copy_first_work_and_original_deadline_precede_storage() {
+        let schedules = owned_native_schedules();
+        for deadline in [false, true] {
+            let mut limits = crate::timed_world::METER;
+            limits.work_units = 3;
+            let work = WorkScope::new(limits);
+            if !deadline {
+                work.meter()
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
+                    .unwrap();
+            }
+            let cancel = Cancel::new();
+            if deadline {
+                cancel.cancel(CancelCause::Deadline);
+                cancel.cancel(CancelCause::Requested);
+            }
+            let mut meter = work.meter();
+            let mut storage = 31;
+            let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 31, &cancel);
+            match (
+                deadline,
+                Builder::<CopyKey>::copy_schedule(&schedules[0], &mut admission, &cancel),
+            ) {
+                (false, Err(Error::Document(ProbabilityDocumentError::Accounting(error)))) => {
+                    assert_eq!(error.limit_kind, LimitKind::WorkUnits);
+                }
+                (
+                    true,
+                    Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                        CancelCause::Deadline,
+                    ))),
+                ) => {}
+                (_, other) => panic!("the actual caller first stop changed: {other:?}"),
+            }
+            drop(admission);
+            assert_eq!(storage, 31);
+            assert_eq!(work.consumed_work(), if deadline { 0 } else { 3 });
+        }
+    }
+
+    #[trace("FR-196-AC-28", "FR-196-AC-31", "FR-204-AC-45")]
+    #[test]
+    fn native_copy_family_retains_full_given_fire_and_remaining_histories() {
+        let source = native_copy_history();
+        let fire = source
+            .positions
+            .iter()
+            .find_map(|position| match &position.control {
+                GeneralLongRunControl::Fire {
+                    ready, given, tie, ..
+                } if given.len() == 3 && tie.len() == 3 => Some((ready, given, tie)),
+                _ => None,
+            })
+            .expect("the complete original three-identity Given minimum tie exists");
+        let GeneralLongRunControl::Given { given, .. } = &source.positions.iter()
+            .find(|position| matches!(&position.control,
+                GeneralLongRunControl::Given { ready, given, .. } if ready == fire.0 && given == fire.1))
+            .expect("the immutable original public Given vector survives copying").control
+        else { unreachable!() };
+        assert!(given.iter().all(|(_, delay)| *delay == 1));
+        assert_eq!(
+            given
+                .iter()
+                .map(|(schedule, _)| encoded_schedule(schedule))
+                .collect::<Vec<_>>(),
+            fire.2.iter().map(encoded_schedule).collect::<Vec<_>>()
+        );
+        let remaining = source
+            .positions
+            .iter()
+            .find_map(|position| match &position.control {
+                GeneralLongRunControl::Tied { remaining, .. } if remaining.len() == 2 => {
+                    Some(remaining)
+                }
+                _ => None,
+            })
+            .expect("an actual first due post retains the other original identities");
+        for schedule in remaining {
+            assert!(fire
+                .2
+                .iter()
+                .any(|original| encoded_schedule(original) == encoded_schedule(schedule)));
+            assert_eq!(encoded_schedule(schedule), schedule.as_bytes());
+        }
+        assert!(
+            source
+                .positions
+                .iter()
+                .any(|position| matches!(position.control, GeneralLongRunControl::Wait { .. })),
+            "the original Given wait control is materialized"
+        );
+    }
+
+    #[trace("FR-196-AC-31", "FR-204-AC-45")]
+    #[test]
+    fn genuine_native_fire_copy_stops_at_late_tie_without_refunding_given_prefix() {
+        let source = native_copy_history();
+        let fire = source
+            .positions
+            .iter()
+            .find_map(|position| match &position.control {
+                control @ GeneralLongRunControl::Fire { given, tie, .. }
+                    if given.len() == 3 && tie.len() == 3 =>
+                {
+                    Some(control)
+                }
+                _ => None,
+            })
+            .expect("a genuine complete Fire control");
+        let GeneralLongRunControl::Fire {
+            ready, given, tie, ..
+        } = fire
+        else {
+            unreachable!()
+        };
+        let fire_before = fire.to_json().unwrap();
+        let original_given = source
+            .positions
+            .iter()
+            .find_map(|position| match &position.control {
+                control @ GeneralLongRunControl::Given {
+                    ready: old,
+                    given: rows,
+                    ..
+                } if old == ready && rows == given => Some(control),
+                _ => None,
+            })
+            .expect("a genuine Given counterpart with the same complete prefix");
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 31;
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 30, &cancel);
+            let copied = original_given
+                .clone_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+                .map_err(|error| admission.refusal(error))
+                .unwrap();
+            assert_eq!(copied.to_json().unwrap(), original_given.to_json().unwrap());
+        }
+        let given_spent = storage;
+        let mut storage = 31;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, given_spent, &cancel);
+        let result = fire
+            .clone_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+            .map_err(|error| admission.refusal(error));
+        assert!(matches!(result, Err(ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+        }) if bound == given_spent && actual == given_spent
+            + u64::try_from(tie.len() * std::mem::size_of::<Schedule>()).unwrap()));
+        drop(admission);
+        assert_eq!(
+            storage, given_spent,
+            "all genuine Given fields were copied before the denied tie allocation"
+        );
+        assert_eq!(fire.to_json().unwrap(), fire_before);
     }
 }
 

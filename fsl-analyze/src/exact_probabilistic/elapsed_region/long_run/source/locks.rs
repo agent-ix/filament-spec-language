@@ -362,7 +362,6 @@ mod tests {
                 "the original native loops are fully qualified"
             );
             let mut fires = 0;
-            let mut saw_open_commit = false;
             let mut admission = ProbabilityKeyAdmission::new(
                 &mut meter,
                 &mut storage,
@@ -381,7 +380,25 @@ mod tests {
                     "real Fire keeps the full live family followed by COMMIT"
                 );
                 assert_eq!(places.last() == Some(&ClockPlace::Integer(0)), zero_time);
-                saw_open_commit |= matches!(places.last(), Some(ClockPlace::Open { .. }));
+                if guard.contains('>') {
+                    assert_eq!(position.geometry.region.caps().last(), Some(&1));
+                    assert_eq!(
+                        places.as_slice(),
+                        &[
+                            ClockPlace::Open {
+                                integer: 0,
+                                class: 1
+                            },
+                            ClockPlace::Saturated,
+                        ],
+                        "the strict physical clock is open while cap-one COMMIT is saturated"
+                    );
+                    assert_eq!(
+                        position.geometry.corner.last(),
+                        Some(&0),
+                        "the clipped zero corner does not prove a zero-duration race"
+                    );
+                }
                 assert_eq!(
                     source
                         .product
@@ -396,12 +413,6 @@ mod tests {
                 fires > 0,
                 "native owner actually generated a completed Fire law"
             );
-            if guard.contains('>') {
-                assert!(
-                    saw_open_commit,
-                    "strict positive Fire retains its actual open COMMIT"
-                );
-            }
             assert_eq!(source.product.decided.is_empty(), !zero_time);
         }
     }
