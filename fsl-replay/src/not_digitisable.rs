@@ -19,9 +19,28 @@ pub fn digital_closed_constraint(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
 ) -> Option<fsl_semantics::check::TimedSite> {
     use fsl_semantics::check::ClockOp;
-    timed.timed_model()?;
-    crate::timed::clock_constraints(timed)
-        .into_iter()
+    let model = timed.timed_model()?;
+    let mut parts: std::collections::VecDeque<_> = model
+        .guards()
+        .iter()
+        .flat_map(|guard| guard.parts())
+        .collect();
+    while let Some(part) = parts.pop_front() {
+        if let Some(constraint) = part
+            .clocks()
+            .iter()
+            .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
+        {
+            return Some(constraint.site().clone());
+        }
+        for family in part.families() {
+            parts.extend(family.parts());
+        }
+    }
+    model
+        .invariants()
+        .iter()
+        .flat_map(|invariant| invariant.bounds())
         .find(|constraint| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater))
         .map(|constraint| constraint.site().clone())
 }
