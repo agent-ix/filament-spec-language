@@ -407,6 +407,31 @@ struct ArithmeticContinuationStep<'a> {
     pending: CheckedNode<'a>,
 }
 
+/// Values completed while evaluating one checked node. A recursive call can
+/// suspend the active parent chain; these values are the live operands the
+/// generated continuations must carry forward instead of evaluating twice.
+#[derive(Clone, Copy)]
+enum EvaluationFrameKind {
+    Node,
+    IterationDriver,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum EvaluationStateKind {
+    Builder,
+    Iteration,
+}
+
+#[derive(Clone)]
+struct EvaluationFrame {
+    node: fsl_semantics::check::NodeId,
+    tail_position: bool,
+    kind: EvaluationFrameKind,
+    state: Vec<(EvaluationStateKind, Clif)>,
+    prepared: Vec<fsl_semantics::check::NodeId>,
+    completed: Vec<(fsl_semantics::check::NodeId, Clif, Ty)>,
+}
+
 /// The translator of one prepared value: the functions it has translated, the
 /// operation table their shim calls index, and the prepare meter.
 pub(crate) struct Compiler<'a, 'm> {
@@ -435,9 +460,16 @@ struct Emitter<'a, 'b, 'm> {
     current_recursive: bool,
     recursive_group: &'a HashMap<usize, usize>,
     identity_continuation: Option<FuncId>,
+    iteration_driver: Option<FuncId>,
     return_function: Option<Clif>,
     return_data: Option<Clif>,
     slots: HashMap<usize, (Clif, Ty)>,
+    evaluation_frames: Vec<EvaluationFrame>,
+    resume_states: HashMap<(fsl_semantics::check::NodeId, EvaluationStateKind), Clif>,
+    resume_prepared: HashSet<(fsl_semantics::check::NodeId, fsl_semantics::check::NodeId)>,
+    /// Direct child values supplied by a suspended parent continuation.
+    resume_values: Vec<(fsl_semantics::check::NodeId, Clif, Ty, bool)>,
+    last_emitted: Option<(fsl_semantics::check::NodeId, bool)>,
     meter: &'a mut PrepareMeter<'m>,
     terminated: bool,
     /// A backend invariant a code-generation step could not uphold.
@@ -1021,9 +1053,15 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 current_recursive: recursive,
                 recursive_group: &self.recursive_group,
                 identity_continuation: self.identity_continuation,
+                iteration_driver: None,
                 return_function,
                 return_data,
                 slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
                 meter: &mut *self.meter,
                 terminated: false,
                 refused: None,
@@ -1098,6 +1136,70 @@ impl Emitter<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn set_evaluation_state(
+        &mut self,
+        node: CheckedNode<'_>,
+        kind: EvaluationStateKind,
+        value: Clif,
+    ) {
+        if let Some(frame) = self.evaluation_frames.last_mut() {
+            if let Some((_, state)) = frame.state.iter_mut().find(|(saved, _)| *saved == kind) {
+                *state = value;
+            } else {
+                frame.state.push((kind, value));
+            }
+        }
+        let _ = node;
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn evaluation_state(
+        &mut self,
+        node: CheckedNode<'_>,
+        kind: EvaluationStateKind,
+    ) -> Option<Clif> {
+        self.resume_states.remove(&(node.id(), kind))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn last_child_already_processed(&self, child: fsl_semantics::check::NodeId) -> bool {
+        self.last_emitted
+            .is_some_and(|(id, processed)| id == child && processed)
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn child_was_prepared(
+        &self,
+        parent: CheckedNode<'_>,
+        child: fsl_semantics::check::NodeId,
+    ) -> bool {
+        self.resume_prepared.contains(&(parent.id(), child))
+            || self
+                .evaluation_frames
+                .iter()
+                .rev()
+                .find(|frame| frame.node == parent.id())
+                .is_some_and(|frame| frame.prepared.contains(&child))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn mark_child_prepared(
+        &mut self,
+        parent: CheckedNode<'_>,
+        child: fsl_semantics::check::NodeId,
+    ) {
+        let frame = self
+            .evaluation_frames
+            .iter_mut()
+            .rev()
+            .find(|frame| frame.node == parent.id());
+        if let Some(frame) = frame {
+            if !frame.prepared.contains(&child) {
+                frame.prepared.push(child);
+            }
+        }    }
+
     #[implements("FR-1056-AC-2")]
     fn is_recursive_call(&self, function: usize) -> bool {
         self.current_recursive
@@ -1105,6 +1207,20 @@ impl Emitter<'_, '_, '_> {
                 .recursive_group
                 .get(&self.current_function)
                 .is_some_and(|group| self.recursive_group.get(&function) == Some(group))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn contains_recursive_call(&self, root: CheckedNode<'_>) -> bool {
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            match node.kind() {
+                NodeKind::Call { function, .. } if self.is_recursive_call(*function) => {
+                    return true;
+                }
+                _ => pending.extend(node.children()),
+            }
+        }
+        false
     }
 
     fn is_tail_recursive_arithmetic(&self, left: CheckedNode<'_>, right: CheckedNode<'_>) -> bool {
@@ -1288,6 +1404,1460 @@ impl Emitter<'_, '_, '_> {
         Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
     }
 
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn evaluation_continuation(
+        &mut self,
+        node: CheckedNode<'_>,
+        tail_position: bool,
+        saved_children: &[(fsl_semantics::check::NodeId, usize, Ty)],
+        current_child: fsl_semantics::check::NodeId,
+        current_ty: Ty,
+        captured_slots: &[(usize, usize, Ty)],
+        captured_states: &[(fsl_semantics::check::NodeId, EvaluationStateKind, usize)],
+        prepared_children: &[(fsl_semantics::check::NodeId, fsl_semantics::check::NodeId)],
+        parent_callback: Option<FuncId>,
+        outermost: bool,
+    ) -> Result<FuncId, Failure> {
+        let cleanup = if outermost {
+            Some(self.continuation_cleanup(node)?)
+        } else {
+            None
+        };
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+        ]);
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-evaluation-continuation"))?;
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut return_signature = module.make_signature();
+        return_signature.call_conv = CallConv::Tail;
+        return_signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        return_signature.returns.push(AbiParam::new(types::I64));
+        let return_signature = context.func.dfg.signatures.push(return_signature);
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let (ctx, result, record) = (
+                builder.block_params(entry)[0],
+                builder.block_params(entry)[1],
+                builder.block_params(entry)[2],
+            );
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: true,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                iteration_driver: self.iteration_driver,
+                return_function: None,
+                return_data: None,
+                slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let record_bits = if pointer == types::I64 {
+                record
+            } else {
+                emitter.builder.ins().uextend(types::I64, record)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            for (slot, offset, ty) in captured_slots {
+                let value = emitter.shim_call(
+                    node,
+                    OpKind::ContinuationLoad { slot: *offset },
+                    record_bits,
+                    zero,
+                );
+                emitter.slots.insert(*slot, (value, *ty));
+            }
+            for (parent, kind, offset) in captured_states {
+                let value = emitter.shim_call(
+                    node,
+                    OpKind::ContinuationLoad { slot: *offset },
+                    record_bits,
+                    zero,
+                );
+                emitter.resume_states.insert((*parent, *kind), value);
+            }
+            emitter
+                .resume_prepared
+                .extend(prepared_children.iter().copied());
+            for (child, offset, ty) in saved_children {
+                let value = emitter.shim_call(
+                    node,
+                    OpKind::ContinuationLoad { slot: *offset },
+                    record_bits,
+                    zero,
+                );
+                emitter.resume_values.push((*child, value, *ty, true));
+            }
+            emitter
+                .resume_values
+                .push((current_child, result, current_ty, false));
+            if let Some(parent_callback) = parent_callback {
+                let parent_ref = emitter
+                    .module
+                    .declare_func_in_func(parent_callback, emitter.builder.func);
+                emitter.return_function =
+                    Some(emitter.builder.ins().func_addr(pointer, parent_ref));
+                emitter.return_data = Some(record);
+            } else {
+                let cleanup = cleanup.ok_or_else(|| fault("jit-continuation-cleanup-present"))?;
+                let cleanup_ref = emitter
+                    .module
+                    .declare_func_in_func(cleanup, emitter.builder.func);
+                emitter.return_function =
+                    Some(emitter.builder.ins().func_addr(pointer, cleanup_ref));
+                emitter.return_data = Some(record);
+            }
+            let (resumed, _) = if tail_position {
+                emitter.emit_tail(node, 0)?
+            } else {
+                emitter.emit(node, 0)?
+            };
+            if let Some(invariant) = emitter.refused {
+                return Err(fault(invariant));
+            }
+            let return_function = emitter
+                .return_function
+                .ok_or_else(|| fault("jit-return-function-present"))?;
+            let return_data = emitter
+                .return_data
+                .ok_or_else(|| fault("jit-return-data-present"))?;
+            if !emitter.terminated {
+                let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
+                emitter.builder.ins().return_call_indirect(
+                    return_signature,
+                    return_function,
+                    &[ctx, resumed, return_data, zero_pointer],
+                );
+            }
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-evaluation-continuation"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        Ok(id)
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn continuation_cleanup(&mut self, node: CheckedNode<'_>) -> Result<FuncId, Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-continuation-cleanup"))?;
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut return_signature = module.make_signature();
+        return_signature.call_conv = CallConv::Tail;
+        return_signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        return_signature.returns.push(AbiParam::new(types::I64));
+        let return_signature = context.func.dfg.signatures.push(return_signature);
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let (ctx, result, record) = (
+                builder.block_params(entry)[0],
+                builder.block_params(entry)[1],
+                builder.block_params(entry)[2],
+            );
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: false,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                iteration_driver: None,
+                return_function: None,
+                return_data: None,
+                slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let record_bits = if pointer == types::I64 {
+                record
+            } else {
+                emitter.builder.ins().uextend(types::I64, record)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            let parent_function = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad { slot: 0 },
+                record_bits,
+                zero,
+            );
+            let parent_data = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad { slot: 1 },
+                record_bits,
+                zero,
+            );
+            let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
+            emitter.leave_on_failure();
+            let parent_function = if pointer == types::I64 {
+                parent_function
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_function)
+            };
+            let parent_data = if pointer == types::I64 {
+                parent_data
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_data)
+            };
+            let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
+            emitter.builder.ins().return_call_indirect(
+                return_signature,
+                parent_function,
+                &[ctx, result, parent_data, zero_pointer],
+            );
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-continuation-cleanup"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        Ok(id)
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn iteration_step_continuation(
+        &mut self,
+        node: CheckedNode<'_>,
+        iteration_slot: usize,
+        result_ty: Ty,
+        driver: FuncId,
+    ) -> Result<FuncId, Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+        ]);
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-iteration-step-continuation"))?;
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut driver_signature = module.make_signature();
+        driver_signature.call_conv = CallConv::Tail;
+        driver_signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        driver_signature.returns.push(AbiParam::new(types::I64));
+        let _driver_signature = context.func.dfg.signatures.push(driver_signature);
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let (ctx, result, record) = (
+                builder.block_params(entry)[0],
+                builder.block_params(entry)[1],
+                builder.block_params(entry)[2],
+            );
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: false,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                iteration_driver: Some(driver),
+                return_function: None,
+                return_data: None,
+                slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let record_bits = if pointer == types::I64 {
+                record
+            } else {
+                emitter.builder.ins().uextend(types::I64, record)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            let iteration = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad {
+                    slot: iteration_slot,
+                },
+                record_bits,
+                zero,
+            );
+            let (shape, only_source_filter) = match node.kind() {
+                NodeKind::Fold { .. } => (IterationShape::Fold, false),
+                NodeKind::Query { visit, source, .. } => (
+                    IterationShape::Query(*visit),
+                    matches!(
+                        node.at(*source).kind(),
+                        NodeKind::Query {
+                            visit: Visit::Filter,
+                            ..
+                        }
+                    ),
+                ),
+                _ => return Err(emitter.unsupported(node)),
+            };
+            let _ = emitter.shim_call_typed(
+                node,
+                OpKind::IterationAbsorb {
+                    shape,
+                    value_type: node.value_type().clone(),
+                    only_source_filter,
+                    result_boolean: result_ty == Ty::Boolean,
+                    result_integer: matches!(result_ty, Ty::Int(..)),
+                },
+                (iteration, Ty::Opaque),
+                (result, result_ty),
+            );
+            let parent_function = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad { slot: 0 },
+                record_bits,
+                zero,
+            );
+            let parent_data = emitter.shim_call(
+                node,
+                OpKind::ContinuationLoad { slot: 1 },
+                record_bits,
+                zero,
+            );
+            let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
+            emitter.leave_on_failure();
+            let parent_function = if pointer == types::I64 {
+                parent_function
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_function)
+            };
+            let parent_data = if pointer == types::I64 {
+                parent_data
+            } else {
+                emitter.builder.ins().ireduce(pointer, parent_data)
+            };
+            let driver_ref = emitter
+                .module
+                .declare_func_in_func(driver, emitter.builder.func);
+            emitter.builder.ins().return_call(
+                driver_ref,
+                &[ctx, iteration, parent_function, parent_data, parent_data],
+            );
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-iteration-step-continuation"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        Ok(id)
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn compile_iteration_driver(
+        &mut self,
+        node: CheckedNode<'_>,
+        element_ty: Ty,
+        accumulator_ty: Option<Ty>,
+        captured_slots: &[(usize, usize, Ty)],
+    ) -> Result<FuncId, Failure> {
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-iteration-driver"))?;
+        let frontend = module.target_config();
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let mut return_signature = module.make_signature();
+        return_signature.call_conv = CallConv::Tail;
+        return_signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        return_signature.returns.push(AbiParam::new(types::I64));
+        let return_signature = context.func.dfg.signatures.push(return_signature);
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let params = builder.block_params(entry);
+            let (ctx, iteration, return_function, return_data, environment) =
+                (params[0], params[1], params[2], params[3], params[4]);
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: true,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                iteration_driver: Some(id),
+                return_function: Some(return_function),
+                return_data: Some(return_data),
+                slots: HashMap::new(),
+                evaluation_frames: vec![EvaluationFrame {
+                    node: node.id(),
+                    tail_position: false,
+                    kind: EvaluationFrameKind::IterationDriver,
+                    state: vec![(EvaluationStateKind::Iteration, iteration)],
+                    prepared: Vec::new(),
+                    completed: Vec::new(),
+                }],
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let environment_bits = if pointer == types::I64 {
+                environment
+            } else {
+                emitter.builder.ins().uextend(types::I64, environment)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            for (slot, offset, ty) in captured_slots {
+                let value = emitter.shim_call(
+                    node,
+                    OpKind::ContinuationLoad { slot: *offset },
+                    environment_bits,
+                    zero,
+                );
+                emitter.slots.insert(*slot, (value, *ty));
+            }
+            let (shape, only_source_filter, body, binder, accumulator) = match node.kind() {
+                NodeKind::Query {
+                    visit,
+                    slot,
+                    body,
+                    source,
+                    ..
+                } => (
+                    IterationShape::Query(*visit),
+                    matches!(
+                        node.at(*source).kind(),
+                        NodeKind::Query {
+                            visit: Visit::Filter,
+                            ..
+                        }
+                    ),
+                    node.at(*body),
+                    Some(*slot),
+                    None,
+                ),
+                NodeKind::Fold {
+                    accumulator,
+                    binder,
+                    step,
+                    ..
+                } => (
+                    IterationShape::Fold,
+                    false,
+                    node.at(*step),
+                    Some(*binder),
+                    Some(*accumulator),
+                ),
+                _ => return Err(emitter.unsupported(node)),
+            };
+            let value_type = node.value_type().clone();
+            let element_boolean = element_ty == Ty::Boolean;
+            let element_integer = matches!(element_ty, Ty::Int(..));
+            let (header, visit_block, finish_block) = (
+                emitter.builder.create_block(),
+                emitter.builder.create_block(),
+                emitter.builder.create_block(),
+            );
+            emitter.builder.ins().jump(header, &[]);
+            emitter.builder.switch_to_block(header);
+            let item = emitter.shim_call(
+                node,
+                OpKind::IterationNext {
+                    shape,
+                    value_type: value_type.clone(),
+                    only_source_filter,
+                    element_boolean,
+                    element_integer,
+                },
+                iteration,
+                zero,
+            );
+            let available =
+                emitter
+                    .builder
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, item, 0);
+            emitter
+                .builder
+                .ins()
+                .brif(available, visit_block, &[], finish_block, &[]);
+            emitter.builder.switch_to_block(visit_block);
+            let mut prior_binder = Vec::new();
+            if let Some(slot) = binder {
+                let previous = emitter.slots.insert(slot, (item, element_ty));
+                prior_binder.push((slot, previous));
+            }
+            if let (Some(slot), Some(accumulator_ty)) = (accumulator, accumulator_ty) {
+                let accumulator_value = emitter.shim_call(
+                    node,
+                    OpKind::IterationAccumulator {
+                        boolean: accumulator_ty == Ty::Boolean,
+                        integer: matches!(accumulator_ty, Ty::Int(..)),
+                    },
+                    iteration,
+                    zero,
+                );
+                let previous = emitter
+                    .slots
+                    .insert(slot, (accumulator_value, accumulator_ty));
+                prior_binder.push((slot, previous));
+            }
+            let (body_value, body_ty) = emitter.emit(body, 0)?;
+            for (slot, previous) in prior_binder {
+                match previous {
+                    Some(previous) => {
+                        emitter.slots.insert(slot, previous);
+                    }
+                    None => {
+                        emitter.slots.remove(&slot);
+                    }
+                }
+            }
+            let _ = emitter.shim_call_typed(
+                node,
+                OpKind::IterationAbsorb {
+                    shape,
+                    value_type: value_type.clone(),
+                    only_source_filter,
+                    result_boolean: body_ty == Ty::Boolean,
+                    result_integer: matches!(body_ty, Ty::Int(..)),
+                },
+                (iteration, Ty::Opaque),
+                (body_value, body_ty),
+            );
+            emitter.builder.ins().jump(header, &[]);
+            emitter.builder.switch_to_block(finish_block);
+            let result_ty = type_of(node.value_type()).ok_or_else(|| emitter.unsupported(node))?;
+            let result = emitter.shim_call(
+                node,
+                OpKind::IterationFinish {
+                    shape,
+                    value_type,
+                    only_source_filter,
+                    result_boolean: result_ty == Ty::Boolean,
+                    result_integer: matches!(result_ty, Ty::Int(..)),
+                },
+                iteration,
+                zero,
+            );
+            if let Some(invariant) = emitter.refused {
+                return Err(fault(invariant));
+            }
+            let zero_pointer = emitter.builder.ins().iconst(pointer, 0);
+            emitter.builder.ins().return_call_indirect(
+                return_signature,
+                return_function,
+                &[ctx, result, return_data, zero_pointer],
+            );
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-iteration-driver"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        Ok(id)
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn start_iteration_driver(
+        &mut self,
+        node: CheckedNode<'_>,
+        iteration: Clif,
+        driver: FuncId,
+        result_ty: Ty,
+    ) -> Result<(Clif, Ty), Failure> {
+        let pointer = self.module.target_config().pointer_type();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let parent_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
+        let parent_data = self
+            .return_data
+            .ok_or_else(|| fault("jit-return-data-present"))?;
+        let parent_function_bits = if pointer == types::I64 {
+            parent_function
+        } else {
+            self.builder.ins().uextend(types::I64, parent_function)
+        };
+        let parent_data_bits = if pointer == types::I64 {
+            parent_data
+        } else {
+            self.builder.ins().uextend(types::I64, parent_data)
+        };
+        let _ = self.shim_call(
+            node,
+            OpKind::ContinuationStore { slot: 0 },
+            continuation,
+            parent_function_bits,
+        );
+        let _ = self.shim_call(
+            node,
+            OpKind::ContinuationStore { slot: 1 },
+            continuation,
+            parent_data_bits,
+        );
+        let mut next_slot = 2;
+        let mut slots = self
+            .slots
+            .iter()
+            .map(|(slot, value)| (*slot, *value))
+            .collect::<Vec<_>>();
+        slots.sort_by_key(|(slot, _)| *slot);
+        let mut captured_slots = Vec::with_capacity(slots.len());
+        for (slot, (value, ty)) in slots {
+            let offset = next_slot;
+            next_slot += 1;
+            let _ = self.shim_call_typed(
+                node,
+                OpKind::ContinuationStore { slot: offset },
+                (continuation, Ty::Opaque),
+                (value, ty),
+            );
+            captured_slots.push((slot, offset, ty));
+        }
+
+        let Some((_, parent_frames)) = self.evaluation_frames.split_last() else {
+            return Err(self.unsupported(node));
+        };
+        let parent_frames = parent_frames.to_vec();
+        let mut captured_states = Vec::new();
+        for parent in &parent_frames {
+            for (kind, value) in &parent.state {
+                let offset = next_slot;
+                next_slot += 1;
+                let _ = self.shim_call(
+                    node,
+                    OpKind::ContinuationStore { slot: offset },
+                    continuation,
+                    *value,
+                );
+                captured_states.push((parent.node, *kind, offset));
+            }
+        }
+        let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
+        let mut prepared_children = Vec::new();
+        for parent in &parent_frames {
+            prepared_children.extend(
+                parent
+                    .prepared
+                    .iter()
+                    .copied()
+                    .map(|child| (parent.node, child)),
+            );
+            let mut saved = Vec::with_capacity(parent.completed.len());
+            for (child, value, ty) in &parent.completed {
+                let offset = next_slot;
+                next_slot += 1;
+                let _ = self.shim_call_typed(
+                    node,
+                    OpKind::ContinuationStore { slot: offset },
+                    (continuation, Ty::Opaque),
+                    (*value, *ty),
+                );
+                saved.push((*child, offset, *ty));
+            }
+            saved_by_frame.push(saved);
+        }
+
+        let mut callback = None;
+        for (index, parent) in parent_frames.iter().enumerate() {
+            let child = parent_frames
+                .get(index + 1)
+                .map_or_else(|| node.id(), |next| next.node);
+            let child_ty = if child == node.id() {
+                result_ty
+            } else {
+                match type_of(node.at(child).value_type()) {
+                    Some(Ty::Boolean) => Ty::Boolean,
+                    Some(Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
+                    None => return Err(self.unsupported(node.at(child))),
+                }
+            };
+            callback = Some(match parent.kind {
+                EvaluationFrameKind::IterationDriver => {
+                    if index != 0 || callback.is_some() {
+                        return Err(self.unsupported(node.at(parent.node)));
+                    }
+                    let iteration_slot = captured_states
+                        .iter()
+                        .find_map(|(saved_node, kind, slot)| {
+                            (*saved_node == parent.node && *kind == EvaluationStateKind::Iteration)
+                                .then_some(*slot)
+                        })
+                        .ok_or_else(|| fault("jit-iteration-state-present"))?;
+                    self.iteration_step_continuation(
+                        node.at(parent.node),
+                        iteration_slot,
+                        child_ty,
+                        driver,
+                    )?
+                }
+                EvaluationFrameKind::Node => self.evaluation_continuation(
+                    node.at(parent.node),
+                    parent.tail_position,
+                    &saved_by_frame[index],
+                    child,
+                    child_ty,
+                    &captured_slots,
+                    &captured_states,
+                    &prepared_children,
+                    callback,
+                    index == 0,
+                )?,
+            });
+        }
+        let callback = match callback {
+            Some(callback) => callback,
+            None => self.continuation_cleanup(node)?,
+        };
+        let callback_ref = self
+            .module
+            .declare_func_in_func(callback, self.builder.func);
+        let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        let continuation_address = if pointer == types::I64 {
+            continuation
+        } else {
+            self.builder.ins().ireduce(pointer, continuation)
+        };
+        let driver_ref = self.module.declare_func_in_func(driver, self.builder.func);
+        self.builder.ins().return_call(
+            driver_ref,
+            &[
+                self.context,
+                iteration,
+                callback_pointer,
+                continuation_address,
+                continuation_address,
+            ],
+        );
+        let dead = self.builder.create_block();
+        self.builder.switch_to_block(dead);
+        self.terminated = false;
+        Ok((self.builder.ins().iconst(types::I64, 0), result_ty))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn emit_suspended_recursive_call(
+        &mut self,
+        node: CheckedNode<'_>,
+        callee: FuncId,
+        frame: Clif,
+        call_result_ty: Ty,
+    ) -> Result<(Clif, Ty), Failure> {
+        let NodeKind::Call { .. } = node.kind() else {
+            return Err(self.unsupported(node));
+        };
+        let Some((_, parent_frames)) = self.evaluation_frames.split_last() else {
+            return Err(self.unsupported(node));
+        };
+        let parent_frames = parent_frames.to_vec();
+
+        let pointer = self.module.target_config().pointer_type();
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
+        let parent_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
+        let parent_data = self
+            .return_data
+            .ok_or_else(|| fault("jit-return-data-present"))?;
+        let parent_function_bits = if pointer == types::I64 {
+            parent_function
+        } else {
+            self.builder.ins().uextend(types::I64, parent_function)
+        };
+        let parent_data_bits = if pointer == types::I64 {
+            parent_data
+        } else {
+            self.builder.ins().uextend(types::I64, parent_data)
+        };
+        let _ = self.shim_call(
+            node,
+            OpKind::ContinuationStore { slot: 0 },
+            continuation,
+            parent_function_bits,
+        );
+        let _ = self.shim_call(
+            node,
+            OpKind::ContinuationStore { slot: 1 },
+            continuation,
+            parent_data_bits,
+        );
+
+        let mut next_slot = 2;
+        let mut captured_slots = Vec::with_capacity(self.slots.len());
+        let mut slots = self
+            .slots
+            .iter()
+            .map(|(slot, value)| (*slot, *value))
+            .collect::<Vec<_>>();
+        slots.sort_by_key(|(slot, _)| *slot);
+        for (slot, (value, ty)) in slots {
+            let offset = next_slot;
+            next_slot += 1;
+            let _ = self.shim_call_typed(
+                node,
+                OpKind::ContinuationStore { slot: offset },
+                (continuation, Ty::Opaque),
+                (value, ty),
+            );
+            captured_slots.push((slot, offset, ty));
+        }
+
+        let mut captured_states = Vec::new();
+        for parent in &parent_frames {
+            for (kind, value) in &parent.state {
+                let offset = next_slot;
+                next_slot += 1;
+                let _ = self.shim_call(
+                    node,
+                    OpKind::ContinuationStore { slot: offset },
+                    continuation,
+                    *value,
+                );
+                captured_states.push((parent.node, *kind, offset));
+            }
+        }
+
+        let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
+        let mut prepared_children = Vec::new();
+        for parent in &parent_frames {
+            prepared_children.extend(
+                parent
+                    .prepared
+                    .iter()
+                    .copied()
+                    .map(|child| (parent.node, child)),
+            );
+            let mut saved = Vec::with_capacity(parent.completed.len());
+            for (child, value, ty) in &parent.completed {
+                let offset = next_slot;
+                next_slot += 1;
+                let _ = self.shim_call_typed(
+                    node,
+                    OpKind::ContinuationStore { slot: offset },
+                    (continuation, Ty::Opaque),
+                    (*value, *ty),
+                );
+                saved.push((*child, offset, *ty));
+            }
+            saved_by_frame.push(saved);
+        }
+
+        let mut callback = None;
+        for (index, parent) in parent_frames.iter().enumerate() {
+            let child = parent_frames
+                .get(index + 1)
+                .map_or_else(|| node.id(), |next| next.node);
+            let child_ty = if child == node.id() {
+                call_result_ty
+            } else {
+                match type_of(node.at(child).value_type()) {
+                    Some(Ty::Boolean) => Ty::Boolean,
+                    Some(Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
+                    None => return Err(self.unsupported(node.at(child))),
+                }
+            };
+            callback = Some(match parent.kind {
+                EvaluationFrameKind::IterationDriver => {
+                    if index != 0 || callback.is_some() {
+                        return Err(self.unsupported(node.at(parent.node)));
+                    }
+                    let iteration_slot = captured_states
+                        .iter()
+                        .find_map(|(saved_node, kind, slot)| {
+                            (*saved_node == parent.node && *kind == EvaluationStateKind::Iteration)
+                                .then_some(*slot)
+                        })
+                        .ok_or_else(|| fault("jit-fold-iteration-state-present"))?;
+                    let driver = self
+                        .iteration_driver
+                        .ok_or_else(|| fault("jit-fold-driver-present"))?;
+                    self.iteration_step_continuation(
+                        node.at(parent.node),
+                        iteration_slot,
+                        child_ty,
+                        driver,
+                    )?
+                }
+                EvaluationFrameKind::Node => self.evaluation_continuation(
+                    node.at(parent.node),
+                    parent.tail_position,
+                    &saved_by_frame[index],
+                    child,
+                    child_ty,
+                    &captured_slots,
+                    &captured_states,
+                    &prepared_children,
+                    callback,
+                    index == 0,
+                )?,
+            });
+        }
+        let callback = match callback {
+            Some(callback) => callback,
+            None => self.continuation_cleanup(node)?,
+        };
+
+        let _ = self.shim_call(node, OpKind::FrameEnter, frame, zero);
+        let address_bits = self.shim_call(node, OpKind::FrameAddress, frame, zero);
+        let address = if pointer == types::I64 {
+            address_bits
+        } else {
+            self.builder.ins().ireduce(pointer, address_bits)
+        };
+        let continuation_address = if pointer == types::I64 {
+            continuation
+        } else {
+            self.builder.ins().ireduce(pointer, continuation)
+        };
+        let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
+        let callback_ref = self
+            .module
+            .declare_func_in_func(callback, self.builder.func);
+        let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        self.builder.ins().return_call(
+            function_ref,
+            &[
+                self.context,
+                address,
+                callback_pointer,
+                continuation_address,
+            ],
+        );
+        // The generated continuation re-emits the live evaluation chain. Keep
+        // code generation in an unreachable block so enclosing emitters can
+        // still finish their static CFGs.
+        let dead = self.builder.create_block();
+        self.builder.switch_to_block(dead);
+        self.terminated = false;
+        Ok((self.builder.ins().iconst(types::I64, 0), call_result_ty))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn emit_recursive_call_pair<'g>(
+        &mut self,
+        root: CheckedNode<'g>,
+        operator: Arithmetic,
+        left_call: CheckedNode<'g>,
+        right_call: CheckedNode<'g>,
+        depth: usize,
+    ) -> Result<(Clif, Ty), Failure> {
+        self.meter.charge_node()?;
+        self.meter.charge_node()?;
+        let NodeKind::Call {
+            function: left_function,
+            arguments: left_arguments,
+        } = left_call.kind()
+        else {
+            return Err(self.unsupported(root));
+        };
+        let NodeKind::Call {
+            function: right_function,
+            arguments: right_arguments,
+        } = right_call.kind()
+        else {
+            return Err(self.unsupported(root));
+        };
+        let Some((left_callee, left_result_ty)) =
+            self.state.get(left_function).and_then(|state| match state {
+                State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
+                State::Unsupported => None,
+            })
+        else {
+            return Err(self.unsupported(root));
+        };
+        let Some((_right_callee, right_result_ty)) =
+            self.state
+                .get(right_function)
+                .and_then(|state| match state {
+                    State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
+                    State::Unsupported => None,
+                })
+        else {
+            return Err(self.unsupported(root));
+        };
+        if !self.is_recursive_call(*left_function)
+            || !self.is_recursive_call(*right_function)
+            || !right_arguments
+                .iter()
+                .all(|argument| !contains_call(right_call.at(*argument)))
+        {
+            return Err(self.unsupported(root));
+        }
+
+        let mut captured = HashMap::<usize, (Clif, Ty)>::new();
+        for argument in right_arguments {
+            let mut pending = vec![right_call.at(*argument)];
+            while let Some(node) = pending.pop() {
+                match node.kind() {
+                    NodeKind::Local(slot) => {
+                        if let Some(value) = self.slots.get(slot).copied() {
+                            captured.entry(*slot).or_insert(value);
+                        }
+                    }
+                    _ => pending.extend(node.children()),
+                }
+            }
+        }
+        let captured: Vec<_> = captured.into_iter().collect();
+        let arithmetic_callback =
+            self.arithmetic_continuation(root, operator, left_result_ty, right_result_ty, 0, true)?;
+        let left_callback = self.recursive_pair_continuation(
+            root,
+            right_call,
+            left_result_ty,
+            right_result_ty,
+            &captured,
+            arithmetic_callback,
+        )?;
+
+        let mut values = Vec::with_capacity(left_arguments.len());
+        for argument in left_arguments {
+            values.push(self.emit(left_call.at(*argument), depth + 1)?);
+        }
+        let zero = self.builder.ins().iconst(types::I64, 0);
+        let _ = self.shim_call(left_call, OpKind::ChargeCall, zero, zero);
+        let continuation = self.shim_call(root, OpKind::ContinuationStart, zero, zero);
+        let frame = self.shim_call(left_call, OpKind::FrameStart, zero, zero);
+        for (value, ty) in &values {
+            let _ = self.shim_call_typed(
+                left_call,
+                OpKind::FrameArgument {
+                    boolean: *ty == Ty::Boolean,
+                    integer: matches!(ty, Ty::Int(..)),
+                },
+                (frame, Ty::Opaque),
+                (*value, *ty),
+            );
+        }
+        for (offset, (_, (value, ty))) in captured.iter().enumerate() {
+            let _ = self.shim_call_typed(
+                root,
+                OpKind::ContinuationStore { slot: offset + 2 },
+                (continuation, Ty::Opaque),
+                (*value, *ty),
+            );
+        }
+        let parent_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
+        let parent_data = self
+            .return_data
+            .ok_or_else(|| fault("jit-return-data-present"))?;
+        let pointer = self.module.target_config().pointer_type();
+        let parent_function = if pointer == types::I64 {
+            parent_function
+        } else {
+            self.builder.ins().uextend(types::I64, parent_function)
+        };
+        let parent_data = if pointer == types::I64 {
+            parent_data
+        } else {
+            self.builder.ins().uextend(types::I64, parent_data)
+        };
+        let _ = self.shim_call(
+            root,
+            OpKind::ContinuationStore { slot: 0 },
+            continuation,
+            parent_function,
+        );
+        let _ = self.shim_call(
+            root,
+            OpKind::ContinuationStore { slot: 1 },
+            continuation,
+            parent_data,
+        );
+        let _ = self.shim_call(left_call, OpKind::FrameEnter, frame, zero);
+        let address_bits = self.shim_call(root, OpKind::FrameAddress, frame, zero);
+        let address = if pointer == types::I64 {
+            address_bits
+        } else {
+            self.builder.ins().ireduce(pointer, address_bits)
+        };
+        let continuation_address = if pointer == types::I64 {
+            continuation
+        } else {
+            self.builder.ins().ireduce(pointer, continuation)
+        };
+        let function_ref = self
+            .module
+            .declare_func_in_func(left_callee, self.builder.func);
+        let callback_ref = self
+            .module
+            .declare_func_in_func(left_callback, self.builder.func);
+        let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        self.builder.ins().return_call(
+            function_ref,
+            &[
+                self.context,
+                address,
+                callback_pointer,
+                continuation_address,
+            ],
+        );
+        self.terminated = true;
+        Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
+    }
+
+    #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn recursive_pair_continuation<'g>(
+        &mut self,
+        root: CheckedNode<'g>,
+        right_call: CheckedNode<'g>,
+        left_result_ty: Ty,
+        right_result_ty: Ty,
+        captured: &[(usize, (Clif, Ty))],
+        arithmetic_callback: FuncId,
+    ) -> Result<FuncId, Failure> {
+        let NodeKind::Call {
+            function,
+            arguments,
+        } = right_call.kind()
+        else {
+            return Err(self.unsupported(root));
+        };
+        let Some((callee, _)) = self.state.get(function).and_then(|state| match state {
+            State::Declared(id, ty) | State::Done(id, ty) => Some((*id, *ty)),
+            State::Unsupported => None,
+        }) else {
+            return Err(self.unsupported(root));
+        };
+        let module = &mut *self.module;
+        let pointer = module.target_config().pointer_type();
+        let mut signature = module.make_signature();
+        signature.call_conv = CallConv::Tail;
+        signature.params.extend([
+            AbiParam::new(pointer),
+            AbiParam::new(types::I64),
+            AbiParam::new(pointer),
+            AbiParam::new(pointer),
+        ]);
+        signature.returns.push(AbiParam::new(types::I64));
+        let id = module
+            .declare_anonymous_function(&signature)
+            .map_err(|_| fault("jit-declare-recursive-pair-continuation"))?;
+        let mut context = module.make_context();
+        context.func.signature = signature;
+        let frontend = module.target_config();
+        let mut builder_context = FunctionBuilderContext::new();
+        {
+            let mut builder = FunctionBuilder::new(&mut context.func, &mut builder_context);
+            let entry = builder.create_block();
+            builder.append_block_params_for_function_params(entry);
+            builder.switch_to_block(entry);
+            let (ctx, left_result, record) = (
+                builder.block_params(entry)[0],
+                builder.block_params(entry)[1],
+                builder.block_params(entry)[2],
+            );
+            let exit = builder.create_block();
+            let mut emitter = Emitter {
+                builder,
+                module: &mut *module,
+                shim: self.shim,
+                context: ctx,
+                exit,
+                ops: &mut *self.ops,
+                state: self.state,
+                current_function: self.current_function,
+                current_recursive: false,
+                recursive_group: self.recursive_group,
+                identity_continuation: self.identity_continuation,
+                iteration_driver: self.iteration_driver,
+                return_function: None,
+                return_data: None,
+                slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
+                meter: &mut *self.meter,
+                terminated: false,
+                refused: None,
+            };
+            let record_bits = if pointer == types::I64 {
+                record
+            } else {
+                emitter.builder.ins().uextend(types::I64, record)
+            };
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            let parent_function = emitter.shim_call(
+                root,
+                OpKind::ContinuationLoad { slot: 0 },
+                record_bits,
+                zero,
+            );
+            let parent_data = emitter.shim_call(
+                root,
+                OpKind::ContinuationLoad { slot: 1 },
+                record_bits,
+                zero,
+            );
+            for (offset, (slot, (_, ty))) in captured.iter().enumerate() {
+                let value = emitter.shim_call(
+                    root,
+                    OpKind::ContinuationLoad { slot: offset + 2 },
+                    record_bits,
+                    zero,
+                );
+                emitter.slots.insert(*slot, (value, *ty));
+            }
+            let _ = emitter.shim_call(root, OpKind::ContinuationRelease, record_bits, zero);
+            emitter.leave_on_failure();
+            let mut values = Vec::with_capacity(arguments.len());
+            for argument in arguments {
+                values.push(emitter.emit(right_call.at(*argument), 0)?);
+            }
+            let _ = emitter.shim_call(right_call, OpKind::ChargeCall, zero, zero);
+            let continuation = emitter.shim_call(root, OpKind::ContinuationStart, zero, zero);
+            let frame = emitter.shim_call(right_call, OpKind::FrameStart, zero, zero);
+            for (value, ty) in &values {
+                let _ = emitter.shim_call_typed(
+                    right_call,
+                    OpKind::FrameArgument {
+                        boolean: *ty == Ty::Boolean,
+                        integer: matches!(ty, Ty::Int(..)),
+                    },
+                    (frame, Ty::Opaque),
+                    (*value, *ty),
+                );
+            }
+            let _ = emitter.shim_call_typed(
+                root,
+                OpKind::FrameArgument {
+                    boolean: left_result_ty == Ty::Boolean,
+                    integer: matches!(left_result_ty, Ty::Int(..)),
+                },
+                (frame, Ty::Opaque),
+                (left_result, left_result_ty),
+            );
+            let parent_function = if pointer == types::I64 {
+                parent_function
+            } else {
+                emitter.builder.ins().uextend(types::I64, parent_function)
+            };
+            let parent_data = if pointer == types::I64 {
+                parent_data
+            } else {
+                emitter.builder.ins().uextend(types::I64, parent_data)
+            };
+            let _ = emitter.shim_call_typed(
+                root,
+                OpKind::ContinuationStore { slot: 0 },
+                (continuation, Ty::Opaque),
+                (left_result, left_result_ty),
+            );
+            let _ = emitter.shim_call(
+                root,
+                OpKind::ContinuationStore { slot: 1 },
+                continuation,
+                parent_function,
+            );
+            let _ = emitter.shim_call(
+                root,
+                OpKind::ContinuationStore { slot: 2 },
+                continuation,
+                parent_data,
+            );
+            let _ = emitter.shim_call(right_call, OpKind::FrameEnter, frame, zero);
+            let address_bits = emitter.shim_call(root, OpKind::FrameAddress, frame, zero);
+            let address = if pointer == types::I64 {
+                address_bits
+            } else {
+                emitter.builder.ins().ireduce(pointer, address_bits)
+            };
+            let continuation_address = if pointer == types::I64 {
+                continuation
+            } else {
+                emitter.builder.ins().ireduce(pointer, continuation)
+            };
+            let function_ref = emitter
+                .module
+                .declare_func_in_func(callee, emitter.builder.func);
+            let callback_ref = emitter
+                .module
+                .declare_func_in_func(arithmetic_callback, emitter.builder.func);
+            let callback_pointer = emitter.builder.ins().func_addr(pointer, callback_ref);
+            emitter.builder.ins().return_call(
+                function_ref,
+                &[ctx, address, callback_pointer, continuation_address],
+            );
+            emitter.builder.switch_to_block(exit);
+            let zero = emitter.builder.ins().iconst(types::I64, 0);
+            emitter.builder.ins().return_(&[zero]);
+            emitter.builder.seal_all_blocks();
+            emitter.builder.finalize(frontend);
+        }
+        module
+            .define_function(id, &mut context)
+            .map_err(|_| fault("jit-define-recursive-pair-continuation"))?;
+        let code_bytes = context
+            .compiled_code()
+            .map(|code| code.code_buffer().len())
+            .ok_or_else(|| fault("jit-code-missing"))?;
+        self.meter
+            .charge_block(u64::try_from(code_bytes).map_err(|_| fault("jit-code-size"))?)?;
+        module.clear_context(&mut context);
+        let _ = right_result_ty;
+        Ok(id)
+    }
+
     #[implements("FR-1056-AC-1", "FR-1056-AC-3")]
     fn arithmetic_chain_continuation<'g>(
         &mut self,
@@ -1347,9 +2917,15 @@ impl Emitter<'_, '_, '_> {
                 current_recursive: false,
                 recursive_group: self.recursive_group,
                 identity_continuation: self.identity_continuation,
+                iteration_driver: self.iteration_driver,
                 return_function: None,
                 return_data: None,
                 slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
                 meter: &mut *self.meter,
                 terminated: false,
                 refused: None,
@@ -1436,7 +3012,7 @@ impl Emitter<'_, '_, '_> {
         node: CheckedNode<'_>,
         operator: Arithmetic,
         call_node: CheckedNode<'_>,
-        pending_node: CheckedNode<'_>,
+        pending_node: Option<CheckedNode<'_>>,
         call_is_right: bool,
         depth: usize,
     ) -> Result<(Clif, Ty), Failure> {
@@ -1454,7 +3030,10 @@ impl Emitter<'_, '_, '_> {
         }) else {
             return Err(self.unsupported(node));
         };
-        let (pending, pending_ty) = self.emit(pending_node, depth + 1)?;
+        let (pending, pending_ty) = match pending_node {
+            Some(pending_node) => self.emit(pending_node, depth + 1)?,
+            None => (self.builder.ins().iconst(types::I64, 0), Ty::Opaque),
+        };
         let callback =
             self.arithmetic_continuation(node, operator, result_ty, pending_ty, 0, call_is_right)?;
         let mut call_values = Vec::with_capacity(arguments.len());
@@ -1612,9 +3191,15 @@ impl Emitter<'_, '_, '_> {
                 current_recursive: false,
                 recursive_group: self.recursive_group,
                 identity_continuation: self.identity_continuation,
+                iteration_driver: None,
                 return_function: None,
                 return_data: None,
                 slots: HashMap::new(),
+                evaluation_frames: Vec::new(),
+                resume_states: HashMap::new(),
+                resume_prepared: HashSet::new(),
+                resume_values: Vec::new(),
+                last_emitted: None,
                 meter: &mut *self.meter,
                 terminated: false,
                 refused: None,
@@ -1647,20 +3232,29 @@ impl Emitter<'_, '_, '_> {
                 record_bits,
                 zero,
             );
-            let result = emitter.shim_call_typed(
-                node,
-                OpKind::Arithmetic(operator),
-                if call_is_right {
-                    (pending, pending_ty)
-                } else {
-                    (result, result_ty)
-                },
-                if call_is_right {
-                    (result, result_ty)
-                } else {
-                    (pending, pending_ty)
-                },
-            );
+            let result = if matches!(node.kind(), NodeKind::Negate(_)) {
+                emitter.shim_call_typed(
+                    node,
+                    OpKind::Negate,
+                    (result, result_ty),
+                    (pending, pending_ty),
+                )
+            } else {
+                emitter.shim_call_typed(
+                    node,
+                    OpKind::Arithmetic(operator),
+                    if call_is_right {
+                        (pending, pending_ty)
+                    } else {
+                        (result, result_ty)
+                    },
+                    if call_is_right {
+                        (result, result_ty)
+                    } else {
+                        (pending, pending_ty)
+                    },
+                )
+            };
             emitter.leave_on_failure();
             let _ = emitter.shim_call(node, OpKind::ContinuationRelease, record_bits, zero);
             emitter.leave_on_failure();
@@ -1709,9 +3303,52 @@ impl Emitter<'_, '_, '_> {
         self.emit_position(node, depth, true)
     }
 
-    #[implements("FR-560-AC-2")]
+    #[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     #[implements("FR-560-AC-3")]
     fn emit_position(
+        &mut self,
+        node: CheckedNode<'_>,
+        depth: usize,
+        tail_position: bool,
+    ) -> Result<(Clif, Ty), Failure> {
+        if self
+            .resume_values
+            .first()
+            .is_some_and(|(id, _, _, _)| *id == node.id())
+        {
+            let (_, value, ty, completed) = self.resume_values.remove(0);
+            self.last_emitted = Some((node.id(), completed));
+            if let Some(parent) = self.evaluation_frames.last_mut() {
+                parent.completed.push((node.id(), value, ty));
+            }
+            return Ok((value, ty));
+        }
+        self.evaluation_frames.push(EvaluationFrame {
+            node: node.id(),
+            tail_position,
+            kind: EvaluationFrameKind::Node,
+            state: Vec::new(),
+            prepared: Vec::new(),
+            completed: Vec::new(),
+        });
+        let result = self.emit_position_inner(node, depth, tail_position);
+        let frame = self
+            .evaluation_frames
+            .pop()
+            .ok_or_else(|| fault("jit-evaluation-frame-present"))?;
+        if !self.terminated {
+            if let Ok((value, ty)) = &result {
+                self.last_emitted = Some((frame.node, false));
+                if let Some(parent) = self.evaluation_frames.last_mut() {
+                    parent.completed.push((frame.node, *value, *ty));
+                }
+            }
+        }
+        result
+    }
+
+    #[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
+    fn emit_position_inner(
         &mut self,
         node: CheckedNode<'_>,
         depth: usize,
@@ -1758,10 +3395,17 @@ impl Emitter<'_, '_, '_> {
             },
             NodeKind::Record { declaration, slots } => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let builder = self.shim_call(node, OpKind::BuildStart, zero, zero);
+                let builder = match self.evaluation_state(node, EvaluationStateKind::Builder) {
+                    Some(builder) => builder,
+                    None => self.shim_call(node, OpKind::BuildStart, zero, zero),
+                };
+                self.set_evaluation_state(node, EvaluationStateKind::Builder, builder);
                 for slot in slots {
                     if let RecordSlot::Present(child) = slot {
                         let (value, ty) = self.emit(node.at(*child), depth + 1)?;
+                        if self.last_child_already_processed(*child) {
+                            continue;
+                        }
                         let (boolean, integer) = match ty {
                             Ty::Boolean => (true, false),
                             Ty::Int(..) => (false, true),
@@ -1791,9 +3435,16 @@ impl Emitter<'_, '_, '_> {
                 arguments,
             } => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let builder = self.shim_call(node, OpKind::BuildStart, zero, zero);
+                let builder = match self.evaluation_state(node, EvaluationStateKind::Builder) {
+                    Some(builder) => builder,
+                    None => self.shim_call(node, OpKind::BuildStart, zero, zero),
+                };
+                self.set_evaluation_state(node, EvaluationStateKind::Builder, builder);
                 for child in arguments {
                     let (value, ty) = self.emit(node.at(*child), depth + 1)?;
+                    if self.last_child_already_processed(*child) {
+                        continue;
+                    }
                     let (boolean, integer) = match ty {
                         Ty::Boolean => (true, false),
                         Ty::Int(..) => (false, true),
@@ -1821,10 +3472,20 @@ impl Emitter<'_, '_, '_> {
                 elements,
             } => {
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let builder = self.shim_call(node, OpKind::BuildStart, zero, zero);
+                let builder = match self.evaluation_state(node, EvaluationStateKind::Builder) {
+                    Some(builder) => builder,
+                    None => self.shim_call(node, OpKind::BuildStart, zero, zero),
+                };
+                self.set_evaluation_state(node, EvaluationStateKind::Builder, builder);
                 for child in elements {
-                    let _ = self.shim_call(node, OpKind::ChargeElement, zero, zero);
+                    if !self.child_was_prepared(node, *child) {
+                        self.mark_child_prepared(node, *child);
+                        let _ = self.shim_call(node, OpKind::ChargeElement, zero, zero);
+                    }
                     let (value, ty) = self.emit(node.at(*child), depth + 1)?;
+                    if self.last_child_already_processed(*child) {
+                        continue;
+                    }
                     let (boolean, integer) = match ty {
                         Ty::Boolean => (true, false),
                         Ty::Int(..) => (false, true),
@@ -1874,6 +3535,26 @@ impl Emitter<'_, '_, '_> {
                 otherwise,
             } => self.emit_if(node, (*condition, *then, *otherwise), depth, tail_position),
             NodeKind::Arithmetic(operator, left, right) => {
+                let left_call = match node.at(*left).kind() {
+                    NodeKind::Call { function, .. } => Some(*function),
+                    _ => None,
+                };
+                let right_call = match node.at(*right).kind() {
+                    NodeKind::Call { function, .. } => Some(*function),
+                    _ => None,
+                };
+                if tail_position
+                    && left_call.is_some_and(|function| self.is_recursive_call(function))
+                    && right_call.is_some_and(|function| self.is_recursive_call(function))
+                {
+                    return self.emit_recursive_call_pair(
+                        node,
+                        *operator,
+                        node.at(*left),
+                        node.at(*right),
+                        depth,
+                    );
+                }
                 if tail_position && type_of(node.value_type()) == Some(Ty::Opaque) {
                     if let Some((call, steps)) = self.recursive_left_arithmetic_chain(node) {
                         return self.emit_recursive_left_chain(node, call, steps, depth);
@@ -1887,7 +3568,7 @@ impl Emitter<'_, '_, '_> {
                         node,
                         *operator,
                         node.at(*right),
-                        node.at(*left),
+                        Some(node.at(*left)),
                         true,
                         depth,
                     );
@@ -2383,6 +4064,28 @@ impl Emitter<'_, '_, '_> {
                     source_value,
                     zero,
                 );
+                if self.current_recursive
+                    && self.return_function.is_some()
+                    && self.contains_recursive_call(node.at(*body))
+                {
+                    let mut slots = self.slots.iter().collect::<Vec<_>>();
+                    slots.sort_by_key(|(slot, _)| **slot);
+                    let captured_slots = slots
+                        .into_iter()
+                        .enumerate()
+                        .map(|(offset, (slot, (_, ty)))| (*slot, offset + 2, *ty))
+                        .collect::<Vec<_>>();
+                    let driver =
+                        self.compile_iteration_driver(node, element_ty, None, &captured_slots)?;
+                    let result_ty =
+                        type_of(node.value_type()).ok_or_else(|| self.unsupported(node))?;
+                    let result_ty = if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    };
+                    return self.start_iteration_driver(node, iteration, driver, result_ty);
+                }
                 let header = self.builder.create_block();
                 let visit_block = self.builder.create_block();
                 let finish_block = self.builder.create_block();
@@ -2597,6 +4300,32 @@ impl Emitter<'_, '_, '_> {
                     (source_value, source_ty),
                     (identity_value, identity_ty.unwrap_or(Ty::Opaque)),
                 );
+                if self.current_recursive
+                    && self.return_function.is_some()
+                    && self.contains_recursive_call(node.at(*step))
+                {
+                    let mut slots = self.slots.iter().collect::<Vec<_>>();
+                    slots.sort_by_key(|(slot, _)| **slot);
+                    let captured_slots = slots
+                        .into_iter()
+                        .enumerate()
+                        .map(|(offset, (slot, (_, ty)))| (*slot, offset + 2, *ty))
+                        .collect::<Vec<_>>();
+                    let driver = self.compile_iteration_driver(
+                        node,
+                        element_ty,
+                        Some(accumulator_ty),
+                        &captured_slots,
+                    )?;
+                    let result_ty =
+                        type_of(node.value_type()).ok_or_else(|| self.unsupported(node))?;
+                    let result_ty = if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    };
+                    return self.start_iteration_driver(node, iteration, driver, result_ty);
+                }
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let header = self.builder.create_block();
                 let visit_block = self.builder.create_block();
@@ -2683,6 +4412,20 @@ impl Emitter<'_, '_, '_> {
                 ))
             }
             NodeKind::Negate(operand) => {
+                if let NodeKind::Call { function, .. } = node.at(*operand).kind() {
+                    if self.is_recursive_call(*function)
+                        && type_of(node.value_type()) == Some(Ty::Opaque)
+                    {
+                        return self.emit_recursive_arithmetic_continuation(
+                            node,
+                            Arithmetic::Subtract,
+                            node.at(*operand),
+                            None,
+                            true,
+                            depth,
+                        );
+                    }
+                }
                 let (a, ty) = self.emit(node.at(*operand), depth + 1)?;
                 let Ty::Int(low, high) = ty else {
                     let zero = self.builder.ins().iconst(types::I64, 0);
@@ -2895,7 +4638,6 @@ impl Emitter<'_, '_, '_> {
                         (*value, *ty),
                     );
                 }
-                let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                 let pointer = self.module.target_config().pointer_type();
                 let address_bits =
                     self.shim_call(node, OpKind::FrameAddress, arguments_builder, zero);
@@ -2908,7 +4650,17 @@ impl Emitter<'_, '_, '_> {
                 if self.recursive_group.contains_key(function) {
                     let same_group = self.is_recursive_call(*function);
                     if same_group && !tail_position {
-                        return Err(self.unsupported(node));
+                        let recursive_result_ty = if matches!(result_ty, Ty::Int(..)) {
+                            Ty::Opaque
+                        } else {
+                            result_ty
+                        };
+                        return self.emit_suspended_recursive_call(
+                            node,
+                            callee,
+                            arguments_builder,
+                            recursive_result_ty,
+                        );
                     }
                     let same_group_tail = same_group && tail_position;
                     let (return_function, return_data) = if same_group_tail {
@@ -2929,6 +4681,7 @@ impl Emitter<'_, '_, '_> {
                     let return_data =
                         return_data.ok_or_else(|| fault("jit-return-data-present"))?;
                     if same_group_tail {
+                        let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                         self.builder.ins().return_call(
                             function_ref,
                             &[self.context, address, return_function, return_data],
@@ -2936,6 +4689,7 @@ impl Emitter<'_, '_, '_> {
                         self.terminated = true;
                         return Ok((self.builder.ins().iconst(types::I64, 0), result_ty));
                     }
+                    let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                     let call = self.builder.ins().call(
                         function_ref,
                         &[self.context, address, return_function, return_data],
@@ -2953,12 +4707,14 @@ impl Emitter<'_, '_, '_> {
                     ));
                 }
                 if tail_position && self.is_recursive_call(*function) {
+                    let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                     self.builder
                         .ins()
                         .return_call(function_ref, &[self.context, address]);
                     self.terminated = true;
                     return Ok((self.builder.ins().iconst(types::I64, 0), result_ty));
                 }
+                let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                 let call = self
                     .builder
                     .ins()
@@ -3030,7 +4786,7 @@ impl Emitter<'_, '_, '_> {
         Ok((joined, Ty::Boolean))
     }
 
-    #[implements("FR-560-AC-2")]
+    #[implements("FR-560-AC-2", "FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
     fn emit_if(
         &mut self,
         node: CheckedNode<'_>,
@@ -3059,6 +4815,10 @@ impl Emitter<'_, '_, '_> {
         self.builder
             .ins()
             .brif(selector, then_block, &[], else_block, &[]);
+        let completed_before_arms = self
+            .evaluation_frames
+            .last()
+            .map_or(0, |frame| frame.completed.len());
         self.builder.switch_to_block(then_block);
         let (taken, then_ty) = if tail_position {
             self.emit_tail(node.at(then), depth + 1)?
@@ -3068,6 +4828,9 @@ impl Emitter<'_, '_, '_> {
         let then_terminated = self.terminated;
         if !then_terminated {
             self.builder.ins().jump(then_exit, &[taken.into()]);
+        }
+        if let Some(frame) = self.evaluation_frames.last_mut() {
+            frame.completed.truncate(completed_before_arms);
         }
         self.builder.switch_to_block(else_block);
         let (other, else_ty) = if tail_position {

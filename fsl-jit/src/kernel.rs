@@ -387,7 +387,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 })
                 .ok_or(Halt::Fault("jit-continuation-is-live"))?;
             let base_call_depth = continuations[position].base_call_depth;
-            if base_call_depth >= call_frames.len() {
+            if base_call_depth > call_frames.len() {
                 return Err(Halt::Fault("jit-continuation-call-depth-is-valid"));
             }
             while call_frames.len() > base_call_depth {

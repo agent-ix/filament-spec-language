@@ -108,9 +108,39 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                  }\
                  function nested using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
                  if n = 0 then 0 else nested(n - 1) + n + 1\
+                 }\
+                 function twice using v(n: Int[0, 16]): Integer pure decreases(n) {\
+                 if n = 0 then 1 else twice(n - 1) + twice(n - 1)\
+                 }\
+                 function negated using v(n: Int[0, 16]): Integer pure decreases(n) {\
+                 if n = 0 then 1 else -negated(n - 1)\
+                 }\
+                 function selected using v(n: Int[0, 16]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else if selected(n - 1) = 0 then 1 else 2\
+                 }\
+                 function collected using v(n: Int[0, 4]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else let values: Sequence<Integer>[1, 1] = sequence[collected(n - 1)] in size(values)\
+                 }\
+                 function queried using v(n: Int[0, 4]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else sum<Integer>(x in sequence[n]: queried(n - 1) + x)\
+                 }\
+                 function folded using v(n: Int[0, 4]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else fold<Integer>(acc, x in sequence[n]: acc + folded(n - 1), identity: 0)\
                  }",
             );
-            let prepared = prepare(&package, &["sum", "nested"]);
+            let prepared = prepare(
+                &package,
+                &[
+                    "sum",
+                    "nested",
+                    "twice",
+                    "negated",
+                    "selected",
+                    "collected",
+                    "queried",
+                    "folded",
+                ],
+            );
             assert!(unsupported_names(&prepared).is_empty());
             for depth in [10, 10_000, 1_000_000] {
                 let arguments = [int(depth)];
@@ -124,6 +154,36 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
             let actual = jitted(&prepared, "nested", &arguments, UNLIMITED);
             assert_eq!(actual.result, expected.result);
             assert_eq!(actual.charges, expected.charges);
+            for depth in [1, 4, 8] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "twice", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "twice", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+            for depth in [1, 4, 8] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "negated", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "negated", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+            for depth in [1, 4, 8] {
+                let arguments = [int(depth)];
+                let expected = interpreted(&package, "selected", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "selected", &arguments, UNLIMITED);
+                assert_eq!(actual.result, expected.result);
+                assert_eq!(actual.charges, expected.charges);
+            }
+            for function in ["collected", "queried", "folded"] {
+                for depth in [1, 3] {
+                    let arguments = [int(depth)];
+                    let expected = interpreted(&package, function, &arguments, UNLIMITED);
+                    let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+                    assert_eq!(actual.result, expected.result, "{function}({depth})");
+                    assert_eq!(actual.charges, expected.charges, "{function}({depth})");
+                }
+            }
         })
         .expect("the small-stack thread starts")
         .join()
