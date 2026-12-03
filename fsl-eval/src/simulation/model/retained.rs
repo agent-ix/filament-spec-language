@@ -339,4 +339,35 @@ mod tests {
             );
         }
     }
+
+    #[trace("FR-277-AC-1", "FR-120-AC-16")]
+    #[test]
+    fn scalar_equality_keeps_cold_numeric_storage_within_its_admitted_bound() {
+        let large = format!("1{}7", "0".repeat(1024));
+        for integer in [
+            Integer::from(i64::MAX),
+            Integer::from(i128::MAX),
+            large.parse().expect("positive heap integer"),
+            format!("-{large}").parse().expect("negative heap integer"),
+        ] {
+            let right = Value::Integer(integer.try_clone().expect("separate integer storage"));
+            let left = Value::Integer(integer);
+            let cold = left.retained_bytes() + right.retained_bytes();
+            let admitted = numeric_value(&left) + numeric_value(&right);
+            assert!(super::super::encode::values_equal(&left, &right));
+            assert_eq!(left.retained_bytes() + right.retained_bytes(), cold);
+
+            for value in [&left, &right] {
+                let Value::Integer(value) = value else {
+                    panic!("integer fixture");
+                };
+                let _ = value.as_big();
+            }
+            let warm = left.retained_bytes() + right.retained_bytes();
+            assert!(warm > cold, "the fixture must materialize native images");
+            assert!(warm <= admitted, "{warm} exceeds the cold bound {admitted}");
+            assert!(super::super::encode::values_equal(&left, &right));
+            assert_eq!(left.retained_bytes() + right.retained_bytes(), warm);
+        }
+    }
 }

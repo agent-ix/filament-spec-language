@@ -1564,7 +1564,7 @@ fn value_enc_with_decimal_mode(
 /// members are compared by variant and rank, which is what an enum's form
 /// names; options and collections, which may hold any of these, element by
 /// element.
-#[implements("FR-120-AC-16")]
+#[implements("FR-120-AC-11", "FR-120-AC-16")]
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     // The pairs still to compare: a mismatch anywhere decides, so the order
     // does not matter and the work list replaces one native frame per
@@ -1573,6 +1573,16 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
     let mut first = Some((left, right));
     while let Some((left, right)) = first.take().or_else(|| pairs.pop()) {
         match (left, right) {
+            (Value::Boolean(left), Value::Boolean(right)) => {
+                if left != right {
+                    return false;
+                }
+            }
+            (Value::Integer(left), Value::Integer(right)) => {
+                if left != right {
+                    return false;
+                }
+            }
             (Value::Composite(left), Value::Composite(right)) => {
                 if left.declaration() != right.declaration()
                     || left.slots().len() != right.slots().len()
@@ -1959,6 +1969,73 @@ mod tests {
             .canonical_text(Limits::new(1024))
             .expect("an integer encodes");
         assert_eq!(text, r#"{"type":"integer","value":"-12"}"#);
+    }
+
+    #[trace("FR-120-AC-11", "FR-120-AC-16")]
+    #[test]
+    fn scalar_equality_agrees_with_canonical_bytes_cold_and_warm() {
+        let mut values = vec![Value::Boolean(false), Value::Boolean(true)];
+        for value in [-1_i64, 0, 1, i64::MIN, i64::MAX] {
+            values.push(Value::Integer(Integer::from(value)));
+            values.push(Value::Integer(Integer::from(i128::from(value))));
+        }
+        for value in [i128::MIN, i128::MAX] {
+            values.push(Value::Integer(Integer::from(value)));
+        }
+        for spelling in [
+            "170141183460469231731687303715884105728",
+            "-170141183460469231731687303715884105729",
+        ] {
+            values.push(Value::Integer(spelling.parse().expect("outside i128")));
+        }
+        for sign in ["", "-"] {
+            values.push(Value::Integer(
+                format!("{sign}1{}7", "0".repeat(1024))
+                    .parse()
+                    .expect("a large native integer"),
+            ));
+        }
+        for (element, zero, one) in [
+            (
+                ValueType::Boolean,
+                Value::Boolean(false),
+                Value::Boolean(true),
+            ),
+            (
+                ValueType::Integer,
+                Value::Integer(Integer::from(0_i64)),
+                Value::Integer(Integer::from(1_i64)),
+            ),
+        ] {
+            let collection = CollectionType::new(CollectionKind::Sequence, element, None);
+            values.push(from_admitted(collection.clone(), vec![zero, one.clone()]));
+            values.push(from_admitted(collection, vec![one.clone(), one]));
+        }
+        let canonical = |value: &Value| {
+            quire_canonical::to_vec(&untyped_value_enc(value), Limits::new(1 << 20))
+                .expect("the independent typed form encodes")
+        };
+        for original_left in &values {
+            for original_right in &values {
+                let (left, right) = (original_left.clone(), original_right.clone());
+                let cold = left.retained_bytes() + right.retained_bytes();
+                let actual = values_equal(&left, &right);
+                if matches!(
+                    (&left, &right),
+                    (Value::Boolean(_), Value::Boolean(_)) | (Value::Integer(_), Value::Integer(_))
+                ) {
+                    assert_eq!(left.retained_bytes() + right.retained_bytes(), cold);
+                }
+                let expected = canonical(&left) == canonical(&right);
+                assert_eq!(actual, expected, "{left:?} and {right:?}");
+                for value in [&left, &right] {
+                    if let Value::Integer(value) = value {
+                        let _ = value.as_big();
+                    }
+                }
+                assert_eq!(values_equal(&left, &right), expected);
+            }
+        }
     }
 
     /// FR-181-AC-19: UUID and Timestamp use their distinct typed forms.
