@@ -549,6 +549,12 @@ mod persisted_analyze {
                         fresh.value.as_value()["items"][0]["record"]["result"],
                         expected
                     );
+                    assert!(
+                        reader
+                            .encode(&fresh, AnalyzeReadLimits { bytes: 1, ..LIMITS })
+                            .is_err(),
+                        "encoding observes its explicit bound"
+                    );
                     let typed = reader
                         .validate_fresh(&fresh, LIMITS)
                         .expect("fresh native facts");
@@ -732,6 +738,15 @@ mod persisted_analyze {
                     let mutations: Vec<Box<dyn Fn(&mut Value)>> = vec![
                         Box::new(|value| value["surprise"] = true.into()),
                         Box::new(|value| value["outcome"]["items"][0]["surprise"] = true.into()),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]
+                                .as_object_mut()
+                                .unwrap()
+                                .remove("counterexample");
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["record"]["result"] = 42.into()
+                        }),
                         Box::new(|value| {
                             value["outcome"]["items"][0]["record"]["surprise"] = true.into()
                         }),
@@ -1004,6 +1019,94 @@ mod persisted_analyze {
                 calls.load(Ordering::SeqCst),
                 1,
                 "caller recording fault never retries the provider"
+            );
+        }
+    }
+    #[test]
+    #[trace("FR-621-AC-34")]
+    fn admitted_analyze_persisted_indices_bind_original_item_order() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            input["request"]["items"] = json!([
+                {"claim":"Yes","kind":"value-validity","backend":BACKEND},
+                {"claim":"No","kind":"value-validity","backend":BACKEND}]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    reader
+                        .encode(
+                            &compute
+                                .execute()
+                                .expect("two actual native value settlements"),
+                            LIMITS,
+                        )
+                        .expect("supported results")
+                },
+            )
+            .expect("source/package admission");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "the actual linked provider batches both native targets"
+            );
+            command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, _compute) = execution.into_parts();
+                    assert_eq!(
+                        reader
+                            .read(&bytes, LIMITS)
+                            .expect("original order")
+                            .facts()
+                            .records
+                            .len(),
+                        2
+                    );
+                    let original: Value = serde_json::from_slice(&bytes).unwrap();
+                    let mut duplicate = original.clone();
+                    duplicate["outcome"]["items"][1]["request_index"] = 0.into();
+                    assert!(reader
+                        .read(&serde_json::to_vec(&duplicate).unwrap(), LIMITS)
+                        .is_err());
+                    let mut reordered = original.clone();
+                    reordered["outcome"]["items"]
+                        .as_array_mut()
+                        .unwrap()
+                        .swap(0, 1);
+                    assert!(reader
+                        .read(&serde_json::to_vec(&reordered).unwrap(), LIMITS)
+                        .is_err());
+                    let mut missing = original;
+                    missing["outcome"]["items"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("request_index");
+                    assert!(reader
+                        .read(&serde_json::to_vec(&missing).unwrap(), LIMITS)
+                        .is_err());
+                },
+            )
+            .expect("same admitted context");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "index refusals never execute provider work"
             );
         }
     }
