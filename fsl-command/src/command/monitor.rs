@@ -952,6 +952,7 @@ fn drive(
 }
 
 /// Run the records through `session` and write the summary.
+#[implements("FR-644-AC-6")]
 fn stream(
     directory: &Path,
     mut session: MonitorSession<'_>,

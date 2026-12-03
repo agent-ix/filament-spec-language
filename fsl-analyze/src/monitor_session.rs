@@ -84,6 +84,7 @@ impl MonitorTraceKind {
         matches!(self, Self::Progressed | Self::Timestamped)
     }
 
+    #[implements("FR-643-AC-10")]
     fn clause_kind(self) -> ClauseTraceKind {
         match self {
             Self::Progressed => ClauseTraceKind::Progressed,
@@ -337,6 +338,7 @@ fn meter_limit_report(incomplete: filament_exact::Incomplete) -> ClauseRunReport
 /// the finite-window basis when the report has one, else the report's own;
 /// `horizon` is the seen horizon; the position is the failing activation of a
 /// violation, else the first position of the decision support.
+#[implements("FR-643-AC-7", "FR-643-AC-10")]
 fn reading_of(report: &ClauseRunReport, horizon: u64) -> DecidingReading {
     let basis = report
         .finite_window
@@ -629,6 +631,7 @@ impl<'a> MonitorSession<'a> {
     }
 
     /// An empty trace of the session's kind.
+    #[implements("FR-643-AC-10")]
     fn probe_trace(&self) -> TraceInput {
         let progress = ProgressAssertion {
             watermark: 0,

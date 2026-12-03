@@ -646,6 +646,7 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820 "No partial state": the state as it is now, for
     /// [`Self::restore`] to put back after a later call.
+    #[implements("FR-820-AC-3")]
     pub fn mark(&self) -> ClauseMark {
         ClauseMark {
             seen: self.seen.len(),
@@ -692,6 +693,7 @@ impl<'a> ClauseState<'a> {
 
     /// FR-820 "No partial state": put back the state `mark` was taken of,
     /// undoing the one call made since.
+    #[implements("FR-820-AC-3")]
     pub fn restore(&mut self, mark: ClauseMark) {
         if let Some((from, seen, entries)) = mark.tail {
             self.seen.truncate(from);
