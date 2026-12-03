@@ -1237,6 +1237,7 @@ pub(super) fn source_region(graph: &Graph<'_>, position: usize) -> Option<(Strin
         })
 }
 
+#[implements("FSpec-FR-814-AC-6")]
 pub(super) fn comment(graph: &Graph<'_>, position: usize, target: Target) -> Lower<String> {
     let marker = if target == Target::Tla { "\\*" } else { "--" };
     let region = source_region(graph, position).map_or_else(
@@ -2177,6 +2178,7 @@ fn tla(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<Extra> {
 
 // ---- Lean 4 --------------------------------------------------------------
 
+#[implements("FSpec-FR-812-AC-6")]
 fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
     let target = Target::Lean;
     let objects = input.objects;

@@ -3,6 +3,7 @@
 
 use super::{internal, lower, mangle, Graph, Result, Target, Unlowered};
 use filament_contract_model::{CheckedBindingNameKind, CheckedTerm, LiteralKind};
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -15,6 +16,7 @@ pub(super) enum Skeleton {
 /// Read the selected model through its admitted, typed body references.
 /// Predicates remain graph nodes until the existing iterative text emitter
 /// writes them; no owned expression tree or second work tariff is created.
+#[implements("FSpec-FR-811-AC-7", "FSpec-FR-812-AC-7", "FR-1035-AC-2")]
 pub(super) fn lower(
     graph: &Graph<'_>,
     position: usize,
@@ -287,6 +289,7 @@ struct Definitions<'a, 'p> {
 }
 
 impl Definitions<'_, '_> {
+    #[implements("FSpec-FR-814-AC-6")]
     fn push(&mut self, position: usize, name: &str, body: String) -> Result<()> {
         let comment = lower::comment(self.graph, position, Target::Tla)
             .map_err(|_| internal("a hybrid definition has no source comment"))?;
@@ -302,6 +305,7 @@ impl Definitions<'_, '_> {
 
 /// Format borrowed graph nodes through the same iterative emitter as the
 /// state and temporal mappers.
+#[implements("FSpec-FR-812-AC-7")]
 fn expression(
     graph: &Graph<'_>,
     root: usize,

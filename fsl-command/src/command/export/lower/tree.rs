@@ -8,6 +8,7 @@
 
 use super::{refusal, Lower, Op, Refusal};
 use filament_walk::{walk, Arena, Children, Id, Walk};
+use ix_trace_rs::implements;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
@@ -185,6 +186,7 @@ impl<N> Piece<N> {
 
 /// The text of `root`. `expand` appends the pieces of one node in written
 /// order, and nodes are expanded in the order their text appears.
+#[implements("FR-356-AC-10")]
 pub(in crate::command::export) fn render<N>(
     root: N,
     expand: impl FnMut(N, &mut Vec<Piece<N>>) -> Lower<()>,

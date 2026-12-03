@@ -708,7 +708,7 @@ pub(super) fn run(
 
 /// Keep the selected hybrid's discrete model when its flow-dependent claim
 /// is unrepresented.
-#[implements("FSpec-FR-811-AC-7")]
+#[implements("FSpec-FR-811-AC-7", "FSpec-FR-812-AC-7", "FR-1035-AC-2")]
 fn hybrid_mode_skeleton(
     graph: &Graph<'_>,
     clauses: &[ClauseFact],
