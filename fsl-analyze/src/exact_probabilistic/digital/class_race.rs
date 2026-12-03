@@ -447,10 +447,7 @@ impl Builder<'_, '_, '_> {
                         &probability,
                         (mass, ticks == 0, ticks, &representative),
                         Some(&choice),
-                        Edges {
-                            planned: &mut planned,
-                            scope: first,
-                        },
+                        &mut planned,
                     )?;
                 } else if let [identity] = tied.as_slice() {
                     self.chain_edges(
@@ -464,10 +461,7 @@ impl Builder<'_, '_, '_> {
                         &probability,
                         (probability.clone(), ticks == 0, ticks, &representative),
                         Some(&choice),
-                        Edges {
-                            planned: &mut planned,
-                            scope: first,
-                        },
+                        &mut planned,
                     )?;
                 } else {
                     let delayed = TraceStep {

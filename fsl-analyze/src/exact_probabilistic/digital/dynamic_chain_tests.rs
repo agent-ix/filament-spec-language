@@ -109,10 +109,7 @@ fn episode(world: &crate::timed_world::World, name: &str) -> Vec<Planned> {
             &one(),
             (one(), false, elapsed, representative),
             None,
-            Edges {
-                planned: &mut planned,
-                scope: 0,
-            },
+            &mut planned,
         )
         .unwrap_or_else(|_| panic!("one original due episode"));
     planned

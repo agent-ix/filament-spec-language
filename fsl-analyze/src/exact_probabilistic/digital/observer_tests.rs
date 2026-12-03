@@ -689,10 +689,7 @@ fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_f
             &one(),
             (one(), false, elapsed, &ordered[0]),
             None,
-            Edges {
-                planned: &mut planned,
-                scope: 0,
-            },
+            &mut planned,
         )
         .unwrap_or_else(|_| panic!("one existing native physical chain"));
     assert_eq!(planned.len(), 1);

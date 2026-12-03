@@ -1721,14 +1721,6 @@ fn admit(
     Ok(())
 }
 
-/// Where a race outcome's edges go: `planned`, merging an edge into an
-/// existing one only from index `scope` on, so that edges of different
-/// scheduler choices stay apart.
-struct Edges<'p> {
-    planned: &'p mut Vec<Planned>,
-    scope: usize,
-}
-
 /// Two reward lists, added value by value: the rewards of consecutive steps
 /// of one chain. A reward is an integer or a quantity of one unit.
 fn add_rewards(
@@ -7405,7 +7397,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     &probability,
                     (probability.clone(), least == 0, least, &representative),
                     None,
-                    Edges { planned, scope: 0 },
+                    planned,
                 )?;
                 continue;
             }
@@ -8045,10 +8037,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 (*delay, identities, probability.clone()),
                 &representative,
                 None,
-                Edges {
-                    planned: &mut planned,
-                    scope: 0,
-                },
+                &mut planned,
             )?;
         }
         Ok(planned)
@@ -8327,10 +8316,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     (least, tied, probability.clone()),
                     &representative,
                     Some(&receipt),
-                    Edges {
-                        planned: &mut planned,
-                        scope: first,
-                    },
+                    &mut planned,
                 )?;
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
@@ -8415,7 +8401,7 @@ impl<'c> Builder<'_, '_, 'c> {
         outcome: (u64, Vec<ScheduledIdentity>, Rational),
         representative: &ScheduledIdentity,
         outer_choice: Option<&ProductAction>,
-        out: Edges<'_>,
+        planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let (delay, identities, probability) = outcome;
         let index = usize::try_from(delay).map_err(|_| fault("delay-count"))?;
@@ -8436,7 +8422,7 @@ impl<'c> Builder<'_, '_, 'c> {
             &probability,
             (mass, delay == 0, delay, representative),
             outer_choice,
-            out,
+            planned,
         )
     }
 
@@ -8456,13 +8442,12 @@ impl<'c> Builder<'_, '_, 'c> {
         race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
         outer_choice: Option<&ProductAction>,
-        out: Edges<'_>,
+        planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let TieOrder {
             identities,
             factors,
         } = order;
-        let Edges { planned, scope: _ } = out;
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
         if self.given_censor(at, elapsed_ticks, &probability, representative, planned)? {
             return Ok(());
