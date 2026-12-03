@@ -153,6 +153,15 @@ pub enum TaskProductTraceReplayRefusal {
     /// The checked declarations cannot form the selected task product.
     #[error("task-product replay plan refused: {0}")]
     Plan(#[from] fsl_eval::simulation::model::TaskProductPlanRefusal),
+    /// Checker-owned task lowering refused before sequence execution.
+    #[error("task-product replay lowering refused: {0}")]
+    Lowering(fsl_eval::simulation::model::TaskAutomatonRefusal),
+    /// A native finite task identity could not be represented.
+    #[error("task-product replay task key refused: {0}")]
+    TaskKey(crate::TaskProductKeyRefusal),
+    /// Original caller accounting, cancellation or identity admission stopped.
+    #[error("task-product replay resources stopped: {0}")]
+    Resources(crate::TaskReplayResourceRefusal),
     /// The supplied typed counterexample uses the model transition alphabet.
     #[error("task-product replay received another trace alphabet at {pointer}")]
     TraceAlphabet {

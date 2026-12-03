@@ -80,6 +80,60 @@ pub(in super::super) struct Scope<'m, 'c> {
 }
 
 impl<'m, 'c> Scope<'m, 'c> {
+    pub(in super::super) fn replay(
+        &self,
+        source: &TimedSystem<'_, '_>,
+        claim: &fsl_semantics::check::CheckedScheduleClaim,
+        trace: &fsl_eval::simulation::model::TaskProductTrace,
+        post_keys: &[&StateKey],
+    ) -> Result<(), crate::TaskProductTraceReplayRefusal> {
+        use crate::TaskProductTraceReplayRefusal as Refused;
+        let plan = super::plan::select(source, claim, self).map_err(|stop| match stop {
+            super::funding::Stop::Plan(error) => Refused::Plan(error),
+            super::funding::Stop::Automaton(error) => Refused::Lowering(error),
+            super::funding::Stop::Key(error) => Refused::TaskKey(error),
+            super::funding::Stop::Work => Refused::Resources(self.denied()),
+            super::funding::Stop::Allocation => Refused::Resources(TaskReplayResourceRefusal::Allocation),
+        })?;
+        let ceilings = self.source_ceilings(source).map_err(Refused::Resources)?;
+        super::replay::replay(source, &plan, &ceilings, trace, post_keys, self)
+            .map_err(|error| match error {
+                ReplayStop::Product(error) => Refused::Product(error),
+                ReplayStop::StateKey(error) => Refused::StateKey(error),
+                ReplayStop::Resource(error) => Refused::Resources(error),
+            })
+    }
+
+    fn source_ceilings(&self, source: &TimedSystem<'_, '_>) -> Result<Vec<Rational>, TaskReplayResourceRefusal> {
+        let compared = source.compared_constraints_with_budget(&mut Budget(self), self.cancel)
+            .map_err(|error| match error {
+                ModelKeyError::Denied => self.denied(),
+                ModelKeyError::Cancelled(cause) => self.stop(TaskReplayResourceRefusal::Cancelled(cause)),
+                other => TaskReplayResourceRefusal::Identity(other),
+            })?;
+        let count = source.model().clocks().len();
+        let bytes = count.checked_mul(size_of::<Rational>()).ok_or(TaskReplayResourceRefusal::SizeOverflow)?;
+        self.retain(bytes)?;
+        let mut ceilings = Vec::new();
+        ceilings.try_reserve_exact(count).map_err(|_| TaskReplayResourceRefusal::Allocation)?;
+        for _ in 0..count {
+            self.work(1)?;
+            ceilings.push(super::kernel::zero());
+        }
+        for constraint in compared {
+            self.work(1)?;
+            let current = ceilings.get_mut(constraint.clock().index())
+                .ok_or_else(|| Self::fault("source-constraint-clock-in-layout"))?;
+            if self.compare(constraint.bound(), current)?.is_gt() {
+                *current = self.copy_rational(constraint.bound())?;
+            }
+        }
+        self.work(1)?;
+        source.raise_by_carries(&mut ceilings);
+        self.poll()?;
+        Ok(ceilings)
+    }
+
     fn denied(&self) -> TaskReplayResourceRefusal {
         self.denied
             .borrow()

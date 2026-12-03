@@ -88,7 +88,7 @@ mod product;
 mod state_graph;
 pub use task_check::{
     EdgeEffect, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
-    TaskProductQuotient,
+    TaskProductQuotient, TaskReplayResourceRefusal, TaskReplayResources,
 };
 mod task_check;
 

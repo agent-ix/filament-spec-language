@@ -268,6 +268,7 @@ pub use certificate::zone_certificate::{
     EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
+    TaskReplayResourceRefusal, TaskReplayResources,
     ZoneCertificate, ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
     ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };

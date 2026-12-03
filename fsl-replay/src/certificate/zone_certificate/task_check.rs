@@ -31,6 +31,7 @@
 //! locations, and would be a follow-up here.
 
 mod semantic;
+pub use semantic::replay_resources::{TaskReplayResourceRefusal, TaskReplayResources};
 
 use semantic::{Funding, Stop as SemanticStop, TaskKernel};
 
