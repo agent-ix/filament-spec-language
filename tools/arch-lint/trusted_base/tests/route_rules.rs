@@ -99,6 +99,54 @@ fn shadowed_bindings_and_uncalled_local_functions_are_not_the_owner() {
     assert!(!parameter.passed(), "{}", parameter.report());
 }
 
+#[trace("FR-1051-AC-20", "FR-1051-AC-22")]
+#[test]
+fn uncalled_closures_do_not_credit_the_enclosing_route() {
+    for body in [
+        "let unused = || closed(n); n >= 0",
+        "let invoked = || { let unused = || closed(n); n >= 0 }; invoked()",
+        "fn ignore<T>(_:T) {} ignore(||closed(n)); n >= 0",
+        "let invoked = || closed(n); { let invoked = || n >= 0; invoked() }",
+    ] {
+        let outcome = run(&format!(
+            "pub fn closed(n:i32)->bool{{n>=0}}
+             pub fn source(n:i32)->bool{{{body}}}
+             pub fn package(n:i32)->bool{{{body}}}"
+        ));
+        assert!(!outcome.passed(), "uncalled owner: {body}");
+        assert!(
+            outcome
+                .findings
+                .iter()
+                .any(|line| line.contains("does not call the shared owner")),
+            "{}",
+            outcome.report()
+        );
+    }
+}
+
+#[trace("FR-1051-AC-20")]
+#[test]
+fn invoked_local_and_immediate_closures_credit_their_own_calls() {
+    for body in [
+        "let invoke = || closed(n); invoke()",
+        "(|| closed(n))()",
+        "let invoke = || closed(n); let alias = invoke; alias()",
+        "let invoke = |n| closed(n); invoke(n)",
+    ] {
+        let outcome = run(&format!(
+            "pub fn closed(n:i32)->bool{{n>=0}}
+             pub fn source(n:i32)->bool{{{body}}}
+             pub fn package(n:i32)->bool{{{body}}}"
+        ));
+        assert!(
+            outcome.passed(),
+            "called owner: {body}: {}",
+            outcome.report()
+        );
+    }
+}
+
 #[trace("FR-1051-AC-20")]
 #[test]
 fn a_rule_owner_must_exist_once_on_the_checker_side() {
