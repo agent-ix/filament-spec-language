@@ -544,14 +544,12 @@ fn non_interference_proves_and_refutes() {
         assert_eq!(accounting["settled_by"], "result");
         assert_eq!(accounting["method"], "exploration");
         let defaults = fsl_replay::ModelCheckLimits::default();
-        assert_eq!(
-            accounting["limits"]["max_witness_set"],
-            defaults.max_witness_set
-        );
-        assert_eq!(
-            accounting["limits"]["max_relation_tuples"],
-            defaults.max_relation_tuples
-        );
+        for (name, bound) in defaults.used() {
+            assert_eq!(accounting["limits"][name.as_str()], bound);
+        }
+        for unused in ["max_witness_set", "max_relation_tuples"] {
+            assert!(accounting["limits"].get(unused).is_none(), "{item}");
+        }
         for absent in [
             "seed",
             "witness_samples",

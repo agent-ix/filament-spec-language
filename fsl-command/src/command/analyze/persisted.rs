@@ -277,6 +277,9 @@ struct StoredAnalyze {
 #[serde(deny_unknown_fields)]
 struct ReadItem {
     request_index: u64,
+    // The enclosing strict reader retains the canonical typed accounting owner.
+    #[serde(rename = "accounting")]
+    _accounting: serde::de::IgnoredAny,
     claim_name: Option<String>,
     request: Value,
     category: String,
@@ -500,6 +503,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .inputs
             .wire_graph(&self.selection)
             .map_err(AnalyzeReadError::Identity)?;
+        document.validate_accounting_references(&graph, &Default::default())?;
         let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
         let mut origins = Vec::new();

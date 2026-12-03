@@ -39,7 +39,6 @@ use fsl_replay::{
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
-use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
