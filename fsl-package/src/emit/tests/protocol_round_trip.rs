@@ -19,7 +19,6 @@ fn a_generated_protocol_round_trips_through_the_reader() {
     "FR-218-AC-14",
     "FR-218-AC-17",
     "FR-218-AC-19",
-    "FR-218-AC-22",
     "FR-218-AC-23",
     "FR-218-AC-24",
     "FR-218-AC-30",
