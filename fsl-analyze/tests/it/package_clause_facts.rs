@@ -399,18 +399,29 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
 #[test]
 fn clause_fact_inventory_aggregate_record_trace() {
     let mut failures = Vec::new();
-    for (name, trace) in [
+    for (name, trace, threshold, exit) in [
         (
             "finite",
             json!({"finite": [{"sample": {"level": {"integer": "0"}}}, {"sample": {"level": {"integer": "2"}}}, {"sample": {"level": {"integer": "3"}}}]}),
+            5,
+            0,
+        ),
+        (
+            "finite-refutation",
+            json!({"finite": [{"sample": {"level": {"integer": "0"}}}, {"sample": {"level": {"integer": "2"}}}, {"sample": {"level": {"integer": "3"}}}]}),
+            1,
+            10,
         ),
         (
             "progressed",
             json!({"progressed": {"positions": [{"sample": {"level": {"integer": "0"}}}, {"sample": {"level": {"integer": "2"}}}, {"sample": {"level": {"integer": "3"}}}], "progress": {"watermark": 3, "completeness": {"complete": {"through": 3}}, "scope": "open", "execution": "open"}, "lower_boundary": "authoritative-origin", "binding": {"profile": "filament.temporal.event-position.false-extension/v1", "clock": "events", "parameters": {"kind": "event_position", "sequence_authority": "events"}}}}),
+            5,
+            20,
         ),
     ] {
         let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
-        ws.write("program.fsl", b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading { level: Int[0,9]; }\ntemporal Count using e over (r: Reading) clock \"events\" on origin { always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5) }\n");
+        let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold}) }}\n");
+        ws.write("program.fsl", unit.as_bytes());
         let request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}, "clause": {"selection": {"temporal": {"name": "Count", "trace": trace}}, "observations": {}}});
         let run = |members: Value, file: &str| {
             let path = ws.write(
@@ -437,8 +448,8 @@ fn clause_fact_inventory_aggregate_record_trace() {
             "aggregate-record-{name}: source={} {}; package={} {}",
             source.0, source.1, package.0, package.1
         );
-        if name == "finite" {
-            assert_eq!(source.0, 0, "{}", source.1);
+        assert_eq!(source.0, exit, "{name}: {}", source.1);
+        if name != "progressed" {
             let route_free = |mut document: Value| {
                 for member in ["package", "program", "source"] {
                     document
@@ -452,7 +463,6 @@ fn clause_fact_inventory_aggregate_record_trace() {
                 failures.push(name);
             }
         } else {
-            assert_eq!(source.0, 20, "{}", source.1);
             assert!(
                 source
                     .1
@@ -460,6 +470,15 @@ fn clause_fact_inventory_aggregate_record_trace() {
                     .contains("unsupported-window-aggregate"),
                 "{}",
                 source.1
+            );
+            assert_eq!(package.0, source.0, "{}", package.1);
+            assert!(
+                package
+                    .1
+                    .to_string()
+                    .contains("unsupported-window-aggregate"),
+                "{}",
+                package.1
             );
         }
     }
