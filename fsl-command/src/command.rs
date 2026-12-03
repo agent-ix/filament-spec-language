@@ -5033,6 +5033,17 @@ impl RequestOverrides<'_> {
         named.then_some(limits)
     }
 
+    /// The caller's population-binding limits for a call snapshot.
+    fn population_admission_limits(
+        &self,
+    ) -> fsl_semantics::model::population::PopulationAdmissionLimits {
+        let mut limits = fsl_semantics::model::population::PopulationAdmissionLimits::default();
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
+        }
+        limits
+    }
+
     /// `request`'s accounting limits with each counter the caller names
     /// replaced.
     fn accounting_over(
@@ -5828,6 +5839,7 @@ fn prepare_complete_run(
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
+            admission_limits: overrides.population_admission_limits(),
             relationship_selection: call.relationships.clone(),
             relationship_extents,
             relationship_navigation,

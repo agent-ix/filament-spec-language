@@ -2731,6 +2731,9 @@ impl Disposition {
                     super::RunRefusal::Unsupported(entry) => Some(entry.catalog_code().cause()),
                     super::RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
                     super::RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
+                    super::RunRefusal::PopulationIncomplete { .. } => {
+                        Some("insufficient-next-charge")
+                    }
                     super::RunRefusal::Storage { failure, .. } => membership_failure_cause(failure),
                 };
                 let mut record = RefusalRecord::new(refusal.code().as_str(), cause);
@@ -2917,6 +2920,20 @@ impl Disposition {
                     }
                     super::RunRefusal::ObjectEnvironment(admission) => {
                         record = record.fields(admission.fields.clone());
+                    }
+                    super::RunRefusal::PopulationIncomplete {
+                        position,
+                        incomplete,
+                    } => {
+                        record = record.fields(BTreeMap::from([
+                            ("position", position.to_string()),
+                            ("limit_kind", incomplete.limit_kind.as_str().to_owned()),
+                            ("limit", incomplete.limit.to_string()),
+                            ("setting", incomplete.limit_kind.setting().name().to_owned()),
+                            ("consumed", incomplete.consumed.to_string()),
+                            ("next_charge", incomplete.next_charge.to_string()),
+                            ("charge_point", incomplete.charge_point.as_str().to_owned()),
+                        ]));
                     }
                     super::RunRefusal::SourceNotSupplied { .. } => {
                         record = record.fields(BTreeMap::from([("field", "sources".to_owned())]));

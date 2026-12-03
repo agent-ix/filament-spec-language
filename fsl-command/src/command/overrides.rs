@@ -11,6 +11,7 @@ use fsl_foundation::{Setting, SettingLimits, SettingName};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::{AccountingLimits, CallerLimits};
 use fsl_semantics::model::observation::ObservationLimits;
+use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 
 use super::{CommandLimits, RequestOverrides, Result, RunCause};
@@ -119,6 +120,8 @@ enum Family {
     Evidence,
     /// Observation admission.
     Observation,
+    /// Population binding admission for a call's snapshot arguments.
+    Admission,
     /// `expansion.max_candidates`.
     Expansion,
 }
@@ -136,6 +139,9 @@ fn family(setting: Setting) -> Option<Family> {
     }
     if ObservationLimits::default().set_bound(setting, 0) {
         return Some(Family::Observation);
+    }
+    if PopulationAdmissionLimits::default().set_bound(setting, 0) {
+        return Some(Family::Admission);
     }
     // Every member of the spine limits is named, so a new one is placed here.
     let SpineLimits {
@@ -215,14 +221,18 @@ impl RunRoute {
             Self::ValueSynthesis => evaluates(compiling!()),
             Self::PackageSynthesis => evaluates(Some(&[Family::Imports])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
-            Self::RefinementTransfer | Self::Call | Self::TlLowering | Self::ValueInvariants => {
+            Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
                 clocked(compiling!(Observation))
             }
+            Self::Call => clocked(compiling!(Observation, Admission)),
             Self::Clause | Self::Items => clocked(compiling!(Observation, Progress)),
             Self::VerificationPlan => clocked(compiling!(Observation, Expansion)),
-            Self::PackageCall => {
-                evaluates(Some(&[Family::Model, Family::Imports, Family::Observation]))
-            }
+            Self::PackageCall => evaluates(Some(&[
+                Family::Model,
+                Family::Imports,
+                Family::Observation,
+                Family::Admission,
+            ])),
             Self::PackageClause => evaluates(Some(&[
                 Family::Model,
                 Family::Imports,
@@ -523,5 +533,22 @@ mod tests {
                 "{setting}"
             );
         }
+    }
+
+    #[test]
+    fn call_routes_apply_population_admission_limits() {
+        let setting = Setting::AdmissionPopulationMembers;
+        let bounds = std::collections::BTreeMap::from([(setting, 7)]);
+        let overrides = RequestOverrides {
+            limits: Some(&bounds),
+            ..RequestOverrides::default()
+        };
+
+        admit(RunRoute::Call, &overrides).expect("source calls accept admission limits");
+        admit(RunRoute::PackageCall, &overrides).expect("package calls accept admission limits");
+        assert_eq!(
+            overrides.population_admission_limits().population_members,
+            7
+        );
     }
 }

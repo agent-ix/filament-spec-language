@@ -4076,6 +4076,7 @@ fn run_canonical_function(
     call.snapshot = Some(super::CallSnapshot {
         observation: snapshot.clone(),
         limits: run.observation_limits,
+        admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits::default(),
         relationship_selection: None,
         relationship_extents: None,
         relationship_navigation: None,
