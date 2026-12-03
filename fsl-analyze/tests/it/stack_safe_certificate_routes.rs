@@ -482,12 +482,14 @@ fn stack_safe_prove_provider_deep() {
         )
         .expect("the source claim selects");
         item.backend = Some(backend);
-        item.form = Some(ItemForm::Temporal(TemporalItem::default()));
         item.candidates = vec![candidate.clone()];
         item.options.required = true;
         let subject = world.subject();
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let identity = world.identity_limits(&world.system()).identity;
+        let mut temporal = TemporalItem::default();
+        temporal.limits.identity = identity;
+        item.form = Some(ItemForm::Temporal(temporal));
         assert!(limits
             .engines
             .set(Setting::IdentityInputBytes, identity.input_bytes));
