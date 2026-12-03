@@ -1017,6 +1017,7 @@ fn check<O: Clone + Eq>(
     limits: CertificateCheckLimits,
     cancel: &Cancel,
     work: &Work<'_>,
+    snapshot: &mut Option<TaskProductQuotient>,
 ) -> Step<(), O> {
     automaton
         .certification()
@@ -1053,7 +1054,10 @@ fn check<O: Clone + Eq>(
     matcher.canonical()?;
     let into = quotient_graph(&quotient, work, cancel)?;
     matcher.locked(&into)?;
-    matcher.admitted(&into)
+    matcher.admitted(&into)?;
+    drop(matcher);
+    *snapshot = Some(quotient);
+    Ok(())
 }
 
 struct Matcher<'q, 'c, O> {
@@ -1636,6 +1640,7 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
+    snapshot: &mut Option<TaskProductQuotient>,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     let work = Work::new(limits.max_check_work, cancel);
     let checked = (|| -> Step<(), O> {
@@ -1650,7 +1655,7 @@ pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
             .map_err(|stop| semantic_halt(stop, &work))?;
         let automaton = TaskKernel::new(&timed, plan, &maxima, &work)
             .map_err(|stop| semantic_halt(stop, &work))?;
-        check(&automaton, certificate, limits, cancel, &work)
+        check(&automaton, certificate, limits, cancel, &work, snapshot)
     })();
     match checked {
         Ok(()) => Ok(ZoneCertificateVerdict::Accepted),

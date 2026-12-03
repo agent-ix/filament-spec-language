@@ -927,14 +927,36 @@ pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
     limits: CertificateCheckLimits,
     cancel: &Cancel,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
-    check_zone_certificate_with_time_source(
+    check_zone_certificate_accounted(request, item, certificate, limits, cancel)
+        .map(|(verdict, _)| verdict)
+}
+
+/// Check the same certificate and retain the actual task quotient after acceptance.
+/// Other profiles and unfinished or rejected checks return no task snapshot.
+/// The graph is moved from the funded check, without recomputation or copying.
+///
+/// # Errors
+/// Preserves the ordinary check entry's original-input and reconstruction refusals.
+pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
+    request: ZoneCertificateRequest<'_>,
+    item: &O,
+    certificate: &ZoneCertificate<O>,
+    limits: CertificateCheckLimits,
+    cancel: &Cancel,
+) -> Result<(ZoneCertificateVerdict, Option<TaskProductQuotient>), ZoneCertificateRefusal<O>> {
+    let mut quotient = None;
+    let verdict = check_zone_certificate_with_time_source(
         request,
         item,
         certificate,
         limits,
         cancel,
-        (false, &mut None),
-    )
+        (false, &mut None, &mut quotient),
+    )?;
+    if !matches!(verdict, ZoneCertificateVerdict::Accepted) {
+        quotient = None;
+    }
+    Ok((verdict, quotient))
 }
 
 fn package_state_graph_identity(
@@ -1011,7 +1033,7 @@ pub fn check_free_delay_zone_certificate<O: Clone + Eq + ZoneObligation>(
         certificate,
         limits,
         cancel,
-        (true, &mut None),
+        (true, &mut None, &mut None),
     )
 }
 
@@ -1051,7 +1073,7 @@ pub fn check_state_graph_certificate<O: Clone + Eq + ZoneObligation>(
         certificate,
         limits,
         cancel,
-        (false, &mut decision),
+        (false, &mut decision, &mut None),
     )?;
     Ok((verdict, decision))
 }
@@ -1064,7 +1086,11 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     certificate: &ZoneCertificate<O>,
     limits: CertificateCheckLimits,
     cancel: &Cancel,
-    (free_delay, decision): (bool, &mut Option<StateGraphCertificateDecision>),
+    (free_delay, decision, task_quotient): (
+        bool,
+        &mut Option<StateGraphCertificateDecision>,
+        &mut Option<TaskProductQuotient>,
+    ),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>> {
     let simulation = request.subject.simulation();
     if certificate.task_product.is_some()
@@ -1271,7 +1297,14 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     if let CertifiedItem::Schedulability { claim } = request.item.clone() {
         match task_check::route(&timed, claim, certificate, limits, cancel)? {
             task_check::Route::FiniteProduct => {
-                return task_check::schedulability(timed, claim, certificate, limits, cancel);
+                return task_check::schedulability(
+                    timed,
+                    claim,
+                    certificate,
+                    limits,
+                    cancel,
+                    task_quotient,
+                );
             }
             task_check::Route::Verdict(verdict) => return Ok(verdict),
             task_check::Route::NoRelease(operations) => release_ops = Some(operations),

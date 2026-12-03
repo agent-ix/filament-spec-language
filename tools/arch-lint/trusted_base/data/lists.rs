@@ -224,6 +224,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         ZONE,
     ),
     (
+        "fsl_replay::certificate::zone_certificate::check_zone_certificate_accounted",
+        ZONE,
+    ),
+    (
         "fsl_replay::certificate::zone_certificate::check_state_graph_certificate",
         &["R-26", "R-27", "R-28"],
     ),

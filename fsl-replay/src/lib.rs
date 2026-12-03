@@ -263,12 +263,12 @@ pub use certificate::task_product::{
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
-    AcceptanceSet, CertEdge, CertNode, CertificateCheckLimits, CertifiedItem, CheckerFault,
-    ComponentReason, Components, DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity,
-    NonZeno, ProductMark, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop,
-    QuotientVertex, RefinementIdentity, RefinementPart, SilentMove, StateGraphCertificateDecision,
-    StateGraphCertificateForm, StateGraphPart, TaskProductQuotient, ZoneCertificate,
-    ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
+    check_zone_certificate_accounted, AcceptanceSet, CertEdge, CertNode, CertificateCheckLimits,
+    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
+    FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
+    QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
+    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, TaskProductQuotient,
+    ZoneCertificate, ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
     ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
@@ -359,9 +359,8 @@ pub use model_check::existential_settle::{
     settle_existential, settle_package_existential, ExistentialRecord,
 };
 pub use model_check::finite_hyper_replay::{
-    replay_finite_hyper_refutation, reproduce_finite_hyper_refutation,
-    FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument, PopulationTrace,
-    ReproducedFiniteHyperRefutation,
+    replay_finite_hyper_refutation, reproduce_finite_hyper_refutation, FiniteHyperReplayFailure,
+    FiniteHyperReplayRequest, PopulationDocument, PopulationTrace, ReproducedFiniteHyperRefutation,
 };
 pub use model_check::graph_evidence_read::{read_item_evidence, ItemEvidenceSubject, ItemOutcome};
 pub use model_check::graph_replay::{
