@@ -553,11 +553,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                     path: &failure.path,
                     span: failure.span,
                 },
-                None => match failure.refusal.unbounded_parameter_origin() {
-                    Some(Some(origin)) => types::Details::ImportedSpine {
-                        path: &origin.path,
-                        span: origin.span,
-                        source_identity: &origin.artifact,
+                None => match failure.refusal.imported_check_origin() {
+                    Some(Some((path, source_identity, span))) => types::Details::ImportedSpine {
+                        path,
+                        span,
+                        source_identity,
                     },
                     Some(None) => types::Details::Empty {},
                     None => types::Details::Spine {
