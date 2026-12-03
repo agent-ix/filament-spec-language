@@ -1412,8 +1412,6 @@ fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_lim
 #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-126-AC-33")]
 #[test]
 fn actual_fingerprint_inputs_survive_native_refuted_and_clean_items() {
-    use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
-    use fsl_analyze::analyze::Engines;
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
     let ws = Workspace::new("native-fingerprint-accounting");
     let path = counter_request(
@@ -1421,54 +1419,17 @@ fn actual_fingerprint_inputs_survive_native_refuted_and_clean_items() {
         &format!("{}{}", bounded(), below_three()),
         json!([{"claim":"Bounded"},{"claim":"BelowThree"}]),
     );
-    let input = fsl_command::command::prepare_analyze(&path, Default::default())
-        .expect("actual native intake")
-        .into_input();
-    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    crate::analyze_cli_support::package_selection(&ws, &request["request"]);
-    let compiled =
-        fsl_command::checked_handoff::compile(&ws.path(crate::analyze_cli_support::HANDOFF))
-            .expect("the actual checked handoff");
-    let package = compiled.checked();
-    let binding = input.subject.binding(compiled.packages(), &input.documents);
-    let engines = Engines::fsl().unwrap();
-    let mut registry = fsl_route::Registry::new();
-    for descriptor in engines.registrations() {
-        registry.register(descriptor.clone()).unwrap();
-    }
-    let selections = input.items.expect("two actual claim selections");
-    let mut limits = input.limits;
-    limits.model_check_search.fingerprint = Some(FingerprintOptions {
-        bits: FingerprintBits::Bits64,
-        seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("the real selected key"),
-    });
-    let items = resolve_items(
-        package,
-        &input.subject,
-        Some(&selections),
-        &registry,
-        &[package.graph().source().clone()],
-        &binding,
-        &limits,
+    let document = crate::analyze_cli_support::native_with_search_controls(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("the real selected key"),
+        }),
+        None,
     );
-    let run = settle_run(
-        AnalyzeRun {
-            package,
-            binding,
-            provision: compiled.sources().clone(),
-            items,
-            engines: &engines,
-            limits,
-            certification: Default::default(),
-            invocation: None,
-            selections: &selections,
-        },
-        &crate::analyze_cli_support::Fr290,
-        &filament_exact::Cancel::new(),
-    )
-    .expect("native results");
-    let clean = &run.document["items"][0];
-    let refuted = &run.document["items"][1];
+    let clean = &document["items"][0];
+    let refuted = &document["items"][1];
     assert_eq!(clean["record"]["result"], "inconclusive", "{clean}");
     assert_eq!(
         clean["record"]["cause"]["kind"],
@@ -1499,6 +1460,6 @@ fn actual_fingerprint_inputs_survive_native_refuted_and_clean_items() {
             .get("spill_memory_ceiling_bytes")
             .is_none());
     }
-    fsl_replay::read_outcome_document(&serde_json::to_vec(&run.document).unwrap())
+    fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
         .expect("strict native accounting read");
 }

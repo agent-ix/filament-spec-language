@@ -88,7 +88,9 @@ pub use reduce::{
     admit, closure, generators, instance_groups, not_preserving, preserves, unoffered,
     ClosureRefusal, InstanceGroup, TableForm,
 };
+pub(crate) use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, AbstractProtocolBinding, RefinementCheckRequest};
+pub(crate) use relation::check_model_relation_input_with_accounting;
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,

@@ -705,6 +705,22 @@ pub(super) fn retain_reduced_admitting<S: RetainedTransitionSystem>(
 where
     S::State: Clone,
 {
+    retain_reduced_admitting_with_accounting(system, group, ample, config, poll, admit, None)
+}
+
+/// Retain an admitted graph while preserving actual fingerprint and spill events.
+pub(super) fn retain_reduced_admitting_with_accounting<S: RetainedTransitionSystem>(
+    system: &S,
+    group: &SymmetryGroup,
+    ample: Option<&dyn Ample<S>>,
+    config: RetainConfig,
+    poll: impl FnMut() -> bool,
+    admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> RetainResult<S>
+where
+    S::State: Clone,
+{
     let identity = config.identity;
     let hooks = RetainHooks::<S, _, _, _, _>::new(
         |_: &S, _: &[S::State], _: usize| {},
@@ -712,7 +728,7 @@ where
         |state: &S::State| encode(&system.key(state), identity),
         admit,
     );
-    retain_reduced_with_key(system, group, ample, config, 1, hooks)
+    retain_reduced_with_key_with_accounting(system, group, ample, config, 1, hooks, accounting)
 }
 
 /// `retain_reduced` with an internal canonical-key provider. The bytes it

@@ -12,8 +12,11 @@ use fsl_eval::simulation::model::{
     check_model_bounds, ModelEvaluator, ModelFinding, ModelKey, ModelRelationDescriptor,
     ModelRelationTransition as RelationTransition, ModelRelationTuple, ModelSimState, ModelSystem,
 };
-use fsl_eval::simulation::{Expansion, ExpansionStop, Outcome, StateKey, TransitionSystem};
+use fsl_eval::simulation::{
+    Expansion, ExpansionStop, Outcome, StateKey, SymmetryGroup, TransitionSystem,
+};
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace,
     HyperUndefined, ModelCheckLimit, ModelStep, ReachedLimit,
@@ -24,8 +27,8 @@ use std::collections::BTreeMap;
 
 use super::check::{not_simulated, ModelCheckRefusal, BOUND_POSITIONS};
 use super::graph::{
-    retain_with_fingerprint, RetainedEdge, RetainedGraph, RetainedTransitionSystem,
-    StateRebuildError,
+    retain_reduced_admitting_with_accounting, RetainConfig, RetainedEdge, RetainedGraph,
+    RetainedTransitionSystem, StateRebuildError,
 };
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
@@ -258,6 +261,15 @@ pub fn check_model_relation_input(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
+    check_model_relation_input_with_accounting(request, cancel, None)
+}
+
+/// Retain each entered subject graph's metadata before relation settlement can discard it.
+pub(crate) fn check_model_relation_input_with_accounting(
+    request: ModelRelationInput<'_>,
+    cancel: &Cancel,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
     let aliases = request.relation.aliases();
     if request.subjects.len() != aliases.len() {
@@ -302,14 +314,20 @@ pub fn check_model_relation_input(
             cancel,
         };
         let graph =
-            retain_with_fingerprint(
+            retain_reduced_admitting_with_accounting(
                 &relation_system,
-                request.limits.limits,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                request.max_depth,
-                request.fingerprint,
-                request.spill_memory_ceiling_bytes,
+                &SymmetryGroup::default(),
+                None,
+                RetainConfig {
+                    limits: request.limits.limits,
+                    identity: IdentityLimits::default(),
+                    max_depth: request.max_depth,
+                    fingerprint: request.fingerprint,
+                    spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
+                },
                 || cancel.poll() && cancel.cause().is_some(),
+                |_: &ModelSimState, _: usize| Ok(()),
+                accounting.as_deref_mut(),
             )
             .map_err(|error| {
                 ModelRelationRefusal::Model(error.model_refusal(

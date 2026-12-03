@@ -1691,3 +1691,141 @@ fn an_image_outside_an_abstract_unit_bound_is_initial_not_abstract() {
         }
     }
 }
+
+fn measured_search_controls(document: &Value, seed: &str) {
+    let items = document["items"].as_array().expect("native items");
+    assert!(!items.is_empty(), "{document}");
+    for (index, item) in items.iter().enumerate() {
+        let accounting = &item["accounting"];
+        assert_eq!(accounting["request_index"], index);
+        assert_eq!(accounting["settled_by"], "result");
+        assert_eq!(accounting["spill_memory_ceiling_bytes"], 1024);
+        assert_eq!(accounting["fingerprint"]["bits"], 64);
+        assert_eq!(accounting["fingerprint"]["seed"], seed);
+        let count = accounting["fingerprint"]["key_inputs"]
+            .as_str()
+            .expect("U64String key inputs")
+            .parse::<u64>()
+            .expect("decimal count");
+        assert!(count > 0, "real graph input events: {item}");
+        if item["record"]["result"] == "inconclusive" {
+            assert_eq!(
+                item["record"]["cause"]["kind"],
+                "fingerprint-collision-bound"
+            );
+            assert_eq!(item["record"]["cause"]["fingerprint_key_inputs"], count);
+        }
+    }
+    fsl_replay::read_outcome_document(&serde_json::to_vec(document).expect("native document JSON"))
+        .expect("strict native accounting read");
+}
+
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
+    use crate::hyper_world::{
+        non_interference, request_files_over_starts, Vault, EQUAL_INPUTS, STARTS,
+    };
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    for (vault, expected) in [(Vault::Secure, "inconclusive"), (Vault::Leaky, "refuted")] {
+        let (unit, model, snapshots) =
+            request_files_over_starts(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
+        let ws = Workspace::new(&format!("native-hyper-search-{expected}"));
+        let path = request_over(
+            &ws,
+            &unit,
+            &model,
+            &snapshots,
+            json!({"items":[{"claim":"NonInterference"}],"invocation":crate::analyze_cli_support::function_invocation()}),
+        );
+        let document = crate::analyze_cli_support::native_with_search_controls(
+            &ws,
+            &path,
+            Some(FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed: FingerprintSeed::from_hex(&"54".repeat(32)).expect("selected seed"),
+            }),
+            Some(1024),
+        );
+        assert_eq!(
+            document["items"][0]["record"]["result"], expected,
+            "{document}"
+        );
+        measured_search_controls(&document, &"54".repeat(32));
+        if expected == "refuted" {
+            assert_eq!(document["items"][0]["replay"]["reproduced"], true);
+        }
+    }
+}
+
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let body = refinement("Same", "self.value", "")
+        + &refinement("Off", "if self.value = 0 then 1 else self.value", "");
+    let ws = Workspace::new("native-refinement-search");
+    let path = refinement_request(
+        &ws,
+        &body,
+        json!([{"claim":"Same","kind":"refinement","temporal":{"item_kind":"refinement"}},{"claim":"Off","kind":"refinement","temporal":{"item_kind":"refinement","abstract_subject":abstract_start("spec-start-one")}}]),
+    );
+    let document = crate::analyze_cli_support::native_with_search_controls(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"55".repeat(32)).expect("selected seed"),
+        }),
+        Some(1024),
+    );
+    assert_eq!(
+        document["items"][0]["record"]["result"], "inconclusive",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][1]["record"]["result"], "refuted",
+        "{document}"
+    );
+    measured_search_controls(&document, &"55".repeat(32));
+    assert_eq!(document["items"][1]["replay"]["reproduced"], true);
+}
+
+#[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
+#[test]
+fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
+    use crate::hyper_world::{request_files_over_starts, Vault, STARTS};
+    use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+    let body = format!(
+        "{}\nrelation No using v over (x: V::Vault::step, y: V::Vault::step) {{ false }}",
+        crate::relation_claims_support::DETERMINISTIC
+    );
+    let (unit, model, snapshots) = request_files_over_starts(Vault::Secure, false, &STARTS, &body);
+    let ws = Workspace::new("native-relation-search");
+    let path = request_over(
+        &ws,
+        &unit,
+        &model,
+        &snapshots,
+        json!({"items":[{"claim":"Det"},{"claim":"No"}],"invocation":crate::analyze_cli_support::function_invocation()}),
+    );
+    let document = crate::analyze_cli_support::native_with_search_controls(
+        &ws,
+        &path,
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"56".repeat(32)).expect("selected seed"),
+        }),
+        Some(1024),
+    );
+    assert_eq!(
+        document["items"][0]["record"]["result"], "inconclusive",
+        "{document}"
+    );
+    assert_eq!(
+        document["items"][1]["record"]["result"], "refuted",
+        "{document}"
+    );
+    measured_search_controls(&document, &"56".repeat(32));
+    assert_eq!(document["items"][1]["replay"]["reproduced"], true);
+}

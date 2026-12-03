@@ -85,6 +85,7 @@ use super::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use super::FingerprintOptions;
 use crate::analyze::EngineBounds;
 use fsl_foundation::budget::Budget;
+use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 
 /// One refinement safety run (FR-142 Inputs).
 pub struct RefinementCheckRequest<'a> {
@@ -248,7 +249,17 @@ pub fn check_refinement(
     cancel: &Cancel,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
-    check_with(request, cancel, abstract_classes)
+    check_with(request, cancel, abstract_classes, None)
+}
+
+/// Preserve actual native search setup and key-input events through every refinement exit.
+pub(crate) fn check_refinement_with_accounting(
+    request: RefinementCheckRequest<'_>,
+    cancel: &Cancel,
+    accounting: &mut Result<ItemAccounting, AccountingError>,
+) -> Result<RefinementOutcome, ModelCheckRefusal> {
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
+    check_with(request, cancel, abstract_classes, Some(accounting))
 }
 
 /// How the second phase reads the classes of `F_A`: [`abstract_classes`] in
@@ -264,6 +275,7 @@ fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
     classes_of: ClassesOf,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<RefinementOutcome, ModelCheckRefusal> {
     let refinement = request.refinement;
     let max_states = request.limits.limits.max_states;
@@ -369,7 +381,19 @@ fn check_with(
     let simulation = &request.concrete.simulation;
     check_model_bounds(&concrete, BOUND_POSITIONS).map_err(not_simulated)?;
     check_model_bounds(&abstract_system, BOUND_POSITIONS).map_err(not_simulated)?;
+    if let Some(accounting) = accounting.as_deref_mut() {
+        crate::analyze::accounting::update(accounting, |core| {
+            if let Some(options) = request.fingerprint {
+                core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 0)?;
+            }
+            if let Some(bytes) = request.spill_memory_ceiling_bytes {
+                core.set_spill_memory_ceiling(bytes)?;
+            }
+            Ok(())
+        });
+    }
     let mut run = Run {
+        accounting,
         refinement,
         concrete: &concrete,
         abstract_system: &abstract_system,
@@ -559,6 +583,7 @@ fn open_refusal(refusal: ProtocolSystemsRefusal) -> ModelCheckRefusal {
 }
 
 struct Run<'r, 'a> {
+    accounting: Option<&'r mut Result<ItemAccounting, AccountingError>>,
     refinement: &'r dyn fsl_replay::RefinementRead,
     concrete: &'r ModelSystem<'a>,
     abstract_system: &'r ModelSystem<'a>,
@@ -2720,6 +2745,11 @@ impl Run<'_, '_> {
         })?;
         let identity = if let Some(options) = self.fingerprint {
             self.fingerprint_key_inputs = self.fingerprint_key_inputs.saturating_add(1);
+            if let Some(accounting) = self.accounting.as_deref_mut() {
+                crate::analyze::accounting::update(accounting, |core| {
+                    core.add_fingerprint_key_inputs(options.bits.get(), &options.seed.bytes(), 1)
+                });
+            }
             fingerprint(options, &encoded)
         } else {
             encoded
@@ -4028,12 +4058,13 @@ mod tests {
     fn a_second_phase_fault_is_a_refusal_carrying_the_fault_and_no_outcome() {
         let world = World::new(&cas_refines_counter());
         let cancel = Cancel::new();
-        let outcome = check_with(request(&world), &cancel, abstract_classes)
+        let outcome = check_with(request(&world), &cancel, abstract_classes, None)
             .expect("the refinement is checked");
         assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
         assert!(outcome.liveness.is_some());
 
-        let Err(ModelCheckRefusal::Fault(fault)) = check_with(request(&world), &cancel, failing)
+        let Err(ModelCheckRefusal::Fault(fault)) =
+            check_with(request(&world), &cancel, failing, None)
         else {
             panic!("the second phase's fault is a refusal");
         };
@@ -4114,6 +4145,7 @@ mod tests {
             .expect("both constraints name declared operations");
         let cancel = Cancel::new();
         let mut run = Run {
+            accounting: None,
             refinement: world.refinement(),
             concrete: &systems.concrete,
             abstract_system: &systems.abstract_system,
