@@ -390,7 +390,7 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         )
         .expect("the strict package's actual native supply")
         .with_call_model(&checked.packages, ModelNormalizationLimits::default());
-    let prepared = PackageModelInput::of(
+    let prepared = PackageModelInput::of_timed_trace(
         &bare,
         &checked.packages,
         ModelNormalizationLimits::default(),
@@ -435,6 +435,9 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         pending.extend(children);
     }
     let expected_point = Some(expected_point.expect("the actual reader body reaches ref(self.x)"));
+    let clock_declarations = bare
+        .clock_declaration_table()
+        .expect("the strict package authenticates its actual Clock declarations");
     let facts = ClauseFacts {
         identity: declaration.identity.clone(),
         kind: StateClauseKind::Invariant,
@@ -445,7 +448,9 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
     };
     let observations = observations_from(
         "Stored",
-        input.model_inputs(),
+        input
+            .model_inputs()
+            .with_clock_declaration_table(&clock_declarations),
         input.types,
         &facts,
         &checked.packages,
