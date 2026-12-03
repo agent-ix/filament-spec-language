@@ -346,21 +346,26 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .expect("the caller consumes its one original work unit");
     assert_eq!(work.consumed_work(), 1);
     drop(prefix);
-    assert!(matches!(
-        subject.replay_undefined_with_work_scope(
-            &undefined.path.item,
-            undefined,
-            &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-            &cancel,
-            Some(&work),
+    let replayed = subject.replay_undefined_with_work_scope(
+        &undefined.path.item,
+        undefined,
+        &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+        &cancel,
+        Some(&work),
+    );
+    assert!(
+        matches!(
+            replayed,
+            Err(fsl_replay::ProbabilityWitnessError::Limit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value: 1,
+            })
         ),
-        Err(fsl_replay::ProbabilityWitnessError::Limit {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 1,
-        })
-    ));
+        "the original consumed work scope stops replay: {:?}",
+        replayed.as_ref().err()
+    );
     let initial_key: Value = serde_json::from_slice(undefined.path.initial_key.as_bytes()).unwrap();
     assert_eq!(
         initial_key[5],
