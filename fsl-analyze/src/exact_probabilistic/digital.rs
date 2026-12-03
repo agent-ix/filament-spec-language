@@ -3539,12 +3539,19 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
     fn copy_source_instance(&self, instance: &ModelInstance) -> Step<ModelInstance> {
+        Self::copy_source_instance_with(instance, |text| self.copy_source_text(text))
+    }
+
+    fn copy_source_instance_with<E>(
+        instance: &ModelInstance,
+        mut copy_text: impl FnMut(&str) -> Result<String, E>,
+    ) -> Result<ModelInstance, E> {
         Ok(ModelInstance {
             population: filament_checked::key::DeclarationKey {
-                package: self.copy_source_text(&instance.population.package)?,
-                node: self.copy_source_text(&instance.population.node)?,
+                package: copy_text(&instance.population.package)?,
+                node: copy_text(&instance.population.node)?,
             },
-            key: self.copy_source_text(&instance.key)?,
+            key: copy_text(&instance.key)?,
         })
     }
 

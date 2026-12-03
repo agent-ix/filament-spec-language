@@ -572,6 +572,42 @@ where
         Ok(copied)
     }
 
+    /// Copy only the strings of an already selected native instance.
+    fn copy_owned_instance(
+        instance: &ModelInstance,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<ModelInstance, Error> {
+        DigitalBuilder::copy_source_instance_with(instance, |text| {
+            String::from_utf8(Self::copy_key_bytes(admission, text.as_bytes())?)
+                .map_err(|_| Error::Document(ProbabilityDocumentError::MalformedMember("binding")))
+        })
+    }
+
+    fn copy_post_key(
+        instance: Option<&ModelInstance>,
+        key: ProbabilityProductKey,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<Box<ProbKey>, Error> {
+        let copied = ProbKey {
+            binding: instance
+                .map(|instance| Self::copy_owned_instance(instance, admission))
+                .transpose()?,
+            model: Self::copy_key_bytes(admission, key.as_bytes())?,
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            certificate_state: Some(key),
+            activation_binding: None,
+        };
+        Self::collection_work(admission, Some(1))?;
+        admission
+            .reserve(std::mem::size_of::<ProbKey>())
+            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+        // The native Box allocator is unchanged; this grants its known layout
+        // after the original field construction, without allocator recovery.
+        Ok(Box::new(copied))
+    }
+
     #[implements("FR-204-AC-45")]
     fn ceiling(&self, limit: ProbabilityDocumentLimit, bound: usize, actual: usize) -> Error {
         ProbabilityDocumentError::Limit {
@@ -597,8 +633,6 @@ where
                 id.saturating_add(1),
             ));
         }
-        // Other retained payloads still use coarse admission.
-        self.reserve(key.as_bytes().len())?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.product.states, 1)?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.product.labels, 1)?;
         Self::reserve_capacity(&mut self.admission, &mut self.source.positions, 1)?;
@@ -618,7 +652,11 @@ where
             |admission, left, right| Self::compare_key_bytes(admission, left, right),
         )?;
         self.source.product.states.push(ProbKey {
-            binding: self.instance.clone(),
+            binding: self
+                .instance
+                .as_ref()
+                .map(|instance| Self::copy_owned_instance(instance, &mut self.admission))
+                .transpose()?,
             model: Self::copy_key_bytes(&mut self.admission, key.as_bytes())?,
             monitor: None,
             accumulator: None,
@@ -657,19 +695,13 @@ where
 
     #[implements("FR-203-AC-29", "FR-204-AC-45")]
     fn key_at(&mut self, at: usize) -> Result<ProbabilityProductKey, Error> {
-        let length = self.source.product.states[at]
+        let key = self.source.product.states[at]
             .certificate_state
             .as_ref()
-            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
-            .as_bytes()
-            .len();
-        self.reserve(length)?;
-        self.work(u64::try_from(length).unwrap_or(u64::MAX))?;
-        Ok(self.source.product.states[at]
-            .certificate_state
-            .as_ref()
-            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?
-            .clone())
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
+        Ok(ProbabilityProductKey::from_canonical_bytes(
+            Self::copy_key_bytes(&mut self.admission, key.as_bytes())?,
+        ))
     }
 
     #[implements(
@@ -755,15 +787,11 @@ where
         identity: Option<fsl_eval::simulation::model::ScheduledIdentity>,
     ) -> Result<(), Error> {
         let key = (self.key)(&target, &mut self.admission)?;
-        let action = ProductAction::PostState(Box::new(ProbKey {
-            binding: self.instance.clone(),
-            model: key.as_bytes().to_vec(),
-            monitor: None,
-            accumulator: None,
-            pending: None,
-            certificate_state: Some(key),
-            activation_binding: None,
-        }));
+        let action = ProductAction::PostState(Self::copy_post_key(
+            self.instance.as_ref(),
+            key,
+            &mut self.admission,
+        )?);
         self.edge(target, actual, |to| ProbEdge {
             from: ProbStateId(from),
             to,
@@ -2431,7 +2459,11 @@ where
         )?;
         builder.source.product.initial.push((
             u32::try_from(ordinal).map_err(|_| ProbabilityDocumentError::KeySizeOverflow)?,
-            builder.instance.clone(),
+            builder
+                .instance
+                .as_ref()
+                .map(|instance| Builder::<K>::copy_owned_instance(instance, &mut builder.admission))
+                .transpose()?,
             ProbStateId(at),
         ));
     }
@@ -2509,7 +2541,16 @@ mod tests {
         &mut ProbabilityKeyAdmission<'_>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
 
-    fn exercise_known_intern(state_cap: usize, cancel_first: bool) -> (u64, Vec<u8>) {
+    fn exercise_known_intern(
+        state_cap: usize,
+        cancel_first: bool,
+    ) -> (
+        u64,
+        Vec<u8>,
+        ModelInstance,
+        filament_exact::WorkScope,
+        Cancel,
+    ) {
         use filament_exact::{CancelCause, WorkScope};
         let world = crate::timed_world::general_workload_waiting_lock_with_branch_delay_world(
             0,
@@ -2530,6 +2571,12 @@ mod tests {
             panic!("the original delay fraction");
         };
         let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let instance = system
+            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .unwrap()
+            .into_instances()
+            .pop()
+            .unwrap();
         let reference = world.reference("c");
         let mut limits = ProbabilityDocumentLimits::for_exact(
             &crate::exact_probabilistic::ExactProbLimits::default(),
@@ -2610,7 +2657,7 @@ mod tests {
             claim,
             activation: Some(&reference),
             binding: Some(&reference),
-            instance: None,
+            instance: Some(instance),
             caps: &grid.caps,
             scale: grid.scale,
             limits,
@@ -2659,8 +2706,11 @@ mod tests {
             assert_eq!(builder.source.product.states.len(), 1);
             assert_eq!(builder.source.positions.len(), 1);
             assert_eq!(builder.pending.iter().copied().collect::<Vec<_>>(), vec![0]);
+            let copied_key = builder.key_at(0).unwrap();
             let state = &builder.source.product.states[0];
             let key = state.certificate_state.as_ref().unwrap();
+            assert_eq!(copied_key, *key);
+            assert_ne!(copied_key.as_bytes().as_ptr(), key.as_bytes().as_ptr());
             assert_eq!(state.model, key.as_bytes());
             assert_eq!(builder.known.keys().next().unwrap(), key.as_bytes());
         }
@@ -2668,14 +2718,15 @@ mod tests {
             .source
             .product
             .states
-            .first()
-            .map(|state| state.model.clone())
+            .pop()
+            .map(|state| state.model)
             .unwrap_or_default();
+        let instance = builder.instance.take().unwrap();
         drop(builder);
         if cancel_first {
             assert_eq!(storage, prefix);
         }
-        (storage, bytes)
+        (storage, bytes, instance, work.clone(), cancel.clone())
     }
 
     #[trace("FR-196-AC-28", "FR-204-AC-45")]
@@ -2686,11 +2737,153 @@ mod tests {
         exercise_known_intern(16, true);
     }
 
+    #[trace("FR-196-AC-13", "FR-204-AC-45")]
+    #[test]
+    fn general_owned_instance_copy_keeps_exact_fields_spent_prefix_and_first_stops() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+        let (mut storage, _, instance, work, cancel) = exercise_known_intern(16, false);
+        let mut meter = work.meter();
+        let fields = [
+            &instance.population.package,
+            &instance.population.node,
+            &instance.key,
+        ];
+        assert!(fields.iter().all(|text| !text.is_empty()));
+        let bytes = fields
+            .iter()
+            .map(|text| u64::try_from(text.len()).unwrap())
+            .sum::<u64>();
+        let prefix = storage;
+        let copied = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, prefix + bytes, &cancel);
+            Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission).unwrap()
+        };
+        assert_eq!(copied, instance);
+        for (original, copied) in fields.iter().zip([
+            &copied.population.package,
+            &copied.population.node,
+            &copied.key,
+        ]) {
+            assert_ne!(original.as_ptr(), copied.as_ptr());
+        }
+        assert_eq!(storage, prefix + bytes);
+        let spent = storage;
+        let error = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + bytes - 1, &cancel);
+            Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission).unwrap_err()
+        };
+        assert!(
+            matches!(error, Error::Document(ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+        }) if bound == spent + bytes - 1 && actual == spent + bytes)
+        );
+        assert_eq!(storage, spent + u64::try_from(
+            instance.population.package.len() + instance.population.node.len(),
+        ).unwrap(), "earlier native strings stay spent when the last field is denied");
+        let remaining = crate::timed_world::METER.work_units - work.consumed_work();
+        work.meter()
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+            .unwrap();
+        let spent = storage;
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+            assert!(
+                matches!(Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission),
+                Err(Error::Document(ProbabilityDocumentError::Accounting(record)))
+                    if record.limit_kind == LimitKind::WorkUnits)
+            );
+            cancel.cancel(CancelCause::Deadline);
+            cancel.cancel(CancelCause::Requested);
+            assert!(matches!(
+                Builder::<CapacityKey>::copy_owned_instance(&instance, &mut admission),
+                Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                    CancelCause::Deadline
+                )))
+            ));
+        }
+        assert_eq!(storage, spent);
+        assert_eq!(copied, instance);
+    }
+
+    #[trace("FR-196-AC-30", "FR-204-AC-45")]
+    #[test]
+    fn general_owned_post_key_moves_the_native_key_and_admits_box_after_field_copies() {
+        let (mut storage, bytes, instance, work, cancel) = exercise_known_intern(16, false);
+        let mut meter = work.meter();
+        let key_bytes = u64::try_from(bytes.len()).unwrap();
+        let fields = u64::try_from(
+            instance.population.package.len() + instance.population.node.len() + instance.key.len(),
+        )
+        .unwrap()
+            + key_bytes;
+        let layout = u64::try_from(std::mem::size_of::<ProbKey>()).unwrap();
+        let key = ProbabilityProductKey::from_canonical_bytes(bytes);
+        let input_pointer = key.as_bytes().as_ptr();
+        let prefix = storage;
+        let copied = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                &mut meter,
+                &mut storage,
+                prefix + fields + layout,
+                &cancel,
+            );
+            Builder::<CapacityKey>::copy_post_key(Some(&instance), key, &mut admission).unwrap()
+        };
+        assert_eq!(storage, prefix + fields + layout);
+        let certificate = copied.certificate_state.as_ref().unwrap();
+        assert_eq!(
+            certificate.as_bytes().as_ptr(),
+            input_pointer,
+            "the already-owned key moves"
+        );
+        assert_eq!(copied.model, certificate.as_bytes());
+        assert_ne!(copied.model.as_ptr(), certificate.as_bytes().as_ptr());
+        assert_eq!(copied.binding.as_ref(), Some(&instance));
+        assert!(
+            copied.monitor.is_none()
+                && copied.accumulator.is_none()
+                && copied.pending.is_none()
+                && copied.activation_binding.is_none()
+        );
+
+        let prefix = storage;
+        let next = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, prefix + key_bytes, &cancel);
+            ProbabilityProductKey::from_canonical_bytes(
+                Builder::<CapacityKey>::copy_key_bytes(&mut admission, certificate.as_bytes())
+                    .unwrap(),
+            )
+        };
+        let spent = storage;
+        let bound = spent + fields;
+        let error = {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+            Builder::<CapacityKey>::copy_post_key(Some(&instance), next, &mut admission)
+                .unwrap_err()
+        };
+        assert!(
+            matches!(error, Error::Document(ProbabilityDocumentError::Limit {
+            limit: ProbabilityDocumentLimit::StorageBytes, bound: actual_bound, actual,
+        }) if actual_bound == bound && actual == bound + layout)
+        );
+        assert_eq!(
+            storage, bound,
+            "binding and model copies precede the Box layout refusal"
+        );
+        assert_eq!(copied.binding.as_ref(), Some(&instance));
+        assert_eq!(copied.model, certificate.as_bytes());
+    }
+
     #[trace("FR-204-AC-45")]
     #[test]
     fn general_known_key_copy_preserves_input_octets_and_original_first_stops() {
         use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
-        let (_, bytes) = exercise_known_intern(16, false);
+        let (_, bytes, _, _, _) = exercise_known_intern(16, false);
         assert!(!bytes.is_empty());
         let work = WorkScope::new(crate::timed_world::METER);
         let cancel = Cancel::new();
