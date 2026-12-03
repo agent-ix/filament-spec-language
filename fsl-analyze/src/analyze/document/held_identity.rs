@@ -18,8 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_semantics::check::wire_id::{
-    certificate_identity, component_key_held, foreign_id_container, key_subject_package,
-    peer_graphs, WireGraph,
+    certificate_identity, component_key_held, foreign_id_container, key_subject_package, WireGraph,
 };
 use fsl_semantics::check::ComponentPackages;
 use ix_trace_rs::implements;
@@ -139,6 +138,8 @@ pub(super) struct ComponentScope<'a> {
     /// The package of each `components` entry by name, and of the component
     /// of each guarantee clause.
     pub components: &'a ComponentPackages,
+    /// The owning declaration's assumption vector per component guarantee.
+    pub assumptions: Vec<Vec<usize>>,
     /// The graph of each admitted dependency package, by identity.
     pub graphs: &'a BTreeMap<String, Result<WireGraph, GraphUnavailable>>,
     /// Availability in each original graph, when emission did not complete.
@@ -273,7 +274,7 @@ fn component_slots(
 
 /// [`hold`] for a composition item: the ids of a component slot are held in
 /// the component's graph, every other id in `graph`.
-#[implements("FR-621-AC-17", "FR-621-AC-31")]
+#[implements("FR-621-AC-17", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_composition(
     value: &Value,
     graph: &WireGraph,
@@ -291,27 +292,7 @@ fn hold_composition(
     let mut held = graph
         .document_value(&rest)
         .map_err(HeldIdentityError::NotInGraph)?;
-    let peer_refusal = std::cell::RefCell::new(None);
-    let peers = |clause: &filament_exact::NodeKey| {
-        let package = scope.components.of_clause(clause)?;
-        if let Some(unavailable) = scope
-            .unavailable
-            .and_then(|all| all.get(&Some(package.to_owned())))
-        {
-            if let Err(error) =
-                ensure_key_available(clause.clone(), unavailable, &mut BTreeSet::new())
-            {
-                if peer_refusal.borrow().is_none() {
-                    *peer_refusal.borrow_mut() = Some(error);
-                }
-                return None;
-            }
-        }
-        match scope.graphs.get(package) {
-            Some(Ok(graph)) => Some(graph),
-            _ => None,
-        }
-    };
+    let mut assumed = scope.assumptions.iter();
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
         if let Some(unavailable) = scope
@@ -321,13 +302,15 @@ fn hold_composition(
             ensure_available(&id, unavailable)?;
         }
         let written = if key {
-            peer_graphs(&id, &peers).and_then(|peers| component_key_held(graph, &id, &peers))
+            let expected = assumed.next().ok_or_else(|| {
+                HeldIdentityError::NotInGraph(
+                    "a component guarantee has no derived assumption vector".to_owned(),
+                )
+            })?;
+            component_key_held(graph, &id, expected)
         } else {
             graph.document_value(&id)
         };
-        if let Some(error) = peer_refusal.borrow_mut().take() {
-            return Err(error);
-        }
         let written = written.map_err(HeldIdentityError::NotInGraph)?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
@@ -384,6 +367,7 @@ mod tests {
         let graphs = graphs();
         let scope = ComponentScope {
             components: &components,
+            assumptions: vec![vec![]],
             graphs: &graphs,
             unavailable: None,
         };
@@ -448,58 +432,37 @@ mod tests {
         .expect("certificate identities stay structural");
     }
 
-    /// FR-621-AC-17, FSpec FR-322 "Scope": a peer assumption id of a key is
-    /// held in the graph of the package of the peer guarantee's component,
-    /// not the graph its own `package` member names.
-    #[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-31")]
+    /// Assumption slots are preserved without consulting a peer graph, and
+    /// a vector from another declaration cannot be written as this key.
+    #[trace("TC-3154", "FR-621-AC-17", "FR-530-AC-10")]
     #[test]
-    fn a_peer_assumption_is_held_in_its_peer_components_graph() {
-        let peer = id("elsewhere", "test/part-c", "wrap");
-        let clause = filament_exact::node_wire::node_key_from_json(&peer).expect("a node key");
-        let components = ComponentPackages::new(
-            BTreeMap::from([
-                ("B".to_owned(), "test/part-b".to_owned()),
-                ("C".to_owned(), "test/part-c".to_owned()),
-            ]),
-            BTreeMap::from([(clause, "test/part-c".to_owned())]),
-        );
-        let graphs = BTreeMap::from([
-            ("test/part-b".to_owned(), Ok(graph("test/part-b"))),
-            ("test/part-c".to_owned(), Ok(graph("test/part-c"))),
-        ]);
+    fn assumption_slots_are_held_in_the_owning_declarations_context() {
+        let components = components();
+        let graphs = graphs();
         let scope = ComponentScope {
             components: &components,
+            assumptions: vec![vec![3, 7]],
             graphs: &graphs,
             unavailable: None,
         };
         let mut value = item();
         value["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"] =
-            json!([peer]);
+            json!([3, 7]);
         let held = hold(&value, &graph("own"), Some(&scope), None).expect("held");
         assert_eq!(
-            held["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"][0]["path"]
-                [1],
-            json!({"node": 1})
+            held["request"]["premises"][0]["key"]["temporal"]["subject"]["assumptions"],
+            json!([3, 7])
         );
-        let unavailable = BTreeMap::from([(
-            Some("test/part-c".to_owned()),
-            BTreeMap::from([(
-                graph("test/part-c").keys()[1].clone(),
-                GraphUnavailable::NotEmitted,
-            )]),
-        )]);
-        let blocked = ComponentScope {
+        let other = ComponentScope {
             components: &components,
+            assumptions: vec![vec![3, 8]],
             graphs: &graphs,
-            unavailable: Some(&unavailable),
+            unavailable: None,
         };
-        assert!(matches!(
-            hold(&value, &graph("own"), Some(&blocked), None),
-            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
-        ));
-        // A clause no guarantee of the declaration names has no graph.
+        assert!(hold(&value, &graph("own"), Some(&other), None).is_err());
         let none = ComponentScope {
-            components: &self::components(),
+            components: &components,
+            assumptions: vec![vec![]],
             graphs: &graphs,
             unavailable: None,
         };
@@ -515,6 +478,7 @@ mod tests {
         let graphs = graphs();
         let scope = ComponentScope {
             components: &components,
+            assumptions: vec![],
             graphs: &graphs,
             unavailable: None,
         };
@@ -536,6 +500,7 @@ mod tests {
         let components = ComponentPackages::default();
         let scope = ComponentScope {
             components: &components,
+            assumptions: vec![],
             graphs: &graphs,
             unavailable: None,
         };

@@ -6135,7 +6135,7 @@ fn refuse_clock_claim_items(
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
-#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,
@@ -6169,11 +6169,17 @@ fn hold_item(
     // (FR-621 "Node ids in an item").
     let scope = echo
         .filter(|_| dependency.is_none() && item["request"]["kind"] == "composition")
-        .map(|echo| held_identity::ComponentScope {
-            components: &echo.components,
-            graphs: &graphs.dependencies,
-            unavailable: Some(&graphs.unavailable_nodes),
-        });
+        .map(|echo| -> Result<_, held_identity::HeldIdentityError> {
+            Ok(held_identity::ComponentScope {
+                components: &echo.components,
+                assumptions: serde_json::from_value(echo.request["assumptions"].clone()).map_err(
+                    |error| held_identity::HeldIdentityError::NotInGraph(error.to_string()),
+                )?,
+                graphs: &graphs.dependencies,
+                unavailable: Some(&graphs.unavailable_nodes),
+            })
+        })
+        .transpose()?;
     *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }
