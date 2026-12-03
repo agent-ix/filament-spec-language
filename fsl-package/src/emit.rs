@@ -5588,6 +5588,7 @@ fn project_clock_union_resets(
 /// Emit exact dispatch decisions retained while lowering each typed dispatch
 /// application. The only joins here are producer keys to their emitted ids
 /// and occurrence records.
+#[implements("FR-494-AC-1", "FR-569-AC-11")]
 fn checked_dispatch_tables(
     graph: &CheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
@@ -5621,12 +5622,16 @@ fn checked_dispatch_tables(
         let Some(source_row) = source_rows.next() else {
             return Err(refusal());
         };
+        let expected_source = graph
+            .region(location)
+            .map(|region| source_artifact(region.source()))
+            .ok_or_else(refusal)?;
         if source_rows.next().is_some()
             || source_row.regions.is_empty()
             || source_row
                 .regions
                 .iter()
-                .any(|region| region.source != source_artifact(graph.source()))
+                .any(|region| region.source != expected_source)
         {
             return Err(refusal());
         }

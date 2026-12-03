@@ -4915,14 +4915,18 @@ impl PackageDeclarations {
             if !errors.is_empty() {
                 return refuse(errors);
             }
-            for object in &unit.objects {
-                let defining_source = source_owners
-                    .get(&object.name.name)
-                    .unwrap_or(&source)
-                    .clone();
-                for member in &object.members {
-                    if let fsl_forms::ObjectMemberForm::Population(population) = member {
-                        source_owners.insert(population.name.name.clone(), defining_source.clone());
+            // An empty owner map is the existing single-unit visibility marker.
+            if !source_owners.is_empty() {
+                for object in &unit.objects {
+                    let defining_source = source_owners
+                        .get(&object.name.name)
+                        .unwrap_or(&source)
+                        .clone();
+                    for member in &object.members {
+                        if let fsl_forms::ObjectMemberForm::Population(population) = member {
+                            source_owners
+                                .insert(population.name.name.clone(), defining_source.clone());
+                        }
                     }
                 }
             }
