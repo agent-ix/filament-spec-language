@@ -43,8 +43,9 @@ scope it covers, and the gate's exit status.
 
 ### Invocation
 
-`qualify` is an xtask repository gate, run beside the repository's other
-xtask gates:
+The official `qualify` frontend is the Driver-hosted complete assembly of
+[FR-567](FR-567-qualify-fsl-on-the-final-path-the-driver-calls.md). The FSL
+library and legacy xtask repository entry remain available:
 
 ```text
 cargo run --package xtask -- qualify --corpus <dir> [--capability <id>]... [--limit <setting>=<value>]... [--text]
@@ -75,6 +76,14 @@ coverage report or coverage percentage, and exits 2 in both JSON and text
 modes. This check concerns the capability count, not the vector count:
 one selected capability with no applicable vectors settles `uncovered`
 and yields `not-qualified`, coverage zero and exit 1.
+
+If the selected run requires native analysis and no production analysis
+host is supplied, then the gate SHALL return a typed qualification preflight
+refusal identifying the absent analysis host before any corpus vector,
+matrix case or parity preparation executes. This refusal belongs to the
+qualification error/cause/locus types, not the native analysis outcome wire
+or a new diagnostic catalog. It emits no verdict, coverage report or
+percentage and exits 2 in both JSON and text modes.
 
 ### Exit contract
 
@@ -115,6 +124,7 @@ and yields `not-qualified`, coverage zero and exit 1.
 | FR-353-AC-3 | A run scoped to the capabilities that pass, over the corpus of AC-2, reports `qualified` for that named scope, does not report `complete-v1: qualified`, and exits 0. | Test |
 | FR-353-AC-4 | A run over a corpus location that does not exist reports the I/O refusal, gives no verdict and exits 2. A corpus rejected by FSpec FR-336 is refused before vector execution; for a schema violation, the FSL diagnostic includes the validator instance path (for example, `/contract_version` for an unsupported corpus version), gives no verdict and exits 2. A run with `--capability CAP-Z` that the corpus does not declare refuses naming `CAP-Z`. Runs with `--limit s9.nodes=1`, `--limit s3.nodes=ten`, `--limit s3.nodes=-1`, or two `--limit s3.nodes=5` operands each refuse naming the offending operand. No vector executes and no verdict is emitted in any of them. | Test |
 | FR-353-AC-5 | Valid corpora containing only monitor capabilities, only language capabilities with profiles absent from FSL's catalog, and a mix of those two kinds each resolve to an empty default scope: the gate refuses with cause `empty-scope` and locus the resolved scope, executes no vector, emits no verdict or coverage report, and exits 2 in JSON and text modes. Explicitly selecting one listed monitor-only capability from the same corpus instead reports that capability `uncovered`, coverage zero, `not-qualified` and exit 1. | Test |
+| FR-353-AC-6 | A valid selected run requiring native analysis without a supplied production analysis host returns the typed qualification preflight refusal identifying that absent host. In JSON and text modes it executes no vector, matrix case or parity preparation, emits no verdict or coverage report and exits 2. A run not requiring native analysis does not refuse merely because this host is absent. | Test |
 
 ## Dependencies
 
