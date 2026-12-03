@@ -115,7 +115,7 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     assert_eq!(errors[0].cause.as_str(), "missing-name");
 }
 
-#[trace("NFR-141-AC-28")]
+#[trace("NFR-141-AC-30")]
 #[test]
 fn package_input_and_admission_parse_each_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
@@ -138,7 +138,7 @@ fn package_input_and_admission_parse_each_document_once() {
     assert_eq!(document.tree()["package"]["identity"], "acme/orders");
 }
 
-#[trace("NFR-141-AC-28")]
+#[trace("NFR-141-AC-30")]
 #[test]
 fn concurrent_admission_parses_each_package_document_once() {
     let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
@@ -146,22 +146,35 @@ fn concurrent_admission_parses_each_package_document_once() {
         std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
     );
     let barrier = std::sync::Arc::new(Barrier::new(16));
+    let documents = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     std::thread::scope(|scope| {
         for _ in 0..16 {
             let packages = std::sync::Arc::clone(&packages);
             let barrier = std::sync::Arc::clone(&barrier);
+            let documents = std::sync::Arc::clone(&documents);
             scope.spawn(move || {
                 barrier.wait();
-                admit(
+                let (_, document) = admit(
                     "acme/orders",
                     &packages,
                     fsl_foundation::IntakeLimits::default(),
                 )
                 .expect("concurrent package admission succeeds");
+                documents
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(document);
             });
         }
     });
     assert_eq!(packages.parse_count(), 1);
+    let documents = documents
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let first = documents.first().expect("all admissions completed");
+    assert!(documents
+        .iter()
+        .all(|document| std::sync::Arc::ptr_eq(first, document)));
 }
 
 fn package_with_dimension_and_unit_graph() -> Value {
