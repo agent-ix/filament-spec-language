@@ -522,13 +522,13 @@ pub(super) fn run_sandboxed(
                 }
             }
         }
-        for path in std::iter::once(&tool.executable)
-            .chain(std::iter::once(&bubblewrap.executable))
-            .chain(host.lean_sysroot.iter())
-            .chain(host.lean_path.iter())
+        for path in std::iter::once(tool.executable.as_path())
+            .chain(std::iter::once(bubblewrap.executable.as_path()))
+            .chain(host.lean_sysroot.as_deref())
+            .chain(host.lean_path.iter().map(PathBuf::as_path))
             .chain(tool.prefix.iter().filter_map(|part| {
                 let path = Path::new(part);
-                path.is_absolute().then_some(path.to_path_buf())
+                path.is_absolute().then_some(path)
             }))
         {
             let path = match canonical(path) {
