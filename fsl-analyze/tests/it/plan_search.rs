@@ -1068,7 +1068,7 @@ fn source_policy_world(start: &[(&str, serde_json::Value)]) -> World {
 /// Policy prefixes, separate policies and terminal reads all use the
 /// request meter; a successful exact-bound first read leaves no second budget.
 #[test]
-#[trace("FR-1011-AC-2")]
+#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
 fn source_policy_reads_share_the_request_work_counter() {
     use filament_exact::LimitKind;
     use fsl_analyze::plan_source::SourcePlan;
