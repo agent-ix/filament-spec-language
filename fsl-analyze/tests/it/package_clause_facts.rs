@@ -354,6 +354,21 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
 }
 
 fn aggregate_record_pair(name: &str, formula: &str, trace: Value, work: Option<u64>) -> (Run, Run) {
+    aggregate_record_reporting_pair(name, formula, trace, work, ReportingSource::Missing)
+}
+
+enum ReportingSource {
+    Missing,
+    WholeCallerDocument,
+}
+
+fn aggregate_record_reporting_pair(
+    name: &str,
+    formula: &str,
+    trace: Value,
+    work: Option<u64>,
+    reporting: ReportingSource,
+) -> (Run, Run) {
     let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
     let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ {formula} }}\n");
     ws.write("program.fsl", unit.as_bytes());
@@ -384,10 +399,20 @@ fn aggregate_record_pair(name: &str, formula: &str, trace: Value, work: Option<u
         }
     };
     let source = run(request.clone(), "source-run.json");
-    let (members, _) = package_selection(&ws, &request);
+    let (mut members, _) = package_selection(&ws, &request);
     std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("remove retained sources");
+    match reporting {
+        ReportingSource::WholeCallerDocument => {
+            ws.write("caller-source.fsl", unit.as_bytes());
+            members["sources"] = json!([{"file": "caller-source.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}]);
+        }
+        ReportingSource::Missing if trace.get("progressed").is_some() && work.is_none() => {
+            assert_package_only_progressed(&ws, &source, &trace);
+        }
+        ReportingSource::Missing => {}
+    }
     let package = run(members, "package-run.json");
     eprintln!(
         "aggregate-record-{name}: source={} {}; package={} {}",
@@ -397,6 +422,126 @@ fn aggregate_record_pair(name: &str, formula: &str, trace: Value, work: Option<u
         package.document()
     );
     (source, package)
+}
+
+fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
+    use fsl_eval::temporal::{ProgressClosure, ProgressCompleteness, WindowVerdict};
+
+    assert!(!ws.path("program.fsl").exists());
+    assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());
+    let models = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+        .expect("no imported model packages");
+    let bytes = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
+        .expect("actual checked bytes");
+    let admitted =
+        fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
+            .expect("strict package admission");
+    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let identities = fsl_package::ReadIdentityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
+        &admitted,
+        &mut budget,
+    )
+    .expect("authentic identity rows");
+    let equality = fsl_package::ReadEqualityRows::read(
+        &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality"),
+        &admitted,
+    )
+    .expect("authentic equality rows");
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .expect("original supplied witnesses");
+    let row = bare.claim_name("Count").expect("actual clause");
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        bare.node_key(&row.declaration)
+            .expect("structural clause key"),
+        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+    );
+    let world = bare.world().expect("package type environment");
+    let clause = fsl_semantics::check::CheckedTemporalClause::of_package_run_form(
+        bare.temporal_clause_run_form_for_use(&claim, &mut budget)
+            .expect("admitted aggregate form"),
+        world.types(),
+        filament_semantic_value::checking::CheckingLimits::default().nodes(),
+    )
+    .expect("existing run-form conversion");
+    let filament_exact::ValueType::Composite(record) = &clause.over().1 else {
+        panic!("the actual record subject is retained");
+    };
+    let samples: Vec<_> = trace["progressed"]["positions"]
+        .as_array()
+        .expect("positions")
+        .iter()
+        .map(|position| {
+            fsl_semantics::model::observation::admit_record_sample(
+                world.types(),
+                record,
+                &serde_json::to_vec(&position["sample"]).expect("sample bytes"),
+            )
+            .expect("the original record sample")
+        })
+        .collect();
+    let observations = source.document()["ledger"]["entries"][0]["covered"]
+        .as_array()
+        .expect("the source's admitted original observations")
+        .iter()
+        .map(|row| {
+            row["identity"]
+                .as_str()
+                .expect("original identity")
+                .to_owned()
+        })
+        .collect();
+    let evaluator_clause = clause.evaluator_view();
+    let mut meter = filament_exact::Meter::new(filament_exact::ScalarLimits::default());
+    let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
+        observations,
+        fsl_eval::temporal::SampleProgress {
+            watermark: 3,
+            completeness: ProgressCompleteness::Complete { through: 3 },
+            scope: ProgressClosure::Open,
+            execution: ProgressClosure::Open,
+            lower_boundary: fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,
+        },
+        &mut meter,
+    )
+    .expect("original temporal profile")
+    .expect("original progress");
+    let budget = std::sync::Mutex::new(budget);
+    let evaluated = fsl_eval::temporal::evaluate_package_window_with_aggregates(
+        &bare,
+        &evaluator_clause,
+        claim.node(),
+        fsl_eval::temporal::PackagePositions::Samples(&samples),
+        &window,
+        fsl_eval::temporal::WindowValuations {
+            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            absent: &[],
+            classes: &[],
+            silent_from: Some(u64::try_from(window.observed()).expect("observed length")),
+        },
+        &mut meter,
+        clause.aggregates(),
+        Some((&claim, &budget)),
+    );
+    assert!(evaluated.stopped.is_none(), "{:?}", evaluated.stopped);
+    let evaluation = evaluated
+        .result
+        .expect("the existing package-only evaluator settles");
+    match source.exit {
+        0 => assert_eq!(evaluation.verdict, WindowVerdict::Holds),
+        10 => {
+            assert!(matches!(evaluation.verdict, WindowVerdict::Violated { at } if at.index() == 0))
+        }
+        other => panic!("the genuine source oracle did not settle: {other}"),
+    }
 }
 
 fn finite_samples(levels: &[i64]) -> Value {
@@ -434,7 +579,17 @@ fn clause_fact_inventory_aggregate_record_trace() {
         ),
     ] {
         let formula = format!("always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold})");
-        let (source, package) = aggregate_record_pair(name, &formula, trace, None);
+        let (source, package) = if trace.get("progressed").is_some() {
+            aggregate_record_reporting_pair(
+                name,
+                &formula,
+                trace,
+                None,
+                ReportingSource::WholeCallerDocument,
+            )
+        } else {
+            aggregate_record_pair(name, &formula, trace, None)
+        };
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         if package.exit != source.exit || package.document() != source.document() {
             failures.push(name);
@@ -444,6 +599,29 @@ fn clause_fact_inventory_aggregate_record_trace() {
         failures.is_empty(),
         "source-supported aggregate parity: {failures:?}"
     );
+}
+
+#[trace("FR-531-AC-78", "FR-283-AC-18", "FR-283-AC-19")]
+#[test]
+fn progressed_aggregate_evaluates_without_text_and_reports_the_original_missing_source() {
+    for (name, threshold, exit) in [
+        ("missing-source-proof", 5, 0),
+        ("missing-source-refutation", 1, 10),
+    ] {
+        let formula = format!("always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold})");
+        let (source, package) =
+            aggregate_record_pair(name, &formula, progressed_samples(&[0, 2, 3]), None);
+        assert_eq!(source.exit, exit, "{}", source.document());
+        assert_eq!(package.exit, 20, "{}", package.document());
+        assert_eq!(
+            package.document(),
+            json!({
+                "format": "native-run-result/2", "basis": "unavailable", "stage": "call",
+                "code": "invalid_runtime_input", "cause": "missing-member", "details": {"field": "sources"},
+                "message": "the source SourceIdentity { authority: \"test\", identity: \"analyze-unit\" } is not supplied for the region it is cited at in clause `Count`",
+            })
+        );
+    }
 }
 
 #[trace("FR-531-AC-78", "FR-850-AC-2")]
