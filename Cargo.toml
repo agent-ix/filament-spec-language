@@ -32,7 +32,7 @@ quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab
 # IR-owned staged identity, operation-member, and model-enum witness joins.
 filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "d4cbaf0a84fad05130b056acda229c507dc5f075" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "1e4c2d27729ca86d614c00e9961ffb6734f23855" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "04af8d9b9e62adebc28ec16e5f92fa39aec45e0c" }
 
 [package]
 name = "filament-spec-language"
