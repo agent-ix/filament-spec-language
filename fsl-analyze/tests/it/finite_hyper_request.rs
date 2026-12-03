@@ -128,7 +128,11 @@ fn assert_invalid_at(run: &crate::analyze_cli_support::Run, pointer: &str) {
         .next()
         .filter(|member| !member.is_empty())
         .map(|member| member.replace("~1", "/").replace("~0", "~"));
-    assert_eq!(diagnostic["locus"]["member"], member, "{document}");
+    assert_eq!(
+        diagnostic["locus"]["member"],
+        member.map(Value::String).unwrap_or(Value::Null),
+        "{document}"
+    );
     assert!(item["record"].get("diagnostic").is_none(), "{document}");
 }
 
