@@ -12,6 +12,7 @@ pub mod conformance;
 pub(crate) mod finite_replay;
 mod item;
 pub mod manifest;
+mod obligation_order;
 mod profile;
 mod project;
 mod realize;

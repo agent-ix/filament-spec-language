@@ -522,8 +522,11 @@ pub(crate) fn package_global_behavior_item<'a>(
                     }
                 };
                 let metadata = match super::recording_input::Protocol::package(&input, &protocol) {
-                    Some(metadata) => metadata,
-                    None => return unsupported_global_protocol(),
+                    Ok(Some(metadata)) => metadata,
+                    Ok(None) => return unsupported_global_protocol(),
+                    Err(refusal) => {
+                        return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
+                    }
                 };
                 let over_type = program.over_type.clone();
                 // FR-882-AC-3: a scalar `over` is observed through the one model
@@ -778,7 +781,12 @@ pub(crate) fn global_behavior_item<'a>(
                 } else {
                     instances
                 };
-                let metadata = super::recording_input::Protocol::source(protocol);
+                let metadata = match super::recording_input::Protocol::source(protocol, package) {
+                    Ok(metadata) => metadata,
+                    Err(refusal) => {
+                        return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
+                    }
+                };
                 let mut reports = Vec::with_capacity(instances.len());
                 let mut remaining = form.clone();
                 for over in instances {
@@ -1065,8 +1073,8 @@ fn behavior_report(
     run_stats: fsl_replay::RunStats,
 ) -> crate::analyze::EngineReport {
     use fsl_replay::{
-        ConformanceClosureOutput, ConformanceGlobalOutput, ConformanceObligationOutput,
-        ProtocolConformanceOutput, TerminalRecord,
+        ConformanceClosureOutput, ConformanceGlobalOutput, ProtocolConformanceOutput,
+        TerminalRecord,
     };
 
     let label = if matches!(&record.value, fsl_replay::TerminalValue::Incomplete(_)) {
@@ -1086,151 +1094,11 @@ fn behavior_report(
     };
     let cause = refuted.then(|| "counterexample".to_owned());
     let witness = refuted.then_some(serde_json::json!(0));
-    let mut obligations: Vec<_> = protocol
-        .edges
-        .iter()
-        .map(|edge| ConformanceObligationOutput {
-            obligation: serde_json::json!({
-                "kind": "causal-order",
-                "from": format!("{:?}", edge.from.node),
-                "to": format!("{:?}", edge.to.node),
-            }),
-            verdict: verdict.to_owned(),
-            cause: cause.clone(),
-            basis: "by-construction".to_owned(),
-            witness: witness.clone(),
-        })
-        .collect();
-    obligations.extend(
-        protocol
-            .controls
-            .controls
-            .iter()
-            .filter(|control| {
-                matches!(
-                    control.kind,
-                    filament_semantic_value::protocol::ProtocolNodeKind::Send
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Receive
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Attempt
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Effect
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Event
-                )
-            })
-            .map(|control| ConformanceObligationOutput {
-                obligation: serde_json::json!({
-                    "kind": "enabledness",
-                    "node": format!("{}::{}", protocol.name, control.path.join("::")),
-                }),
-                verdict: verdict.to_owned(),
-                cause: cause.clone(),
-                basis: "by-construction".to_owned(),
-                witness: witness.clone(),
-            }),
-    );
-    obligations.extend(
-        protocol
-            .channels
-            .iter()
-            .map(|channel| ConformanceObligationOutput {
-                obligation: serde_json::json!({"kind": "channel-premise", "channel": channel.name}),
-                verdict: "satisfied".to_owned(),
-                cause: None,
-                basis: "by-construction".to_owned(),
-                witness: None,
-            }),
-    );
-    obligations.extend(
-        protocol
-            .controls
-            .controls
-            .iter()
-            .filter(|control| {
-                matches!(
-                    control.kind,
-                    filament_semantic_value::protocol::ProtocolNodeKind::Choice
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Parallel
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Repeat
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Await
-                        | filament_semantic_value::protocol::ProtocolNodeKind::Check
-                )
-            })
-            .map(|control| ConformanceObligationOutput {
-                obligation: serde_json::json!({
-                    "kind": "control",
-                    "node": format!("{}::{}", protocol.name, control.path.join("::")),
-                }),
-                verdict: verdict.to_owned(),
-                cause: cause.clone(),
-                basis: "explored".to_owned(),
-                witness: witness.clone(),
-            }),
-    );
-    obligations.extend(
-        protocol
-            .awaits
-            .iter()
-            .map(|awaited| ConformanceObligationOutput {
-                obligation: serde_json::json!({
-                    "kind": "window",
-                    "node": format!("{:?}", awaited.node),
-                    "clock": awaited.clock,
-                }),
-                verdict: verdict.to_owned(),
-                cause: cause.clone(),
-                basis: "explored".to_owned(),
-                witness: witness.clone(),
-            }),
-    );
-    obligations.extend(
-        protocol
-            .obligations
-            .compensations
-            .iter()
-            .map(|compensation| ConformanceObligationOutput {
-                obligation: serde_json::json!({
-                    "kind": "compensation",
-                    "template": compensation.name,
-                }),
-                verdict: verdict.to_owned(),
-                cause: cause.clone(),
-                basis: "explored".to_owned(),
-                witness: witness.clone(),
-            }),
-    );
-    // FR-896-AC-11: the closure check is the only evaluator here and reads no
-    // requirement, so a requirement is never `satisfied`: it is `pending`
-    // unless the item is refuted.
-    obligations.extend(protocol.requirements.iter().map(|requirement| {
-        ConformanceObligationOutput {
-            obligation: serde_json::json!({
-                "kind": "requirement",
-                "temporal": requirement.temporal,
-            }),
-            verdict: if refuted { "violated" } else { "pending" }.to_owned(),
-            cause: cause.clone(),
-            basis: "explored".to_owned(),
-            witness: witness.clone(),
-        }
-    }));
-    obligations.extend(
-        protocol
-            .roles
-            .iter()
-            .map(|role| ConformanceObligationOutput {
-                obligation: serde_json::json!({"kind": "protocol-instance", "role": role.name}),
-                verdict: verdict.to_owned(),
-                cause: cause.clone(),
-                basis: "explored".to_owned(),
-                witness: witness.clone(),
-            }),
-    );
-    obligations.push(ConformanceObligationOutput {
-        obligation: serde_json::json!({"kind": "closure", "node": protocol.name}),
-        verdict: verdict.to_owned(),
-        cause,
-        basis: "explored".to_owned(),
-        witness,
-    });
+    let obligations =
+        match behavior_obligations(protocol, verdict, cause.clone(), witness.clone(), refuted) {
+            Ok(obligations) => obligations,
+            Err(refusal) => return crate::analyze::EngineReport::Refused(engine_refusal(&refusal)),
+        };
     let counterexample = refuted.then(|| {
         reported_counterexample.unwrap_or_else(|| serde_json::json!({"kind": "deadlock"}))
     });
@@ -1984,6 +1852,141 @@ fn replay_pending_finish<M: fsl_eval::simulation::protocol::MemoryModel>(
             .any(|(transition, _)| transition.kind() == StepKind::Finish)
 }
 
+fn behavior_obligations(
+    protocol: &super::recording_input::Protocol<'_>,
+    verdict: &str,
+    cause: Option<String>,
+    witness: Option<serde_json::Value>,
+    refuted: bool,
+) -> Result<Vec<fsl_replay::ConformanceObligationOutput>, super::recording::RecordingRefusal> {
+    use super::obligation_order::{Occurrence, PublicationKey, Subject};
+    use filament_semantic_value::protocol::ProtocolNodeKind;
+    use fsl_replay::ConformanceObligationOutput;
+
+    let output = |obligation, basis: &str, row_verdict: &str, row_cause, row_witness| {
+        ConformanceObligationOutput {
+            obligation,
+            verdict: row_verdict.to_owned(),
+            cause: row_cause,
+            basis: basis.to_owned(),
+            witness: row_witness,
+        }
+    };
+    let mut rows = Vec::new();
+    for edge in &protocol.edges {
+        rows.push((super::recording::edge_publication_key(protocol, edge, Occurrence::Static)?,
+            output(serde_json::json!({"kind":"causal-order", "from":format!("{:?}",edge.from.node), "to":format!("{:?}",edge.to.node)}), "by-construction", verdict, cause.clone(), witness.clone())));
+    }
+    for control in &protocol.controls.controls {
+        let class = match control.kind {
+            ProtocolNodeKind::Send
+            | ProtocolNodeKind::Receive
+            | ProtocolNodeKind::Attempt
+            | ProtocolNodeKind::Effect
+            | ProtocolNodeKind::Event => Some((true, "enabledness", "by-construction")),
+            ProtocolNodeKind::Choice
+            | ProtocolNodeKind::Parallel
+            | ProtocolNodeKind::Repeat
+            | ProtocolNodeKind::Await
+            | ProtocolNodeKind::Check => Some((false, "control", "explored")),
+            _ => None,
+        };
+        if let Some((enabledness, kind, basis)) = class {
+            let node = protocol.order_keys.subject(control.node)?;
+            let subject = if enabledness {
+                Subject::Enabledness(node)
+            } else {
+                Subject::Control(node)
+            };
+            rows.push((PublicationKey::new(subject, Occurrence::Static), output(
+                serde_json::json!({"kind":kind,"node":format!("{}::{}",protocol.name,control.path.join("::"))}),
+                basis, verdict, cause.clone(), witness.clone())));
+        }
+    }
+    for (index, channel) in protocol.channels.iter().enumerate() {
+        rows.push((
+            PublicationKey::new(
+                Subject::Channel(protocol.order_keys.channel(index)?),
+                Occurrence::Static,
+            ),
+            output(
+                serde_json::json!({"kind":"channel-premise","channel":channel.name}),
+                "by-construction",
+                "satisfied",
+                None,
+                None,
+            ),
+        ));
+    }
+    for awaited in &protocol.awaits {
+        let node = protocol.order_keys.subject(awaited.node)?;
+        let declaring = node.anchor.clone();
+        rows.push((PublicationKey::new(Subject::Window { node, declaring }, Occurrence::Static),
+            output(serde_json::json!({"kind":"window","node":format!("{:?}",awaited.node),"clock":awaited.clock}), "explored", verdict, cause.clone(), witness.clone())));
+    }
+    for (index, compensation) in protocol.obligations.compensations.iter().enumerate() {
+        rows.push((
+            PublicationKey::new(
+                Subject::Compensation {
+                    effect: protocol.order_keys.subject(compensation.effect)?,
+                    template: protocol.order_keys.compensation(index)?,
+                },
+                Occurrence::Static,
+            ),
+            output(
+                serde_json::json!({"kind":"compensation","template":compensation.name}),
+                "explored",
+                verdict,
+                cause.clone(),
+                witness.clone(),
+            ),
+        ));
+    }
+    // The closure check never evaluates a temporal requirement (FR-896-AC-11).
+    for (index, requirement) in protocol.requirements.iter().enumerate() {
+        rows.push((
+            PublicationKey::new(
+                Subject::Requirement(protocol.order_keys.requirement(index)?),
+                Occurrence::Static,
+            ),
+            output(
+                serde_json::json!({"kind":"requirement","temporal":requirement.temporal}),
+                "explored",
+                if refuted { "violated" } else { "pending" },
+                cause.clone(),
+                witness.clone(),
+            ),
+        ));
+    }
+    for (index, role) in protocol.roles.iter().enumerate() {
+        rows.push((
+            PublicationKey::new(
+                Subject::ClosureFact(protocol.order_keys.role(index)?),
+                Occurrence::Static,
+            ),
+            output(
+                serde_json::json!({"kind":"protocol-instance","role":role.name}),
+                "explored",
+                verdict,
+                cause.clone(),
+                witness.clone(),
+            ),
+        ));
+    }
+    rows.push((
+        PublicationKey::new(Subject::Closure, Occurrence::Static),
+        output(
+            serde_json::json!({"kind":"closure","node":protocol.name}),
+            "explored",
+            verdict,
+            cause,
+            witness,
+        ),
+    ));
+    rows.sort_by(|(left, _), (right, _)| left.compare(None, None, right, None, None));
+    Ok(rows.into_iter().map(|(_, row)| row).collect())
+}
+
 /// Convert a recording assessment to the shared FR-990 item representation.
 pub(crate) fn recording_output(
     assessment: super::recording::RecordingAssessment,
@@ -2023,8 +2026,17 @@ pub(crate) fn recording_output(
 /// The wire results of a recording's obligations.
 #[implements("FR-990-AC-7")]
 fn obligation_outputs(
-    obligations: Vec<super::recording::RecordingObligation>,
+    mut obligations: Vec<super::recording::RecordingObligation>,
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
+    obligations.sort_by(|left, right| {
+        left.publication_key.compare(
+            left.obligation.instance.as_deref(),
+            left.obligation.role_instance.as_ref(),
+            &right.publication_key,
+            right.obligation.instance.as_deref(),
+            right.obligation.role_instance.as_ref(),
+        )
+    });
     obligations
         .into_iter()
         .map(|mut obligation| {
@@ -2202,6 +2214,20 @@ mod tests {
         let output = recording_output(
             super::super::recording::RecordingAssessment {
                 obligations: vec![super::super::recording::RecordingObligation {
+                    publication_key: super::super::obligation_order::PublicationKey::new(
+                        super::super::obligation_order::Subject::Enabledness(
+                            super::super::obligation_order::NodeSubject {
+                                anchor: filament_exact::NodeKey::new(
+                                    "fixture",
+                                    vec![filament_exact::PathSegment::Text("Ship".to_owned())],
+                                    0,
+                                )
+                                .expect("fixture identity"),
+                                member: None,
+                            },
+                        ),
+                        super::super::obligation_order::Occurrence::Observed(3),
+                    ),
                     obligation: super::super::recording::RecordingObligationId {
                         kind: "enabledness".to_owned(),
                         node: Some("Flow::Main::Ship".to_owned()),
