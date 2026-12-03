@@ -386,9 +386,6 @@ impl ReplayResources for Scope<'_, '_> {
     fn allocation(&self) -> Self::Stop {
         TaskReplayResourceRefusal::Allocation
     }
-    fn retain(&self, bytes: usize) -> Result<(), Self::Stop> {
-        Scope::retain(self, bytes)
-    }
 
     fn source_key(
         &self,
