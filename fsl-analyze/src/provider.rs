@@ -749,12 +749,12 @@ pub enum ProviderPluginInput {
     /// An owner-validated terminal value and its owner diagnostic, when one is present.
     Terminal {
         /// The shared typed terminal value; no wire `Value` is reinterpreted here.
-        value: fsl_replay::TerminalValue,
+        value: Box<fsl_replay::TerminalValue>,
         /// The owner-validated item diagnostic.
-        diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+        diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
     },
     /// An owner diagnostic reported beside the ordinary verdict.
-    Diagnostic(fsl_replay::OutcomeDiagnostic),
+    Diagnostic(Box<fsl_replay::OutcomeDiagnostic>),
     /// A refusal returned by the plugin result owner reader.
     ResultRefusal {
         /// The typed reader refusal.
@@ -965,9 +965,9 @@ pub(crate) enum ProviderReport {
     /// An owner-validated terminal and its item diagnostic.
     Admitted {
         /// The typed terminal selected by the owner reader.
-        record: TerminalRecord,
+        record: Box<TerminalRecord>,
         /// The owner diagnostic associated with this item.
-        diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+        diagnostic: Option<Box<fsl_replay::OutcomeDiagnostic>>,
     },
     /// A provider outcome together with its admitted, provider-local accounting.
     Accounted {
@@ -1004,7 +1004,10 @@ pub(crate) fn admitted_owner_result(
     record: TerminalRecord,
     diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
 ) -> ProviderReport {
-    ProviderReport::Admitted { record, diagnostic }
+    ProviderReport::Admitted {
+        record: Box::new(record),
+        diagnostic: diagnostic.map(Box::new),
+    }
 }
 
 /// Settle a refusal from the plugin result reader without translating its
@@ -1095,9 +1098,9 @@ pub(crate) fn settle_report(
                 record,
                 diagnostic: found,
             } => {
-                diagnostic = found.or(diagnostic);
+                diagnostic = found.map(|diagnostic| *diagnostic).or(diagnostic);
                 return SettledProviderItem {
-                    record,
+                    record: *record,
                     counterexample: None,
                     diagnostic,
                     accounting,
@@ -1901,7 +1904,12 @@ pub(crate) fn finish(
     if let Some(plugin) = answer.plugin {
         return match plugin {
             ProviderPluginInput::Terminal { value, diagnostic } => {
-                match settle_plugin_terminal(value, diagnostic, index, engine.id().clone()) {
+                match settle_plugin_terminal(
+                    *value,
+                    diagnostic.map(|diagnostic| *diagnostic),
+                    index,
+                    engine.id().clone(),
+                ) {
                     Ok(report) => account_report(report, accounting),
                     Err(refusal) => EngineReport::Refused(refusal),
                 }
@@ -1916,9 +1924,13 @@ pub(crate) fn finish(
                     declared,
                     composition,
                 ) {
-                    EngineReport::Provider(report) => {
-                        account_report(ProviderReport::Reported { report, diagnostic }, accounting)
-                    }
+                    EngineReport::Provider(report) => account_report(
+                        ProviderReport::Reported {
+                            report,
+                            diagnostic: *diagnostic,
+                        },
+                        accounting,
+                    ),
                     refusal => refusal,
                 }
             }
@@ -1976,7 +1988,7 @@ fn settle_plugin_terminal(
     index: RequestIndex,
     backend: BackendId,
 ) -> Result<ProviderReport, Refusal> {
-    let admitted = |record, diagnostic| ProviderReport::Admitted { record, diagnostic };
+    let admitted = admitted_owner_result;
     let (record, diagnostic) = match value {
         fsl_replay::TerminalValue::Declined { cause, code } => {
             let diagnostic = diagnostic.ok_or_else(|| {
@@ -2228,7 +2240,7 @@ pub(crate) fn settle_record(
         ProviderReport::Accounted { report, .. } | ProviderReport::Reported { report, .. } => {
             settle_record(*report, index, backend, origin)
         }
-        ProviderReport::Admitted { record, .. } => (record, None),
+        ProviderReport::Admitted { record, .. } => (*record, None),
         ProviderReport::Proved => (
             TerminalRecord::proved_by_provider(index, backend, certification(origin)),
             None,
