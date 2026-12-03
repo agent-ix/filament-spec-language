@@ -1768,7 +1768,6 @@ impl WireGraph {
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
-    use ix_trace_rs::trace;
 
     /// FR-322-AC-280: only a complete nested node identity is structural; a
     /// path segment with incidental identity-like fields remains ordinary
@@ -2425,12 +2424,14 @@ mod tests {
             ))
         ));
     }
+}
 
-    /// Slot indices survive either identity form and are checked against
-    /// the declaration's vector, independently of semantic graph size.
-    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
-    #[test]
-    fn assumption_slot_indices_preserve_the_declaration_binding() {
+#[cfg(test)]
+mod component_slot_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn assumed_key() -> (WireGraph, serde_json::Value) {
         let own = WireGraph::of_package_value(&serde_json::json!({"semantic_graph": {"nodes": [
             {"node_id": {"package": "a", "path": ["g"], "ordinal": 0}}
         ]}}))
@@ -2438,6 +2439,15 @@ mod tests {
         let structural = serde_json::json!({"claim": {"node":
             {"package": "a", "path": ["g"], "ordinal": 0}},
             "temporal": {"subject": {"identity": "a using m", "assumptions": [3, 7]}}});
+        (own, structural)
+    }
+
+    /// Slot indices survive either identity form and are checked against
+    /// the declaration's vector, independently of semantic graph size.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn assumption_slot_indices_preserve_the_declaration_binding() {
+        let (own, structural) = assumed_key();
         let held = component_key_held(&own, &structural, &[3, 7]).expect("held");
         assert_eq!(
             held["temporal"]["subject"]["assumptions"],
@@ -2447,6 +2457,14 @@ mod tests {
             component_key_structural(&own, Some("a"), &held, &[3, 7]).expect("resolves"),
             structural
         );
+    }
+
+    /// Both conversion directions refuse another declaration's vector and
+    /// values outside the strictly ascending integer-slot representation.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn malformed_assumption_slot_indices_are_refused() {
+        let (own, structural) = assumed_key();
         assert!(component_key_held(&own, &structural, &[3, 8]).is_err());
         assert!(component_key_held(&own, &structural, &[]).is_err());
         for malformed in [
