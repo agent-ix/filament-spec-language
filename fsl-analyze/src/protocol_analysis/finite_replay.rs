@@ -1213,6 +1213,7 @@ pub(crate) fn finite_replay_item<'a>(
 /// Replay a supplied trace over an admitted package-native protocol. The
 /// caller admits the recording slice's shapes before constructing this item;
 /// required temporal clauses and negative-witness replay remain pending.
+#[implements("FR-205-AC-1")]
 pub(crate) fn package_finite_replay_item<'a>(
     index: RequestIndex,
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
@@ -1283,7 +1284,7 @@ pub(crate) fn package_finite_replay_item<'a>(
                 .iter()
                 .filter(|role| !role.replicated)
                 .filter_map(|role| {
-                    let model = role.model_identity.original().package();
+                    let model = role.model_package.as_str();
                     selected.contains(model).then(|| RoleBinding {
                         role: role.name.clone(),
                         model: model.to_owned(),

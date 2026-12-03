@@ -1964,7 +1964,9 @@ impl<'a> Program<'a> {
                         .collect();
                     Ok(Replicated {
                         name: role.name.clone(),
-                        object: role.model_identity.clone(),
+                        object: role.model_identity.clone().ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-replicated-role-has-a-model")
+                        })?,
                         max: role.maximum.ok_or_else(|| {
                             ProtocolRefusal::fault("a-package-replicated-role-has-a-maximum")
                         })?,
