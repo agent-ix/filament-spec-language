@@ -114,6 +114,132 @@ fn report(execution: &xtask::qualification::Execution) -> Value {
 }
 
 #[test]
+#[trace("FR-352-AC-1", "FR-352-AC-2", "FR-352-AC-3", "FR-351-AC-1")]
+fn coverage_report_counts_executed_capabilities_and_orders_failure_details() {
+    let expected = json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, expected);
+    fixture.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({}),
+    );
+    let capability = fixture.value["coverage"]["primary"][0].clone();
+    let vector = fixture.value["vectors"][0].clone();
+    fixture.value["coverage"]["primary"] = Value::Array(
+        ["CAP-D", "CAP-C", "CAP-B", "CAP-A"]
+            .into_iter()
+            .map(|id| {
+                let mut row = capability.clone();
+                row["capability_id"] = json!(id);
+                row
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut vectors = Vec::new();
+    for (id, capability, value) in [
+        ("z-failed", "CAP-B", "99"),
+        ("c-passed", "CAP-C", "12"),
+        ("a-failed", "CAP-B", "21"),
+        ("b-passed", "CAP-A", "12"),
+        ("a-passed", "CAP-A", "12"),
+    ] {
+        let mut row = vector.clone();
+        row["id"] = json!(id);
+        row["capability_id"] = json!(capability);
+        row["expected"]["value"]["value"]["value"] = json!(value);
+        vectors.push(row);
+    }
+    fixture.value["vectors"] = json!(vectors);
+    let first = fixture.execute(&[]);
+    assert_eq!(first.outcome.code, 1, "{}", first.outcome.stdout);
+    let actual = report(&first);
+    assert_eq!(
+        actual["counts"],
+        json!({"passed":2,"failed":1,"tool-failure":0,"unsupported":0,"incomplete":0,"uncovered":1})
+    );
+    assert_eq!(
+        actual["coverage"],
+        json!({"passed":2,"in_scope":4,"percent":50.0})
+    );
+    assert_eq!(actual["scope"], json!(["CAP-A", "CAP-B", "CAP-C", "CAP-D"]));
+    let capabilities = actual["capabilities"].as_array().unwrap();
+    assert_eq!(
+        capabilities
+            .iter()
+            .map(|row| row["capability_id"].clone())
+            .collect::<Vec<_>>(),
+        json!(["CAP-A", "CAP-B", "CAP-C", "CAP-D"])
+            .as_array()
+            .unwrap()
+            .clone()
+    );
+    assert!(capabilities[0].get("vectors").is_none());
+    assert!(capabilities[2].get("vectors").is_none());
+    assert_eq!(capabilities[3]["outcome"], "uncovered");
+    let failed = &capabilities[1];
+    assert_eq!(failed["outcome"], "failed");
+    assert_eq!(failed["vectors"][0]["id"], "a-failed");
+    assert_eq!(failed["vectors"][1]["id"], "z-failed");
+    for (row, expected) in failed["vectors"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(["21", "99"])
+    {
+        assert_eq!(row["outcome"], "failed");
+        assert_eq!(row["expected"]["value"]["value"]["value"], expected);
+        assert_eq!(row["actual"]["value"]["value"], "12");
+    }
+    let second = fixture.execute(&[]);
+    assert_eq!(first.outcome.stdout, second.outcome.stdout);
+    let text = fixture.execute(&["--text"]);
+    assert_eq!(text.outcome.code, 1);
+    assert!(
+        text.outcome.stdout.contains("coverage: 2/4 (50%)"),
+        "{}",
+        text.outcome.stdout
+    );
+    assert!(text.outcome.stdout.contains(
+        "counts: passed=2 failed=1 tool-failure=0 unsupported=0 incomplete=0 uncovered=1"
+    ));
+    assert_eq!(actual["fsl_version"], filament_spec_language::VERSION);
+}
+
+#[test]
+#[trace("FR-351-AC-2", "FR-351-AC-4")]
+fn coverage_report_scope_excludes_inapplicable_rows_and_deduplicates_selection() {
+    let expected = json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, expected);
+    fixture.run_call(
+        json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
+        json!({}),
+    );
+    let capability = fixture.value["coverage"]["primary"][0].clone();
+    let mut monitor = capability.clone();
+    monitor["capability_id"] = json!("CAP-MONITOR");
+    monitor["applicability"]["consumer_types"] = json!(["monitor"]);
+    let mut unknown_profile = capability;
+    unknown_profile["capability_id"] = json!("CAP-PROFILE");
+    unknown_profile["applicability"]["consumer_types"] = json!(["language"]);
+    unknown_profile["applicability"]["semantic_profiles"] = json!(["filament.profile.absent/v1"]);
+    fixture.value["coverage"]["primary"]
+        .as_array_mut()
+        .unwrap()
+        .extend([unknown_profile, monitor]);
+    let default = fixture.execute(&[]);
+    assert_eq!(report(&default)["scope"], json!(["V1-TOOL-004"]));
+    let selected = fixture.execute(&["--capability", "V1-TOOL-004"]);
+    let repeated = fixture.execute(&["--capability", "V1-TOOL-004", "--capability", "V1-TOOL-004"]);
+    assert_eq!(selected.outcome.stdout, repeated.outcome.stdout);
+    assert_eq!(selected.outputs, repeated.outputs);
+    assert_eq!(selected.outputs.len(), 1);
+    let monitor = fixture.execute(&["--capability", "CAP-MONITOR"]);
+    assert_eq!(monitor.outcome.code, 1);
+    assert!(monitor.outputs.is_empty());
+    assert_eq!(report(&monitor)["scope"], json!(["CAP-MONITOR"]));
+    assert_eq!(report(&monitor)["capabilities"][0]["outcome"], "uncovered");
+}
+
+#[test]
 #[trace("TC-875", "FR-350-AC-1", "FR-350-AC-8", "FR-350-AC-5")]
 fn runtime_vectors_bind_positional_values_and_retain_real_outcome_bytes() {
     let expected = json!({"disposition":"value","value":{"kind":"completed","value":{"type":"integer","value":"12"}}});
