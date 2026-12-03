@@ -103,7 +103,7 @@ impl HybridReadError {
             Self::Limit { limit, actual } => Some(fsl_foundation::diagnostic::LimitExceeded::new(
                 fsl_foundation::Setting::I2WorkUnits,
                 *limit,
-                *actual,
+                u128::from(*actual),
             )),
             Self::Fault(_) | Self::CaptureTypeNotCarried { .. } => None,
         }
