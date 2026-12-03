@@ -744,8 +744,7 @@ where
 }
 
 /// Retain a product while preserving its actual fingerprint input events across errors.
-#[implements("FR-286-AC-31")]
-#[implements("FR-621-AC-33")]
+#[implements("FR-621-AC-37")]
 pub(super) fn retain_reduced_with_key_with_accounting<S, Prefetch, Poll, Key, Admit>(
     system: &S,
     group: &SymmetryGroup,
