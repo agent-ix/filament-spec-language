@@ -104,6 +104,9 @@ fn shadowed_bindings_and_uncalled_local_functions_are_not_the_owner() {
 fn uncalled_closures_do_not_credit_the_enclosing_route() {
     for body in [
         "let unused = || closed(n); n >= 0",
+        "let unused = async { closed(n) }; n >= 0",
+        "let invoke = || async { closed(n) }; let unused = invoke(); n >= 0",
+        "let invoke = async || closed(n); let unused = invoke(); n >= 0",
         "let invoked = || { let unused = || closed(n); n >= 0 }; invoked()",
         "fn ignore<T>(_:T) {} ignore(||closed(n)); n >= 0",
         "let invoked = || closed(n); { let invoked = || n >= 0; invoked() }",

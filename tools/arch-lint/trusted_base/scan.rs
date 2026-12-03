@@ -27,6 +27,7 @@ pub(super) struct Reference {
 #[derive(Default)]
 struct BlockScope {
     names: HashMap<String, Resolved>,
+    closures: HashMap<String, Vec<Reference>>,
     globs: Vec<Resolved>,
 }
 
@@ -43,6 +44,29 @@ struct Scanner<'a> {
 }
 
 impl Scanner<'_> {
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn closure_calls(&mut self, node: &syn::ExprClosure) -> Vec<Reference> {
+        if node.asyncness.is_some() {
+            return Vec::new();
+        }
+        let enclosing = std::mem::take(&mut self.calls);
+        self.blocks.push(BlockScope::default());
+        syn::visit::visit_expr_closure(self, node);
+        self.blocks.pop();
+        std::mem::replace(&mut self.calls, enclosing)
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn bound_closure(&self, path: &syn::ExprPath) -> Option<Vec<Reference>> {
+        let name = path.path.get_ident()?.to_string();
+        for scope in self.blocks.iter().rev() {
+            if scope.names.contains_key(&name) {
+                return scope.closures.get(&name).cloned();
+            }
+        }
+        None
+    }
+
     fn record(&mut self, target: &Resolved, line: usize) {
         if matches!(
             target,
@@ -373,13 +397,29 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
             return;
         }
         // A let binding is not in scope in its own initializer or else arm.
+        let mut closure = None;
         if let Some(initializer) = &node.init {
-            self.visit_expr(&initializer.expr);
+            match initializer.expr.as_ref() {
+                syn::Expr::Closure(node) => closure = Some(self.closure_calls(node)),
+                syn::Expr::Path(path) => {
+                    closure = self.bound_closure(path);
+                    self.visit_expr(&initializer.expr);
+                }
+                _ => self.visit_expr(&initializer.expr),
+            }
             if let Some((_, diverge)) = &initializer.diverge {
                 self.visit_expr(diverge);
             }
         }
         self.visit_pat(&node.pat);
+        if let (Some(calls), syn::Pat::Ident(binding), Some(scope)) =
+            (closure, &node.pat, self.blocks.last_mut())
+        {
+            if binding.mutability.is_none() && binding.by_ref.is_none() && binding.subpat.is_none()
+            {
+                scope.closures.insert(binding.ident.to_string(), calls);
+            }
+        }
     }
 
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
@@ -399,11 +439,17 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
         if self.collect_calls {
-            self.blocks.push(BlockScope::default());
+            // Constructing a closure does not invoke its body.
+            self.closure_calls(node);
+        } else {
+            syn::visit::visit_expr_closure(self, node);
         }
-        syn::visit::visit_expr_closure(self, node);
-        if self.collect_calls {
-            self.blocks.pop();
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_async(&mut self, node: &'ast syn::ExprAsync) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_async(self, node);
         }
     }
 
@@ -482,7 +528,26 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
         if self.collect_calls {
-            if let syn::Expr::Path(path) = node.func.as_ref() {
+            let mut function = node.func.as_ref();
+            loop {
+                function = match function {
+                    syn::Expr::Paren(node) => &node.expr,
+                    syn::Expr::Group(node) => &node.expr,
+                    _ => break,
+                };
+            }
+            if let syn::Expr::Closure(closure) = function {
+                let calls = self.closure_calls(closure);
+                self.calls.extend(calls);
+                for argument in &node.args {
+                    self.visit_expr(argument);
+                }
+                return;
+            }
+            if let syn::Expr::Path(path) = function {
+                if let Some(calls) = self.bound_closure(path) {
+                    self.calls.extend(calls);
+                }
                 let saved = std::mem::take(&mut self.found);
                 let local = std::mem::replace(&mut self.local_call, true);
                 let segments: Vec<String> = path
@@ -753,6 +818,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         if self.collect_calls {
             if let Some(scope) = self.blocks.last_mut() {
+                scope.closures.remove(&node.ident.to_string());
                 scope
                     .names
                     .insert(node.ident.to_string(), Resolved::Unknown);

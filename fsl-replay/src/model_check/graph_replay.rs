@@ -253,21 +253,19 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
         }
     };
     let model_limits = caller.engines.model_check;
-    let state_graph_truth = claim
-        .map(|claim| {
-            state_graph_truth(
-                &system,
-                simulation,
-                claim,
-                subject.timed.as_ref().zip(timed.as_ref()),
-                envelope,
-                &evidence,
-                model_limits,
-                cancel,
-            )
-        })
-        .transpose()?
-        .flatten();
+    let state_graph_truth = match claim {
+        Some(claim) => state_graph_truth(
+            &system,
+            simulation,
+            claim,
+            subject.timed.as_ref().zip(timed.as_ref()),
+            envelope,
+            &evidence,
+            model_limits,
+            cancel,
+        )?,
+        None => None,
+    };
     let result = if let Some(claim) = claim {
         replay_evidence(
             &system,
