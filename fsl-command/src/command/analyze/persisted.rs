@@ -318,17 +318,20 @@ impl<'a> AnalyzeReadContext<'a> {
         limits: AnalyzeReadLimits,
     ) -> Result<AnalyzeValue, AnalyzeReadError> {
         self.check_cancel()?;
-        if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
-            return Err(AnalyzeReadError::Limit {
-                resource: "bytes",
-                limit: limits.bytes,
-            });
-        }
-        let stored: StoredAnalyze = serde_json::from_slice(bytes)?;
-        self.check_meaning(&stored.meaning)?;
-        let value = self.validate(stored.outcome.get().as_bytes(), stored.meaning, limits)?;
+        let result: Result<_, AnalyzeReadError> = (|| {
+            if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
+                return Err(AnalyzeReadError::Limit {
+                    resource: "bytes",
+                    limit: limits.bytes,
+                });
+            }
+            let stored: StoredAnalyze = serde_json::from_slice(bytes)?;
+            self.check_meaning(&stored.meaning)?;
+            let value = self.validate(stored.outcome.get().as_bytes(), stored.meaning, limits)?;
+            Ok(value)
+        })();
         self.check_cancel()?;
-        Ok(value)
+        result
     }
 
     /// Admit a fresh result and expose its typed facts before downstream policy runs.
@@ -344,13 +347,16 @@ impl<'a> AnalyzeReadContext<'a> {
         limits: AnalyzeReadLimits,
     ) -> Result<AnalyzeValue, AnalyzeReadError> {
         self.check_cancel()?;
-        let meaning =
-            self.inputs
-                .canonical_request(&self.selection, &self.sources, limits.bytes)?;
-        let bytes = result.value.to_bytes()?;
-        let value = self.validate(&bytes, meaning, limits)?;
+        let result: Result<_, AnalyzeReadError> = (|| {
+            let meaning =
+                self.inputs
+                    .canonical_request(&self.selection, &self.sources, limits.bytes)?;
+            let bytes = result.value.to_bytes()?;
+            let value = self.validate(&bytes, meaning, limits)?;
+            Ok(value)
+        })();
         self.check_cancel()?;
-        Ok(value)
+        result
     }
 
     /// Encode a fresh result using the same native validation as persisted reads.
@@ -366,30 +372,33 @@ impl<'a> AnalyzeReadContext<'a> {
         limits: AnalyzeReadLimits,
     ) -> Result<Vec<u8>, AnalyzeReadError> {
         self.check_cancel()?;
-        let meaning =
-            self.inputs
-                .canonical_request(&self.selection, &self.sources, limits.bytes)?;
-        let bytes = result.value.to_bytes()?;
-        let admitted = self.validate(&bytes, meaning, limits)?;
-        let outcome = RawValue::from_string(
-            String::from_utf8(bytes).map_err(|_| AnalyzeReadError::Context("/outcome"))?,
-        )?;
-        let stored = StoredAnalyze {
-            meaning: admitted.meaning,
-            outcome,
-        };
-        let mut bytes = Vec::new();
-        let native = quire_canonical::read(stored.outcome.get().as_bytes(), limits.bytes)?;
-        let mut writer = Writer::new(&mut bytes, Limits::new(limits.bytes));
-        writer.begin_object()?;
-        writer.name("meaning")?;
-        writer.serialize(&stored.meaning)?;
-        writer.name("outcome")?;
-        native.encode_into(&mut writer)?;
-        writer.end_object()?;
-        writer.finish()?;
+        let result: Result<_, AnalyzeReadError> = (|| {
+            let meaning =
+                self.inputs
+                    .canonical_request(&self.selection, &self.sources, limits.bytes)?;
+            let bytes = result.value.to_bytes()?;
+            let admitted = self.validate(&bytes, meaning, limits)?;
+            let outcome = RawValue::from_string(
+                String::from_utf8(bytes).map_err(|_| AnalyzeReadError::Context("/outcome"))?,
+            )?;
+            let stored = StoredAnalyze {
+                meaning: admitted.meaning,
+                outcome,
+            };
+            let mut bytes = Vec::new();
+            let native = quire_canonical::read(stored.outcome.get().as_bytes(), limits.bytes)?;
+            let mut writer = Writer::new(&mut bytes, Limits::new(limits.bytes));
+            writer.begin_object()?;
+            writer.name("meaning")?;
+            writer.serialize(&stored.meaning)?;
+            writer.name("outcome")?;
+            native.encode_into(&mut writer)?;
+            writer.end_object()?;
+            writer.finish()?;
+            Ok(bytes)
+        })();
         self.check_cancel()?;
-        Ok(bytes)
+        result
     }
 
     #[ix_trace_rs::string_edge]

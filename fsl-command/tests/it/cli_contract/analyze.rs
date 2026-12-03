@@ -435,7 +435,7 @@ mod persisted_analyze {
     };
     use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits};
     use std::sync::{
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc,
     };
 
@@ -1221,5 +1221,61 @@ mod persisted_analyze {
             1,
             "a relocated hit executes no provider"
         );
+    }
+    #[test]
+    #[trace("FR-620-AC-21", "FR-621-AC-35", "FR-621-AC-36")]
+    fn admitted_analyze_deadline_observed_after_read_refusal_wins_before_execution() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let armed = Arc::new(AtomicBool::new(false));
+            let polls = Arc::new(AtomicUsize::new(0));
+            let cancel = Arc::new_cyclic(|weak: &std::sync::Weak<Cancel>| {
+                let weak = weak.clone();
+                let armed = Arc::clone(&armed);
+                let polls = Arc::clone(&polls);
+                Cancel::observing(move || {
+                    if armed.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
+                        weak.upgrade()
+                            .expect("the caller still holds its handle")
+                            .cancel(filament_exact::CancelCause::Deadline);
+                    }
+                })
+            });
+            let calls = Arc::new(AtomicUsize::new(0));
+            let stopped = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &cancel,
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    armed.store(true, Ordering::SeqCst);
+                    assert!(
+                        matches!(
+                            reader.read(b"{", LIMITS).err(),
+                            Some(command::AnalyzeReadError::Cancelled(
+                                filament_exact::CancelCause::Deadline
+                            ))
+                        ),
+                        "the final observed stop outranks the malformed stored value"
+                    );
+                    assert_eq!(polls.load(Ordering::SeqCst), 2);
+                    compute.execute().expect("original stopped settlement")
+                },
+            )
+            .expect("admitted before the deadline");
+            assert_eq!(
+                stopped.value.as_value()["items"][0]["record"]["result"],
+                "incomplete"
+            );
+            assert_eq!(
+                stopped.value.as_value()["items"][0]["record"]["cause"]["source"],
+                "deadline"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
     }
 }
