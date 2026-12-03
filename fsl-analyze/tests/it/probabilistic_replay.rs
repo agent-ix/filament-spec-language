@@ -10,7 +10,7 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    claim_binding, probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError,
+    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError,
     ExactProbLimits, ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit,
     ModelCheckLimits, ProbabilisticCounterexample, ProbabilisticValueSchema,
     ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay,
@@ -287,12 +287,19 @@ fn path_set_replay_selects_one_failing_initial_and_keeps_multiple_bindings_unsup
     )) > ratio(1, 2));
 
     let multiple_instances = World::with_objects(&model, &["m", "n"]);
-    let system = ModelSystem::new(multiple_instances.subject().simulation)
-        .expect("the model admits");
+    let witness = evidence(&multiple_instances, "TooMuch");
+    let result = replay(
+        &multiple_instances,
+        &witness,
+        &ExactProbLimits::default(),
+        &Cancel::new(),
+    );
     assert!(matches!(
-        claim_binding(&system, multiple_instances.claim("TooMuch")),
-        Err(ExactProbabilityGraphError::UnsupportedBinding)
-    ));
+        result,
+        Err(ProbabilityWitnessError::Graph(
+            ExactProbabilityGraphError::UnsupportedBinding
+        ))
+    ), "multiple claim bindings must remain unsupported: {result:?}");
 }
 
 #[trace("TC-637", "FR-202-AC-10")]
