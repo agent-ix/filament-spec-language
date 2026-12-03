@@ -5244,14 +5244,13 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
-    mixed_unit_clock_over(library, checked_with_selections, "Sample", "plant-ms")
+    mixed_unit_clock_with_declarations(library, checked_with_selections, "")
 }
 
-fn mixed_unit_clock_over(
+fn mixed_unit_clock_with_declarations(
     library: &str,
     checked_with_selections: bool,
-    over_type: &str,
-    clock: &str,
+    declarations: &str,
 ) -> MixedUnitClock {
     use crate::spine::{
         check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
@@ -5281,8 +5280,9 @@ fn mixed_unit_clock_over(
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
-         temporal Window using t over (e: {over_type}) clock {clock:?} on origin \
-         {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n"
+         temporal Window using t over (e: Sample) clock \"plant-ms\" on origin \
+         {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n\
+         {declarations}"
     );
     let identity = fsl_foundation::SourceIdentity::new("test", "window");
     let cancel = filament_exact::Cancel::new();
@@ -5709,9 +5709,9 @@ fn the_item_path_places_the_clock_unit_in_the_owning_package() {
 }
 
 /// QSL-1662, the certificate closure path (`check_closure`, `closure.rs`): the
-/// request's selections reach the clause-identity re-emit, so the check goes
-/// on to the item's instances with them and is refused as
-/// `clause-root-unresolved` without them.
+/// request's selections reach the clause-identity re-emit for a model clause
+/// beside a trace aggregate. Valid selections and an omitted unrelated clock
+/// reach the empty subject; an invalid selection refuses the package.
 fn closure_path_reemits_in(library: &str) {
     use crate::certificate::closure::{
         check_closure, CertificateRequest, ClosureCertificate, ClosureRefusal,
@@ -5727,11 +5727,19 @@ fn closure_path_reemits_in(library: &str) {
         packages,
         selections,
         ..
-    } = mixed_unit_clock_over(library, true, "Counters::Counter", "model-steps");
+    } = mixed_unit_clock_with_declarations(
+        library,
+        true,
+        "temporal Model using t over (c: Counters::Counter) clock \"model-steps\" \
+         on origin { always[0,3] holds(c.value >= 0) }\n",
+    );
     let package = checked.package();
-    let [node] = package.graph().temporal_clauses() else {
-        panic!("one clause");
-    };
+    let node = package
+        .graph()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == "Model")
+        .expect("the model clause accompanies the trace aggregate");
     let snapshots = std::collections::BTreeMap::new();
     let mut simulation = reemit_subject(package, &packages, &snapshots).simulation;
     simulation.universes = vec![fsl_eval::simulation::model::PopulationUniverse {
@@ -5777,18 +5785,27 @@ fn closure_path_reemits_in(library: &str) {
     );
     let without = check_closure(&request(&[]), &certificate, &limits, &cancel);
     assert!(
+        matches!(&without, Err(ClosureRefusal::NoInitialState)),
+        "an unrelated missing clock preserves the model identity: {without:?}"
+    );
+    let mut invalid = selections.clone();
+    invalid[0].clock = fsl_package::ClockConfiguration::TimestampedEvent {
+        timestamp_unit: "not-a-time-unit".into(),
+    };
+    let refused = check_closure(&request(&invalid), &certificate, &limits, &cancel);
+    assert!(
         matches!(
-            without,
+            refused,
             Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(
                 ClauseRootRefusal::Package(_)
             )))
         ),
-        "a re-emit without the selections is refused: {:?}",
-        without.err()
+        "an invalid clock selection reaches the re-emit and is refused: {:?}",
+        refused.err()
     );
 }
 
-#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13")]
+#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13", "FR-621-AC-31")]
 #[test]
 fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
     closure_path_reemits_in(super::receiver_frames::fixture::PACKAGE);
@@ -5797,7 +5814,7 @@ fn the_closure_path_passes_the_clock_selections_to_the_reemit() {
 /// QSL-1662: the same path with the unit compiled in a library other than the
 /// model package that owns the time units. The owning package itself is
 /// asserted by the identity-path test (FSpec FR-370-AC-20).
-#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13")]
+#[trace("TC-1267", "FR-337-AC-15", "FR-125-AC-13", "FR-621-AC-31")]
 #[test]
 fn the_closure_path_places_the_clock_unit_in_the_owning_package() {
     closure_path_reemits_in(OTHER_LIBRARY);
