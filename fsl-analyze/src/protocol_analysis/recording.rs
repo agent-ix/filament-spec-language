@@ -244,6 +244,7 @@ pub struct RecordingRefusal {
     detail: String,
     position: Option<usize>,
     kind: RefusalKind,
+    header_admitted: bool,
 }
 
 /// Who a [`RecordingRefusal`] blames.
@@ -268,6 +269,7 @@ impl RecordingRefusal {
             detail: detail.into(),
             position,
             kind: RefusalKind::Recording,
+            header_admitted: false,
         }
     }
 
@@ -279,6 +281,7 @@ impl RecordingRefusal {
             detail: detail.into(),
             position: None,
             kind: RefusalKind::Limit,
+            header_admitted: false,
         }
     }
 
@@ -290,6 +293,7 @@ impl RecordingRefusal {
             detail: detail.into(),
             position: None,
             kind: RefusalKind::Fault,
+            header_admitted: false,
         }
     }
 
@@ -301,6 +305,12 @@ impl RecordingRefusal {
     /// Whether the evaluator, not the recording, is why it was refused.
     pub fn is_fault(&self) -> bool {
         self.kind == RefusalKind::Fault
+    }
+
+    /// Whether the typed recording header and selected protocol were admitted
+    /// before correspondence or assessment refused the item.
+    pub(crate) fn header_admitted(&self) -> bool {
+        self.header_admitted
     }
 
     /// The catalog code: `invalid_runtime_input` for a recording admission
@@ -719,7 +729,7 @@ fn assess_with_input(
     population: Option<&[ActivatedRolePopulation]>,
     join_tables: Option<&JoinTables>,
 ) -> Result<RecordingAssessment, RecordingRefusal> {
-    let mut document: RecordingDocument = serde_json::from_slice(bytes)
+    let document: RecordingDocument = serde_json::from_slice(bytes)
         .map_err(|error| RecordingRefusal::new("invalid-value", error.to_string(), None))?;
     if document.format != FORMAT {
         return Err(RecordingRefusal::new(
@@ -750,7 +760,21 @@ fn assess_with_input(
             None,
         )
     })?;
-    let protocol = &protocol;
+    assess_admitted_input(package, &protocol, document, population, join_tables).map_err(
+        |mut refusal| {
+            refusal.header_admitted = true;
+            refusal
+        },
+    )
+}
+
+fn assess_admitted_input(
+    package: &CheckedPackage<'_>,
+    protocol: &CheckedProtocol<'_>,
+    mut document: RecordingDocument,
+    population: Option<&[ActivatedRolePopulation]>,
+    join_tables: Option<&JoinTables>,
+) -> Result<RecordingAssessment, RecordingRefusal> {
     document.join_tables = match join_tables {
         Some(tables) => tables.clone(),
         None => predicate_join_tables(package, protocol)?,
