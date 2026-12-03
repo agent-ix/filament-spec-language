@@ -484,13 +484,13 @@ impl<'a> AnalyzeReadContext<'a> {
             .collect();
         let actual_registry: Vec<_> = registry
             .iter()
-            .map(|entry| entry.get("backend").and_then(Value::as_str))
-            .collect();
+            .map(fsl_analyze::analyze::document::RegistryEntry::read)
+            .collect::<Result<Vec<_>, _>>()?;
         if actual_registry
+            .iter()
+            .map(|entry| entry.backend.as_str())
+            .collect::<Vec<_>>()
             != expected_registry
-                .iter()
-                .map(|id| Some(*id))
-                .collect::<Vec<_>>()
         {
             return Err(AnalyzeReadError::Context("/registry"));
         }

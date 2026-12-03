@@ -6,7 +6,8 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
 use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
-use fsl_analyze::analyze::AnalyzeLimits;
+use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
+use fsl_analyze::provider::ProviderOptions;
 use fsl_foundation::SettingLimits;
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
@@ -48,11 +49,17 @@ pub(super) struct AnalyzeInputs<'a> {
     pub(super) selections: &'a [ItemSelection],
     pub(super) subject: &'a SubjectSelection,
     pub(super) invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
+    pub(super) provider_options: &'a ProviderOptions,
+    pub(super) frontend_deadline_ms: Option<u64>,
 }
 
 impl<'a> AnalyzeInputs<'a> {
     #[implements("FR-620-AC-19")]
-    pub(super) fn source(package: &'a CheckedPackage, routed: &'a RoutedItems) -> Self {
+    pub(super) fn source(
+        package: &'a CheckedPackage,
+        routed: &'a RoutedItems,
+        provider_options: &'a ProviderOptions,
+    ) -> Self {
         Self {
             package: Package::Source(package),
             documents: &routed.documents,
@@ -61,6 +68,8 @@ impl<'a> AnalyzeInputs<'a> {
             selections: routed.items.as_deref().unwrap_or_default(),
             subject: &routed.subject,
             invocation: routed.invocation.as_ref(),
+            provider_options,
+            frontend_deadline_ms: routed.deadline_ms,
         }
     }
 
@@ -318,6 +327,61 @@ impl<'a> AnalyzeInputs<'a> {
             invocation,
             diagnostics,
             declared,
+            selected: selected
+                .providers()
+                .map(|provider| ProviderMeaning {
+                    backend: provider.id().as_str(),
+                    origin: match provider.origin() {
+                        fsl_route::ProviderOrigin::Linked => "linked",
+                        fsl_route::ProviderOrigin::Process => "process",
+                    },
+                    defaults: provider.option_defaults(),
+                    max_cases: provider.max_cases().map(|value| value.get().to_string()),
+                    solver_steps: provider
+                        .solver_bounds()
+                        .and_then(|bounds| bounds.max_solver_steps)
+                        .map(|value| value.to_string()),
+                    solver_time: provider
+                        .solver_bounds()
+                        .and_then(|bounds| bounds.max_solver_time)
+                        .map(|value| value.to_string()),
+                })
+                .collect(),
+            routes: selected
+                .requests()
+                .iter()
+                .map(|request| {
+                    request["request_index"]
+                        .as_u64()
+                        .and_then(|index| {
+                            usize::try_from(index).ok().and_then(|index| {
+                                selected.route(fsl_foundation::RequestIndex::new(index))
+                            })
+                        })
+                        .map(|route| match route {
+                            fsl_analyze::analyze::ItemRoute::InProcess => "in-process",
+                            fsl_analyze::analyze::ItemRoute::Negotiated => "negotiated",
+                        })
+                })
+                .collect(),
+            operation_deadline_ms: match self.limits.deadline {
+                DeadlineSupply::Unbounded => None,
+                DeadlineSupply::Milliseconds(value) => Some(value.to_string()),
+            },
+            frontend_deadline_ms: self.frontend_deadline_ms.map(|value| value.to_string()),
+            provider_limits: {
+                let limits = self.provider_options.provider_limits;
+                [
+                    limits.max_frame_bytes,
+                    limits.max_total_bytes,
+                    limits.deadline_ms,
+                    limits.grace_ms,
+                    limits.max_stderr_bytes,
+                    limits.max_memory_bytes,
+                    limits.max_cpu_ms,
+                ]
+                .map(|value| value.to_string())
+            },
         };
         Ok(quire_canonical::to_vec(&meaning, Limits::new(max_bytes))?)
     }
@@ -349,6 +413,16 @@ struct DiagnosticMeaning {
     scalar: BTreeMap<&'static str, String>,
 }
 
+#[derive(Serialize, FixedShape)]
+struct ProviderMeaning<'a> {
+    backend: &'a str,
+    origin: &'static str,
+    defaults: &'a BTreeMap<String, String>,
+    max_cases: Option<String>,
+    solver_steps: Option<String>,
+    solver_time: Option<String>,
+}
+
 struct DeclaredMeaning<'a> {
     claim: Option<&'a str>,
     kind: Option<&'a str>,
@@ -363,6 +437,11 @@ struct DeclaredMeaning<'a> {
 }
 
 struct Meaning<'a> {
+    selected: Vec<ProviderMeaning<'a>>,
+    routes: Vec<Option<&'static str>>,
+    operation_deadline_ms: Option<String>,
+    frontend_deadline_ms: Option<String>,
+    provider_limits: [String; 7],
     package: &'a [u8],
     dependencies: Vec<Content<'a>>,
     sources: Vec<Content<'a>>,
@@ -469,7 +548,12 @@ impl Encode for Meaning<'_> {
             subject,
             memory,
             invocation,
-            diagnostics
+            diagnostics,
+            selected,
+            routes,
+            operation_deadline_ms,
+            frontend_deadline_ms,
+            provider_limits
         );
         writer.name("requests")?;
         writer.begin_array()?;

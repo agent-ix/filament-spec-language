@@ -592,6 +592,8 @@ fn run_package_with<R>(
                 selections: items.as_deref().unwrap_or_default(),
                 subject: &meaning_subject,
                 invocation: meaning_invocation.as_ref(),
+                provider_options: options,
+                frontend_deadline_ms: deadline_ms,
             },
         })
     };
@@ -1647,7 +1649,11 @@ fn run_input_with<R>(
                         admitted,
                         cancel,
                         sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
-                        inputs: execution::AnalyzeInputs::source(checked.package(), &routed),
+                        inputs: execution::AnalyzeInputs::source(
+                            checked.package(),
+                            &routed,
+                            options,
+                        ),
                     })
                 },
             )

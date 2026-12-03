@@ -484,8 +484,18 @@ mod persisted_analyze {
     }
 
     fn engine_with_origin(calls: &Arc<AtomicUsize>, origin: fsl_route::ProviderOrigin) -> Engine {
+        configured_engine(calls, BACKEND, origin, "first", 1000)
+    }
+
+    fn configured_engine(
+        calls: &Arc<AtomicUsize>,
+        id: &str,
+        origin: fsl_route::ProviderOrigin,
+        option: &str,
+        max_cases: u64,
+    ) -> Engine {
         let descriptor = fsl_route::descriptor_from_manifest(
-            fsl_route::Candidate::new(fsl_foundation::BackendId::new(BACKEND)),
+            fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
             origin,
             [
                 (Some("value-validity"), Some("bounded")),
@@ -499,7 +509,9 @@ mod persisted_analyze {
                 reductions: None,
             },
         )
-        .expect("real native checker's advertised value domains");
+        .expect("real native checker's advertised value domains")
+        .with_options([("strategy".to_owned(), option.to_owned())])
+        .with_max_cases(std::num::NonZeroU64::new(max_cases).unwrap());
         Engine::external(
             descriptor,
             BackendTool::new("native-value-check", "1").unwrap(),
@@ -645,6 +657,157 @@ mod persisted_analyze {
         }
     }
 
+    struct SelectProvider<'a>(&'a str);
+
+    impl fsl_analyze::analyze::document::Negotiate for SelectProvider<'_> {
+        fn negotiate(
+            &self,
+            _item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::Disposition,
+            Option<fsl_analyze::analyze::Diagnostic>,
+        ) {
+            let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                panic!("actual candidate set")
+            };
+            let candidate = set
+                .candidates()
+                .iter()
+                .find(|candidate| candidate.id().as_str() == self.0)
+                .expect("selection is actually admitted");
+            (
+                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                None,
+            )
+        }
+    }
+
+    #[test]
+    #[trace("FR-620-AC-19", "FR-621-AC-34")]
+    fn admitted_analyze_meaning_binds_selected_provider_defaults_origin_and_deadlines() {
+        use command::AnalyzeReadError;
+        let (case, paths) = paths(json!({"claim":"No"}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let providers = |origin, option: &str, cap| {
+                vec![
+                    configured_engine(&calls, BACKEND, origin, option, cap),
+                    configured_engine(
+                        &calls,
+                        "other-native-values",
+                        fsl_route::ProviderOrigin::Linked,
+                        "first",
+                        1000,
+                    ),
+                ]
+            };
+            let (original_meaning, original_requests, bytes) = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &SelectProvider(BACKEND),
+                providers(fsl_route::ProviderOrigin::Linked, "first", 1000),
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let meaning = execution.canonical_request(LIMITS.bytes).unwrap();
+                    let requests = execution.selection().requests().to_vec();
+                    let (reader, compute) = execution.into_parts();
+                    let bytes = reader.encode(&compute.execute().unwrap(), LIMITS).unwrap();
+                    // A registered identity is still the wrong selected producer.
+                    let mut wrong: Value = serde_json::from_slice(&bytes).unwrap();
+                    wrong["outcome"]["items"][0]["record"]["backend"] =
+                        "other-native-values".into();
+                    assert!(matches!(
+                        reader.read(&serde_json::to_vec(&wrong).unwrap(), LIMITS),
+                        Err(AnalyzeReadError::Context("/items/record/backend"))
+                    ));
+                    // Tool metadata is shape-checked, not semantic identity.
+                    let mut metadata: Value = serde_json::from_slice(&bytes).unwrap();
+                    metadata["outcome"]["registry"][0]["tool"]["version"] = "new-version".into();
+                    assert!(reader
+                        .read(&serde_json::to_vec(&metadata).unwrap(), LIMITS)
+                        .is_ok());
+                    (meaning, requests, bytes)
+                },
+            )
+            .unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            for variant in 0..12 {
+                let mut options = ProviderOptions::default();
+                if variant >= 5 {
+                    let limits = &mut options.provider_limits;
+                    let field = match variant {
+                        5 => &mut limits.deadline_ms,
+                        6 => &mut limits.max_frame_bytes,
+                        7 => &mut limits.max_total_bytes,
+                        8 => &mut limits.grace_ms,
+                        9 => &mut limits.max_stderr_bytes,
+                        10 => &mut limits.max_memory_bytes,
+                        _ => &mut limits.max_cpu_ms,
+                    };
+                    *field = u64::MAX;
+                }
+                let changed_path = if variant == 4 {
+                    let mut input: Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    input["request"]["deadline_ms"] = 600_000.into();
+                    case.json("changed-deadline.json", &input)
+                } else {
+                    path.clone()
+                };
+                command::with_analyze_execution(
+                    &changed_path,
+                    RunLimits::default(),
+                    &CommandLimits::analyze(),
+                    &SelectProvider(if variant == 0 {
+                        "other-native-values"
+                    } else {
+                        BACKEND
+                    }),
+                    providers(
+                        if variant == 1 {
+                            fsl_route::ProviderOrigin::Process
+                        } else {
+                            fsl_route::ProviderOrigin::Linked
+                        },
+                        if variant == 2 { "second" } else { "first" },
+                        if variant == 3 { 999 } else { 1000 },
+                    ),
+                    &options,
+                    &Cancel::new(),
+                    |execution| {
+                        assert_eq!(
+                            execution.selection().requests(),
+                            original_requests,
+                            "candidate echo is unchanged for variant {variant}"
+                        );
+                        assert_ne!(
+                            execution.canonical_request(LIMITS.bytes).unwrap(),
+                            original_meaning,
+                            "effective context variant {variant}"
+                        );
+                        let (reader, _compute) = execution.into_parts();
+                        assert!(
+                            matches!(
+                                reader.read(&bytes, LIMITS),
+                                Err(AnalyzeReadError::Context(_))
+                            ),
+                            "old context must refuse variant {variant}"
+                        );
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    1,
+                    "lookup refusal never calls a provider"
+                );
+            }
+        }
+    }
+
     #[test]
     #[trace(
         "FR-620-AC-18",
@@ -757,6 +920,13 @@ mod persisted_analyze {
                     let mutations: Vec<Box<dyn Fn(&mut Value)>> = vec![
                         Box::new(|value| value["surprise"] = true.into()),
                         Box::new(|value| value["outcome"]["items"][0]["surprise"] = true.into()),
+                        Box::new(|value| { value["outcome"]["registry"][0].as_object_mut().unwrap().remove("tool"); }),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"] = 42.into()),
+                        Box::new(|value| value["outcome"]["registry"][0]["surprise"] = true.into()),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"]["surprise"] = true.into()),
+                        Box::new(|value| { value["outcome"]["registry"][0]["tool"].as_object_mut().unwrap().remove("version"); }),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"]["name"] = 42.into()),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"]["version"] = "".into()),
                         Box::new(|value| {
                             value["outcome"]["items"][0]
                                 .as_object_mut()

@@ -4616,6 +4616,32 @@ pub struct RegistryEntry {
 }
 
 impl RegistryEntry {
+    /// Read the closed native registry entry and its nonempty tool labels.
+    ///
+    /// # Errors
+    /// Returns the original member/type refusal or a tool-label refusal.
+    pub fn read(value: &Value) -> Result<Self, serde_json::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Tool {
+            name: String,
+            version: String,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Entry {
+            backend: String,
+            tool: Tool,
+        }
+        let entry: Entry = serde_json::from_value(value.clone())?;
+        let tool = super::BackendTool::new(entry.tool.name, entry.tool.version)
+            .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+        Ok(Self {
+            backend: BackendId::new(entry.backend),
+            tool,
+        })
+    }
+
     /// The entry's `{backend, tool}` wire spelling.
     pub fn wire(&self) -> Value {
         json!({"backend": self.backend.as_str(),
