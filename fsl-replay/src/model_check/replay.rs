@@ -1327,9 +1327,10 @@ pub fn replay_model_trace_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
+    let packages = fsl_semantics::model::intake::package_input_shared(
+        request.byte_provision().package_documents(),
+    )
+    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
     let mut budget = read_limits
@@ -1809,6 +1810,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
 /// and its temporal clause are read from the package-native execution views.
 /// This follows the same protocol transition engine as source replay without
 /// rebuilding a source `CheckedProtocol`.
+#[implements("FR-941-AC-4", "FR-850-AC-2")]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -1830,9 +1832,10 @@ pub fn replay_protocol_trace_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
+    let packages = fsl_semantics::model::intake::package_input_shared(
+        request.byte_provision().package_documents(),
+    )
+    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = limits.spine.imports;
     let mut budget = read_limits
@@ -1967,7 +1970,7 @@ pub fn replay_protocol_trace_from_package(
         None
     } else {
         let clause = input
-            .temporal_clause(
+            .temporal_run_clause(
                 envelope.occurrence_key(),
                 filament_semantic_value::checking::CheckingLimits::default().nodes(),
             )
@@ -2292,6 +2295,13 @@ fn replay_on(
 
 pub(super) fn refused(refusal: ModelTraceRefusal) -> ReplayRefusal {
     ReplayRefusal::ModelTrace(Box::new(refusal))
+}
+
+/// Preserve the native constructor's original typed resource failure.
+pub(super) fn native_construction(stop: ExpansionStop) -> ReplayRefusal {
+    refused(ModelTraceRefusal::NotSimulated(Box::new(
+        NotSimulated::native_construction(stop),
+    )))
 }
 
 /// FR-128: resolve the envelope's item by its `clause_node` and
@@ -3309,6 +3319,9 @@ fn check_formula<S: SubjectSystem>(
         ),
         Ok(TemporalOutcome::Holds) => (disagrees(Category::Success), Vec::new()),
         Ok(_) => (no_value(), Vec::new()),
+        Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
+        }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => {
             return Err(fault("temporal-evaluation"))
         }
@@ -3811,6 +3824,9 @@ fn undefined_letter<S: SubjectSystem>(
                 locus,
                 cause: undefined.cause,
             })))
+        }
+        Err(refusal @ fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
         }
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(

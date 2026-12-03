@@ -112,6 +112,9 @@ pub fn settle_hyper_form(form: &HyperForm) -> Option<TerminalValue> {
 /// Why a hyper outcome settles no record.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum HyperSettleRefusal {
+    /// The original native initial domain failed physically.
+    #[error("{0:?}")]
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// A holding result needs the original request for core certificate checking.
     #[error("a hyper proof needs its original product-closure request")]
     CertificateRequestMissing,
@@ -152,6 +155,29 @@ pub enum HyperSettleRefusal {
         /// The query kind that was refused.
         kind: &'static str,
     },
+}
+
+impl HyperSettleRefusal {
+    /// The original physical request retained before hyper verdict reduction.
+    pub fn allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::Certificate(refusal) => refusal.allocation_requested(),
+            Self::ItemIdentity(SmtEncodingRefusal::Allocation { requested }) => Some(*requested),
+            Self::CertificateRequestMissing
+            | Self::ReductionFormNotRepresentable
+            | Self::ProductMismatch { .. }
+            | Self::ItemIdentity(_)
+            | Self::LimitNotApplicable { .. }
+            | Self::QueryKind { .. } => None,
+        }
+    }
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for HyperSettleRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::NativeConstruction(stop)
+    }
 }
 
 /// A member of an HP-2 product identity (FR-315 "Product identity").
@@ -397,6 +423,16 @@ fn settle_hyper_check_with(
         HyperOutcome::HoldsUnchecked { .. } => {
             Row::incomplete(IncompleteCause::CertificateUnchecked, None)
         }
+        HyperOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            ..
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         HyperOutcome::Reduction { cause, .. } => match cause {
             HyperReductionCause::NotPreserving { .. } => {
                 return Err(HyperSettleRefusal::ReductionFormNotRepresentable);
@@ -440,7 +476,7 @@ fn settle_hyper_check_with(
                 count = held;
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal),
+            Err(refusal) => Row::refused(&refusal)?,
         },
         HyperOutcome::BoundReached {
             depth: reached,
@@ -577,7 +613,7 @@ pub fn settle_hyper_smt(
                     Row::inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
                 HyperSmtResult::Inductive { depth } => {
-                    inductive_row(item, *depth, witness, replay_limits)
+                    inductive_row(item, *depth, witness, replay_limits)?
                 }
                 HyperSmtResult::Violated { counterexample, .. } => {
                     if counterexample.instance != identity.instance() {
@@ -601,7 +637,7 @@ pub fn settle_hyper_smt(
                             replay_count = count;
                             Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                         }
-                        Err(refusal) => Row::refused(&refusal),
+                        Err(refusal) => Row::refused(&refusal)?,
                     }
                 }
                 HyperSmtResult::BoundReached { depth } => {
@@ -655,14 +691,19 @@ fn inductive_row(
     depth: u64,
     witness: Option<&MatchWitness>,
     replay_limits: ReplayLimits,
-) -> Row {
+) -> Result<Row, HyperSettleRefusal> {
     for subject in item.subjects {
         match ModelSystem::new(subject.simulation.clone()) {
-            Ok(system) if system.initial().is_empty() => {
-                return Row::inconclusive(InconclusiveCause::NoInitialState);
+            Ok(system) => {
+                if system
+                    .try_initial()
+                    .map_err(HyperSettleRefusal::NativeConstruction)?
+                    .is_empty()
+                {
+                    return Ok(Row::inconclusive(InconclusiveCause::NoInitialState));
+                }
             }
-            Ok(_) => {}
-            Err(_) => return Row::failed(),
+            Err(_) => return Ok(Row::failed()),
         }
     }
     let checked_witness =
@@ -670,17 +711,20 @@ fn inductive_row(
     if !item.clause.mu_universal().is_empty()
         && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted))
     {
-        return Row::inconclusive(InconclusiveCause::VacuousMatch);
+        return Ok(Row::inconclusive(InconclusiveCause::VacuousMatch));
     }
-    Row::proof(
+    Ok(Row::proof(
         ProofBasis::Inductive { depth },
         Certification::Uncertified,
         SettlementBasis::DecisiveWitness,
-    )
+    ))
 }
 
 fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefusal> {
     match refusal {
+        SmtEncodingRefusal::Allocation { .. } => {
+            Err(HyperSettleRefusal::ItemIdentity(refusal.clone()))
+        }
         SmtEncodingRefusal::Fault(_) => Ok(Row::failed()),
         SmtEncodingRefusal::Refused(SmtRefusal::MatchConjunct { .. }) => {
             Ok(Row::inconclusive(InconclusiveCause::MatchUndetermined))

@@ -103,3 +103,50 @@ pub(super) fn analyse(
         qpa_sequence: sequence,
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::schedulability::test_support::{
+        burns_table_one, buttazzo_overload, n, rational, run, subject,
+    };
+    use fsl_replay::{ClosedFormEvidence, ClosedFormOutcome, MissEvidence, SchedulingPolicy};
+    use ix_trace_rs::trace;
+
+    // Burns, Wellings and Zhang (2009), Table 1, Section 3.2 (all-EDF
+    // acceptance) and Section 4 (LB=988); literal rows are in burns_table_one().
+    // https://www.cs.york.ac.uk/rts/static/papers/R%3ABurns%3A2009.pdf
+    // Table 4's sequence is hybrid EDF/FP, so it is not a pure-EDF oracle.
+    #[trace("TC-702", "FR-247-AC-10")]
+    #[test]
+    fn burns_table_one_is_edf_schedulable_with_published_horizon() {
+        let claim = subject("BurnsTableOne", burns_table_one(), SchedulingPolicy::Edf);
+        let outcome = run(&claim);
+        let ClosedFormOutcome::Schedulable(ClosedFormEvidence::Demand {
+            busy_period,
+            qpa_sequence,
+        }) = outcome
+        else {
+            panic!("expected published EDF acceptance: {outcome:?}");
+        };
+        assert_eq!(busy_period, n(988));
+        assert!(!qpa_sequence.is_empty(), "exercise the demand test");
+        assert!(qpa_sequence.iter().all(|point| point <= &n(988)));
+    }
+
+    // Buttazzo (2005), Section 5.1/Figure 8, p. 15: published U=1.25=5/4.
+    // https://retis.santannapisa.it/~giorgio/paps/2005/rtsj05-rmedf.pdf
+    // (C,T=D)=(4,8),(6,12),(5,20), literal rows in buttazzo_overload().
+    #[trace("TC-702", "FR-247-AC-11")]
+    #[test]
+    fn buttazzo_overload_is_rejected_by_edf_with_exact_utilization() {
+        let claim = subject(
+            "ButtazzoOverload",
+            buttazzo_overload(),
+            SchedulingPolicy::Edf,
+        );
+        assert_eq!(
+            run(&claim),
+            ClosedFormOutcome::Miss(MissEvidence::Utilization(rational(5, 4)))
+        );
+    }
+}

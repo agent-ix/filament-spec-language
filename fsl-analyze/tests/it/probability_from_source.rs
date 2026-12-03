@@ -14,7 +14,7 @@ use crate::provider_schema_support::{assert_valid, provider_definition};
 use filament_exact::{Cancel, Integer, LimitKind, Rational};
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_work_checkpoints, reset_exact_work_checkpoints,
-    Engines,
+    Engines, ExactWorkPhase,
 };
 use fsl_analyze::exact_probabilistic::{
     build_product, decide_reachability, ExactProbLimits, ExtRational, ProbBuild, UnboundedObjective,
@@ -219,7 +219,12 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
             .push_str("\npre Fixed using v on M::Node::tick { left and not right }\n");
         let world = World::new(&model);
         let system = ModelSystem::new(world.subject().simulation).expect("the source model admits");
-        let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+        let [initial] = <[_; 1]>::try_from(
+            system
+                .try_initial()
+                .expect("the fixture native initial domain constructs"),
+        )
+        .expect("one initial state");
         let workload = world
             .package
             .graph()
@@ -1093,7 +1098,8 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let conditional = &proof["conditional"];
     assert_eq!(conditional["mode"], "ratio", "{proof}");
 
-    let initial = fsl_eval::simulation::TransitionSystem::initial(&system)
+    let initial = fsl_eval::simulation::TransitionSystem::try_initial(&system)
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
@@ -1393,10 +1399,12 @@ fn every_scheduler_always_without_random_is_refuted() {
 /// A bounded `always` refutation needs enough independently replayed failure
 /// mass; one false path does not decide a probability threshold.
 #[trace("FR-203-AC-40")]
-#[ignore = "QSL-3913: bounded-always early path-set refutation is not implemented yet"]
 #[test]
 fn bounded_always_early_refutation_requires_replayed_path_mass() {
     const SINGLE_FAILURE: &str = "probabilistic Single using ev on M over (n: M::Node) \
+         under Steady on origin { probability >= rational(9, 10) \
+         [ always[0,1] holds(n.healthy) ] }";
+    const SINGLE_PARTIAL_FAILURE: &str = "probabilistic Single using ev on M over (n: M::Node) \
          under Steady on origin { probability >= rational(9, 10) \
          [ always[0,1] holds(n.healthy) ] }";
     const MANY_FAILURES: &str = "probabilistic Many using ev on M over (n: M::Node) \
@@ -1436,6 +1444,43 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     );
     assert!(single_record.probabilistic_counterexample.is_none());
 
+    let partial_single = World::new(&prob_world::health(
+        "self.healthy = (not fault)",
+        "true: 1, false: 19",
+        false,
+        SINGLE_PARTIAL_FAILURE,
+    ));
+    let mut partial_single_limits = ModelCheckLimits::default();
+    partial_single_limits.limits.max_states = 2;
+    reset_exact_work_checkpoints();
+    let partial_single_record = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            partial_single.request("Single", partial_single_limits),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    assert!(matches!(
+        partial_single_record
+            .terminal()
+            .expect("the state-limited item settles")
+            .value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::ExactProbMaxStates,
+            ..
+        })
+    ));
+    assert!(
+        exact_work_checkpoints().iter().any(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && checkpoint.completed
+        }),
+        "the insufficient 1/20 candidate reaches and completes the partial-product search"
+    );
+    assert!(partial_single_record.probabilistic_counterexample.is_none());
+
     let many = World::new(&prob_world::health(
         "self.healthy = (not fault)",
         "true: 3, false: 47",
@@ -1444,16 +1489,31 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
     ));
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 8;
+    reset_exact_work_checkpoints();
     let many_record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
-            many.request("Many", limits),
+            many.request("Many", limits.clone()),
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
     )
     .remove(0);
+    let search_checkpoints = exact_work_checkpoints();
+    let search_started = search_checkpoints
+        .iter()
+        .find(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && !checkpoint.completed
+        })
+        .expect("the multi-path claim reaches the partial-product search");
+    let search_completed = search_checkpoints
+        .iter()
+        .find(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && checkpoint.completed
+        })
+        .expect("the multi-path search produces a candidate");
+    assert!(search_completed.consumed > search_started.consumed);
     assert_eq!(
         many_record
             .terminal()
@@ -1478,6 +1538,50 @@ fn bounded_always_early_refutation_requires_replayed_path_mass() {
         witness.mass().expect("replay recomputes path-set mass") > &one_tenth,
         "the two disjoint early failure paths have mass 3/50 + 141/2500 = 291/2500"
     );
+
+    let mut limited_after_search_start = many.request("Many", limits);
+    limited_after_search_start
+        .subject
+        .simulation
+        .meter
+        .work_units = search_completed.consumed.saturating_sub(1);
+    reset_exact_work_checkpoints();
+    let budgeted = analyze_items(
+        &Engines::fsl().expect("the linked engines register"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            limited_after_search_start,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let budgeted_checkpoints = exact_work_checkpoints();
+    assert!(
+        budgeted_checkpoints.iter().any(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && !checkpoint.completed
+        }),
+        "the work-limited request must enter the partial-product search"
+    );
+    assert!(
+        !budgeted_checkpoints.iter().any(|checkpoint| {
+            checkpoint.phase == ExactWorkPhase::EarlyRefutationSearch && checkpoint.completed
+        }),
+        "the candidate search must stop before producing accepted replay evidence"
+    );
+    assert!(matches!(
+        budgeted
+            .terminal()
+            .expect("the work-limited item settles")
+            .value(),
+        TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter {
+                counter: LimitKind::WorkUnits
+            },
+            ..
+        })
+    ));
+    assert!(budgeted.probabilistic_counterexample.is_none());
 
     let mut no_work = many.request("Many", ModelCheckLimits::default());
     no_work.subject.simulation.meter.work_units = 0;
@@ -1818,7 +1922,10 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let system =
         ModelSystem::new_with_work_scope(subject.simulation, scope.clone(), &Cancel::new())
             .unwrap();
-    let start = system.initial().remove(0);
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload = world
         .package
         .graph()
@@ -1860,6 +1967,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
                 result,
                 Err(ProductRefusal::Expansion(
                     fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
                         limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                             filament_exact::LimitKind::WorkUnits
                         )),
@@ -1994,6 +2102,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
                 raw,
                 Err(fsl_analyze::exact_probabilistic::ProductRefusal::Expansion(
                     fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
                         limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                             filament_exact::LimitKind::WorkUnits
                         )),
@@ -2593,21 +2702,20 @@ fn a_verdict_spells_its_bindings_and_instances() {
     }
 }
 
-/// FR-621 "Item notes": an `analyze` item names each kept witness its verdict
-/// does not write, as an item member beside `record`. Within one step a
-/// message is delivered or the `steps` measure is censored, and a censored
-/// measure has no horizon on the record, so every violating sample is left
-/// out for `/value`.
-#[trace("TC-3136", "FR-621-AC-15")]
-#[test]
-fn an_item_notes_each_witness_its_verdict_omits() {
-    let late = "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
+const CENSORED_LATE_CLAIM: &str =
+    "probabilistic Late using ev on M over (m: M::Msg) under Even on origin \
         with alpha 0.01, beta 0.01, indifference 0.01 \
         { quantile 0.95 of (steps from holds(m.attempts = 0) \
         until holds(m.delivered) within 1) <= 1 }";
+
+/// A source item's censored samples keep their declared one-step horizon and
+/// remain spellable witnesses; the item reports only the actual retention cap.
+#[trace("TC-3136", "FR-621-AC-15", "FSpec-FR-410-AC-7")]
+#[test]
+fn an_item_keeps_censored_witnesses_with_their_declared_horizon() {
     let document = run(
         "witness-omitted",
-        late,
+        CENSORED_LATE_CLAIM,
         json!([{"claim": "Late", "probabilistic": {
             "evidence": "statistical", "method": {"type": "okamoto"},
             "seed": "7", "max_witnesses": 2}}]),
@@ -2615,15 +2723,175 @@ fn an_item_notes_each_witness_its_verdict_omits() {
     let item = &document["items"][0];
     assert!(item.is_object(), "{document}");
     assert_eq!(label(item), "measured", "{item}");
-    assert_eq!(item["verdict"]["witnesses"], json!([]), "{item}");
+    let witnesses = item["verdict"]["witnesses"].as_array().expect("witnesses");
+    assert_eq!(witnesses.len(), 2, "{item}");
+    let mut traces = Vec::new();
+    for witness in witnesses {
+        assert_eq!(witness["test"], 0, "{witness}");
+        assert_eq!(
+            witness["value"],
+            json!({"type": "censored", "horizon": {
+                "value": {"numerator": "1", "denominator": "1"}}}),
+            "{witness}"
+        );
+        crate::statistical_witness_wire::assert_schema_admits(witness);
+        traces.push(
+            witness["trace_index"]
+                .as_str()
+                .expect("a decimal trace index")
+                .parse::<u64>()
+                .expect("an unsigned trace index"),
+        );
+    }
+    assert!(traces[0] < traces[1], "{item}");
     assert!(item["record"].get("notes").is_none(), "{item}");
     let notes = item["notes"].as_array().expect("notes");
-    assert_eq!(notes.len(), 2, "{item}");
-    for note in notes {
-        assert_eq!(note["code"], "witness-omitted", "{item}");
-        assert_eq!(note["details"]["test"], "0", "{item}");
-        assert_eq!(note["details"]["at"], "/value", "{item}");
+    assert_eq!(notes.len(), 1, "{item}");
+    assert_eq!(notes[0]["code"], "witnesses-beyond-limit", "{item}");
+    assert_eq!(notes[0]["details"]["kept"], "2", "{item}");
+    assert!(
+        notes[0]["details"]["found"]
+            .as_str()
+            .expect("a decimal witness count")
+            .parse::<u64>()
+            .expect("an unsigned witness count")
+            > 2,
+        "{item}"
+    );
+}
+
+/// Component boundary: real sampled witnesses cannot spell their scheduled
+/// operation against a different model's catalog. The original writer omits
+/// those witnesses and names each missing member, retaining the measured
+/// settlement. The source route itself supplies the matching catalog.
+#[trace("TC-3136", "FR-621-AC-15")]
+#[test]
+fn an_item_notes_each_witness_its_verdict_omits() {
+    use filament_semantic_value::catalog::Category;
+    use filament_semantic_value::selection::DefinitionRef;
+    use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
+    use fsl_replay::statistical::{
+        settle_statistical, StatisticalLimits, StatisticalMethod, StatisticalOutcome, SubjectLimits,
+    };
+
+    let world = World::new(&prob_world::link(CENSORED_LATE_CLAIM));
+    let mut outcome = check_statistical(
+        StatisticalRequest {
+            workers: 1,
+            subject: world.subject(),
+            claim: world.claim("Late"),
+            method: StatisticalMethod::Okamoto,
+            seed: 7,
+            sampler: DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1").unwrap(),
+            limits: StatisticalLimits::default(),
+            max_witnesses: 2,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+    )
+    .expect("the original native producer samples the claim");
+    let write = |outcome: &StatisticalOutcome| {
+        let subject = world.subject();
+        let settled = settle_statistical(
+            outcome,
+            SubjectLimits {
+                expansion: subject.simulation.expansion,
+                meter: &subject.simulation.meter,
+            },
+        )
+        .expect("the sampled outcome settles without a native construction failure");
+        let category = settled.category();
+        let terminal =
+            settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));
+        let wire = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(&terminal))
+            .expect("the native measured item serializes");
+        (category, wire)
+    };
+    let (original_category, mut original) = write(&outcome);
+    assert_eq!(original_category, Category::Violation);
+    assert_eq!(original["result"], "measured", "{original}");
+    assert_eq!(
+        original["verdict"]["witnesses"]
+            .as_array()
+            .expect("the native producer's written witnesses")
+            .len(),
+        2,
+        "{original}"
+    );
+
+    let matching = ModelSystem::new(world.subject().simulation).expect("the sampled model");
+    let matching_spelling = fsl_replay::SampledSpelling::new(&matching);
+    let other = World::new(&prob_world::health(
+        "self.healthy = not fault",
+        "true: 1, false: 1",
+        false,
+        "",
+    ));
+    let missing = ModelSystem::new(other.subject().simulation).expect("the other model");
+    let missing_spelling = fsl_replay::SampledSpelling::new(&missing);
+    let StatisticalOutcome::Completed(verdict) = &mut outcome else {
+        panic!("the original native run completed: {outcome:?}");
+    };
+    assert_eq!(verdict.witnesses.len(), 2);
+    let mut expected_notes = Vec::new();
+    for witness in &mut verdict.witnesses {
+        let held = witness
+            .wire
+            .as_ref()
+            .expect("the native producer spells its witness")
+            .as_ref()
+            .expect("the matching native catalog supplies every member");
+        assert_eq!(
+            &fsl_replay::sampled_witness_wire(witness, &matching_spelling)
+                .expect("the matching catalog spells the unchanged native witness"),
+            held
+        );
+        let unspelled = fsl_replay::sampled_witness_wire(witness, &missing_spelling)
+            .expect_err("the other catalog has no sampled send operation");
+        assert_eq!(unspelled.at, "/steps/0/scheduled");
+        expected_notes.push(json!({
+            "code": "witness-omitted",
+            "details": {"test": witness.test.to_string(),
+                "trace": witness.trace.to_string(), "at": "/steps/0/scheduled"},
+        }));
+        witness.wire = Some(Err(unspelled));
     }
+    let (omitted_category, mut omitted) = write(&outcome);
+    assert_eq!(omitted_category, original_category);
+    assert_eq!(omitted_category.exit_code(), original_category.exit_code());
+    assert_eq!(omitted["result"], "measured", "{omitted}");
+    assert_eq!(omitted["verdict"]["witnesses"], json!([]), "{omitted}");
+    let notes = omitted["notes"].as_array().expect("omission notes");
+    let omissions: Vec<_> = notes
+        .iter()
+        .filter(|note| note["code"] == "witness-omitted")
+        .cloned()
+        .collect();
+    assert_eq!(omissions, expected_notes);
+    assert_eq!(omissions.len(), 2);
+    let retained_notes = original["notes"].as_array().expect("the original cap note");
+    assert_eq!(retained_notes.len(), 1, "{original}");
+    assert_eq!(retained_notes[0]["code"], "witnesses-beyond-limit");
+    let mut all_notes = expected_notes;
+    all_notes.extend(retained_notes.iter().cloned());
+    assert_eq!(
+        notes, &all_notes,
+        "only genuine omission and cap notes are written"
+    );
+    for item in [&mut original, &mut omitted] {
+        item.as_object_mut()
+            .expect("an outcome item")
+            .remove("notes");
+        item["verdict"]
+            .as_object_mut()
+            .expect("the measured verdict")
+            .remove("witnesses");
+    }
+    assert_eq!(
+        omitted, original,
+        "all other record and identity members stay intact"
+    );
 }
 
 /// FR-741 request members and FR-203 budgets: an exact item's
@@ -2826,12 +3094,11 @@ fn on_each_profile_control_is_proved_with_its_ratio_certificate() {
     settles_no_instance("control", &none);
 }
 
-/// FR-875 "Instances": an empty instance set settles `no-instance` before
+/// "Instances": an empty instance set settles `no-instance` before
 /// the profile is admitted, so each out-of-profile form of TC-3211 over an
 /// empty `msgs` population is `no-instance`, not `unsupported`. No
 /// acceptance criterion states this precedence yet; the test is traced to
 /// the requirement.
-#[trace("FR-875")]
 #[test]
 fn on_each_empty_population_settles_no_instance_before_the_profile_boundary() {
     let exact = json!({"claim": "E", "probabilistic": {"evidence": "exact"}});
@@ -3051,11 +3318,11 @@ const ON_EACH_SAMPLED: &str = "probabilistic Sampled using ev on M under Even \
      with alpha 0.01, beta 0.01, indifference 0.05 \
      { probability >= 0.9 [ eventually[0,2] holds(k.delivered) ] }";
 
-/// FR-875 with FR-203: a model-admission stop while an on-each item reads
+/// with FR-203: a model-admission stop while an on-each item reads
 /// its instances is classified like any product-admission refusal, naming
 /// the exhausted resource, for statistical and exact evidence alike, and is
 /// never `failed`.
-#[trace("FR-875", "FR-203-AC-13")]
+#[trace("FR-203-AC-13")]
 #[test]
 fn on_each_admission_stop_is_not_an_internal_failure() {
     let claims = format!("{ON_EACH_SAMPLED}\n{}", on_each("rational(9, 10)"));
@@ -3094,9 +3361,9 @@ fn on_each_admission_stop_is_not_an_internal_failure() {
     }
 }
 
-/// FR-875 with FR-203: cancellation while a statistical on-each item reads
+/// with FR-203: cancellation while a statistical on-each item reads
 /// its instances keeps its cause and draws no sample.
-#[trace("FR-875", "FR-203-AC-13")]
+#[trace("FR-203-AC-13")]
 #[test]
 fn on_each_statistical_cancellation_keeps_its_cause() {
     use filament_exact::CancelCause;

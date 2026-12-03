@@ -169,6 +169,9 @@ pub enum SampledWitnessReplay {
 /// Why a witness is refused before it settles (FR-193 "Replay").
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum SampledWitnessRefusal {
+    /// The original native initial-domain construction failed physically.
+    #[error("{0:?}")]
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The provenance records no test of the witness's index.
     #[error("the provenance records no test {test}")]
     UnknownTest {
@@ -227,6 +230,7 @@ impl SampledWitnessRefusal {
     /// or another stop of the timed subject is a broken invariant.
     pub fn catalog_code(&self) -> Option<CatalogCode> {
         Some(match self {
+            Self::NativeConstruction(stop) => stop.cause,
             Self::UnknownTest { .. } | Self::UnknownInitial { .. } => INVALID_VALUE,
             Self::Draw(refusal) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Record(refusal)) => refusal_code(refusal),
@@ -301,9 +305,13 @@ pub fn replay_sampled_witness(
         let timed = replay.timed.ok_or(SampledWitnessRefusal::Read(
             WitnessReadStop::TimedUnsupported,
         ))?;
+        let initial_count = timed
+            .initial()
+            .map_err(SampledWitnessRefusal::NativeConstruction)?
+            .len();
         if usize::try_from(test.initial)
             .ok()
-            .is_none_or(|initial| initial >= timed.initial().len())
+            .is_none_or(|initial| initial >= initial_count)
         {
             return Err(SampledWitnessRefusal::UnknownInitial {
                 test: test.index,
@@ -344,9 +352,13 @@ pub fn replay_sampled_witness(
         }
         return Ok(SampledWitnessReplay::Reproduced);
     }
+    let initials = replay
+        .system
+        .try_initial()
+        .map_err(SampledWitnessRefusal::NativeConstruction)?;
     let start = usize::try_from(test.initial)
         .ok()
-        .and_then(|index| replay.system.initial().into_iter().nth(index))
+        .and_then(|index| initials.into_iter().nth(index))
         .ok_or(SampledWitnessRefusal::UnknownInitial {
             test: test.index,
             initial: test.initial,

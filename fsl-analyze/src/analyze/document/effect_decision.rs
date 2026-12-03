@@ -134,7 +134,10 @@ pub(crate) fn allocation_refusal(record: &AdmissionRecord) -> super::super::Refu
         .and_then(|value| value.parse().ok())
     {
         Some(requested) if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
-            super::super::Refusal::Allocation(requested)
+            super::super::Refusal::Allocation {
+                requested,
+                location: None,
+            }
         }
         _ => super::super::Refusal::Failed(super::super::items::BROKEN),
     }
@@ -602,6 +605,7 @@ impl SettledRun {
     /// Malformed selectors or canonical documents refuse the request; an internal
     /// projection fault is reported separately from a binding refusal.
     #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
+    #[implements("FR-621-AC-36")]
     pub fn bind_effect_decisions(
         &mut self,
         items: &[ItemSelection],
@@ -780,6 +784,7 @@ impl SettledRun {
         self.exit_code =
             Category::most_severe([self.exit_code, Category::Refusal.exit_code()]).unwrap_or(20);
         if self.exit_code == Category::Refusal.exit_code() {
+            self.category = Category::Refusal;
             self.document["category"] = Value::String(Category::Refusal.as_str().to_owned());
         }
         Ok(())
@@ -825,7 +830,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-259", "FR-1046-AC-7")]
+    #[trace("FR-1046-AC-7")]
     fn canonical_allocation_errors_retain_the_requested_bytes() {
         // Typed boundary projection, not a claim to force host OOM. These are
         // the exact shared-library failures at reader/classifier and encoder
@@ -857,11 +862,14 @@ mod tests {
         assert_eq!(replay.code().as_str(), "resource_exhausted");
         assert_eq!(replay.cause(), Some("allocation-failed"));
         let refusal = super::super::super::items::model_refusal(
-            &crate::model_check::ModelCheckRefusal::Admission(Box::new(allocation_failure(422))),
+            crate::model_check::ModelCheckRefusal::Admission(Box::new(allocation_failure(422))),
         );
         assert!(matches!(
             refusal,
-            super::super::super::Refusal::Allocation(422)
+            super::super::super::Refusal::Allocation {
+                requested: 422,
+                location: None
+            }
         ));
         let outcome = fsl_replay::OutcomeDocument::from_replay_refusal(&replay);
         assert_eq!(outcome.category().exit_code(), 22);
@@ -888,7 +896,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-259", "FR-277")]
     fn classifier_resource_denials_never_choose_an_ordinary_parser() {
         let bytes = br#"{"contract_version":"filament.effect-decision/v1"}"#;
         let error = quire_canonical::read_with_reservation(bytes, bytes.len() as u64, &mut Deny)
@@ -920,7 +927,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-259", "FR-1046-AC-7")]
+    #[trace("FR-1046-AC-7")]
     fn derived_encoder_caps_distinguish_noncanonical_input_from_invariants() {
         let document = quire_canonical::read(b"1e5", 3).unwrap();
         let error =

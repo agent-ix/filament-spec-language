@@ -1139,126 +1139,80 @@ pub fn check_component_key_package(
     Ok(())
 }
 
-/// The graphs a key's peer clause ids resolve against, one per entry of the
-/// key's `assumptions`, in that order: the graph of the package of the
-/// `components` entry whose `name` is the `component` of the peer guarantee
-/// the assumption names (FSpec FR-322 "Scope"), never the id's own `package`
-/// member. `peers` gives that package of each structural clause id.
-///
-/// # Errors
-///
-/// The message of the first assumption that names no peer guarantee or whose
-/// package has no graph.
-pub fn peer_graphs<'g>(
-    key: &serde_json::Value,
-    peers: &dyn Fn(&filament_exact::NodeKey) -> Option<&'g WireGraph>,
-) -> Result<Vec<&'g WireGraph>, String> {
-    let Some(serde_json::Value::Array(ids)) = key.pointer(ASSUMPTIONS) else {
-        return Ok(Vec::new());
+/// Check the slot indices against the owning declaration's derived vector.
+/// Equality also binds each index to that declaration's component guarantee,
+/// rather than resolving an integer in a package's semantic graph.
+#[implements("FR-530-AC-10", "FR-1044-AC-15")]
+fn check_component_assumptions(key: &serde_json::Value, expected: &[usize]) -> Result<(), String> {
+    let Some(carried) = key.pointer(ASSUMPTIONS) else {
+        return if expected.is_empty() {
+            Ok(())
+        } else {
+            Err("missing declaration-derived assumption slots".to_owned())
+        };
     };
-    ids.iter()
-        .map(|id| {
-            let node = fsl_foundation::node_wire::node_key_from_json(id)
-                .map_err(|error| error.to_string())?;
-            peers(&node).ok_or_else(|| format!("no graph for the assumption {id}"))
-        })
-        .collect()
+    let slots = carried
+        .as_array()
+        .ok_or("assumptions must be slot indices")?;
+    if slots.len() != expected.len() || !expected.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Err("assumptions differ from the declaration-derived slots".to_owned());
+    }
+    for (slot, expected) in slots.iter().zip(expected) {
+        if slot.as_u64().and_then(|slot| usize::try_from(slot).ok()) != Some(*expected) {
+            return Err("assumptions differ from the declaration-derived slots".to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// FSpec FR-322 "Scope": the structural form of the `component-guarantee`
 /// slot `key` of a `composition` item, whose node ids index `graph`, the
 /// graph of the package of the slot's component (`package`, `None` when the
 /// guarantee names no `components` entry). The check of the subject identity
-/// precedes the range check. `peers` holds the graph of each entry of the
-/// key's `assumptions`, in order ([`peer_graphs`] for the structural writer;
-/// the caller derives it from the declaration's own assumption set for a held
-/// key).
+/// precedes the range check. `assumptions` is the owning declaration's derived
+/// peer slot vector; those indices remain unchanged in either identity form.
 ///
 /// # Errors
 ///
 /// [`ComponentKeyRefusal`].
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
 pub fn component_key_structural(
     graph: &WireGraph,
     package: Option<&str>,
     key: &serde_json::Value,
-    peers: &[&WireGraph],
+    assumptions: &[usize],
 ) -> Result<serde_json::Value, ComponentKeyRefusal> {
     check_component_key_package(package, key)?;
-    let mut rest = key.clone();
-    let assumptions = rest.pointer_mut(ASSUMPTIONS).map(serde_json::Value::take);
-    let range = |at: &str, value: &serde_json::Value, graph: &WireGraph| {
-        let len = graph.keys().len();
-        match out_of_range_segment(value, len) {
-            Some((pointer, index)) => Err(ComponentKeyRefusal::IndexOutOfRange {
-                pointer: format!("{at}{pointer}"),
-                index,
-                len,
-            }),
-            None => Ok(()),
-        }
-    };
-    range("", &rest, graph)?;
-    let mut structural = graph
-        .structural_value(&rest)
-        .map_err(ComponentKeyRefusal::Unresolved)?;
-    if let Some(serde_json::Value::Array(ids)) = assumptions {
-        if ids.len() != peers.len() {
-            return Err(ComponentKeyRefusal::Unresolved(format!(
-                "{} assumptions for {} peer graphs",
-                ids.len(),
-                peers.len()
-            )));
-        }
-        let mut resolved = Vec::with_capacity(ids.len());
-        for (at, (id, peer)) in ids.iter().zip(peers).enumerate() {
-            range(&format!("{ASSUMPTIONS}/{at}"), id, peer)?;
-            resolved.push(
-                peer.structural_value(id)
-                    .map_err(ComponentKeyRefusal::Unresolved)?,
-            );
-        }
-        if let Some(slot) = structural.pointer_mut(ASSUMPTIONS) {
-            *slot = serde_json::Value::Array(resolved);
-        }
+    check_component_assumptions(key, assumptions).map_err(ComponentKeyRefusal::Unresolved)?;
+    let len = graph.keys().len();
+    if let Some((pointer, index)) = out_of_range_segment(key, len) {
+        return Err(ComponentKeyRefusal::IndexOutOfRange {
+            pointer,
+            index,
+            len,
+        });
     }
-    Ok(structural)
+    graph
+        .structural_value(key)
+        .map_err(ComponentKeyRefusal::Unresolved)
 }
 
 /// FSpec FR-322 "Scope": the document-held form of the `component-guarantee`
 /// key `key` (structural), its ids written against `graph`, the graph of the
-/// slot's component package. The ids of the subject's `assumptions` are the
-/// clauses of peer components, whose nodes `graph` does not hold: each is
-/// written against the matching entry of `peers` ([`peer_graphs`]).
+/// slot's component package. The subject's `assumptions` stay the owning
+/// declaration's derived peer slot indices, checked against `assumptions`.
 ///
 /// # Errors
 ///
 /// The message of the first id that has no held form.
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
 pub fn component_key_held(
     graph: &WireGraph,
     key: &serde_json::Value,
-    peers: &[&WireGraph],
+    assumptions: &[usize],
 ) -> Result<serde_json::Value, String> {
-    let mut rest = key.clone();
-    let assumptions = rest.pointer_mut(ASSUMPTIONS).map(serde_json::Value::take);
-    let mut held = graph.document_value(&rest)?;
-    if let Some(serde_json::Value::Array(ids)) = assumptions {
-        if ids.len() != peers.len() {
-            return Err(format!(
-                "{} assumptions for {} peer graphs",
-                ids.len(),
-                peers.len()
-            ));
-        }
-        let written = ids
-            .iter()
-            .zip(peers)
-            .map(|(id, peer)| peer.document_value(id))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(slot) = held.pointer_mut(ASSUMPTIONS) {
-            *slot = serde_json::Value::Array(written);
-        }
-    }
-    Ok(held)
+    check_component_assumptions(key, assumptions)?;
+    graph.document_value(key)
 }
 
 /// The pointer, in a `component-guarantee` key, of the subject's peer
@@ -2665,41 +2619,62 @@ mod tests {
             ))
         ));
     }
+}
 
-    /// FR-322 "Scope": a peer assumption id resolves in the graph of the
-    /// peer guarantee's component package, not the graph its own `package`
-    /// member names.
-    #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
-    #[test]
-    fn a_peer_assumption_id_resolves_in_the_peer_components_graph() {
+#[cfg(test)]
+mod component_slot_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn assumed_key() -> (WireGraph, serde_json::Value) {
         let own = WireGraph::of_package_value(&serde_json::json!({"semantic_graph": {"nodes": [
             {"node_id": {"package": "a", "path": ["g"], "ordinal": 0}}
         ]}}))
         .expect("graph");
-        // The peer's clause is owned by a third package but sits in the
-        // peer component's graph, beside the node it names as operand.
-        let peer = WireGraph::of_package_value(&serde_json::json!({"semantic_graph": {"nodes": [
-            {"node_id": {"package": "third", "path": ["h"], "ordinal": 0}},
-            {"node_id": {"package": "third", "path": ["set", {"node": 0}], "ordinal": 0}}
-        ]}}))
-        .expect("graph");
         let structural = serde_json::json!({"claim": {"node":
             {"package": "a", "path": ["g"], "ordinal": 0}},
-            "temporal": {"subject": {"identity": "a using m", "assumptions": [
-                {"package": "third", "ordinal": 0, "path": ["set",
-                    {"package": "third", "path": ["h"], "ordinal": 0}]}]}}});
-        let held = component_key_held(&own, &structural, &[&peer]).expect("held");
+            "temporal": {"subject": {"identity": "a using m", "assumptions": [3, 7]}}});
+        (own, structural)
+    }
+
+    /// Slot indices survive either identity form and are checked against
+    /// the declaration's vector, independently of semantic graph size.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn assumption_slot_indices_preserve_the_declaration_binding() {
+        let (own, structural) = assumed_key();
+        let held = component_key_held(&own, &structural, &[3, 7]).expect("held");
         assert_eq!(
-            held["temporal"]["subject"]["assumptions"][0]["path"][1],
-            serde_json::json!({"node": 0})
+            held["temporal"]["subject"]["assumptions"],
+            serde_json::json!([3, 7])
         );
         assert_eq!(
-            component_key_structural(&own, Some("a"), &held, &[&peer]).expect("resolves"),
+            component_key_structural(&own, Some("a"), &held, &[3, 7]).expect("resolves"),
             structural
         );
-        // The graph of the id's own `package` member is no graph for it.
-        assert!(component_key_held(&own, &structural, &[&own]).is_err());
-        // A peer count that differs from the assumption count has no form.
+    }
+
+    /// Both conversion directions refuse another declaration's vector and
+    /// values outside the strictly ascending integer-slot representation.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn malformed_assumption_slot_indices_are_refused() {
+        let (own, structural) = assumed_key();
+        assert!(component_key_held(&own, &structural, &[3, 8]).is_err());
         assert!(component_key_held(&own, &structural, &[]).is_err());
+        for malformed in [
+            serde_json::json!([7, 3]),
+            serde_json::json!([3, 3]),
+            serde_json::json!([-1, 7]),
+            serde_json::json!([3.0, 7]),
+            serde_json::json!(["3", 7]),
+            serde_json::json!(null),
+            serde_json::json!([{"package": "a", "path": ["g"], "ordinal": 0}, 7]),
+        ] {
+            let mut key = structural.clone();
+            key["temporal"]["subject"]["assumptions"] = malformed;
+            assert!(component_key_held(&own, &key, &[3, 7]).is_err());
+            assert!(component_key_structural(&own, Some("a"), &key, &[3, 7]).is_err());
+        }
     }
 }

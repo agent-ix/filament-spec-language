@@ -13,7 +13,7 @@ use fsl_eval::simulation::model::{
     ModelSimState, ModelSimulationRequest, ModelSystem, PredicateReading, TerminalClass,
     TimedSystem,
 };
-use fsl_eval::simulation::{StateKey, TransitionSystem};
+use fsl_eval::simulation::{StateKey, StateKeyMap, TransitionSystem};
 use fsl_route::deadlock::ObligationKind;
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedStatePredicate, HyperForm, PredicateRole,
@@ -22,7 +22,7 @@ use fsl_semantics::check::{
 
 use crate::bounds::ReplayLimits;
 use crate::certificate::zone_certificate::{
-    check_state_graph_certificate, CertificateItem, CertifiedItem, StateGraphCertificateDecision,
+    check_state_graph_certificate, CertifiedItem, StateGraphCertificateDecision,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use crate::execute::{recompile_with_temporal_selections, request_limits, ReplayRefusal};
@@ -93,6 +93,7 @@ pub fn replay_model_graph_with_cancel(
 /// [`replay_model_graph_with_temporal_selections`] with the caller's
 /// cancellation handle.
 #[implements("FR-170-AC-5", "FR-170-AC-7")]
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -269,7 +270,11 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             let over = graph_over(&system, claim, &evidence)?;
             let (verdict, decision) = check_state_graph_certificate(
                 ZoneCertificateRequest {
-                    simulation,
+                    subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
+                        ReplayRefusal::ModelGraphMismatch {
+                            member: "zone_subject",
+                        },
+                    )?,
                     model: &reading.model,
                     max_clocks: reading.max_clocks,
                     item: CertifiedItem::StateGraph {
@@ -278,12 +283,6 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
                     },
                 },
                 &certificate.obligation,
-                |obligation| match &obligation.kind {
-                    fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                        CertificateItem::StateGraph(occurrence)
-                    }
-                    _ => CertificateItem::Other,
-                },
                 certificate,
                 crate::CertificateCheckLimits::default(),
                 cancel,
@@ -377,6 +376,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
 ///
 /// [`ReplayRefusal`] as [`replay_model_graph`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-4")]
 pub fn replay_model_graph_from_package(
     wire: ReplayRequestWire,
     supply: crate::HandoffSupply<'_>,
@@ -420,9 +420,10 @@ pub fn replay_model_graph_from_package(
             .iter()
             .map(|artifact| artifact.bytes.len()),
     )?;
-    let packages =
-        fsl_semantics::model::intake::package_input(request.byte_provision().package_documents())
-            .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
+    let packages = fsl_semantics::model::intake::package_input_shared(
+        request.byte_provision().package_documents(),
+    )
+    .map_err(|refusal| ReplayRefusal::DomainPackages(Box::new(refusal)))?;
     // The request's own `i2.*` stage limits bound this read (FR-255).
     let read_limits = caller.spine.imports;
     let mut budget = read_limits
@@ -524,7 +525,11 @@ pub fn replay_model_graph_from_package(
             })?;
         let (_, decision) = check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation,
+                subject: crate::checked_subject(&simulation, Vec::new()).ok_or(
+                    ReplayRefusal::ModelGraphMismatch {
+                        member: "zone_subject",
+                    },
+                )?,
                 model: &timing.model,
                 max_clocks: timing.max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -533,12 +538,6 @@ pub fn replay_model_graph_from_package(
                 },
             },
             &certificate.obligation,
-            |obligation| match &obligation.kind {
-                fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence) => {
-                    CertificateItem::StateGraph(occurrence)
-                }
-                _ => CertificateItem::Other,
-            },
             certificate,
             crate::CertificateCheckLimits::default(),
             &Cancel::new(),
@@ -749,7 +748,10 @@ fn replay_claim_evidence<S>(
     let mut evaluated = Vec::new();
     let (settlement, closure_nodes, first_target) = match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            let initial_count = system.initial().len();
+            let initial_count = system
+                .try_initial()
+                .map_err(crate::model_check::replay::native_construction)?
+                .len();
             if paths.len() != initial_count {
                 return Err(refused(ModelTraceRefusal::InitialState {
                     index: paths.len(),
@@ -1321,7 +1323,9 @@ pub(super) fn replay_path(
     system: &ModelSystem<'_>,
     path: &ModelPath,
 ) -> Result<Vec<Position>, ReplayRefusal> {
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let state = initial.get(path.initial as usize).cloned().ok_or_else(|| {
         refused(ModelTraceRefusal::InitialState {
             index: path.initial as usize,
@@ -1342,7 +1346,9 @@ fn replay_graph_path(
             final_timed: None,
         });
     };
-    let initials = timed.initial();
+    let initials = timed
+        .initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let state = initials
         .get(path.initial as usize)
         .cloned()
@@ -1562,7 +1568,8 @@ fn explore_closure(
         )
         .map_err(|_| fault("state-graph-state-key"))?;
     let key = StateKey::from_canonical_bytes(bytes);
-    let mut seen = BTreeMap::from([(key.clone(), initial.clone())]);
+    let mut seen = StateKeyMap::default();
+    seen.insert(key.clone(), initial.clone());
     let mut queue = VecDeque::from([(key, initial.clone())]);
     let mut transitions = 0usize;
     while let Some((key, state)) = queue.pop_front() {

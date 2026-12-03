@@ -6424,7 +6424,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
 
     /// Only a missing type representation can be attributed to a function's
     /// parameter or result type; an unsupported body operation stays generic.
-    #[trace("FR-945", "TC-1333")]
+    #[trace("TC-1333")]
     #[test]
     fn unsupported_root_operation_is_not_a_function_result_type() {
         let operation = UnsupportedReason::MissingOperationProjection {

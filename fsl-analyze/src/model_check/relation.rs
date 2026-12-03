@@ -19,11 +19,13 @@ use fsl_replay::{
     HyperUndefined, ModelCheckLimit, ModelStep, ReachedLimit,
 };
 use fsl_semantics::check::CheckedModelRelation;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use super::check::{not_simulated, ModelCheckRefusal, BOUND_POSITIONS};
 use super::graph::{
-    retain, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+    retain_with_fingerprint, RetainedEdge, RetainedGraph, RetainedTransitionSystem,
+    StateRebuildError,
 };
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
@@ -40,10 +42,10 @@ impl TransitionSystem for RelationSystem<'_, '_> {
     type Key = ModelKey;
     type Finding = ModelFinding;
 
-    type InitialError = std::convert::Infallible;
+    type InitialError = ExpansionStop;
 
     fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        self.system.initial_states().to_vec().into_iter().map(Ok)
+        self.system.generated_initial()
     }
 
     fn key(&self, state: &Self::State) -> Self::Key {
@@ -91,6 +93,10 @@ pub struct ModelRelationCheckRequest<'a> {
     pub subjects: Vec<ModelSubject<'a>>,
     /// FR-126's graph budgets and FR-184's relation tuple budget.
     pub limits: fsl_replay::ModelCheckLimits,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// The S6a budget for each relation-body evaluation.
@@ -107,6 +113,10 @@ pub struct ModelRelationInput<'a> {
     pub subjects: Vec<ModelSubject<'a>>,
     /// Graph and tuple budgets.
     pub limits: fsl_replay::ModelCheckLimits,
+    /// Opt-in inexact identity for each subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Optional per-subject breadth-first search horizon.
     pub max_depth: Option<usize>,
     /// A fresh S6a budget for each body evaluation.
@@ -132,6 +142,18 @@ pub enum ModelRelationOutcome {
     Holds {
         /// Independently checkable reachable subject closures.
         certificate: fsl_replay::ProductClosureCertificate,
+        /// Search counts.
+        stats: ModelRelationStats,
+    },
+    /// Every tuple in a fingerprinted relation search closed without decisive
+    /// evidence; FR-126 forbids settling this inexact result as a proof.
+    FingerprintComplete {
+        /// Selected fingerprint width in bits.
+        fingerprint_bits: u8,
+        /// Exact run seed.
+        fingerprint_seed: [u8; 32],
+        /// Canonical key input occurrences across all subject graphs.
+        fingerprint_key_inputs: u64,
         /// Search counts.
         stats: ModelRelationStats,
     },
@@ -204,6 +226,7 @@ pub enum ModelRelationRefusal {
 ///
 /// [`ModelRelationRefusal`] when the request does not supply each checked
 /// execution's subject, or a subject cannot be admitted.
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 pub fn check_model_relation(
     request: ModelRelationCheckRequest<'_>,
     cancel: &Cancel,
@@ -212,6 +235,8 @@ pub fn check_model_relation(
         .map_err(ModelRelationRefusal::Fault)?;
     check_model_relation_input(
         ModelRelationInput {
+            fingerprint: request.fingerprint,
+            spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
             relation: &relation,
             evaluator: request.package,
             subjects: request.subjects,
@@ -228,6 +253,7 @@ pub fn check_model_relation(
 /// # Errors
 ///
 /// As [`check_model_relation`], without requiring a source package.
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 pub fn check_model_relation_input(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
@@ -276,11 +302,13 @@ pub fn check_model_relation_input(
             cancel,
         };
         let graph =
-            retain(
+            retain_with_fingerprint(
                 &relation_system,
                 request.limits.limits,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 request.max_depth,
+                request.fingerprint,
+                request.spill_memory_ceiling_bytes,
                 || cancel.poll() && cancel.cause().is_some(),
             )
             .map_err(|error| {
@@ -385,10 +413,7 @@ pub fn check_model_relation_input(
         return Ok(if let Some(depth) = bounded_depth {
             ModelRelationOutcome::BoundReached { depth, stats }
         } else {
-            ModelRelationOutcome::Holds {
-                certificate: certificate(&request, &graphs)?,
-                stats,
-            }
+            closed_outcome(&request, &graphs, stats)?
         });
     }
 
@@ -515,6 +540,8 @@ pub fn check_model_relation_input(
             fsl_eval::value::ModelRelationEvaluation::Refuted => {
                 let traces = relation_traces(
                     &graphs,
+                    &systems,
+                    cancel,
                     &execution_subjects,
                     &chosen,
                     executions,
@@ -534,6 +561,8 @@ pub fn check_model_relation_input(
             fsl_eval::value::ModelRelationEvaluation::Undefined(cause) => {
                 let traces = relation_traces(
                     &graphs,
+                    &systems,
+                    cancel,
                     &execution_subjects,
                     &chosen,
                     executions,
@@ -544,12 +573,12 @@ pub fn check_model_relation_input(
                     .iter()
                     .enumerate()
                     .map(|(index, edge)| {
-                        graphs[execution_subjects[index]]
-                            .state(edge.target)
-                            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
-                            .ok_or_else(|| {
-                                InternalFault::new("S6a", "relation-undefined-state-exists")
-                            })
+                        exact_state_key(
+                            &graphs[execution_subjects[index]],
+                            &systems[execution_subjects[index]],
+                            cancel,
+                            edge.target,
+                        )
                     })
                     .collect::<Result<_, _>>()
                     .map_err(ModelRelationRefusal::Fault)?;
@@ -586,11 +615,33 @@ pub fn check_model_relation_input(
     Ok(if let Some(depth) = bounded_depth {
         ModelRelationOutcome::BoundReached { depth, stats }
     } else {
-        ModelRelationOutcome::Holds {
-            certificate: certificate(&request, &graphs)?,
-            stats,
-        }
+        closed_outcome(&request, &graphs, stats)?
     })
+}
+
+#[implements("FR-126-AC-33")]
+fn closed_outcome(
+    request: &ModelRelationInput<'_>,
+    graphs: &[RelationGraph],
+    stats: ModelRelationStats,
+) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
+    if let Some(fingerprint) = request.fingerprint {
+        let fingerprint_key_inputs = graphs
+            .iter()
+            .map(RelationGraph::fingerprint_key_inputs)
+            .fold(0_u64, u64::saturating_add);
+        Ok(ModelRelationOutcome::FingerprintComplete {
+            fingerprint_bits: fingerprint.bits.get(),
+            fingerprint_seed: fingerprint.seed.bytes(),
+            fingerprint_key_inputs,
+            stats,
+        })
+    } else {
+        Ok(ModelRelationOutcome::Holds {
+            certificate: certificate(request, graphs)?,
+            stats,
+        })
+    }
 }
 
 fn advance_tuple(positions: &mut [usize], choices: &[Vec<usize>]) -> bool {
@@ -606,6 +657,8 @@ fn advance_tuple(positions: &mut [usize], choices: &[Vec<usize>]) -> bool {
 
 fn relation_traces(
     graphs: &[RelationGraph],
+    systems: &[ModelSystem<'_>],
+    cancel: &Cancel,
     execution_subjects: &[usize],
     chosen: &[&RetainedEdge<RelationTransition>],
     executions: &[(String, fsl_semantics::check::OperationKey)],
@@ -617,6 +670,8 @@ fn relation_traces(
         .map(|(index, edge)| {
             trace_to_edge(
                 &graphs[execution_subjects[index]],
+                &systems[execution_subjects[index]],
+                cancel,
                 edge,
                 &executions[index].0,
                 &aliases[index],
@@ -625,8 +680,11 @@ fn relation_traces(
         .collect()
 }
 
+#[implements("FR-126-AC-33", "FR-179-AC-2", "FR-179-AC-4")]
 fn trace_to_edge(
     graph: &RelationGraph,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
     last: &RetainedEdge<RelationTransition>,
     variable: &str,
     alias: &str,
@@ -652,16 +710,11 @@ fn trace_to_edge(
                         .transition(&edge)
                         .ok_or_else(|| InternalFault::new("S6a", "relation-edge-transition"))?;
                     results.push(transition.result.clone());
-                    graph
-                        .state(edge.target)
-                        .map(|target| {
-                            HyperStep::Model(ModelStep {
-                                transition: transition.transition.clone(),
-                                post_state: StateKey::from_canonical_bytes(target.key.clone()),
-                                delay: None,
-                            })
-                        })
-                        .ok_or_else(|| InternalFault::new("S6a", "relation-trace-target-exists"))
+                    Ok(HyperStep::Model(ModelStep {
+                        transition: transition.transition.clone(),
+                        post_state: exact_state_key(graph, system, cancel, edge.target)?,
+                        delay: None,
+                    }))
                 })
                 .collect::<Result<_, _>>()?;
             return Ok(HyperTrace {
@@ -696,6 +749,26 @@ fn trace_to_edge(
     }
 }
 
+#[implements("FR-126-AC-33", "FR-179-AC-2", "FR-179-AC-4")]
+fn exact_state_key(
+    graph: &RelationGraph,
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    id: super::ProductStateId,
+) -> Result<StateKey, InternalFault> {
+    let retained_system = RelationSystem { system, cancel };
+    let state = graph
+        .state_at(&retained_system, id)
+        .map_err(|_| InternalFault::new("S6a", "relation-state-reconstructs"))?;
+    system
+        .state_key(
+            &state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .map(|(_, key)| key)
+        .map_err(|_| InternalFault::new("S6a", "relation-state-key-encodes"))
+}
+
 /// Write only the retained evidence; the independent checker recomputes it.
 fn certificate(
     request: &ModelRelationInput<'_>,
@@ -706,7 +779,15 @@ fn certificate(
         let mut states: Vec<_> = graph
             .states()
             .iter()
-            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+            .map(|state| {
+                StateKey::from_canonical_bytes(
+                    state
+                        .key
+                        .as_ref()
+                        .expect("relation retains exact keys")
+                        .clone(),
+                )
+            })
             .collect();
         states.sort();
         let mut executions = Vec::new();
@@ -738,7 +819,15 @@ fn certificate(
                     let state_key = |id| {
                         graph
                             .state(id)
-                            .map(|state| StateKey::from_canonical_bytes(state.key.clone()))
+                            .map(|state| {
+                                StateKey::from_canonical_bytes(
+                                    state
+                                        .key
+                                        .as_ref()
+                                        .expect("relation retains exact keys")
+                                        .clone(),
+                                )
+                            })
                             .ok_or_else(|| {
                                 ModelRelationRefusal::Fault(InternalFault::new(
                                     "EN-1",

@@ -21,7 +21,9 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, CancelCause, Meter, Undefined};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_analyze::model_check::{HyperRefusal, ModelCheckRefusal};
+use fsl_analyze::model_check::{
+    FingerprintBits, FingerprintOptions, FingerprintSeed, HyperRefusal, ModelCheckRefusal,
+};
 use fsl_eval::hyper::{BodySense, HyperInputs, HyperLetters, HyperProduct, Property};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
@@ -210,7 +212,12 @@ impl<'w> Expansions<'w> {
     }
 
     fn initial(&self, index: usize) -> Rc<Node> {
-        self.node(self.system.initial_states()[index].clone())
+        self.node(
+            self.system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[index]
+                .clone(),
+        )
     }
 
     fn successors(&self, node: &Node) -> Edges {
@@ -509,7 +516,7 @@ fn sampled_witnesses_name_their_walk_by_seed_and_trace_index() {
 
 /// FR-169-AC-13 (TC-1198): `settle_existential` independently checks the
 /// product-closure certificate and replays each lasso before proving HP-5.
-#[trace("TC-1198", "FR-169-AC-13")]
+#[trace("TC-1198", "FR-169-AC-13", "FR-126-AC-33")]
 #[test]
 fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
@@ -551,6 +558,30 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
         }
     );
     assert!(settled.evidence.is_some());
+
+    let seed = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
+    let fingerprinted = world
+        .run_single_fingerprinted(
+            limits,
+            FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            },
+            None,
+        )
+        .expect("the fingerprint run is not refused");
+    let [fingerprinted_instance] = fingerprinted.instances.as_slice() else {
+        panic!("one instance");
+    };
+    assert_eq!(
+        fingerprinted_instance.stats.product_states,
+        instance.stats.product_states
+    );
+    let fingerprinted_settled = settle_instance(&world, fingerprinted_instance, limits);
+    assert_eq!(fingerprinted_settled.record.label, settled.record.label);
+    assert_eq!(fingerprinted_settled.record.basis, settled.record.basis);
+    assert_eq!(fingerprinted_settled.record.value, settled.record.value);
+    assert!(fingerprinted_settled.evidence.is_some());
 
     let mut missing_successor = instance.clone();
     let certificate = missing_successor.certificate.as_mut().expect("certificate");
@@ -669,6 +700,59 @@ fn an_unreachable_output_traps_the_first_initial_state() {
             }
         );
     }
+}
+
+/// FR-126-AC-33: an HP-5 clean no-witness search is inconclusive under
+/// fingerprint identity and reports its collision-bound inputs.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn a_clean_fingerprinted_hp5_no_witness_run_is_inconclusive() {
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &STARTS,
+        &clause("", "eventually holds(v.l @ b != v.l @ b)"),
+    );
+    let seed = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
+    let result = world
+        .run_single_fingerprinted(
+            unsampled(),
+            FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            },
+            None,
+        )
+        .expect("the fingerprint run completes");
+    let [instance] = result.instances.as_slice() else {
+        panic!("one object binding");
+    };
+    assert!(matches!(
+        instance.outcome,
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits: 64,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } if fingerprint_seed == [0x22; 32] && fingerprint_key_inputs > 0
+    ));
+    let settled = settle_instance(&world, instance, unsampled());
+    assert_eq!(settled.record.label, ResultLabel::Inconclusive);
+    assert_eq!(settled.record.basis, SettlementBasis::Unsettled);
+    assert_eq!(
+        settled.record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: 64,
+            fingerprint_seed: [0x22; 32],
+            fingerprint_key_inputs: match instance.outcome {
+                ExistentialOutcome::FingerprintComplete {
+                    fingerprint_key_inputs,
+                    ..
+                } => fingerprint_key_inputs,
+                _ => unreachable!("the fingerprint outcome was checked above"),
+            },
+        })
+    );
+    assert!(settled.evidence.is_none());
 }
 
 /// The trap names the first initial state in subject order whose part is

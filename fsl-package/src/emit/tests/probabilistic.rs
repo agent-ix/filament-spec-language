@@ -2581,10 +2581,10 @@ fn claim_stated(name: &str, confidence: &str, body: &str) -> String {
     format!("probabilistic {name} using ev on Config under Steady on origin {confidence} {body}")
 }
 
-fn projected_bounded_claim(
+fn read_bounded_claim(
     body: &str,
     profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
-) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
+) -> (Read, Emission, OccurrenceKey) {
     let statement = claim_stated("Bounded", "", body);
     let package = claims_package(&[STEADY, &statement]);
     let claim = package.graph().probabilistic_model().claims()[0]
@@ -2609,9 +2609,17 @@ fn projected_bounded_claim(
     evidence
         .insert_domain_package_document(package_identity(document), document)
         .unwrap();
-    let limits = V2ReadLimits::fixture();
-    let (admitted, _) = admitted_of(read_v2(&bytes, library(), limits, &evidence));
-    let mut budget = limits.native_join_budget();
+    let read = read_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence);
+    (read, emission, claim)
+}
+
+fn projected_bounded_claim(
+    body: &str,
+    profiles: Option<&[fsl_semantics::check::TemporalProfile]>,
+) -> Result<fsl_semantics::check::PackageProbabilityClaimForm, crate::BareClauseRefusal> {
+    let (read, emission, claim) = read_bounded_claim(body, profiles);
+    let (admitted, _) = admitted_of(read);
+    let mut budget = V2ReadLimits::fixture().native_join_budget();
     let identities = emission.identity_rows(&admitted, &mut budget).unwrap();
     let bare = crate::BarePackage::new(&admitted)
         .with_supply(
@@ -2707,6 +2715,8 @@ fn a_measure_event_reads_its_profile_and_preserves_missing_or_ambiguous_profiles
 #[trace("FR-940-AC-39")]
 #[test]
 fn a_long_run_claim_retains_its_selected_event_position_profile() {
+    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode};
+    use fsl_foundation::diagnostic::Locus;
     use fsl_semantics::check::TemporalProfile::{
         EventPositionFalseExtension, InfiniteTrace, Timed,
     };
@@ -2716,19 +2726,45 @@ fn a_long_run_claim_retains_its_selected_event_position_profile() {
         claim.profile.identity(),
         EventPositionFalseExtension.identity()
     );
-    for profiles in [
-        &[][..],
-        &[Timed][..],
-        &[EventPositionFalseExtension, InfiniteTrace][..],
-    ] {
+    let pointer = "/semantic_graph/nodes/1/body/temporal_profile";
+    for profiles in [&[][..], &[Timed][..]] {
+        let (read, emission, _) = read_bounded_claim(body, Some(profiles));
+        let emitted = wire(&emission);
+        assert_eq!(
+            claim_named(&emitted, "Bounded")["body"]["temporal_profile"],
+            serde_json::to_value(profile_definition(EventPositionFalseExtension)).unwrap(),
+            "the claim retains its source-selected profile"
+        );
+        let Read::Refused(crate::V2ReadRefusal::Envelope { refusal, locus }) = read else {
+            panic!("the strict reader must refuse the unselected claim profile: {read:?}");
+        };
+        assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
+        assert_eq!(
+            refusal.cause,
+            Some(CheckedPackageRefusalCause::OperationLawUnselected)
+        );
+        assert_eq!(
+            refusal
+                .loci
+                .first()
+                .and_then(|location| location.path.as_ref())
+                .map(|path| path.as_str()),
+            Some(pointer)
+        );
         assert!(matches!(
-            projected_bounded_claim(body, Some(profiles)),
-            Err(crate::BareClauseRefusal::Pending {
-                fact: "probabilistic-measure-profile",
-                ..
-            })
+            locus.as_deref(),
+            Some(Locus::Artifact { pointer: actual, .. }) if actual.as_str() == pointer
         ));
     }
+    // Both lock selections admit the claim's profile; projection still requires
+    // one global temporal profile.
+    assert!(matches!(
+        projected_bounded_claim(body, Some(&[EventPositionFalseExtension, InfiniteTrace])),
+        Err(crate::BareClauseRefusal::Pending {
+            fact: "probabilistic-measure-profile",
+            ..
+        })
+    ));
 }
 
 /// The path of the claim `name` after its `form` binding, each text segment
@@ -3471,7 +3507,7 @@ fn spelling(value: &filament_exact::Rational) -> String {
 /// body is located in a declared function. A scalar application it shares with
 /// a declared function must not refuse the package: the declared function's
 /// record names the ordinal its own visit takes.
-#[trace("FR-825-AC-11", "FR-740-AC-1")]
+#[trace("FSpec-FR-825-AC-11", "FR-740-AC-1")]
 #[test]
 fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
     let package = reward_package(
@@ -3484,7 +3520,7 @@ fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
     };
 }
 
-/// FSpec FR-322 "Expression occurrence ordinals": a use in a model operation
+/// FSpec "Expression occurrence ordinals": a use in a model operation
 /// clause (no function owner, so no walk reaches it) of an application a
 /// function also uses follows the walk's visits: the function's record names
 /// ordinal 0, the node's region at that ordinal is the function's use, and the
@@ -3492,7 +3528,7 @@ fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
 /// function's use first here, so this pins the invariant the renumbering keeps
 /// (it also holds without it); `a_reward_body_sharing_...` is the case that
 /// needs the renumbering.
-#[trace("FR-825-AC-11", "FR-322")]
+#[trace("FSpec-FR-825-AC-11")]
 #[test]
 fn a_clause_use_of_a_shared_application_follows_the_functions_visit() {
     let package = reward_package(

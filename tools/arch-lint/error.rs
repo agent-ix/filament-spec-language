@@ -4,25 +4,36 @@ use std::{fmt, io, path::Path};
 
 /// The error classification.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum Code {
+pub enum Code {
+    /// Invalid command-line input.
     Usage,
+    /// Invalid authoritative layering policy.
+    LayeringPolicy,
+    /// A filesystem or process operation failed.
     Io,
+    /// Cargo could not resolve the supplied workspace.
     CargoMetadata,
+    /// Cargo metadata did not have the expected shape.
     InvalidMetadata,
     /// FR-060 T12-G's scan (`#[cfg(test)]` exclusion, token
     /// matching, enclosing-function resolution) could not parse or tokenize
     /// a source file as Rust.
     SourceParse,
+    /// A recursion candidate is unclassified or its allowance is invalid.
+    RecursionScan,
 }
 
 impl Code {
-    pub(crate) fn as_str(self) -> &'static str {
+    /// Stable diagnostic code.
+    pub fn as_str(self) -> &'static str {
         match self {
             Self::Usage => "usage",
+            Self::LayeringPolicy => "layering-policy",
             Self::Io => "io",
             Self::CargoMetadata => "cargo-metadata-failed",
             Self::InvalidMetadata => "invalid-metadata",
             Self::SourceParse => "source-parse-failed",
+            Self::RecursionScan => "recursion-scan",
         }
     }
 }
@@ -33,38 +44,45 @@ impl fmt::Display for Code {
     }
 }
 
+/// A classified architecture-check failure.
 #[derive(Debug, thiserror::Error)]
 #[error("{code}: {message}")]
-pub(crate) struct Error {
-    pub(crate) code: Code,
+pub struct Error {
+    /// Machine-readable failure category.
+    pub code: Code,
     message: Box<str>,
 }
 
 impl Error {
-    pub(crate) fn new(code: Code, message: impl Into<Box<str>>) -> Self {
+    /// Construct a diagnostic with its stable category.
+    pub fn new(code: Code, message: impl Into<Box<str>>) -> Self {
         Self {
             code,
             message: message.into(),
         }
     }
 
-    pub(crate) fn io(path: &Path, source: io::Error) -> Self {
+    /// Add the affected path to an I/O failure.
+    pub fn io(path: &Path, source: io::Error) -> Self {
         Self::new(Code::Io, format!("{source} ({})", path.display()))
     }
 
-    pub(crate) fn source_parse(path: &Path, source: impl fmt::Display) -> Self {
+    /// Add the affected file to a Rust parsing failure.
+    pub fn source_parse(path: &Path, source: impl fmt::Display) -> Self {
         Self::new(Code::SourceParse, format!("{source} ({})", path.display()))
     }
 
     /// Distinguish usage/environment failure from a reported architecture
     /// violation. `run` decides the violation exit code (1) itself; this
     /// covers only the errors that stop the tool before it can report.
-    pub(crate) fn exit_code(&self) -> u8 {
+    pub fn exit_code(&self) -> u8 {
         match self.code {
-            Code::Usage => 2,
+            Code::RecursionScan => 1,
+            Code::Usage | Code::LayeringPolicy => 2,
             Code::Io | Code::CargoMetadata | Code::InvalidMetadata | Code::SourceParse => 3,
         }
     }
 }
 
-pub(crate) type Result<T> = std::result::Result<T, Error>;
+/// Result of an architecture check.
+pub type Result<T> = std::result::Result<T, Error>;

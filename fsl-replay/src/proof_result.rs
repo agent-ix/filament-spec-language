@@ -52,8 +52,8 @@ pub use cross_check::{
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
-    read_first_party_solver_basis, read_plugin_assignments, read_plugin_basis,
-    read_plugin_certification, read_plugin_hybrid_counterexample,
+    read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
+    read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
@@ -924,10 +924,11 @@ pub enum UnavailabilityCause {
         /// The scaled total.
         total: Integer,
     },
-    /// A free delay raced in a timed statistical sample (FR-254).
+    /// A free delay is not stochastic for an exact EN-5 claim or races in a
+    /// timed statistical sample.
     NotStochastic {
-        /// The canonical timed-state key.
-        state: fsl_eval::simulation::StateKey,
+        /// The canonical timed-state or exact digital product key.
+        state: NotStochasticState,
         /// The typed transition identity whose delay is free.
         identity: filament_semantic_value::model_transition::ModelTransition,
     },
@@ -986,6 +987,15 @@ pub enum UnavailabilityCause {
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
     ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
+}
+
+/// The state key carried by the existing `not-stochastic` cause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NotStochasticState {
+    /// FR-254's canonical timed model-state key.
+    Model(fsl_eval::simulation::StateKey),
+    /// FR-203-AC-17's canonical EN-5 digital product key.
+    Product(crate::ProbabilityProductKey),
 }
 
 /// One wire failure in FR-220's `WeakAccessShape.failures` list.
@@ -1195,6 +1205,16 @@ pub enum InconclusiveCause {
     UndecidedSuccessor,
     /// The subject supplies no initial state.
     NoInitialState,
+    /// FR-126-AC-33: inexact fingerprint exploration completed without a
+    /// candidate, so this collision-risk bound cannot establish a proof.
+    FingerprintCollisionBound {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A liveness lasso exists only after memory-origin fairness constraints
     /// are omitted. It is diagnostic evidence, never a refutation or proof.
     RefutedIgnoringConstraints,
@@ -1572,6 +1592,7 @@ impl InconclusiveCause {
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
             Self::UndecidedSuccessor => "undecided-successor",
             Self::NoInitialState => "no-initial-state",
+            Self::FingerprintCollisionBound { .. } => "fingerprint-collision-bound",
             Self::RefutedIgnoringConstraints => "refuted-ignoring-constraints",
             Self::NoInstance => "no-instance",
             Self::TemporalPending => "pending",
@@ -1622,6 +1643,7 @@ impl InconclusiveCause {
             | Self::HypothesesNotEstablished { .. }
             | Self::UndecidedSuccessor
             | Self::NoInitialState
+            | Self::FingerprintCollisionBound { .. }
             | Self::RefutedIgnoringConstraints
             | Self::NoInstance
             | Self::TemporalPending
@@ -1745,12 +1767,28 @@ pub enum TerminalValue {
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
     Failed,
+    /// FR-331's provider-defined failure while reading or writing model-check
+    /// spill storage.
+    SpillStorageFailed(SpillStorageFailure),
     /// FR-291: a `failed` result whose cause is a plugin-run failure.
     ToolFailed(ToolFailure),
     /// FR-192: a completed statistical run's `measured` result, on its own
     /// axis with no truth and no basis; never proof evidence (ADR-024
     /// SV-1, SV-10).
     Measured(Box<StatisticalVerdict>),
+}
+
+/// FR-331's stable cause for a model-check scratch-store failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpillStorageFailure {
+    /// The affected frontier or seen set.
+    pub store: &'static str,
+    /// The failed create/read/write/flush/verify/close/remove operation.
+    pub operation: &'static str,
+    /// Stable platform-neutral storage error category.
+    pub category: &'static str,
+    /// The affected segment, if the operation names one.
+    pub segment: Option<u64>,
 }
 
 impl ReportedInconclusiveCause {
@@ -1809,7 +1847,9 @@ impl TerminalValue {
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) => Category::Incomplete,
-            Self::Failed | Self::ToolFailed(_) => Category::InternalFailure,
+            Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
+                Category::InternalFailure
+            }
             // FR-192 (ADR-024 RU-2): a rejected measurement fails the
             // pipeline as a violation does.
             Self::Measured(verdict) => match verdict.decision {
@@ -1847,6 +1887,7 @@ impl TerminalValue {
             | Self::Unsupported(_)
             | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
         }
@@ -1907,6 +1948,7 @@ impl TerminalValue {
             | Self::Declined { .. }
             | Self::Unsupported(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
             Self::Incomplete(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
@@ -2640,17 +2682,28 @@ impl TerminalRecord {
 
     /// FR-259 B6: an allocator stop, carrying its requested byte count and
     /// no configured setting or bound. This is not a semantic replay refusal.
+    #[implements("FR-286-AC-43")]
     pub fn allocation_failed(
         request_index: RequestIndex,
         backend: BackendId,
         requested: usize,
     ) -> Self {
+        Self::allocation_failed_with_location(request_index, backend, requested, None)
+    }
+
+    /// Preserve a physical allocation failure's actual native point, when owned.
+    #[implements("FR-286-AC-43")]
+    pub fn allocation_failed_with_location(
+        request_index: RequestIndex,
+        backend: BackendId,
+        requested: usize,
+        location: Option<&filament_semantic_value::location::ExpressionLocation>,
+    ) -> Self {
         Self::incomplete(request_index, backend, IncompleteCause::ResourceExhausted)
             .with_diagnostic(Some(fsl_foundation::diagnostic::ALLOCATION_FAILED))
-            .with_diagnostic_detail(serde_json::Map::from_iter([(
-                "requested".to_owned(),
-                serde_json::Value::String(requested.to_string()),
-            )]))
+            .with_diagnostic_detail(crate::outcome::native_allocation_details(
+                requested, location,
+            ))
     }
 
     /// Build a failed record with the producing backend identity.
@@ -2687,6 +2740,19 @@ impl TerminalRecord {
         diagnostic: CatalogCode,
     ) -> Self {
         Self::failed(request_index, backend).with_diagnostic(Some(diagnostic))
+    }
+
+    /// Build a failed record with FR-331's typed spill-storage cause.
+    pub fn spill_storage_failed(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: SpillStorageFailure,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::SpillStorageFailed(cause),
+        )
     }
 
     /// The record of a settled state-graph instance (FR-169) produced by
@@ -3347,11 +3413,11 @@ mod tests {
             None
         );
     }
-    /// FR-235 V-8, cause only: an item the request writer disposed
+    /// V-8, cause only: an item the request writer disposed
     /// `PunctualInterval` maps to the `punctual-interval` cause with basis
     /// `unavailable` and category `unsupported`. No settlement path exists
     /// yet, so this backs no acceptance criterion.
-    #[trace("TC-690", "FR-235")]
+    #[trace("TC-690")]
     #[test]
     fn a_punctual_item_settles_unsupported_naming_the_interval() {
         let span = fsl_foundation::Span { start: 4, end: 16 };

@@ -45,7 +45,7 @@ pub struct FenceDiagnostic {
     pub original_regions: Vec<OutcomeLocus>,
 }
 
-/// One checked Quire fence, in inventory and document order.
+/// One checked Filament fence, in inventory and document order.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FenceResult {
     /// Position in the report's ordered fence list.
@@ -65,10 +65,10 @@ pub struct FenceResult {
     pub diagnostics: Vec<FenceDiagnostic>,
 }
 
-/// The ordered results of checking every `quire` fence in an inventory.
+/// The ordered results of checking every `filament` fence in an inventory.
 #[derive(Clone, Debug, Eq, PartialEq, serde::Serialize)]
 pub struct FenceReport {
-    /// One entry per Quire fence.
+    /// One entry per Filament fence.
     pub fences: Vec<FenceResult>,
 }
 
@@ -82,7 +82,7 @@ pub enum QuireFenceCheckCause {
     #[error("artifact source refused: {0}")]
     Source(#[source] Box<Diagnostic>),
     /// Quire extraction or verified source-map construction failed.
-    #[error("Quire fence extraction failed: {0}")]
+    #[error("Filament fence extraction failed: {0}")]
     Extraction(#[source] Box<fsl_source::Error>),
     /// Quire could not construct its explicit context for the supplied artifact.
     #[error("Quire context is invalid: {0}")]
@@ -109,7 +109,7 @@ impl QuireFenceCheckCause {
     }
 }
 
-/// Check every Quire fence as an invariant over the package built from the same
+/// Check every Filament fence as an invariant over the package built from the same
 /// explicit inventory. One refused body does not stop later fences.
 #[implements(
     "FR-355-AC-1",
@@ -120,7 +120,8 @@ impl QuireFenceCheckCause {
     "FR-355-AC-6",
     "FR-355-AC-7",
     "FR-355-AC-8",
-    "FR-355-AC-9"
+    "FR-355-AC-9",
+    "FR-355-AC-10"
 )]
 pub fn check_fences(
     request: &FenceCheckRequest<'_>,
@@ -212,7 +213,7 @@ pub fn check_fences(
                 );
                 let identity = SourceIdentity::new(
                     artifact.identity.authority.clone(),
-                    format!("{}#quire-{}", artifact.identity.identity, index + 1),
+                    format!("{}#filament-{}", artifact.identity.identity, index + 1),
                 );
                 let parsed = match super::parse(
                     &ParseRequest {

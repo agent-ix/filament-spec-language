@@ -316,6 +316,7 @@ impl CheckMeter<'_> {
 /// [`PlanStopCause`] when `max_check_work`, the evaluation meter or a
 /// cancellation stops the check before a verdict.
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-262-AC-14")]
 pub(crate) fn check<R: PlanRules>(
     system: &ModelSystem<'_>,
     rules: &mut R,
@@ -333,7 +334,12 @@ pub(crate) fn check<R: PlanRules>(
     let reject = |rule, entry| Ok(CertificateOutcome::Rejected { rule, entry });
     let entries = &certificate.entries;
     // Rule `initial`: entry 0 is the initial node.
-    let Some(start) = system.initial().into_iter().next() else {
+    let Some(start) = system
+        .try_initial()
+        .map_err(|stop| super::stop_cause(super::RuleStop::NativeConstruction(stop)))?
+        .into_iter()
+        .next()
+    else {
         return reject(CertificateRule::Initial, 0);
     };
     let Some(start_admissible) = invariants_hold(system, &start)? else {
@@ -544,8 +550,14 @@ pub(crate) fn check<R: PlanRules>(
                             });
                             Control::Stop
                         }
-                        ClauseOutcome::FamilyIncomplete(cause) => {
-                            denied = Some(PlanStopCause::FamilySemanticIncomplete(cause.clone()));
+                        ClauseOutcome::FamilyIncomplete(_) => {
+                            denied = super::family_incomplete_stop(outcome);
+                            Control::Stop
+                        }
+                        original @ ClauseOutcome::Allocation { .. } => {
+                            denied = Some(PlanStopCause::NativeFailure(
+                                super::PlanSearchError::NativeEvaluation(original),
+                            ));
                             Control::Stop
                         }
                         ClauseOutcome::KernelRefused(_)
@@ -803,6 +815,7 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 /// Re-derive one probabilistic entry's fixed actions and complete weighted
 /// successor scenarios independently of search (FSpec FR-809).
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
 ) -> Result<bool, PlanStopCause> {
@@ -824,15 +837,19 @@ fn check_probabilistic_successors<R: PlanRules>(
         Err(super::distribution::AdvanceError::Expansion(stop)) => {
             return Err(match super::expansion_stop(stop, system) {
                 super::Stop::Cause(cause) => cause,
-                super::Stop::Error(_) | super::Stop::Negative(_) => PlanStopCause::LimitReached {
-                    limit: "model-expansion",
-                    value: 0,
-                    setting: "model-expansion".to_owned(),
-                },
+                super::Stop::Error(error) => PlanStopCause::NativeFailure(error),
+                super::Stop::Negative(_) => {
+                    PlanStopCause::NativeFailure(super::PlanSearchError::Expansion(stop))
+                }
             });
         }
+        Err(super::distribution::AdvanceError::NativeEvaluation(original)) => {
+            return Err(PlanStopCause::NativeFailure(
+                super::PlanSearchError::NativeEvaluation(original),
+            ));
+        }
         Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-            return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+            return Err(PlanStopCause::from_family_incomplete(cause));
         }
         Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
             if let Some(clause) = clause {
@@ -871,17 +888,19 @@ fn check_probabilistic_successors<R: PlanRules>(
             Err(super::distribution::AdvanceError::Expansion(stop)) => {
                 return Err(match super::expansion_stop(stop, system) {
                     super::Stop::Cause(cause) => cause,
-                    super::Stop::Error(_) | super::Stop::Negative(_) => {
-                        PlanStopCause::LimitReached {
-                            limit: "model-expansion",
-                            value: 0,
-                            setting: "model-expansion".to_owned(),
-                        }
+                    super::Stop::Error(error) => PlanStopCause::NativeFailure(error),
+                    super::Stop::Negative(_) => {
+                        PlanStopCause::NativeFailure(super::PlanSearchError::Expansion(stop))
                     }
                 });
             }
+            Err(super::distribution::AdvanceError::NativeEvaluation(original)) => {
+                return Err(PlanStopCause::NativeFailure(
+                    super::PlanSearchError::NativeEvaluation(original),
+                ));
+            }
             Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-                return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+                return Err(PlanStopCause::from_family_incomplete(cause));
             }
             Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
                 if let Some(clause) = clause {
@@ -1398,7 +1417,8 @@ mod tests {
         })
         .expect("the model system admits");
         let initial = system
-            .initial()
+            .try_initial()
+            .expect("the initial states construct")
             .into_iter()
             .next()
             .expect("one initial state");

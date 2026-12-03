@@ -4,17 +4,17 @@ use crate::prob_world::{self, World};
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::source_value_support::source_color;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Undefined, Value};
-use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_analyze::analyze::{analyze_items, claim_binding, exact_probabilistic_item, Engines};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError, ExactProbLimits,
-    ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit, ModelCheckLimits,
-    ProbabilisticCounterexample, ProbabilisticValueSchema, ProbabilityUndefinedWitness,
-    ProbabilityWitnessError, ProbabilityWitnessReplay, TerminalValue, UndefinedEvaluation,
-    UndefinedLocus, UndefinedSite,
+    probabilistic_undefined_wire, probabilistic_wire, CounterexampleWireError,
+    ExactProbLimits, ExactProbabilityGraphError, IncompleteCause, ModelCheckLimit,
+    ModelCheckLimits, ProbabilisticCounterexample, ProbabilisticValueSchema,
+    ProbabilityUndefinedWitness, ProbabilityWitnessError, ProbabilityWitnessReplay,
+    TerminalValue, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_semantics::check::EnumBinding;
 use ix_trace_rs::trace;
@@ -269,40 +269,34 @@ fn randomized_scheduler_entry_without_a_fairness_set_has_no_token() {
     }
 }
 
-/// FR-202-AC-11 (TC-637): this path-set replay profile refuses more than one
-/// initial state or more than one claim binding without producing a token.
-#[trace("TC-637", "FR-202-AC-11")]
+/// FR-202-AC-48 (TC-637): replay selects the refuting start by its complete
+/// initial product key.
+#[trace("TC-637", "FR-202-AC-48")]
 #[test]
-fn multiple_initials_and_instances_are_unsupported_without_a_token() {
+fn path_set_replay_selects_one_failing_initial() {
     let model = prob_world::link(CLAIMS);
-    let world = World::new(&model);
-    let witness = evidence(&world, "TooMuch");
-
     let mut delivered = model.initial.clone();
     delivered["delivered"] = serde_json::json!({"boolean": true});
     let multiple_initials = World::with_initials(&model, &[model.initial.clone(), delivered]);
+    let witness = evidence(&multiple_initials, "TooMuch");
+    assert!(mass(replay(
+        &multiple_initials,
+        &witness,
+        &ExactProbLimits::default(),
+        &Cancel::new()
+    )) > ratio(1, 2));
+}
+
+/// FR-202-AC-48 (TC-637): path-set replay still rejects multiple `over` bindings.
+#[trace("TC-637", "FR-202-AC-48")]
+#[test]
+fn multiple_over_bindings_remain_unsupported() {
+    let model = prob_world::link(CLAIMS);
+    let world = World::with_objects(&model, &["m", "n"]);
+    let system = ModelSystem::new(world.subject().simulation).expect("the model admits");
     assert!(matches!(
-        replay(
-            &multiple_initials,
-            &witness,
-            &ExactProbLimits::default(),
-            &Cancel::new()
-        ),
-        Err(ProbabilityWitnessError::Graph(
-            ExactProbabilityGraphError::UnsupportedInitial
-        ))
-    ));
-    let multiple_instances = World::with_objects(&model, &["m", "n"]);
-    assert!(matches!(
-        replay(
-            &multiple_instances,
-            &witness,
-            &ExactProbLimits::default(),
-            &Cancel::new()
-        ),
-        Err(ProbabilityWitnessError::Graph(
-            ExactProbabilityGraphError::UnsupportedBinding
-        ))
+        claim_binding(&system, world.claim("TooMuch")),
+        Err(ExactProbabilityGraphError::UnsupportedBinding)
     ));
 }
 
@@ -955,9 +949,9 @@ probabilistic TooLittleFair using inf on M over (m: M::Msg) under every schedule
 { probability >= 0.99 [ eventually holds(m.delivered) ] }
 ";
 
-/// FR-200 / FR-413-AC-5: the fair refutation of both bound directions carries
+/// FR-413-AC-5: the fair refutation of both bound directions carries
 /// evidence whose fairness replay accepts.
-#[trace("TC-364", "FR-200", "FR-200-AC-4", "FR-413-AC-5")]
+#[trace("FR-200-AC-4")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
 #[test]
 fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
@@ -978,7 +972,6 @@ fn a_fair_every_scheduler_refutation_replays_through_the_fairness_check() {
 /// FR-413-AC-5: a fair maximum's zero-valued state uses a uniform randomized
 /// policy, and every randomized wire entry spells its transition identities
 /// in scheduler-row order with exact probabilities totaling one.
-#[trace("TC-364", "FR-413-AC-5")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
 #[trace("TC-471", "FR-120-AC-41")]
 #[test]
@@ -1164,7 +1157,7 @@ fn a_fair_maximum_spells_randomized_scheduler_identity_alternatives() {
 /// FR-413-AC-5: a witness the fairness walk cannot cover (no entry at a
 /// reached state) is not a fair witness and settles `inconclusive`,
 /// `replay-parity`, not a refusal.
-#[trace("TC-364", "FR-413-AC-5", "FR-202-AC-3")]
+#[trace("FR-202-AC-3")]
 #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
 #[test]
 fn an_unfair_witness_settles_inconclusive_replay_parity() {

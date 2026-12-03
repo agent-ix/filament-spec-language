@@ -77,6 +77,8 @@ impl Fixture {
     fn proof(&self, limits: ModelCheckLimits) -> ProductClosureCertificate {
         let outcome = check_model_relation(
             ModelRelationCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 relation: &self.relation,
                 package: &self.package,
                 subjects: self.subjects(),
@@ -146,7 +148,8 @@ impl Fixture {
             ModelSystem::for_alias(subjects[0].simulation.clone(), &self.relation.aliases()[0])
                 .expect("model admits");
         let mut keys: Vec<_> = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| {
                 system
@@ -408,6 +411,8 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     };
     let engine_stop = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &fixture.relation,
             package: &fixture.package,
             subjects: fixture.subjects(),
@@ -781,6 +786,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
     );
     let outcome = check_model_relation(
         ModelRelationCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &fixture.relation,
             package: &fixture.package,
             subjects: fixture.subjects(),
@@ -834,7 +841,10 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     let subjects = fixture.subjects();
     let system =
         ModelSystem::for_alias(subjects[0].simulation.clone(), "V").expect("result-bearing system");
-    let state = system.initial().remove(0);
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let ordinary = system.successors(&state).expect("ordinary successors");
     let all = system
         .relation_successors(&state, &Cancel::new())
@@ -896,6 +906,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
         matches!(
             denied.relation_successors(&state, &Cancel::new()),
             Err(fsl_eval::simulation::ExpansionStop {
+                allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
                 ..
             })
@@ -986,6 +997,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         assert_eq!(relation.executions(), fixture.relation.executions());
         let source = check_model_relation(
             ModelRelationCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 relation: &fixture.relation,
                 package: &fixture.package,
                 subjects: fixture.subjects(),
@@ -998,6 +1011,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         .expect("the original source request admits");
         let through_port = check_model_relation_input(
             ModelRelationInput {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 relation: &relation,
                 evaluator: &fixture.package,
                 subjects: fixture.subjects(),

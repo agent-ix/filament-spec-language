@@ -228,3 +228,49 @@ fn lookup_domain_and_holds_forms_share_one_admitted_node() {
         );
     }
 }
+
+#[trace("FR-391-AC-6", "FSpec-FR-322-AC-51")]
+#[test]
+fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
+    use filament_contract_model::{
+        CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    };
+    let lowered = lower_reads("");
+    assert!(
+        lowered.ir.is_ok(),
+        "the genuine model population package admits"
+    );
+    let emission = emit_checked(&lowered.package).expect("the original package emits");
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document("acme/orders", two_populations())
+        .unwrap();
+    let mut raw: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+    let read = CheckedPackageV2::read(
+        emission.package().bytes(),
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+    );
+    assert!(
+        matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+        "original strict admission: {read:?}"
+    );
+    drop(read);
+    let population = raw["semantic_graph"]["nodes"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["node_tag"] == "relation" && node["semantic_form"] == "population")
+        .unwrap();
+    assert_eq!(population["owner"]["kind"], "model");
+    assert!(population.get("declaration").is_none());
+    population["declaration"] = json!({"qualified_name":["orders"]});
+    let bytes = quire_canonical::to_vec(&raw, ceiling().canonical()).unwrap();
+    assert!(
+        matches!(
+            CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence),
+            CheckedPackageV2ReadResult::Refused(_)
+        ),
+        "only the original source-owned population permits declaration"
+    );
+}

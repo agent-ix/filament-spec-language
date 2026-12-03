@@ -54,6 +54,8 @@ ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" 
 base64 = "0.22"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.151"
+sha2 = "0.10.9"
+smallvec = "1.16.0"
 
 # `Por::visible` and `Por::candidate_seeded_by` let a test read the visibility
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
@@ -63,8 +65,6 @@ test-support = ["fsl-eval/test-support", "fsl-replay/test-support"]
 engine-probe = ["fsl-eval/engine-probe"]
 [dev-dependencies]
 fsl-definitional-reference = { path = "../fsl-definitional-reference" }
-# QSL-3928: re-enable the Codegen differential checks at the aligned Y revision.
-filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "f33987cddbf2a8d419c6bf2c58a15568ef10df79" }
 # FR-1051: the external test oracles' pins file and the SHA-256 of a pinned
 # binary.
 semver = "1.0.28"

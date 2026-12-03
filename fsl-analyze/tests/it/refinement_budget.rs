@@ -33,6 +33,8 @@ fn meter(work: u64) -> ScalarLimits {
 fn run(world: &RingWorld, work: u64) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(meter(work)),
@@ -221,7 +223,8 @@ fn a_run_over_the_budget_stops_and_settles_incomplete() {
         &certified(&world, b),
         &Cancel::new(),
         |_| panic!("a stopped run has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -394,7 +397,8 @@ fn a_replay_over_the_budget_settles_incomplete_not_parity() {
                 &fsl_replay::ModelCheckLimits::default(),
             )
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -428,6 +432,8 @@ fn refinement_refuses_at_max_states_before_keying_the_later_initial_states() {
         let before = fsl_analyze::model_check::keyed_initial_states();
         let outcome = check_refinement(
             RefinementCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 refinement: world.refinement(),
                 concrete: ModelSubject {
                     simulation,

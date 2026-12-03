@@ -18,7 +18,7 @@ use fsl_analyze::exact_probabilistic::{
 };
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_replay::{OutcomeItem, TerminalValue, UnavailabilityCause};
+use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckCause, Event, ProbForm, ProbabilisticCause, TimeTypeMismatchReason,
     Weighting,
@@ -655,7 +655,12 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     };
     assert_eq!(cause.post_states, 2);
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial model state");
+    let [initial] = <[_; 1]>::try_from(
+        system
+            .try_initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial model state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     let draw = actions
         .iter()
@@ -953,9 +958,9 @@ fn mixed_given_and_free_races_keep_each_choice_a_distribution() {
 }
 
 /// FR-204-AC-3 (TC-639): identities that tie at one delay run in sequence on
-/// one edge, and the edge carries the sum of their rewards. FR-204 owns the
+/// one edge, and the edge carries the sum of their rewards. the requirement owns the
 /// race; no acceptance criterion states this behaviour.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn tied_identities_sum_their_rewards_on_one_edge() {
     let world = with_tick(
@@ -987,11 +992,11 @@ fn tied_identities_sum_their_rewards_on_one_edge() {
     }
 }
 
-/// FR-204 "Admission" (TC-639): a `Reach` and an `ExpectedReward` claim over a
+/// "Admission" (TC-639): a `Reach` and an `ExpectedReward` claim over a
 /// timed subject label the digital product. The send is forced by the
 /// invariant and delivers with probability 9/10, so delivery is certain and
 /// the expected number of sends is `10/9` under every scheduler.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn reach_and_expected_reward_label_the_digital_product() {
     use fsl_analyze::exact_probabilistic::{
@@ -1036,9 +1041,9 @@ fn reach_and_expected_reward_label_the_digital_product() {
     }
 }
 
-/// FR-204 "Admission" (TC-639): `holds(A) until[0 ms, D] holds(B)` is a deadline
+/// "Admission" (TC-639): `holds(A) until[0 ms, D] holds(B)` is a deadline
 /// event with the extrema of the `eventually` form.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn an_until_deadline_has_the_same_extrema() {
     let world = retx(
@@ -1074,10 +1079,10 @@ fn an_until_deadline_has_the_same_extrema() {
     );
 }
 
-/// FR-204 "Admission" (TC-639): a state where no identity races and delay is
+/// "Admission" (TC-639): a state where no identity races and delay is
 /// bounded is a time-lock and ends its run. The `send` is enabled at `x = 1`,
 /// but its only delay, 5 ms, lies outside its window.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn a_bounded_state_where_nothing_races_is_a_time_lock() {
     let world = one_workload("delay M::Call::send ~ discrete { 5 ms: 1 };\n");
@@ -1103,12 +1108,12 @@ fn clocks_span_the_declared_ranges() {
     assert_eq!(deadline.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
 }
 
-/// FR-204 (TC-642): at the quiescent idle-delayed key at `D`, `IdleObserve`
+/// (TC-642): at the quiescent idle-delayed key at `D`, `IdleObserve`
 /// reads the predicates at `D` with elapsed time `D`, and `IdleDelay` crosses
 /// `D` to elapsed `D + 1`, which rejects.
 /// The predicate never holds, so the success-at-`D` half of FR-204-AC-5 is not
 /// asserted: this checks the distinct actions, post-keys and phases only.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn idle_observe_reads_at_the_deadline_and_idle_delay_crosses_it() {
     let world = retx(
@@ -1146,11 +1151,11 @@ fn idle_observe_reads_at_the_deadline_and_idle_delay_crosses_it() {
     assert_eq!(phase(crossed), DeadlinePhase::Reject);
 }
 
-/// FR-202 (TC-642, FR-204): a randomized entry at a plain MDP state, where
+/// FR-202 (TC-642): a randomized entry at a plain MDP state, where
 /// the scheduler chooses between `UnitDelay` and `WorkloadResolve`, is bounded
 /// by the transition limit: two alternatives pass a limit of 2 and refuse a
 /// limit of 1.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn a_randomized_mdp_entry_is_bounded_by_the_transition_limit() {
     let world = one_workload("");
@@ -1502,6 +1507,84 @@ fn time_locked_state_is_terminal() {
         time_locked.is_some(),
         "a pending deadline state has no move"
     );
+}
+
+/// FR-203-AC-17: an exact workload result that depends on selecting a free
+/// delay settles the existing `not-stochastic` cause with the digital product
+/// key and typed transition identity.
+#[trace("FR-203-AC-17")]
+#[test]
+fn free_delay_refusal_names_product_key_and_transition() {
+    let world = retx_with(
+        &[("send", &["late", "x"]), ("spin", &[])],
+        "",
+        true,
+        "post Spin using v on M::Call::spin { self.late = pre(self.late) }\n\
+         workload One on M { weight Call::send = 1; weight Call::spin = 1; }\n",
+        &deadline_claim("Under", "under One", ">= 0.99", "eventually"),
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Under")
+        .expect("the exact workload claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().expect("unsupported is terminal");
+    let TerminalValue::Unsupported(UnavailabilityCause::NotStochastic { state, identity }) =
+        terminal.value()
+    else {
+        panic!(
+            "the free-delay refusal has its typed cause: {:?}",
+            terminal.value()
+        );
+    };
+    use fsl_eval::simulation::TransitionSystem;
+    let system = world.system();
+    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
+        .expect("one initial state");
+    let actions = system.actions(&initial).expect("expands").expect("decided");
+    assert!(actions
+        .iter()
+        .flat_map(|action| &action.draws)
+        .any(|draw| &draw.transition == identity));
+    let NotStochasticState::Product(state) = state else {
+        panic!("EN-5 reports its digital product key");
+    };
+    let product_key: serde_json::Value =
+        serde_json::from_slice(state.as_bytes()).expect("the cause carries canonical key bytes");
+    assert_eq!(product_key[0], "filament.probability-product-key/v1");
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+        .expect("the unsupported outcome serializes");
+    assert_eq!(outcome["result"], "unsupported");
+    assert_eq!(outcome["cause"]["kind"], "not-stochastic");
+    assert!(outcome["cause"]["identity"].is_object());
+    let state_text = outcome["cause"]["state"]["key"]
+        .as_str()
+        .expect("the wire state locus contains its key");
+    let decoded = fsl_replay::shared_wire::state_key_from_text(state_text)
+        .expect("the wire key has canonical base64url spelling");
+    assert_eq!(decoded.as_bytes(), state.as_bytes());
 }
 
 /// FR-203-AC-3 / FR-204-AC-3 (TC-639): an exponential delay requested as
@@ -2570,7 +2653,11 @@ fn operation_weight_is_shared_among_tied_identities() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the single-object Pair initial state expands")
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
@@ -2623,7 +2710,11 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the Pair initial state expands")
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled

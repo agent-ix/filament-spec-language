@@ -351,10 +351,14 @@ compose Sys rule {rule} {{
             .iter()
             .map(|owner| (owner.identity.clone(), Arc::clone(&owner.package)))
             .collect::<BTreeMap<_, _>>();
+        let owned_documents = documents
+            .iter()
+            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .collect::<BTreeMap<_, _>>();
         let admitted = Arc::new(
             admit_checked_package_with_dependencies(
                 &bytes,
-                &documents,
+                &owned_documents,
                 &direct,
                 V2ReadLimits::fixture(),
             )
@@ -477,9 +481,17 @@ mod smoke_tests {
                     .unwrap(),
                 owner.package.as_ref()
             ));
-            let independent =
-                admit_checked_package(&owner.bytes, &fixture.documents, V2ReadLimits::fixture())
-                    .expect("each owner's own original bytes strictly admit without source");
+            let documents = fixture
+                .documents
+                .iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect::<BTreeMap<_, _>>();
+            let independent = admit_checked_package(
+                &owner.bytes,
+                &documents,
+                V2ReadLimits::fixture(),
+            )
+            .expect("each owner's own original bytes strictly admit without source");
             assert_eq!(independent.name(), owner.identity);
             assert_eq!(independent.direct_dependencies().len(), 0);
             assert_eq!(
@@ -501,9 +513,13 @@ mod smoke_tests {
             shared[0], shared[1],
             "same display names retain different authenticated owners"
         );
+        let documents = fixture
+            .documents
+            .iter()
+            .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+            .collect::<BTreeMap<_, _>>();
         assert!(
-            admit_checked_package(&fixture.bytes, &fixture.documents, V2ReadLimits::fixture())
-                .is_err(),
+            admit_checked_package(&fixture.bytes, &documents, V2ReadLimits::fixture()).is_err(),
             "root bytes need the actual selected libraries; source is not a fallback"
         );
 

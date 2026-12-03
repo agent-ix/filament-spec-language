@@ -187,6 +187,7 @@ fn event(
 }
 
 /// FR-644: a settlement as its closed JSON object, counts as decimal strings.
+#[implements("FR-644-AC-6")]
 fn settlement_value(settlement: &Settlement) -> Value {
     let mut members = serde_json::Map::new();
     members.insert("step".to_owned(), json!(settlement.step.to_string()));
@@ -197,6 +198,12 @@ fn settlement_value(settlement: &Settlement) -> Value {
     if let (SettleTrigger::Decided, Some(reading)) = (settlement.trigger, &settlement.reading) {
         members.insert("basis".to_owned(), json!(reading.basis.as_str()));
         members.insert("horizon".to_owned(), json!(reading.horizon.to_string()));
+        if let Some(through) = reading.through {
+            members.insert(
+                "through".to_owned(),
+                json!(MonitorStamp::Exact(through).to_string()),
+            );
+        }
         members.insert(
             "position".to_owned(),
             json!(reading.position.map(|position| position.to_string())),
@@ -344,13 +351,14 @@ fn severity_exit(codes: impl Iterator<Item = u8>) -> u8 {
 enum Record {
     Observation(Box<Observed>),
     Progress(fsl_replay::spine::ProgressAssertion),
+    Through(fsl_package::number::ExactRational),
     Checkpoint(String),
     End,
 }
 
 struct Observed {
     position: Position,
-    stamp: Option<u64>,
+    stamp: Option<MonitorStamp>,
     order_key: Option<TimestampedOrderKey>,
     missing: Vec<TimestampedMissingValuation>,
 }
@@ -360,7 +368,22 @@ enum Position {
     Sample(String),
 }
 
+fn timed_record_number(
+    value: &Value,
+    member: &str,
+) -> std::result::Result<fsl_package::number::ExactRational, (String, String)> {
+    let refuse = |reason: &str| (member.to_owned(), reason.to_owned());
+    let text = value
+        .as_str()
+        .ok_or_else(|| refuse("is a canonical exact rational string"))?;
+    match MonitorStamp::timed(text).map_err(|error| refuse(&error.to_string()))? {
+        MonitorStamp::Exact(number) if number.numerator() >= 0 => Ok(number),
+        _ => Err(refuse("is a non-negative exact rational")),
+    }
+}
+
 /// The record in `line`, or the member and reason it is refused for.
+#[implements("FR-644-AC-6", "FR-643-AC-10")]
 fn read_record(
     line: &[u8],
     snapshots: &BTreeMap<String, Vec<u8>>,
@@ -468,12 +491,18 @@ fn read_record(
             _ => return Err(refuse("observation", "is a key, a snapshot or a sample")),
         };
         let stamp = match members.get("stamp") {
+            None if kind == MonitorTraceKind::Timed => {
+                return Err(refuse("stamp", "is required on a timed observation"))
+            }
             None => None,
-            Some(stamp) => Some(
-                stamp
-                    .as_u64()
-                    .ok_or_else(|| refuse("stamp", "is a non-negative integer tick"))?,
-            ),
+            Some(stamp) if kind == MonitorTraceKind::Timed => {
+                Some(MonitorStamp::Exact(timed_record_number(stamp, "stamp")?))
+            }
+            Some(stamp) => {
+                Some(MonitorStamp::Tick(stamp.as_u64().ok_or_else(|| {
+                    refuse("stamp", "is a non-negative integer tick")
+                })?))
+            }
         };
         let order_key = match members.get("order_key") {
             None => None,
@@ -527,11 +556,11 @@ fn read_record(
         }
         return Ok(Record::Checkpoint(path.to_owned()));
     }
-    if members.contains_key("through") {
-        return Err(refuse(
-            "through",
-            "is for the timed kind, which is not built yet",
-        ));
+    if let Some(through) = members.get("through") {
+        if kind != MonitorTraceKind::Timed {
+            return Err(refuse("through", "is only allowed on the timed kind"));
+        }
+        return Ok(Record::Through(timed_record_number(through, "through")?));
     }
     match members.get("end") {
         Some(Value::Bool(true)) => Ok(Record::End),
@@ -591,6 +620,7 @@ fn read_routed(
         items: Some(items),
         limits,
         deadline_ms: request.deadline_ms,
+        invocation: None,
     }))
 }
 
@@ -609,6 +639,7 @@ struct Inputs {
     routed: Option<super::analyze::RoutedItems>,
 }
 
+#[implements("FR-644-AC-6")]
 fn read_inputs(
     intake: &mut super::Intake<'_>,
     mut request: wire::MonitorRequest,
@@ -667,12 +698,7 @@ fn read_inputs(
         wire::MonitorKindWire::Finite => MonitorTraceKind::Finite,
         wire::MonitorKindWire::Progressed => MonitorTraceKind::Progressed,
         wire::MonitorKindWire::Timestamped => MonitorTraceKind::Timestamped,
-        wire::MonitorKindWire::Timed => {
-            return Err(invalid(
-                "trace.kind",
-                "a timed trace is read but not yet run: the timed clock kind is not built",
-            ));
-        }
+        wire::MonitorKindWire::Timed => MonitorTraceKind::Timed,
     };
     let lower_boundary = request.trace.lower_boundary.map_or(
         ProgressLowerBoundary::AuthoritativeOrigin,
@@ -872,6 +898,7 @@ fn drive(
                             selections,
                             routed,
                             &settle,
+                            fsl_replay::Operation::Analyze,
                         )
                     })
                 })
@@ -925,6 +952,7 @@ fn drive(
 }
 
 /// Run the records through `session` and write the summary.
+#[implements("FR-644-AC-6")]
 fn stream(
     directory: &Path,
     mut session: MonitorSession<'_>,
@@ -976,6 +1004,7 @@ fn stream(
                 continue;
             }
             Record::Progress(progress) => session.assert_progress(progress, cancel),
+            Record::Through(through) => session.assert_through(through, cancel),
             Record::Observation(item) => {
                 let position = match &item.position {
                     Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
@@ -984,7 +1013,7 @@ fn stream(
                 let step = session.step(
                     MonitorObservation {
                         position,
-                        stamp: item.stamp.map(MonitorStamp::Tick),
+                        stamp: item.stamp.clone(),
                         order_key: item.order_key.clone(),
                         missing: &item.missing,
                     },

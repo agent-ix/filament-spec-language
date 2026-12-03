@@ -157,6 +157,7 @@ pub(super) fn behaviour_payload(
 
 /// FR-330 "Admit" and "Evaluate" for `TraceInput::Model`.
 #[implements("FR-330-AC-20")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn run_model(
     run: &CompiledRun<'_>,
     node: &TemporalClauseNode,
@@ -351,11 +352,21 @@ pub(super) fn run_model(
                     }
                 }
             }
+            Some(Err(DecisiveStop::NativeConstruction(outcome))) => {
+                disposition = ClauseDisposition::TemporalRefusal(
+                    super::TemporalTraceRefusal::NativeConstruction(outcome),
+                );
+            }
             Some(Err(DecisiveStop::Incomplete(incomplete))) => {
                 disposition = ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete));
             }
             Some(Err(DecisiveStop::FamilyIncomplete(cause))) => {
                 disposition = ClauseDisposition::Temporal(TemporalVerdict::FamilyIncomplete(cause));
+            }
+            Some(Err(DecisiveStop::Encoding(error))) => {
+                disposition = ClauseDisposition::TemporalRefusal(super::temporal::trace_refusal(
+                    TemporalRefusal::Encoding(error),
+                ));
             }
             Some(Err(DecisiveStop::Fault(internal))) => {
                 disposition = ClauseDisposition::EvaluateFault(internal);
@@ -702,6 +713,7 @@ mod tests {
     #[test]
     fn a_stop_at_the_candidate_bound_names_max_candidates() {
         let stop = ExpansionStop {
+            allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: Some(ExpansionLimit::MaxCandidates),
         };
@@ -719,6 +731,7 @@ mod tests {
     #[test]
     fn a_stop_with_no_named_limit_is_a_fault() {
         let stop = ExpansionStop {
+            allocation_requested: None,
             cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
             limit: None,
         };

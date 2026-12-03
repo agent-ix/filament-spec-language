@@ -66,9 +66,13 @@ struct Field {
 }
 
 #[implements("FR-120-AC-37", "FR-752-AC-12")]
-fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
+fn prepared(
+    system: &ModelSystem<'_>,
+) -> Result<Option<(ModelSimState, Vec<Field>)>, crate::simulation::ExpansionStop> {
     let mut fields = Vec::new();
-    let base = system.initial_base.first()?;
+    let Some(base) = system.initial_base.first() else {
+        return Ok(None);
+    };
     let references: Vec<_> = base
         .state()
         .populations
@@ -90,7 +94,9 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
                 } else {
                     field.value_type.clone()
                 };
-                let values = system.value_domain(&ty, &references)?;
+                let Some(values) = system.value_domain(&ty, &references)? else {
+                    return Ok(None);
+                };
                 fields.push(Field {
                     population: population.clone(),
                     object: object.to_string(),
@@ -101,7 +107,7 @@ fn prepared(system: &ModelSystem<'_>) -> Option<(ModelSimState, Vec<Field>)> {
             }
         }
     }
-    Some((base.clone(), fields))
+    Ok(Some((base.clone(), fields)))
 }
 
 #[implements("FR-120-AC-37", "FR-752-AC-12")]
@@ -174,9 +180,13 @@ impl Recipe {
 /// Range fields lazily, with the last field varying fastest. Sampling and
 /// reachability share these domains, including active FR-190 size bounds.
 #[implements("FR-120-AC-37", "FR-752-AC-12", "FR-126-AC-26")]
-pub(super) fn recipes(system: &ModelSystem<'_>) -> Box<dyn Iterator<Item = Recipe>> {
-    let Some((base, fields)) = prepared(system) else {
-        return Box::new(std::iter::empty());
+pub(super) fn recipes(
+    system: &ModelSystem<'_>,
+) -> Box<dyn Iterator<Item = Result<Recipe, crate::simulation::ExpansionStop>>> {
+    let (base, fields) = match prepared(system) {
+        Ok(Some(prepared)) => prepared,
+        Ok(None) => return Box::new(std::iter::empty()),
+        Err(stop) => return Box::new(std::iter::once(Err(stop))),
     };
     let mut assignments = Odometer::new(fields.iter().map(|field| field.values.len()).collect());
     let base = Rc::new(base);
@@ -187,40 +197,55 @@ pub(super) fn recipes(system: &ModelSystem<'_>) -> Box<dyn Iterator<Item = Recip
             .zip(assignments.next_digits()?)
             .map(|(field, index)| field.values.nth(index))
             .collect::<Option<_>>()?;
-        Some(Recipe {
+        Some(Ok(Recipe {
             base: Rc::clone(&base),
             fields: Rc::clone(&fields),
             values,
-        })
+        }))
     }))
 }
 
 #[implements("FR-120-AC-37", "FR-752-AC-12")]
-pub(super) fn states(system: &ModelSystem<'_>) -> Box<dyn Iterator<Item = ModelSimState>> {
-    Box::new(recipes(system).map_while(Recipe::materialize))
+pub(super) fn states(
+    system: &ModelSystem<'_>,
+) -> Box<dyn Iterator<Item = Result<ModelSimState, crate::simulation::ExpansionStop>>> {
+    Box::new(recipes(system).map(|recipe| {
+        recipe.and_then(|recipe| {
+            recipe
+                .materialize()
+                .ok_or_else(|| super::walk::stop(super::BROKEN))
+        })
+    }))
 }
 
 /// Draw one product index without retaining its other states. Integer choice
 /// uses the same pinned step-0 draw even when the product exceeds machine size.
 #[implements("FR-120-AC-37", "FR-752-AC-12")]
-pub(super) fn draw(system: &ModelSystem<'_>, point: ChoicePoint) -> Option<ModelSimState> {
-    let (mut state, fields) = prepared(system)?;
-    let mut cache = TextCache::default();
-    let counts: Vec<_> = fields
-        .iter()
-        .map(|field| field.values.exact_len_with_cache(&mut cache))
-        .collect::<Option<_>>()?;
-    let total = counts
-        .iter()
-        .fold(Integer::one(), |total, count| total.mul(count));
-    let (mut index, _) = choose_integer(point, &total)?;
-    for (field, count) in fields.iter().zip(counts).rev() {
-        let (quotient, digit) = index.div_mod_floor(NonZeroInteger::try_from(&count).ok()?);
-        let value = field.values.nth_exact_with_cache(&digit, &mut cache)?;
-        assign(&mut state, field, value)?;
-        index = quotient;
-    }
-    Some(state)
+pub(super) fn draw(
+    system: &ModelSystem<'_>,
+    point: ChoicePoint,
+) -> Result<Option<ModelSimState>, crate::simulation::ExpansionStop> {
+    let Some((mut state, fields)) = prepared(system)? else {
+        return Ok(None);
+    };
+    Ok((|| {
+        let mut cache = TextCache::default();
+        let counts: Vec<_> = fields
+            .iter()
+            .map(|field| field.values.exact_len_with_cache(&mut cache))
+            .collect::<Option<_>>()?;
+        let total = counts
+            .iter()
+            .fold(Integer::one(), |total, count| total.mul(count));
+        let (mut index, _) = choose_integer(point, &total)?;
+        for (field, count) in fields.iter().zip(counts).rev() {
+            let (quotient, digit) = index.div_mod_floor(NonZeroInteger::try_from(&count).ok()?);
+            let value = field.values.nth_exact_with_cache(&digit, &mut cache)?;
+            assign(&mut state, field, value)?;
+            index = quotient;
+        }
+        Some(state)
+    })())
 }
 
 #[cfg(test)]
@@ -233,7 +258,7 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    #[trace("FR-120-AC-37", "FR-126-AC-26")]
+    #[trace("FR-120-AC-37", "FR-126-AC-26", "FR-259-AC-6", "FR-259-AC-7")]
     fn shared_object_storage_keeps_initial_assignments_and_budget_prefix_distinct() {
         let package = "test/shared-initial-domain";
         let world = World::new(&Model {
@@ -301,5 +326,72 @@ mod tests {
             .expect("base cells");
         assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
         assert!(objects["a"].fields.is_empty());
+        use crate::simulation::{EncodingRefusal, SymmetryClass, SymmetryGroup};
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        let population = system.initial_base[0]
+            .state()
+            .populations
+            .keys()
+            .next()
+            .expect("cells population")
+            .clone();
+        let group = SymmetryGroup {
+            classes: vec![SymmetryClass {
+                population: population.clone(),
+                keys: vec!["a".to_owned(), "b".to_owned()],
+            }],
+        };
+        assert!(!group.is_trivial());
+        let exact = states
+            .iter()
+            .map(|state| {
+                u64::try_from(
+                    system
+                        .state_key(state, IdentityLimits::default())
+                        .expect("complete initial key")
+                        .0
+                        .len(),
+                )
+                .expect("small key")
+            })
+            .max()
+            .expect("four initial states");
+        for bound in [exact, IdentityLimits::default().input_bytes, u64::MAX] {
+            let generated = system
+                .generated_initial_for_check_with_identity(
+                    4,
+                    Some(&group),
+                    IdentityLimits { input_bytes: bound },
+                )
+                .collect::<Result<Vec<_>, _>>()
+                .expect("symmetric initial keys fit the complete allowance");
+            assert_eq!(generated.len(), states.len());
+        }
+        let declaration_bound = u64::try_from(
+            encode::declaration_text(
+                &population,
+                quire_canonical::Limits::new(IdentityLimits::default().input_bytes),
+            )
+            .expect("complete declaration text")
+            .len(),
+        )
+        .expect("small declaration");
+        assert!(declaration_bound < exact);
+        for bound in [0, declaration_bound, exact - 1] {
+            let denied = system
+                .generated_initial_for_check_with_identity(
+                    4,
+                    Some(&group),
+                    IdentityLimits { input_bytes: bound },
+                )
+                .next()
+                .expect("first recipe settles");
+            let Err(InitialStateRefusal::Encoding(EncodingRefusal::Limit(limit))) = denied else {
+                panic!("symmetry pre-sort and final writer preserve typed identity refusal");
+            };
+            assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+            assert_eq!(limit.configured_bound(), bound);
+            assert!(limit.actual() > u128::from(bound));
+        }
     }
 }

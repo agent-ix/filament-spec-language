@@ -223,6 +223,8 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
         let run = check_single_existential(
             SingleExistentialRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 clause,
                 evaluator_clause: &evaluator_clause,
                 subject: held.subject(&package, both()),
@@ -835,6 +837,8 @@ fn run_universal(
     let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
@@ -868,6 +872,8 @@ fn run_single(
         CheckedHyperLetters::new(package, &evaluator_clause, vec![&system]).expect("letters");
     check_single_existential(
         SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subject: subject(),
@@ -1288,6 +1294,8 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     let evaluator_clause = clause.evaluator_view();
     let run = check_single_existential(
         SingleExistentialRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subject: subject(),
@@ -1508,6 +1516,8 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let limits = ModelCheckLimits::default();
     let mut outcome = check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![subject()],
@@ -1527,7 +1537,10 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     };
     assert_eq!(counterexample.instance, [("v".to_owned(), "p".to_owned())]);
 
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (transition, next) = system
         .successors(&initial)
         .expect("the counter expands")

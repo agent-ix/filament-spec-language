@@ -4,6 +4,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::node::{NodeKind, Visit};
 use filament_eval::ExecutionBackendChoice;
 use filament_eval::{FamilyOutcome, UnsupportedCause, UntranslatableConstruct};
 use filament_exact::{
@@ -33,7 +34,6 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};
 use ix_trace_rs::trace;
-use std::collections::BTreeMap;
 use std::sync::Arc;
 
 fn key(node: &str) -> DeclarationKey {
@@ -309,16 +309,36 @@ fn a_covered_state_clause_is_compiled_and_matches_the_interpreter_evaluation() {
     ));
 }
 
-#[trace("TC-1380", "FR-560-AC-1", "FR-560-AC-7")]
+#[trace("TC-1381", "FR-560-AC-1", "FR-560-AC-3")]
 #[test]
-fn population_only_query_uses_the_admitted_population_members() {
-    let (package, source) = orders_package_with_clause_source("only(pump in M::pumps: 1) = 1");
-    let package = Arc::new(package);
-    let clause = package
-        .graph()
-        .state_clause("TankLevel")
-        .expect("the clause checks");
+fn population_only_query_is_listed_unsupported_during_prepare() {
+    let (package, _) = orders_package_with_population_clause_source(
+        "only(pump in M::pumps: 1) = 1",
+        &["Pump", "Tank"],
+    );
     let selection = EntrySelection::clause(crate::common::name("TankLevel"));
+    let graph = package.graph();
+    let clause = graph.state_clause("TankLevel").expect("the clause checks");
+    let mut pending = vec![clause.body()];
+    let only = loop {
+        let node = pending.pop().expect("the only query is in the clause");
+        if matches!(
+            node.kind(),
+            NodeKind::Query {
+                visit: Visit::Only,
+                ..
+            }
+        ) {
+            break node;
+        }
+        pending.extend(node.children());
+    };
+    let expected_key = graph
+        .node_key(only)
+        .expect("the only query has a node key")
+        .clone();
+    let expected_location = only.location().clone();
+
     let prepared = Jit
         .prepare(
             &package,
@@ -327,112 +347,22 @@ fn population_only_query_uses_the_admitted_population_members() {
             &Cancel::new(),
         )
         .unwrap_or_else(|failure| panic!("the JIT prepares: {failure:?}"));
-    assert!(
-        prepared.unsupported().is_empty(),
-        "{:?}",
-        prepared.unsupported()
-    );
 
-    let self_object = ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("test", vec![PathSegment::Text("root".to_owned())], 9)
-                .expect("universe root key"),
-        ),
-        clause.context(),
-        ObjectId::new("p1".to_owned()).expect("object id"),
-    );
-    let environment = ObjectEnvironment::default()
-        .with_population_members(BTreeMap::from([(
-            key("pumps").node.clone(),
-            vec![self_object.clone()],
-        )]))
-        .with_population_completeness(BTreeMap::from([(key("pumps").node, true)]));
-    let observations = AdmittedObservations {
-        usage: Default::default(),
-        clause: clause.identity(),
-        current: Some(Observation {
-            identity: DocumentRef {
-                authority: "test".to_owned(),
-                identity: "current".to_owned(),
-            },
-            environment,
-            populations: Default::default(),
-            out_of_range: Vec::new(),
-        }),
-        pre: None,
-        post: None,
-        self_object,
-        self_population: None,
-        invocation: None,
-        self_kind: SelfKind::Object,
-        receiver_pre: None,
-        receiver_post: None,
-        parameters: Vec::new(),
-        value_origins: Default::default(),
-        result: None,
-        created: Vec::new(),
-        deleted: Vec::new(),
+    assert_eq!(prepared.unsupported().len(), 1);
+    let (listed, entry) = &prepared.unsupported()[0];
+    assert_eq!(*listed, selection);
+    assert!(!fsl_jit::coverage().operations.iter().any(|operation| {
+        operation.operator == fsl_eval::execution::CoverageOperator::Other("query-only".to_owned())
+    }));
+    let UnsupportedCause::Untranslatable {
+        construct,
+        location,
+    } = &entry.cause
+    else {
+        panic!("expected Untranslatable, got {:?}", entry.cause);
     };
-    let accounting = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
-    let expected = package
-        .evaluate_clause(
-            &QualifiedName::unqualified("TankLevel").expect("qualified name"),
-            &observations,
-            &mut Meter::new(accounting),
-        )
-        .expect("the interpreter evaluates the clause");
-    let actual = prepared
-        .evaluate(
-            &QualifiedName::unqualified("TankLevel").expect("qualified name"),
-            &observations,
-            &accounting,
-            &Cancel::new(),
-        )
-        .expect("the JIT evaluates the clause");
-    assert!(matches!(
-        (&actual.outcome, &expected.evaluation.outcome),
-        (
-            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(actual))),
-            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(expected)))
-        ) if *actual && *expected
-    ));
-    assert_eq!(actual.location, expected.evaluation.location);
-    assert_eq!(actual.losses, expected.evaluation.losses);
-
-    let corpus = tempfile::tempdir().expect("a corpus directory");
-    std::fs::write(corpus.path().join("complete-v1.json"), br#"{"vectors":[]}"#)
-        .expect("the empty corpus writes");
-    let mut inputs = ParityInputs::new(corpus.path());
-    inputs.count = 0;
-    inputs.clauses.push(ParityClauseCase {
-        id: "population-only-clause".to_owned(),
-        source: source.clone(),
-        source_files: vec![SourceFile {
-            path: "orders.native".to_owned(),
-            bytes: source,
-        }],
-        package: Arc::clone(&package),
-        clause: "TankLevel".to_owned(),
-        observations,
-    });
-    let jit = Jit;
-    let backends = [(
-        ExecutionBackendChoice::Jit,
-        &jit as &dyn fsl_eval::execution::SuppliedBackend,
-        Some(fsl_jit::coverage()),
-    )];
-    let report = run_parity_with_reference(
-        &Interpreter,
-        &backends,
-        &inputs,
-        &ParityLimits::default(),
-        &Cancel::new(),
-    )
-    .expect("the population clause parity case runs");
-    assert_eq!(report.exit_code(), 0, "{:#?}", report.backends[0].findings);
-    assert_eq!(report.backends[0].compared, 1);
-    assert!(report.backends[0].unsupported.is_empty());
-    assert!(report.backends[0].findings.is_empty());
+    assert_eq!(*construct, UntranslatableConstruct::Operation(expected_key));
+    assert_eq!(*location, expected_location);
 }
 
 #[trace("TC-1381")]

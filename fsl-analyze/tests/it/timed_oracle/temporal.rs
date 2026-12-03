@@ -3,7 +3,7 @@
 //! under the timed profile, on EN-6 (zones) and EN-1 (digital clocks). A
 //! behaviour is admitted when its stamps diverge, so a time-locked or Zeno
 //! behaviour is none. Each `_routes` row names the one outcome each route
-//! must give; a falsifier-only `_hand` test carries no criterion tag.
+//! must give; `_hand` tests read the concrete behaviours independently.
 
 use std::cell::Cell;
 
@@ -220,7 +220,7 @@ fn row_3446_true_clauses_routes() {
 }
 
 #[test]
-#[ignore = "QSL-3480: en-1 settles a true eventually-always clause inconclusive replay-parity"]
+#[trace("FR-243-AC-5")]
 fn row_3446_nested_true_clause_routes() {
     two_step_routes(&[SETTLED], Expected::Proved, &[Expected::Proved]);
 }
@@ -267,7 +267,10 @@ const AT_ONE: &str = "self.y >= 2 ms and self.x <= 1 ms";
 fn half_millisecond_is_trapped(world: &World) -> bool {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let delayed = timed
         .delay(&initial, &ratio(1, 2))
         .expect("a decided delay")
@@ -542,7 +545,10 @@ fn row_3485_undefined_at_a_time_lock_routes() {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.graph().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let (_, blocked) = timed
         .steps(&initial)
         .expect("decided steps")

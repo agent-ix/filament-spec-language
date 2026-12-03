@@ -277,10 +277,20 @@ pub fn checked_in_locations() -> BTreeSet<SeamLocation> {
             item: "read".to_owned(),
         },
         // The protocol simulation's two readers of `FamilyOutcome`: the
-        // loop-proof value and the value route's outcome.
+        // loop-proof value and the value route's outcome. #4684 moved the
+        // loop-proof match out of the method into `loop_value_outcome`; this
+        // worktree remains on the pre-#4684 base until the agreed #4630 order,
+        // so keep the probe aligned with whichever source boundary is present.
         SeamLocation {
             file: "fsl-eval/src/simulation/protocol.rs".to_owned(),
-            item: "ProtocolSystem::evaluate_loop_value".to_owned(),
+            item: if include_str!("../../fsl-eval/src/simulation/protocol.rs")
+                .contains("fn loop_value_outcome(")
+            {
+                "loop_value_outcome"
+            } else {
+                "ProtocolSystem::evaluate_loop_value"
+            }
+            .to_owned(),
         },
         SeamLocation {
             file: "fsl-eval/src/simulation/protocol.rs".to_owned(),

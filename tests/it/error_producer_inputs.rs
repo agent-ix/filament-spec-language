@@ -929,8 +929,8 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
     assert!(DOCUMENTATION.contains("| invalid_runtime_input |"));
 }
 
+// ADR-013 context: duplicate model selections are refused at producer intake.
 #[test]
-#[trace("ADR-013")]
 fn duplicate_real_model_selections_produce_duplicate_selection() {
     use fsl_semantics::model::intake::{admit_selections, package_input};
     let document = population_fixture::document(false);
@@ -1032,7 +1032,7 @@ fn real_snapshot_provisions_distinguish_absence_from_wrong_role() {
         identity: "original:parcel-snapshot".into(),
     };
     let types = TypeEnvironment::default();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let admit = |provision: &BTreeMap<DocumentRef, Vec<u8>>| {
         admit_current_snapshot(
             ModelSelections::new(&[], &[]),
@@ -1291,7 +1291,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
         "original:diagnostics".into(),
         "producer.native",
         text.as_bytes(),
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
         fsl_replay::spine::SpineLimits::default(),
         &call,
@@ -1340,7 +1340,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     )
     .expect("original source parses")
     .into_value();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
@@ -1559,7 +1559,7 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
 }
 
 #[test]
-#[trace("FR-106", "FR-285-AC-1")]
+#[trace("FR-285-AC-1")]
 fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{
@@ -1584,7 +1584,7 @@ fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
     let result = admit_current_snapshot(
         checked.graph.model_inputs(),
         checked.graph.scope().types(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         ModelNormalizationLimits::default(),
         &BTreeMap::new(),
         &selected,
@@ -1766,6 +1766,18 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         dependencies: Vec::new(),
         replay_target: target.clone().into(),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
+        source_invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "test-revisions".to_owned(),
+            revision: "test-revision-1".to_owned(),
+        }),
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),

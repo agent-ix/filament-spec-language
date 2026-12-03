@@ -22,6 +22,32 @@ pub trait ModelKeyBudget: IntegerDecimalBudget {
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied>;
 }
 
+/// The original caller's declared admission for final emitted key bytes.
+///
+/// Physical reservation and work keep their existing `ModelKeyBudget` meaning.
+/// This additional callback is invoked only for actual ready chunks written to
+/// the final emitted key, before its growth or spare-capacity append. The caller
+/// retains its existing result unit, charge point and first denial cause.
+pub trait ModelKeyResultBudget: ModelKeyBudget {
+    /// Admit one actual ready final-output chunk in the caller's declared units.
+    ///
+    /// # Errors
+    /// The marker for the original failure retained by this same caller.
+    fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ReservationDenied>;
+}
+
+/// The caller-selected use of one native key operation's output.
+///
+/// Both variants retain the actual budget's full physical-capacity policy.
+/// Temporary output does not invoke result admission. Emitted output requires
+/// that callback on the SAME borrowed budget; there is no default eligibility.
+pub enum ModelKeyPurpose<'a> {
+    /// Scratch output, including sorting and restoration's comparison key.
+    Temporary(&'a mut dyn ModelKeyBudget),
+    /// A declared emitted key, admitted at its actual final sink.
+    Emitted(&'a mut dyn ModelKeyResultBudget),
+}
+
 /// A model identity construction stopped before the denied operation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelKeyError {
@@ -53,6 +79,25 @@ pub enum ModelKeyExpansionError {
     /// The model's ordinary expansion stopped.
     #[error("model expansion stopped: {0:?}")]
     Expansion(crate::simulation::ExpansionStop),
+}
+
+impl From<crate::simulation::ExpansionStop> for ModelKeyExpansionError {
+    fn from(stop: crate::simulation::ExpansionStop) -> Self {
+        Self::Expansion(stop)
+    }
+}
+impl From<EncodingRefusal> for ModelKeyExpansionError {
+    fn from(error: EncodingRefusal) -> Self {
+        Self::Key(ModelKeyError::Encoding(error))
+    }
+}
+impl From<crate::simulation::protocol::ProtocolRefusal> for ModelKeyExpansionError {
+    fn from(error: crate::simulation::protocol::ProtocolRefusal) -> Self {
+        match error {
+            crate::simulation::protocol::ProtocolRefusal::Encoding(error) => error.into(),
+            other => Self::Expansion(other.into()),
+        }
+    }
 }
 
 pub(super) trait KeyPolicy {

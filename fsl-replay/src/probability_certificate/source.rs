@@ -15,7 +15,6 @@ use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::node_wire::{node_key_from_text, node_key_to_json};
 use fsl_foundation::source::{Source, SourceReadCause, SourceReadError};
 use fsl_foundation::SourceIdentity;
-use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::implements;
 use serde_json::value::RawValue;
@@ -314,7 +313,7 @@ fn check_recompiled(
             });
         }
     }
-    let packages = package_input(request.provision.package_documents())
+    let packages = fsl_semantics::model::intake::package_input_shared(request.provision.package_documents())
         .map_err(|refusal| ProbabilitySourceError::Packages(Box::new(refusal)))?;
     let parsed = spine::parse_with_context(
         &ParseRequest {

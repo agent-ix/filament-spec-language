@@ -111,6 +111,7 @@ fn settle_with(
             })
         },
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// Settle `instance` of `claim` over `world` with universe `keys` under
@@ -196,6 +197,8 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
         reductions: Default::default(),
         deadlock_freedom: false,
         max_depth: None,
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         limits: no_samples(),
         workers: 1,
         seed: None,
@@ -231,11 +234,9 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
 #[trace("TC-3219", "FR-621-AC-25")]
 #[test]
 fn the_state_graph_request_constraint_reaches_instance_record_selection() {
-    let claims = format!(
-        "constraint AllStates using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n\
-         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) {{ c.versionNumber = 2 }}\n"
-    );
-    let world = config_world(&claims, &[(0, 0)]);
+    let claims = "constraint AllStates using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n\
+         always possible AlwaysReachesTwo using v over (c: Config::ConfigVersion) { c.versionNumber = 2 }\n";
+    let world = config_world(claims, &[(0, 0)]);
     let settle = |state_constraint: bool| {
         let mut request = world.request(AB, vec![world.item("AlwaysReachesTwo")], no_samples());
         if state_constraint {
@@ -288,6 +289,8 @@ fn state_graph_worker_counts_preserve_ordered_results() {
     let keys = ["a", "b", "c", "d"];
     let world = config_world_over("", REACHES_TWO, &keys, &[vec![0, 0, 0, 0]]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(&keys, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -353,10 +356,12 @@ fn state_graph_worker_counts_preserve_ordered_results() {
 }
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = || StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: world.subject(AB, UNLIMITED),
         temporal_clock_selections: Vec::new(),
         items: vec![StateGraphItem::new(world.claim("ReachesTwo"))],
@@ -401,11 +406,12 @@ fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     );
 }
 
-/// State-graph identity read-back emits the whole package, so a
-/// configured temporal clause in the same package requires the fixture's
-/// independently selected typed clock row.
+/// FR-621's retained graph resolves an independent claim's identity. A
+/// configured hyper clause still needs its own clock rows, as strict
+/// package emission does (FR-337).
+#[trace("FR-621-AC-31", "FR-337-AC-20")]
 #[test]
-fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
+fn identity_lookup_preserves_ids_without_admitting_missing_clock_selections() {
     let world = crate::graph_world::temporal_config_world();
     let claim = world.claim("ReachesTwo");
     let mut selections = crate::fill::tcb_01_event_position_selection(&world.package);
@@ -424,6 +430,14 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         selections.push(selection);
     }
 
+    assert!(matches!(
+        fsl_package::emit_checked_with_temporal_selections(
+            &world.package,
+            &[],
+            EmitLimits::fixture(),
+        ),
+        Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
+    ));
     let without_selection = StateGraphIdentity::resolve(
         &world.package,
         world.packages(),
@@ -432,18 +446,8 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         &Cancel::new(),
         EmitLimits::fixture(),
     )
-    .expect_err("whole-package read-back refuses to omit the configured binding");
-    assert!(
-        format!("{without_selection}").contains("no selected clock configuration"),
-        "unexpected refusal: {without_selection:?}"
-    );
+    .expect("the retained graph supplies identity without clock admission");
 
-    // FR-050-AC-6: with the selection naming every configured declaration
-    // (and, per FR-640, each hyper trace) the whole-package read-back
-    // resolves. This test used to pin the temporal formula reader's
-    // OperationMemberMismatch here; that limit no longer occurs on main
-    // (the package-emission changes of #3553 and #3573 are the candidates;
-    // not bisected), and nothing in the requirements asks for the refusal.
     let selected_readback = StateGraphIdentity::resolve(
         &world.package,
         world.packages(),
@@ -451,11 +455,9 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         &selections,
         &Cancel::new(),
         EmitLimits::fixture(),
-    );
-    assert!(
-        selected_readback.is_ok(),
-        "an explicit selection resolves the whole-package read-back: {selected_readback:?}"
-    );
+    )
+    .expect("explicit selections permit complete identity read-back");
+    assert_eq!(without_selection, selected_readback);
 
     let without_selection = HyperIdentity::resolve(
         &world.package,
@@ -465,23 +467,35 @@ fn state_graph_identity_readback_uses_the_explicit_temporal_selection() {
         &Cancel::new(),
         EmitLimits::fixture(),
     )
-    .expect_err("hyper whole-package read-back also requires the configured binding");
+    .expect_err("the configured hyper clause still needs its own clock rows");
     assert!(
         format!("{without_selection}").contains("no selected clock configuration"),
         "unexpected refusal: {without_selection:?}"
     );
-    let hyper_readback = HyperIdentity::resolve(
+    HyperIdentity::resolve(
         &world.package,
         world.packages(),
         hyper,
         &selections,
         &Cancel::new(),
         EmitLimits::fixture(),
-    );
-    assert!(
-        hyper_readback.is_ok(),
-        "an explicit selection resolves the hyper whole-package read-back: {hyper_readback:?}"
-    );
+    )
+    .expect("explicit selections permit complete hyper identity read-back");
+    // Identity lookup has not supplied the absent clock rows to strict emission.
+    assert!(matches!(
+        fsl_package::emit_checked_with_temporal_selections(
+            &world.package,
+            &[],
+            EmitLimits::fixture(),
+        ),
+        Err(fsl_package::EmitRefusal::MissingTemporalClockSelection { .. })
+    ));
+    fsl_package::emit_checked_with_temporal_selections(
+        &world.package,
+        &selections,
+        EmitLimits::fixture(),
+    )
+    .expect("the explicit temporal and hyper trace rows permit strict emission");
 }
 
 /// The identity a lookup finds on a held strict read of the package's own
@@ -2211,7 +2225,8 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
                 unique_path: false,
             })
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Failed);
     assert_eq!(replays, 0);
 }
@@ -2396,6 +2411,7 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
                 })
             },
         )
+        .expect("the fixture native construction succeeds")
     };
     assert_ne!(
         settle_under(size).value,

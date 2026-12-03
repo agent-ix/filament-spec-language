@@ -51,11 +51,11 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
-    encode_temporal_smt_query, CertificateRequest, ClosureCertificate, ComponentCertificate,
-    HyperQueryRequest, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure,
-    ProductClosureCertificate, ProductClosureClause, ProductClosureRequest, ProofCertificate,
-    Refusal as SmtRefusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind,
-    StateGraphCertificate, StateGraphCertificateRequest, StateGraphOutcome,
+    encode_temporal_smt_query, ClosureCertificate, ComponentCertificate, HyperQueryRequest,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure, ProductClosureCertificate,
+    ProductClosureClause, ProductClosureRequest, ProofCertificate, Refusal as SmtRefusal,
+    SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate,
+    StateGraphCertificateRequest, StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
 use fsl_semantics::model::intake::package_input;
@@ -867,6 +867,8 @@ impl Library {
 
     fn state_graph<'a>(&'a self, claim: &'a CheckedStateGraphClaim) -> StateGraphRequest<'a> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(),
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
@@ -944,6 +946,8 @@ fn prove_and_check(
     let limits = ModelCheckLimits::default();
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject.subject(),
@@ -956,12 +960,15 @@ fn prove_and_check(
         },
         &Cancel::new(),
     );
-    let request = CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: subject.subject(),
-        item: item(),
-        smt_encoding: Default::default(),
-    };
+    let claim = fsl_replay::node_occurrence(node);
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        &subject.subject(),
+        &[],
+        &item(),
+        Some(&claim),
+        Default::default(),
+    )
+    .expect("the certificate request names the subject's package and clause");
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
             check_components(&request, proof, &limits, &Cancel::new())

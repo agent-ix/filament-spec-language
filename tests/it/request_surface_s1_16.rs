@@ -421,7 +421,6 @@ fn a_passing_run_records_tested_and_never_proved() {
 /// `{"type": "integer", "value": "1"}`; plan lengths `Int[0, 0]` make the goal `infeasible`
 /// with a closure certificate and every no-plan member present and `null`.
 #[test]
-#[trace("FR-1010")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
 fn the_planner_returns_optimal_and_infeasible_with_certificates() {
     let unit = |lengths: &str| {
@@ -2356,7 +2355,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
     }
 }
 
-/// FR-1039 Outputs (TC-3019): a `clause` run of a temporal clause over record
+/// Outputs (TC-3019): a `clause` run of a temporal clause over record
 /// samples, over the unit's handoff `{"directory": D}` with the source
 /// removed, returns the source route's result document, byte-equal, and the
 /// verdict the lasso's slots give (`Settles` and `Recurs` over lassos whose
@@ -2364,7 +2363,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
 /// and `{file, equality}` it refuses `invalid-request` with
 /// `requires: directory`.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2415,10 +2414,10 @@ fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     }
 }
 
-/// FR-1039 (TC-3019): an evaluated refusal on a lasso retains its complete
+/// (TC-3019): an evaluated refusal on a lasso retains its complete
 /// source disposition, including its caller-rendered region, on both routes.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-1039-AC-11")]
+#[trace("TC-3019", "FR-1039-AC-11")]
 fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_routes() {
     let unit = package_refusal_unit("filament.temporal.infinite-trace/v1");
     let clause = json!({"selection":{"temporal":{"name":"C","trace":
@@ -2535,7 +2534,7 @@ fn assert_names_handoff_run(document: &Value) {
 /// answered with the same report, byte-equal and with the same exit code,
 /// over the handoff `{"directory": D}`.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2560,7 +2559,7 @@ fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
 /// source route, so a clause the package does not declare gives the same
 /// refusal on both.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn an_incomplete_snapshot_refuses_before_a_missing_clause_on_both_routes() {
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], false);
@@ -2803,16 +2802,21 @@ fn the_checker_names_its_ieee_operand_binders_with_a_hash() {
 #[test]
 #[trace("TC-2601", "FR-931-AC-1")]
 #[trace("FR-312-AC-3", "TC-2455", "FR-865-AC-5")]
+#[trace("TC-3065", "FR-931-AC-15")]
 fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
-    let unit = low(EVENT_POSITION, LOW_BODY);
+    let unit = format!(
+        "{}record Reading {{ ok: Boolean; }}\ntemporal External using t over (r: Reading) clock \"events\" on origin {{ always [0, 1] holds(r.ok) }}\n",
+        low(EVENT_POSITION, LOW_BODY)
+    );
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
 
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
+        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}},
         "tl_lowering": {"clause": "Low"}
     }});
     let path = directory.path().join("request.json");
@@ -2867,6 +2871,96 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert_eq!(limited.category().exit_code(), 22);
     let refusal = limited.value().expect("a refusal outcome document");
     assert!(refusal.to_string().contains("dependent_bytes"), "{refusal}");
+
+    let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its stage limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the stage limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["kind"], "region",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["source"]["identity"], "test:s1-16:unit.native",
+        "{outcome}"
+    );
+
+    let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its emit limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the emit limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(outcome["last_stage"], "S4", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert!(outcome["diagnostics"][0]["locus"].is_null(), "{outcome}");
+    let fsl_command::command::RunCause::SpineRun(refusal) = &error.cause else {
+        panic!("the emit limit remains a typed spine run refusal: {error}")
+    };
+    let fsl_replay::spine::RunRefusal::Compile(compile) = refusal.as_ref() else {
+        panic!("the emit limit remains a typed compile refusal: {error}")
+    };
+    let fsl_replay::spine::CompileRefusal::Limit(limit) = compile.as_ref() else {
+        panic!("the emit limit retains its original typed limit: {error}")
+    };
+    assert!(
+        matches!(
+            limit.locus(),
+            Some(fsl_foundation::diagnostic::Locus::Occurrence(_))
+        ),
+        "{error:?}"
+    );
 }
 
 /// FR-931-AC-2's timed case: `Low` under the timed profile is unsupported
@@ -3833,10 +3927,10 @@ fn package_clause_selection_outcomes(
     }
 }
 
-/// FR-1039 Outputs: finite observations and distinct lasso slots have the
+/// Outputs: finite observations and distinct lasso slots have the
 /// source outcome, including undefined conditions, with no source file available.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3862,10 +3956,10 @@ fn package_clause_selections_snapshot_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: model behaviours are re-executed over the package world;
+/// Outputs: model behaviours are re-executed over the package world;
 /// a terminal state's true and undefined conditions retain the source outcomes.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_model_results_match_source() {
     for (body, objects, expected) in [
         ("holds(c.versionNumber <= 2)", SelectionObjects::Present, 0),
@@ -3888,10 +3982,10 @@ fn package_clause_selections_model_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: timed snapshots use exact intervals, finite completeness
+/// Outputs: timed snapshots use exact intervals, finite completeness
 /// and the lasso period, authenticating the same selected clock occurrence.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3917,10 +4011,10 @@ fn package_clause_selections_timed_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: violated snapshot clauses follow the same traced
+/// Outputs: violated snapshot clauses follow the same traced
 /// decisive decision walk and return the source route's complete record.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn package_clause_snapshot_violations_match_source_decisive_locations() {
     let unit = bump_low().replace(LOW_BODY, "holds(c.versionNumber > 2)");
     package_clause_selection_outcomes(
@@ -4396,10 +4490,10 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     prepare_run(&path, RunLimits::default()).expect("the next invocation has fresh budgets");
 }
 
-/// FR-1039 Outputs: timed record samples share the snapshot timed evaluator,
+/// Outputs: timed record samples share the snapshot timed evaluator,
 /// with a selected role clock and exact endpoint inclusion.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn package_clause_selections_timed_samples_match_source() {
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -4522,7 +4616,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             let package_bytes = std::fs::read(directory.path().join("package.json")).unwrap();
             let package = fsl_package::admit_checked_package(
                 &package_bytes,
-                &Default::default(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 fsl_replay::spine::SpineLimits::default().imports,
             )
             .expect("the genuine package strictly admits");

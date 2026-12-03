@@ -31,7 +31,6 @@
 //! set that would pass `max_witness_set` (FR-184) included.
 
 use std::cell::{Ref, RefCell};
-use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
@@ -47,7 +46,7 @@ use crate::hyper::product::{
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
 use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
+use crate::simulation::{Expansion, ExpansionStop, IdentityMap, StateKey, TransitionSystem};
 use crate::temporal::UndefinedCause;
 
 /// How an existential tuple was reached: the existential half of one joint
@@ -217,7 +216,35 @@ pub struct WitnessInputs<'r, 's> {
 }
 
 /// The members a successor's `X'` has collected, by identity.
-type Collected = BTreeMap<(Vec<crate::simulation::StateKey>, usize), WitnessMember>;
+#[derive(Default)]
+struct Collected(IdentityMap<(Vec<StateKey>, usize), WitnessMember>);
+
+impl Collected {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn contains(&self, member: &WitnessMember) -> bool {
+        self.0.contains_key(&owned_identity(member))
+    }
+
+    fn insert(&mut self, member: WitnessMember) {
+        self.0.insert(owned_identity(&member), member);
+    }
+
+    fn into_ordered_members(self) -> Vec<WitnessMember> {
+        self.0.into_values().collect()
+    }
+}
+
+fn owned_identity(member: &WitnessMember) -> (Vec<StateKey>, usize) {
+    let (keys, automaton) = member.identity();
+    (keys.to_vec(), automaton)
+}
 
 /// The existential joint steps of one member in canonical order, each with the
 /// existential components' post-states; `None` when a contract conjunction of
@@ -297,12 +324,29 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     /// The stop the exploration engine takes; [`Self::take_halt`] says why.
     pub fn start(&mut self) -> Result<(), ExpansionStop> {
         let (universal, existential) = self.joint.systems.split_at(self.universal);
-        let universal: Vec<Vec<ModelSimState>> =
-            universal.iter().map(|system| system.initial()).collect();
+        let universal: Vec<Vec<ModelSimState>> = universal
+            .iter()
+            .enumerate()
+            .map(|(component, system)| {
+                system
+                    .try_initial()
+                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+            })
+            .collect::<Result<_, _>>()?;
         let mut numbered: Vec<Vec<(u32, ModelSimState)>> = Vec::with_capacity(existential.len());
-        for system in existential {
+        for (component, system) in existential.iter().enumerate() {
             let mut states = Vec::new();
-            for (index, state) in system.initial().into_iter().enumerate() {
+            for (index, state) in system
+                .try_initial()
+                .map_err(|stop| {
+                    self.joint.record(Halt::Expansion {
+                        component: self.universal + component,
+                        stop,
+                    })
+                })?
+                .into_iter()
+                .enumerate()
+            {
                 let index = u32::try_from(index).map_err(|_| {
                     self.joint.record(Halt::Fault(InternalFault::new(
                         "witness-product",
@@ -355,7 +399,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     partner: Some(partner),
                 },
                 None => Property::Witnesses(WitnessSet {
-                    members: members.into_values().collect(),
+                    members: members.into_ordered_members(),
                 }),
             };
             let state = HyperState::new(components, property);
@@ -407,11 +451,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     /// Add `member` to `collected` unless its identity is already there,
     /// stopping the run when the set would pass `max_witness_set` (FR-184).
     fn admit(&self, collected: &mut Collected, member: WitnessMember) -> Result<(), ExpansionStop> {
-        let identity = (
-            member.partner.state_keys().to_vec(),
-            member.automaton.index(),
-        );
-        if collected.contains_key(&identity) {
+        if collected.contains(&member) {
             return Ok(());
         }
         let count = u64::try_from(collected.len())
@@ -426,7 +466,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         if count > self.max_witness_set {
             return Err(self.joint.record(Halt::WitnessSet(count)));
         }
-        collected.insert(identity, member);
+        collected.insert(member);
         Ok(())
     }
 
@@ -627,7 +667,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
             let next_state = HyperState::new(
                 posts.clone(),
                 Property::Witnesses(WitnessSet {
-                    members: next.into_values().collect(),
+                    members: next.into_ordered_members(),
                 }),
             );
             let key = HyperKey::property_key(&self.joint.systems, &next_state, &self.automaton());
@@ -650,5 +690,41 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
             successors,
             findings,
         })
+    }
+}
+
+#[cfg(test)]
+mod collected_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn member(key: &[u8]) -> WitnessMember {
+        WitnessMember::restored(
+            Vec::new(),
+            StateId::new(0),
+            Rc::new(Partner::Initial {
+                indices: Vec::new(),
+                state_keys: vec![crate::simulation::StateKey::from_canonical_bytes(
+                    key.to_vec(),
+                )],
+            }),
+        )
+    }
+
+    #[test]
+    #[trace("FR-184-AC-2")]
+    fn collected_distinguishes_and_orders_full_identities() {
+        let first = member(b"a");
+        let second = member(b"b");
+        let mut collected = Collected::new();
+        assert!(!collected.contains(&first));
+        collected.insert(first.clone());
+        assert!(collected.contains(&first));
+        assert!(!collected.contains(&second));
+        collected.insert(second.clone());
+        assert_eq!(collected.len(), 2);
+        let ordered = collected.into_ordered_members();
+        assert_eq!(ordered[0].identity(), first.identity());
+        assert_eq!(ordered[1].identity(), second.identity());
     }
 }

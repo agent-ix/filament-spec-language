@@ -107,6 +107,8 @@ pub struct CallSnapshot {
     pub observation: super::SuppliedObservation,
     /// FR-106's admission limits.
     pub limits: fsl_semantics::model::observation::ObservationLimits,
+    /// FR-153's caller-selected population-binding admission limits.
+    pub admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits,
     /// FR-1045's caller-selected correlation request, when present.
     pub relationship_selection: Option<serde_json::Value>,
     /// The original snapshot relationship extents, before identity stripping
@@ -486,6 +488,10 @@ pub enum RunRefusal {
         /// The snapshot relationship JSON Pointer.
         member: String,
     },
+    /// A bytes-only package projection needs an identity or equality witness
+    /// that the selected package did not supply.
+    #[error("the package cannot project this call: {}", .0.reason().name())]
+    PackageProjection(fsl_package::UnsupportedView),
     /// The caller's [`Cancel`] stopped the run at one of its stages or at
     /// S6a (ADR-029 LC-3): category incomplete, exit 22, no call outcome.
     #[error("the run was cancelled: {0:?}")]
@@ -508,6 +514,15 @@ pub enum RunRefusal {
     /// record names the code, cause, object and attribute.
     #[error("the object environment is refused: {0:?}")]
     ObjectEnvironment(Box<filament_semantic_value::admission::AdmissionRecord>),
+    /// A call's required population could not be bound because its caller's
+    /// population-admission budget denied a charge.
+    #[error("the population argument at position {position} was incomplete: {incomplete:?}")]
+    PopulationIncomplete {
+        /// The parameter's zero-based declared position.
+        position: usize,
+        /// The exact denied population-admission charge.
+        incomplete: fsl_semantics::model::population::AdmissionIncomplete,
+    },
     /// FR-296, FR-294: the chosen backend is not supplied, or did not
     /// prepare the entry (category unsupported, `unimplemented_capability`).
     #[error(transparent)]
@@ -572,8 +587,10 @@ impl RunRefusal {
             | Self::Supplied(_)
             | Self::UnsupportedHelper(_)
             | Self::ObjectEnvironment(_)
+            | Self::PopulationIncomplete { .. }
             | Self::Unsupported(_)
             | Self::PrepareLimit(_)
+            | Self::PackageProjection(_)
             | Self::SourceNotSupplied { .. }
             | Self::Fault(_) => "call",
             Self::RelationshipRequest { .. } => "request",
@@ -613,10 +630,12 @@ impl RunRefusal {
             | Self::DanglingReference { .. }
             | Self::UnsupportedHelper(_)
             | Self::ObjectEnvironment(_)
+            | Self::PopulationIncomplete { .. }
             | Self::Unsupported(_)
             | Self::PrepareLimit(_)
             | Self::SourceNotSupplied { .. }
             | Self::RelationshipRequest { .. }
+            | Self::PackageProjection(_)
             | Self::Fault(_) => None,
         }
     }
@@ -666,10 +685,12 @@ impl RunRefusal {
             Self::Supplied(stop) => fsl_eval::value::supplied_stop_code(stop),
             Self::UnsupportedHelper(_) => Code::UnsupportedConstruct,
             Self::Unsupported(_) => Code::UnimplementedCapability,
+            Self::PackageProjection(_) => Code::UnknownRequiredFeature,
             Self::PrepareLimit(_) => Code::StageLimitExceeded,
             Self::ObjectEnvironment(record) => {
                 Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
             }
+            Self::PopulationIncomplete { .. } => Code::ResourceExhausted,
         }
     }
 
@@ -693,6 +714,17 @@ impl RunRefusal {
             _ => None,
         };
         match self {
+            Self::ObjectEnvironment(record)
+                if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
+            {
+                Some(
+                    record
+                        .fields
+                        .iter()
+                        .map(|(name, value)| ((*name).to_owned(), Value::String(value.clone())))
+                        .collect(),
+                )
+            }
             Self::ReferenceCatalog(_) => None,
             Self::SourceEnum(error) => match error.as_ref() {
                 fsl_package::SourceEnumCatalogError::UnsupportedSourceScope(scope) => {
@@ -726,6 +758,16 @@ impl RunRefusal {
                 object(fields)
             }
             Self::RelationshipRequest { member } => object(json!({"path": member})),
+            Self::PackageProjection(view) => {
+                let mut details = json!({
+                    "package": view.package(),
+                    "reason": view.reason().name(),
+                });
+                if let Some(key) = view.locus().key() {
+                    details["node"] = json!(key.to_string());
+                }
+                object(details)
+            }
             Self::MissingDeclaration { function } | Self::UnsupportedResult { function } => {
                 object(json!({"function": function}))
             }
@@ -745,6 +787,18 @@ impl RunRefusal {
             | Self::WrongValueKind { position }
             | Self::DanglingReference { position }
             | Self::Storage { position, .. } => object(json!({"position": position})),
+            Self::PopulationIncomplete {
+                position,
+                incomplete,
+            } => object(json!({
+                "position": position,
+                "limit_kind": incomplete.limit_kind.as_str(),
+                "limit": incomplete.limit,
+                "setting": incomplete.limit_kind.setting().name(),
+                "consumed": incomplete.consumed,
+                "next_charge": incomplete.next_charge,
+                "charge_point": incomplete.charge_point.as_str(),
+            })),
             Self::Admission { position, refusal } => match &refusal.cause {
                 ModelRefusalCause::ForeignUniverse { actual, expected } => object(json!({
                     "position": position,
@@ -1892,6 +1946,9 @@ pub(super) fn bind_snapshot_populations<'a>(
     parameters: &[(String, ValueType)],
     call: &Call,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
+    let Some(snapshot) = call.snapshot.as_ref() else {
+        return Ok(objects.clone());
+    };
     let mut environment = objects.clone();
     for (position, (name, value_type)) in parameters.iter().enumerate() {
         let ValueType::Population(maximum) = value_type else {
@@ -1906,8 +1963,14 @@ pub(super) fn bind_snapshot_populations<'a>(
         else {
             continue;
         };
-        environment =
-            bind_snapshot_population_views(environment, views.clone(), named, *maximum, position)?;
+        environment = bind_snapshot_population_views(
+            environment,
+            views.clone(),
+            named,
+            *maximum,
+            position,
+            snapshot.admission_limits,
+        )?;
     }
     Ok(environment)
 }
@@ -1928,6 +1991,7 @@ pub(super) fn bind_snapshot_population(
         named,
         maximum,
         position,
+        fsl_semantics::model::population::PopulationAdmissionLimits::default(),
     )
 }
 
@@ -1938,12 +2002,12 @@ fn bind_snapshot_population_views<'a>(
     named: &str,
     maximum: Option<u64>,
     position: usize,
+    admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits,
 ) -> Result<ObjectEnvironment, Box<RunRefusal>> {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
-        PopulationDocument, PopulationMember,
+        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationDocument, PopulationMember,
     };
 
     let Some(members) = objects.population_members(named) else {
@@ -1981,16 +2045,25 @@ fn bind_snapshot_population_views<'a>(
         model_identity: view.model_selection().identity.clone(),
         members: documents,
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-    let AdmissionOutcome::Admitted(binding) = admit_binding(
+    let mut meter = AdmissionMeter::new(admission_limits);
+    let binding = match admit_binding(
         view,
         &document,
         &key,
         GeneralizationClosure::Closed,
         maximum,
         &mut meter,
-    ) else {
-        return Err(wrong());
+    ) {
+        AdmissionOutcome::Admitted(binding) => binding,
+        AdmissionOutcome::Incomplete(incomplete) => {
+            return Err(Box::new(RunRefusal::PopulationIncomplete {
+                position,
+                incomplete,
+            }));
+        }
+        AdmissionOutcome::Refused(_) | AdmissionOutcome::UnknownClosure(_) => {
+            return Err(wrong());
+        }
     };
     objects.with_population(binding).map_err(|_| wrong())
 }
@@ -2126,8 +2199,10 @@ pub(crate) fn admit_wire_arguments(
             parameter: name.clone(),
         }));
     }
-    let mut supplied = call.arguments.clone();
-    let mut canonical = BTreeMap::new();
+    let mut read_arguments = ReadArguments {
+        arguments: call.arguments.clone(),
+        canonical: BTreeMap::new(),
+    };
     for (position, (name, value_type)) in parameters.iter().enumerate() {
         let Some(wire) = call
             .wire_arguments
@@ -2146,7 +2221,7 @@ pub(crate) fn admit_wire_arguments(
             forms
                 .read_canonical_with_form(&wire.value, value_type, position, run)
                 .map(|(value, form)| {
-                    canonical.insert(name.clone(), form);
+                    read_arguments.canonical.insert(name.clone(), form);
                     value
                 })
         } else {
@@ -2182,15 +2257,12 @@ pub(crate) fn admit_wire_arguments(
                 )
                 .map_err(|failure| convert_call_failure(failure.into()))?;
         }
-        supplied.push(CallArgument {
+        read_arguments.arguments.push(CallArgument {
             parameter: name.clone(),
             value,
         });
     }
-    Ok(ReadArguments {
-        arguments: supplied,
-        canonical,
-    })
+    Ok(read_arguments)
 }
 
 /// Join each argument to the parameter of the same declared name (refusing
@@ -2348,6 +2420,16 @@ pub(crate) fn argument_value(
 pub(crate) struct ReadArguments {
     pub(crate) arguments: Vec<CallArgument>,
     pub(crate) canonical: BTreeMap<String, serde_json::Value>,
+}
+
+impl Drop for ReadArguments {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        drop(std::mem::take(&mut self.arguments));
+        for form in std::mem::take(&mut self.canonical).into_values() {
+            fsl_foundation::node_wire::discard_node_json(form);
+        }
+    }
 }
 
 /// What a call supplied as wire arguments, and how it was read.
@@ -2784,3 +2866,6 @@ pub(in crate::spine) mod tests;
 
 #[cfg(test)]
 mod execution_tests;
+
+#[cfg(test)]
+mod argument_owner_tests;

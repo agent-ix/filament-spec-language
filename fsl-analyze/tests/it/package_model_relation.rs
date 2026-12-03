@@ -149,7 +149,8 @@ pub(super) fn assert_tuple_evaluator_parity(
             let operation = fsl_semantics::check::operation_text(operation);
             let operation = operation.as_str();
             system
-                .initial()
+                .try_initial()
+                .expect("the fixture native initial domain constructs")
                 .into_iter()
                 .flat_map(|pre| {
                     system
@@ -426,6 +427,8 @@ fn hp1_package_checker_accepts_and_refuses_tampering_without_source() {
     let subjects = vec![subject];
     let outcome = check_model_relation_input(
         ModelRelationInput {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             relation: &relation,
             evaluator: &bare,
             subjects: subjects

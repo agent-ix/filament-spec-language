@@ -1312,6 +1312,7 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
             key.clone(),
             vec![("test/z-owner".into(), 4), ("test/a-owner".into(), 2)],
         )]),
+        ..ForeignNodes::default()
     };
     assert_eq!(
         foreign.position(&key, None),
@@ -1337,6 +1338,71 @@ fn dependency_positions_are_deterministic_and_component_context_aware() {
         }),
         "a missing preferred owner falls back to the least direct dependency"
     );
+}
+
+/// Dependency wire graphs are cached only while their combined source size
+/// stays within the per-emission retention budget.
+#[trace("FSpec-FR-322-AC-137")]
+#[test]
+fn dependency_wire_graph_cache_respects_aggregate_source_byte_budget() {
+    let mut foreign = ForeignNodes {
+        graph_cache_limit: 5,
+        ..ForeignNodes::default()
+    };
+    let first = LibraryName::new("test/first").expect("dependency identity");
+    let second = LibraryName::new("test/second").expect("dependency identity");
+
+    assert!(foreign.retain_graph(first.clone(), WireGraph::default(), 3));
+    assert!(!foreign.retain_graph(second, WireGraph::default(), 3));
+    assert_eq!(foreign.graph_source_bytes, 3);
+    assert_eq!(foreign.graphs.len(), 1);
+    assert!(foreign.graphs.contains_key(&first));
+}
+
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[test]
+fn both_foreign_lookup_routes_reuse_linked_bytes_and_enforce_the_later_ceiling() {
+    let world = World::new();
+    let package = world.checked("assume-guarantee", CASE_ONE_MEMBERS);
+    let identity = &world.producer.identity;
+    let linked = package.dependency_emission(identity).expect("linked bytes");
+    let key = world
+        .producer
+        .package
+        .graph()
+        .semantic_graph()
+        .nodes()
+        .next()
+        .expect("a real dependency node")
+        .key();
+    let expected = WireGraph::of_package_bytes(linked.package().bytes())
+        .expect("the linked graph")
+        .wire_id(&key)
+        .expect("the node belongs to the dependency");
+    assert!(ForeignNodes::of(&package, crate::EmitLimits::fixture())
+        .expect("the composition's dependency positions")
+        .holds(&key));
+    assert!(matches!(
+        ForeignNodes::of(&package, crate::EmitLimits::new(0)),
+        Err(EmitRefusal::OutputLimit(_))
+    ));
+
+    // Declining parsed-graph retention must still reuse the link snapshot
+    // on every lookup, and must check each call's independent byte ceiling.
+    let mut foreign = ForeignNodes::default();
+    for _ in 0..2 {
+        assert_eq!(
+            foreign
+                .wire_id(&package, identity, crate::EmitLimits::fixture(), &key)
+                .expect("the linked node id"),
+            expected
+        );
+        assert!(foreign.graphs.is_empty());
+        assert!(matches!(
+            foreign.wire_id(&package, identity, crate::EmitLimits::new(0), &key),
+            Err(EmitRefusal::OutputLimit(_))
+        ));
+    }
 }
 
 /// A component clause's structural key can contain a type operand reached
@@ -1431,7 +1497,7 @@ fn a_transitive_component_operand_uses_a_local_index() {
 
 /// A node's own identity resolves operand slots in its graph and never names
 /// an operand with a dependency position.
-#[trace("FSpec-FR-322-AC-137")]
+#[trace("FSpec-FR-322-AC-278")]
 #[test]
 fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
     use filament_contract_model::CheckedNodePathSegment as Segment;
@@ -1473,6 +1539,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
             operand,
             vec![("test/dependency".into(), 0)],
         )]),
+        ..ForeignNodes::default()
     };
     let refusal = write_index_segments(
         IndexSegmentInput {
@@ -1485,6 +1552,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
             foreign: &foreign,
         },
         &mut NoopEmitProbe,
+        None,
     )
     .expect_err("the missing local identity operand must not become foreign");
     assert!(matches!(refusal, EmitRefusal::OperandNotInGraph { .. }));

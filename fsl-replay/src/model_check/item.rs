@@ -18,6 +18,7 @@
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::{
     closure_shape, invariant_atom, is_safety_translated, translate, translate_counted,
     AutomatonError, AutomatonKind, BoundedTranslation, BuchiStates, ContextBinding, NotTranslated,
@@ -28,6 +29,7 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::NotSimulated;
 use fsl_semantics::check::{Activation, CheckedStateClause, CheckedTemporalClause, ProtocolNodeId};
+use ix_trace_rs::implements;
 
 use crate::model_check::identity::{ClauseIdentity, ClauseRootRefusal};
 
@@ -64,6 +66,90 @@ pub enum ModelCheckItem<'a> {
         /// The checked repeat node.
         repeat: ProtocolNodeId,
     },
+}
+
+/// The item a check entry checks (FR-338 Inputs, FR-1051 "No producer
+/// objects"): [`ModelCheckItem`] without letters or names. A clause or an
+/// invariant is named by its claim occurrence alone; the checker reads the
+/// clause, builds its letters and reads the invariant's name from the
+/// checked package with its own code.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[implements("FR-1051-AC-4")]
+pub enum CheckItemData<C, N, O> {
+    /// An authored temporal clause, by its `claim` occurrence.
+    Clause {
+        /// The clause node's `claim` occurrence.
+        claim: C,
+    },
+    /// FR-124's derived deadlock-freedom item.
+    DeadlockFreedom,
+    /// FR-224's derived race-freedom item.
+    RaceFreedom,
+    /// FR-951's invariant item, by the invariant's node and `claim`
+    /// occurrence.
+    Invariant {
+        /// The `invariant` state clause's `state_clause` node.
+        node: N,
+        /// The declaration's `claim` occurrence of the node.
+        claim: O,
+    },
+    /// FR-730's invariant obligation for one checked protocol repeat.
+    LoopInvariant {
+        /// The checked repeat node.
+        repeat: ProtocolNodeId,
+    },
+    /// FR-730's termination obligation for one checked protocol repeat.
+    LoopTermination {
+        /// The checked repeat node.
+        repeat: ProtocolNodeId,
+    },
+}
+
+/// A model certificate request's borrowed item identity.
+pub type CheckItem<'a> = CheckItemData<
+    &'a filament_semantic_value::provenance::OccurrenceKey,
+    &'a filament_exact::NodeKey,
+    &'a filament_exact::Origin,
+>;
+
+/// A protocol certificate request's owned item identity.
+pub type OwnedCheckItem = CheckItemData<
+    filament_semantic_value::provenance::OccurrenceKey,
+    filament_exact::NodeKey,
+    filament_exact::Origin,
+>;
+
+impl CheckItem<'_> {
+    /// Retain the same identity without borrowing its caller's claim storage.
+    pub fn into_owned(self) -> OwnedCheckItem {
+        match self {
+            Self::Clause { claim } => OwnedCheckItem::Clause {
+                claim: claim.clone(),
+            },
+            Self::Invariant { node, claim } => OwnedCheckItem::Invariant {
+                node: node.clone(),
+                claim: claim.clone(),
+            },
+            Self::DeadlockFreedom => OwnedCheckItem::DeadlockFreedom,
+            Self::RaceFreedom => OwnedCheckItem::RaceFreedom,
+            Self::LoopInvariant { repeat } => OwnedCheckItem::LoopInvariant { repeat },
+            Self::LoopTermination { repeat } => OwnedCheckItem::LoopTermination { repeat },
+        }
+    }
+}
+
+impl OwnedCheckItem {
+    /// Borrow the identity's stored members.
+    pub fn as_ref(&self) -> CheckItem<'_> {
+        match self {
+            Self::Clause { claim } => CheckItem::Clause { claim },
+            Self::Invariant { node, claim } => CheckItem::Invariant { node, claim },
+            Self::DeadlockFreedom => CheckItem::DeadlockFreedom,
+            Self::RaceFreedom => CheckItem::RaceFreedom,
+            Self::LoopInvariant { repeat } => CheckItem::LoopInvariant { repeat: *repeat },
+            Self::LoopTermination { repeat } => CheckItem::LoopTermination { repeat: *repeat },
+        }
+    }
 }
 
 /// The `invariant` state clause an invariant item decides (FR-951): its
@@ -138,11 +224,17 @@ impl Translation {
     /// Whether `octets` are a key of this translation's context, admitted
     /// before the key is used for membership.
     pub fn admits(&self, octets: &[u8]) -> bool {
+        self.admit(octets).is_ok()
+    }
+
+    /// Admit a key while preserving canonical resource failures.
+    #[implements("FR-259-AC-7")]
+    pub fn admit(&self, octets: &[u8]) -> Result<(), fsl_eval::automaton::KeyRefusal> {
         match self {
-            Self::Safety(translation) => translation.admit(octets).is_ok(),
-            Self::Monitored(states) => states.admit(octets).is_ok(),
-            Self::Bounded(translation) => translation.admit(octets).is_ok(),
-            Self::Liveness(translation) => translation.keys.admit(octets).is_ok(),
+            Self::Safety(translation) => translation.admit(octets).map(|_| ()),
+            Self::Monitored(states) => states.admit(octets).map(|_| ()),
+            Self::Bounded(translation) => translation.admit(octets).map(|_| ()),
+            Self::Liveness(translation) => translation.keys.admit(octets).map(|_| ()),
         }
     }
 }
@@ -218,7 +310,14 @@ impl ModelCheckItem<'_> {
         temporal_clock_selections: &[fsl_package::TemporalClockSelection],
         cancel: &Cancel,
     ) -> Result<Vec<Instance>, ItemRefusal> {
-        self.build_instances(subject, system, temporal_clock_selections, cancel, None)
+        self.build_instances(
+            subject,
+            system,
+            temporal_clock_selections,
+            cancel,
+            None,
+            IdentityLimits::default(),
+        )
     }
 
     /// Instances whose TP-4 liveness clauses carry a subject-specific key
@@ -239,6 +338,30 @@ impl ModelCheckItem<'_> {
         subject_kind: SubjectKind,
         max_automaton_states: u64,
     ) -> Result<Vec<Instance>, ItemRefusal> {
+        self.instances_for_with_limits(
+            subject,
+            system,
+            temporal_clock_selections,
+            cancel,
+            subject_kind,
+            &super::limits::ModelCheckLimits {
+                max_automaton_states,
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Instance translations using the caller canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn instances_for_with_limits(
+        &self,
+        subject: &ModelSubject<'_>,
+        system: &ModelSystem<'_>,
+        temporal_clock_selections: &[fsl_package::TemporalClockSelection],
+        cancel: &Cancel,
+        subject_kind: SubjectKind,
+        limits: &super::limits::ModelCheckLimits,
+    ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
             subject,
             system,
@@ -246,11 +369,13 @@ impl ModelCheckItem<'_> {
             cancel,
             Some(Tp4 {
                 subject_kind,
-                max_automaton_states,
+                max_automaton_states: limits.max_automaton_states,
             }),
+            limits.identity,
         )
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn build_instances(
         &self,
         subject: &ModelSubject<'_>,
@@ -258,19 +383,23 @@ impl ModelCheckItem<'_> {
         temporal_clock_selections: &[fsl_package::TemporalClockSelection],
         cancel: &Cancel,
         tp4: Option<Tp4>,
+        identity: IdentityLimits,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         match self {
             Self::DeadlockFreedom => Ok(vec![Instance {
                 binding: None,
                 translation: Translation::Safety(
-                    SafetyTranslation::deadlock_freedom()
-                        .map_err(|_| ItemRefusal::DeadlockContext)?,
+                    SafetyTranslation::deadlock_freedom_with_limits(identity).map_err(|error| {
+                        ItemRefusal::Translation(TranslationRefusal::Key(error))
+                    })?,
                 ),
             }]),
             Self::RaceFreedom => Ok(vec![Instance {
                 binding: None,
                 translation: Translation::Safety(
-                    SafetyTranslation::race_freedom().map_err(|_| ItemRefusal::RaceContext)?,
+                    SafetyTranslation::race_freedom_with_limits(identity).map_err(|error| {
+                        ItemRefusal::Translation(TranslationRefusal::Key(error))
+                    })?,
                 ),
             }]),
             Self::Invariant { clause } => {
@@ -288,23 +417,27 @@ impl ModelCheckItem<'_> {
                 Ok(vec![Instance {
                     binding: None,
                     translation: Translation::Safety(
-                        SafetyTranslation::state_invariant(occurrence)
-                            .map_err(|_| ItemRefusal::InvariantContext)?,
+                        SafetyTranslation::state_invariant_with_limits(occurrence, identity)
+                            .map_err(|error| {
+                                ItemRefusal::Translation(TranslationRefusal::Key(error))
+                            })?,
                     ),
                 }])
             }
             Self::LoopInvariant { repeat } if tp4.is_some() => Ok(vec![Instance {
                 binding: None,
                 translation: Translation::Safety(
-                    SafetyTranslation::loop_invariant(*repeat)
-                        .map_err(|_| ItemRefusal::LoopProofContext)?,
+                    SafetyTranslation::loop_invariant_with_limits(*repeat, identity).map_err(
+                        |error| ItemRefusal::Translation(TranslationRefusal::Key(error)),
+                    )?,
                 ),
             }]),
             Self::LoopTermination { repeat } if tp4.is_some() => Ok(vec![Instance {
                 binding: None,
                 translation: Translation::Safety(
-                    SafetyTranslation::loop_termination(*repeat)
-                        .map_err(|_| ItemRefusal::LoopProofContext)?,
+                    SafetyTranslation::loop_termination_with_limits(*repeat, identity).map_err(
+                        |error| ItemRefusal::Translation(TranslationRefusal::Key(error)),
+                    )?,
                 ),
             }]),
             Self::LoopInvariant { .. } | Self::LoopTermination { .. } => {
@@ -313,7 +446,7 @@ impl ModelCheckItem<'_> {
             Self::Clause { clause, .. } => {
                 // The source route reads the clause's identity from its own
                 // emission, the package route from its admitted bytes (FR-940).
-                let identity = match (
+                let clause_identity = match (
                     subject.simulation.source_package(),
                     subject.simulation.admitted_package(),
                 ) {
@@ -353,7 +486,7 @@ impl ModelCheckItem<'_> {
                 bindings
                     .into_iter()
                     .map(|instance| {
-                        let binding = match (identity.over(), over) {
+                        let binding = match (clause_identity.over(), over) {
                             (Some(parameter), ValueType::Reference(object_type)) => {
                                 system
                                     .bound_reference(object_type.clone(), &instance)
@@ -364,7 +497,7 @@ impl ModelCheckItem<'_> {
                         };
                         let context = StateContext::clause(
                             &evaluator_clause,
-                            identity.occurrence().clone(),
+                            clause_identity.occurrence().clone(),
                             binding,
                         );
                         let translation = if closure_shape(&evaluator_clause).is_some() {
@@ -377,9 +510,10 @@ impl ModelCheckItem<'_> {
                             {
                                 return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
                             }
-                            Translation::Bounded(BoundedTranslation::clause(
+                            Translation::Bounded(BoundedTranslation::clause_with_limits(
                                 &evaluator_clause,
                                 &context,
+                                identity,
                             )?)
                         } else if let Some(tp4) =
                             tp4.filter(|_| clause.property_form() == Some(PropertyForm::Liveness))
@@ -394,10 +528,11 @@ impl ModelCheckItem<'_> {
                             }
                             .map_err(ItemRefusal::Automaton)?;
                             if automaton.kind() == AutomatonKind::Liveness {
-                                let keys = BuchiStates::clause(
+                                let keys = BuchiStates::clause_with_limits(
                                     &evaluator_clause,
                                     &context,
                                     tp4.subject_kind,
+                                    identity,
                                 )
                                 .map_err(ItemRefusal::Translation)?;
                                 Translation::Liveness(Box::new(LivenessTranslation {
@@ -408,10 +543,13 @@ impl ModelCheckItem<'_> {
                                 // Counted protocol progress can lower a
                                 // liveness-form formula into the safety
                                 // fragment; its replay form is the safety one.
-                                Translation::Safety(SafetyTranslation::reachable_invariant(
-                                    &evaluator_clause,
-                                    &context,
-                                )?)
+                                Translation::Safety(
+                                    SafetyTranslation::reachable_invariant_with_limits(
+                                        &evaluator_clause,
+                                        &context,
+                                        identity,
+                                    )?,
+                                )
                             }
                         } else if let Some(tp4) = tp4.filter(|_| {
                             invariant_atom(&evaluator_clause).is_none()
@@ -420,13 +558,19 @@ impl ModelCheckItem<'_> {
                             // An infinite-trace TP-3 clause under either
                             // activation, over either subject kind.
                             Translation::Monitored(
-                                SafetyStates::clause(&evaluator_clause, &context, tp4.subject_kind)
-                                    .map_err(ItemRefusal::Translation)?,
+                                SafetyStates::clause_with_limits(
+                                    &evaluator_clause,
+                                    &context,
+                                    tp4.subject_kind,
+                                    identity,
+                                )
+                                .map_err(ItemRefusal::Translation)?,
                             )
                         } else {
-                            Translation::Safety(SafetyTranslation::reachable_invariant(
+                            Translation::Safety(SafetyTranslation::reachable_invariant_with_limits(
                                 &evaluator_clause,
                                 &context,
+                                identity,
                             )?)
                         };
                         Ok(Instance {

@@ -2,7 +2,6 @@
 //! FR-984 (TC-2780): an indexed read is refused by where it is written; a
 //! non-hyper temporal clause refuses it at S3 (exit 21), a function body at
 //! S1 (exit 20), and a hyper clause admits it.
-use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
@@ -49,9 +48,14 @@ fn check_document(text: &str) -> (Value, u8) {
     )
     .expect("the source parses")
     .into_value();
-    let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &Cancel::new())
-        .expect("no model is selected")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &Cancel::new(),
+    )
+    .expect("no model is selected")
+    .into_value();
     let checked = spine::check(
         &parsed,
         "fixture".to_owned(),

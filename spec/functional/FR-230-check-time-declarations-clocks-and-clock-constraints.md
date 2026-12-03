@@ -163,7 +163,7 @@ span on refusal.
   dimension (next section), and SHALL refuse a unit of another dimension,
   including a unit of a different dimension named `Time`, with
   `ill_typed`/`type-mismatch` at the unit's span.
-- For each `time M ...` declaration, S3 SHALL resolve `M` through its selected
+- For each bare `time M ...` declaration, S3 SHALL resolve `M` through its selected
   model package to exactly one checked semantic node that denotes that model.
   The checked time source SHALL retain both the alias `M` and that node's
   `NodeKey`. S3 SHALL refuse a selection with no such node as
@@ -171,6 +171,40 @@ span on refusal.
   nodes as `ambiguous_declaration`/`ambiguous-name`, at the model alias span.
   It SHALL NOT choose a node by package declaration order, spelling, or a
   fallback identity. This is the model binding the timed-model root writes.
+- **Explicit selected owner.** The forms `time M::T dense unit u;` and
+  `time M::T tick O period p unit u;` SHALL select the root by the authored
+  object-type member `T`, as FSpec FR-415 specifies. S3 SHALL resolve `M` as
+  a model alias in the declaration's source unit and `T` through that
+  selection's existing type-name bindings, then retain the alias and the
+  exact checked semantic model-node `NodeKey` for that object declaration.
+  The selected declaration SHALL be an object type in that authenticated
+  model selection, not a node accepted solely by its package-URI spelling.
+  An absent alias or member SHALL refuse `missing_declaration`/`missing-name`
+  at the absent segment; a non-object member or a binding to a declaration
+  outside that authenticated model SHALL refuse `ill_typed`/`type-mismatch` at
+  `T`; multiple candidate model nodes for that declaration SHALL refuse
+  `ambiguous_declaration`/`ambiguous-name` at `T`. S3 SHALL NOT choose by
+  declaration or graph order, same-spelled foreign declarations, or a
+  fallback identity. A qualified first segment SHALL name a model alias,
+  never a source-object fallback.
+  The selector fixes only the timed root identity and its state-object
+  context; `M` SHALL remain the state-world scope for every claim,
+  population, object, operation identity and clock. Like a source-object
+  time name, it SHALL NOT filter the world to `T` or introduce a second
+  world for the other object types. The unit, source kind, clock-place,
+  tick-operation and duplicate-time-source checks remain in force. In
+  particular two time members of the same selection are duplicates even
+  when they spell different owners or aliases; a tick operation's anchor
+  SHALL have the selected root as its context (FSpec FR-415).
+  Clock guards, resets and operation urgencies MAY name operations of
+  other object types in the same authenticated model world; their own
+  operation contexts and point anchors SHALL retain those exact types
+  (FSpec FR-322). A model claim's subject SHALL remain `M`'s `model_root`,
+  and its `over` type MAY be another object type of `M`, including `Node`
+  when the root selects `Pair`. Neither the over-type nor an operation
+  context is required to equal the selected owner's type. Existing
+  cross-model subject/type, clock-place and operation-reference checks
+  SHALL still reject foreign or unselected bindings.
 - **The source model's time member.** A unit that declares object types in
   its own source has a source model (FR-569 "The source model"), a state
   model with no model alias. Its time member SHALL be written with the
@@ -337,15 +371,16 @@ place(s) required by its declared bounds.
 - `urgent when P` SHALL check `P` as a state predicate (FR-104).
 - **State object.** The predicates of `time invariant when` and `urgent when`
   SHALL read the timed model's state object as `self`, typed
-  `Reference<M::T>`, where `T` is the one object type the model's
-  populations cover and exactly one population of the model covers `T`
-  (the predicate's **context population**). Where the populations cover no
-  object type, the checker SHALL refuse the declaration
-  `missing_declaration`/`missing-name` at its span; where one type is
+  `Reference<M::T>`, where `T` is the explicitly selected owner, or, for
+  a bare time member, the one object type the model's populations cover,
+  and exactly one population of the model covers `T`
+  (the predicate's **context population**). Where no population covers that
+  state-object type, the checker SHALL refuse the declaration
+  `missing_declaration`/`missing-name` at its span; where that type is
   covered by two or more populations, it SHALL refuse
   `ambiguous_declaration`/`ambiguous-name` at its span. Populations that
-  cover several object types give the alias several candidate model nodes,
-  so the `time M` declaration refuses first, `ambiguous_declaration`/
+  cover several object types give an unqualified alias several candidate model nodes,
+  so the bare `time M` declaration refuses first, `ambiguous_declaration`/
   `ambiguous-name` at `M` (FR-230-AC-38), and the predicate is not checked. A `max` constraint
   on clocks (Clock constraints on a type) has the predicate `true` and the
   owner type of the clocks it bounds as its context. Unlike FR-124's
@@ -388,13 +423,17 @@ place(s) required by its declared bounds.
   typed `Population<U>[N]`, and as the domain of a quantifier or of a
   population form (`count`, `sum`, `exists`, `all`, `only`), read as
   `Set<Reference<U>>[0,N]`; any other use is governed as FR-391 governs it in
-  a unit-level invariant. Under the state-object
-  rule the model has one population, so the population `R` names is the
-  context population and adds no second domain (FR-391 "Requirements"); it
-  is already a root of the model subject (FR-120 "Bounds"), and a context
-  population with no universe is FR-120's unbounded `Population(None)` root
-  that the timed engines refuse `RequiresBound` before exploring a state
-  (FR-239, FR-126 "Pre-check"). A name `M::Q` whose `Q` the domain package
+  a unit-level invariant. For the bare singleton form, `R` names the
+  context population and adds no second domain (FR-391 "Requirements").
+  With an explicit owner, the context population is still the one that
+  covers the selected state-object type, but `P` MAY also read another
+  population of that same authenticated model world; it SHALL NOT be
+  hidden or rebound to the owner's population. Every population read
+  remains a root of the model subject under FR-120 "Bounds". A population
+  whose universe is required but absent remains FR-120's unbounded
+  `Population(None)` root that the timed engines refuse `RequiresBound`
+  before exploring a state (FR-239, FR-126 "Pre-check"). The existing
+  bounds and cross-model rules are unchanged. A name `M::Q` whose `Q` the domain package
   does not declare as a population SHALL refuse as FR-391 refuses it, and a
   population read in a value position SHALL refuse
   `ill_typed`/`operator-ineligible` at the name (FR-391-AC-3).
@@ -981,7 +1020,8 @@ what each such position means.
   A redefining member already admitted by the language retains the original
   scope and path of that redefining declaration, not those of its hidden
   ancestor member. This does not admit source field redeclaration (FR-569)
-  or bypass the unique timed-model binding check above (AC-38).
+  or bypass the applicable timed-model binding check above (AC-38 for a
+  bare alias; AC-73 and AC-74 for an explicit owner).
   **Authentication and scope choice.** Authentication here means declaration
   facts from the checked source graph with its retained `SourceOwner`
   (FR-995), or from the admitted package's sealed read view and retained
@@ -1270,7 +1310,7 @@ declaration and `clock-type` for a `Clock` in a type position. An unqualified
 | FR-230-AC-29 | For each S3-admitted timed state model, the checked package contains exactly one `timed_model`/`timed_model` root and typed dependent nodes for its time source, every clock place, reset, guard, invariant, urgency and clock constraint; `Clock` and clock-bearing aliases/options/parameters/results have no value or type nodes, and data type nodes omit clock components. The root and all dependent timed nodes occur in `semantic_graph.nodes` and therefore the identity projection. | Test |
 | FR-230-AC-30 | Changing only the resolved time-source kind, unit, tick operation or exact period changes the corresponding timed-node key and package identity; changing only a clock place's owning model or ordered admitted field/collection-slot path, presence guard or collection bound changes that place key and package identity; changing only a reset target/value, guard term, invariant term, urgency condition/operation, or clock-constraint comparator/bound/unit changes its timed-node key and package identity. Reordering source occurrences without changing canonical semantic order leaves node keys and package identity unchanged. | Test |
 | FR-230-AC-31 | I2 admits a complete timed-node subgraph whose root owns each referenced node and whose places and exact time quantities agree with the checked model; it refuses a missing root as `invalid_package`/`missing-timed-model`, a dangling or wrong-kind edge as `invalid_package`/`timed-node-reference`, a duplicate place as `invalid_package`/`duplicate-clock-place`, a noncanonical path as `invalid_package`/`malformed-clock-place`, and a non-time unit or malformed quantity as `ill_typed`/`invalid-time-quantity`, reporting the first failing timed node in ascending node-id order. | Test |
-| FR-230-AC-32 | A checked timed model reaches S4 and I2 read-back without `TimedModelNotEmitted`; the timed-model root's `model` reference equals the unique checked selected-package semantic node resolved for its source model alias, its source unit reference equals the resolved unit node, and the emitted timed-model nodes reconstruct the same time source, clock places, guards, resets, invariants, urgency and normalized constraints. The reconstructed checked package identity equals the producer's identity. | Test |
+| FR-230-AC-32 | A checked timed model reaches S4 and I2 read-back without `TimedModelNotEmitted`; the timed-model root's `model` reference equals the unique checked selected-package semantic node resolved for its source model alias and optional explicit owner, its source unit reference equals the resolved unit node, and the emitted timed-model nodes reconstruct the same time source, clock places, guards, resets, invariants, urgency and normalized constraints. The reconstructed checked package identity equals the producer's identity. | Test |
 | FR-230-AC-33 | The checked timed root's explicit `time_dimension` equals the resolved unit's nominal `dimension_node_id`, and every time-valued quantity uses that dimension or an admitted FR-142 equivalence; names and declaration order do not select it. | Test |
 | FR-230-AC-34 | Each clock place carries one ordered `resolved_path` row per path step; rows identify declaring type, member identity/type and collection kind/bounds, with the terminal row identifying `Clock`. I2 validates cardinality, order and joins to the selected declaration without source access; a missing, extra or mismatched row refuses `invalid_package`/`malformed-clock-place`. | Test |
 | FR-230-AC-35 | A tick source references a `state`/`operation_anchor`, carries its model explicitly, and the anchor context equals the source and root model; the operation resolves among that model's declarations. A function node or an anchor for another model refuses `invalid_package`/`timed-node-reference`. A source operation name that resolves to no model declaration is refused earlier by FR-342 as `missing_declaration`/`missing-name` at the operation member, before timed-node emission. | Test |
@@ -1311,6 +1351,10 @@ declaration and `clock-type` for a `Clock` in a type position. An unqualified
 | FR-230-AC-70 | Over `ts: Sequence<Timer>[0, 3]`, a domain package that declares the clock bound `x <= 9 ms` on `Timer`'s clock `x` emits one `time_invariant` with the predicate `true`, one place binder named `ts#0` in `binders`, and one upper-bound `clock_constraint` on the `ts` element clock template whose slot term is that binder: the node a source `time invariant All when { true } { forall(e in self.ts: e.x <= 9 ms) }` emits except for the binder name, the binder `ts#0` taking the level the source binder `e` takes. With a second field `ws: Sequence<Holder>[0, 3]`, `Holder` holding `ys: Sequence<Timer>[0, 2]`, the same bound also emits a second `time_invariant` for the clock `x` of each `ys` element, with binders `ws#0` then `ys#1`. Emitting the package twice gives the same node ids. Over `us: Sequence<Timer>` with no declared maximum, `pre F using v on Config::ConfigVersion::attemptUpdate { forall(e in self.us: e.x < 5 ms) }` emits one `clock_guard` with one family part holding the place binder `e`, the `quantifier` binding `each` and one `clock_constraint` whose slot term is `e`; the same with `exists` emits the same part with `quantifier` `some`, so the two guards have different node ids; neither leaves an unwritten member. With `us` holding no element, the `each` guard is enabled and the `some` guard is not; with `us` holding two elements whose clocks read 3 ms and 7 ms, the `each` guard is not enabled and the `some` guard is. Over a bounded `ts`, the AC-55 parts carry no `quantifier` binding and keep their node ids. | Test (TC-3046; FSpec FR-322-AC-479) |
 | FR-230-AC-71 | On both the source and bare checked routes, every admitted or evaluated `Reference<Clock>` value of TC-464 steps 7 and 8 (`r`, `maybe`, `refs` and `ref(self.x)`) is filament-exact's clock-place reference typed `ValueType::ClockReference`, holding the population's universe and the exact `place/v2` text, and is never an `ObjectReference`; an admitted value's text equals the snapshot `key` it came from byte for byte, and re-emitting it gives the same `key` (round trip). A snapshot `key` with one uppercase hex letter, with the prefix `place/v1`, or with a `J` naming a slot where `T` has no collection step refuses `invalid_runtime_input`/`invalid-value` at that reference; a canonical identity whose scope `S` or population `P` belongs to another authenticated declaration refuses `invalid_runtime_input`/`invalid-value`; and a canonical identity for a removed declared place refuses `dangling_reference`/`absent-target-in-complete-population` (FR-106). | Test (TC-3084) |
 | FR-230-AC-72 | A clock carried into a compared field keeps that field's bound. Where `late` is guarded by `self.ts` holding an element compared with `5 ms`, the element is carried in by `copy` and `work` follows, `always not late` is `Violated` and `late` is reached after 5, in whichever order the two operations that enter phase 1 are named; the prefix `late` at 5, `copy` at 0, `work` at 0 replays as `Reproduced` with `Truth(false)` at trace position 3. | Test |
+| FR-230-AC-73 | Over FR-204-AC-19's literal shared `Pair` and two `Node` objects in one selected model `M`, `time M::Pair dense unit ms;` selects Pair's checked model-node `NodeKey`, retains alias `M`, and preserves Pair's shared phase/x/g, the Node population with both objects, and F1/F2 operation identities in one world. Reordering the object declarations or graph does not change the root. Bare `time M dense unit ms;` retains AC-38's ambiguity refusal. | Test (TC-3205) |
+| FR-230-AC-74 | The explicit owner forms refuse missing alias/member, non-object or foreign-package owner, and duplicate checked model-node candidates with the segment locus and code/cause pairs of FSpec FR-415-AC-30; none emits a fallback timed root. | Test (TC-1334) |
+| FR-230-AC-75 | With `time M::Pair dense unit ms;` and one Pair population plus a Node population, `time invariant Wait when { self.phase = 0 } { self.x <= 3 ms }` binds `self` to Pair and retains the Node population and its operations; its population data reads may still name M's Node population under FR-391. No Pair population refuses `missing_declaration`/`missing-name` at the invariant, and two Pair populations refuse `ambiguous_declaration`/`ambiguous-name` there. A clock on another object type remains a clock of the same timed world rather than being dropped by the owner selector. | Test (TC-1334) |
+| FR-230-AC-76 | Dense/tick explicit forms retain FSpec FR-415-AC-31's operation-context, clock-without-dense-time and duplicate-source outcomes. AC-65's one-segment source-object spelling is unchanged; `time SourceObject::T dense unit ms;` where SourceObject is not a model alias refuses `missing_declaration`/`missing-name` at SourceObject rather than treating it as a selected model. | Test (TC-1334) |
 
 ## Dependencies
 

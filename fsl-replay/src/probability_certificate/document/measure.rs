@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 pub(super) const PROFILE: &str = "filament.probability-objective/finite-horizon-measure/v1";
 pub(in crate::probability_certificate) mod bounds;
+mod owned_operations;
 mod wire;
 #[cfg(test)]
 mod wire_tests;
@@ -58,7 +59,7 @@ impl MeasurePayoffKind {
 }
 
 /// Unchecked finite-horizon measure evidence. Construction supplies no acceptance.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub struct MeasureProbabilityDocument {
     /// Exact checked obligation identity.
     pub identity: ObligationIdentity,
@@ -71,7 +72,7 @@ pub struct MeasureProbabilityDocument {
     pub(super) objective: MeasureObjective,
     pub(super) conditional: Option<Box<Conditional>>,
 }
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub(super) enum Conditional {
     Ratio(
         Box<MeasureProbabilityDocument>,
@@ -723,6 +724,34 @@ fn restore_named(
     Ok((model, control, accumulator, resolution))
 }
 
+/// Rebuild every offered measure value key before the certificate reader
+/// checks whether it belongs to the independently enumerated graph.
+#[implements("FR-196-AC-9")]
+fn admit_value_keys(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    plan: &Plan<'_>,
+    graph: &Graph,
+    document: &MeasureProbabilityDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<(), ProbabilityDocumentError> {
+    let binding = claim_binding(system, claim)?;
+    let binding = binding.as_ref().map(|binding| &binding.reference);
+    for row in &document.values {
+        poll(cancel)?;
+        if graph.states.contains_key(&row.state) {
+            continue;
+        }
+        restore_named(
+            system, plan, binding, &row.state, limits, cancel, meter, storage,
+        )?;
+    }
+    Ok(())
+}
+
 /// The whole graph, or, where `max_states` stops it and `lower` gives the
 /// payoff and rows of a `lower` proof, the part those rows show: the named
 /// states the initial states reach through named states, and their successors
@@ -815,7 +844,7 @@ fn enumerate(
     if limits.states == 0 {
         return Err(exceeded(ProbabilityDocumentLimit::States, 0, 1));
     }
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     if initial.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
     }
@@ -1896,10 +1925,15 @@ fn checked_values(
         .map(|row| &row.state)
         .collect::<Vec<_>>();
     if (partial_floor.is_none() && document.values.len() != graph.states.len())
-        || keys.iter().any(|key| !graph.states.contains_key(*key))
         || keys.windows(2).any(|pair| pair[0] >= pair[1])
     {
         return Ok(Err(shape("values")));
+    }
+    for key in &keys {
+        super::observe_product_key_membership_check();
+        if !graph.states.contains_key(*key) {
+            return Ok(Err(shape("values")));
+        }
     }
     if document.ranking.len() != document.values.len()
         || document
@@ -2318,6 +2352,17 @@ pub(super) fn check(
                 }
             }
             let graph = graph.as_ref().ok_or(ProbabilityDocumentError::Malformed)?;
+            admit_value_keys(
+                system,
+                claim,
+                &part_plan,
+                graph,
+                part,
+                limits,
+                cancel,
+                &mut meter,
+                &mut storage,
+            )?;
             let values = match checked_values(part, graph, limits, cancel, &mut meter, None)? {
                 Ok(values) => values,
                 Err(mut rejection) => {
@@ -2457,6 +2502,17 @@ pub(super) fn check(
         claim,
         &plan,
         claim_lower.then_some((document.payoff, document.values.as_slice())),
+        limits,
+        cancel,
+        &mut meter,
+        &mut storage,
+    )?;
+    admit_value_keys(
+        system,
+        claim,
+        &plan,
+        &graph,
+        &document,
         limits,
         cancel,
         &mut meter,
@@ -2825,7 +2881,7 @@ impl MeasurePayoffKind {
         }
         let binding = claim_binding(system, claim)?;
         let reference = binding.as_ref().map(|binding| &binding.reference);
-        let initial = system.initial();
+        let initial = system.try_initial()?;
         let [initial] = initial.as_slice() else {
             return Err(ProbabilityDocumentError::Unsupported);
         };

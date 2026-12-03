@@ -238,7 +238,9 @@ impl ItemLabel {
             TerminalValue::Declined { .. } => Self::Declined,
             TerminalValue::Unsupported(_) => Self::Unsupported,
             TerminalValue::Incomplete(_) => Self::Incomplete,
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => Self::Failed,
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Failed,
             TerminalValue::Measured(_) => Self::Measured,
         }
     }
@@ -480,6 +482,21 @@ pub struct ItemDiagnostic {
 pub struct ItemCause {
     #[serde(skip_serializing_if = "Option::is_none")]
     kind: Option<&'static str>,
+    /// A provider failure's FR-331 cause type.
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    provider_type: Option<&'static str>,
+    /// The failed spill store.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    store: Option<&'static str>,
+    /// The failed spill operation.
+    #[serde(rename = "operation", skip_serializing_if = "Option::is_none")]
+    spill_operation: Option<&'static str>,
+    /// The stable spill error category.
+    #[serde(rename = "category", skip_serializing_if = "Option::is_none")]
+    storage_category: Option<&'static str>,
+    /// The spill segment, when named by the operation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    segment: Option<u64>,
     /// A `bounded-search-incomplete`, `idle-tail-undecided` or
     /// `route-unavailable` cause's reason.
     #[serde(rename = "reason", skip_serializing_if = "Option::is_none")]
@@ -549,6 +566,15 @@ pub struct ItemCause {
     /// An `insufficient-data` cause's `min_count`.
     #[serde(skip_serializing_if = "Option::is_none")]
     min_count: Option<u64>,
+    /// The selected width of an inexact fingerprint search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_bits: Option<u8>,
+    /// The run-specific HMAC key as 64 lowercase hexadecimal digits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_seed: Option<String>,
+    /// Every canonical-key input occurrence counted by an inexact search.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint_key_inputs: Option<u64>,
     /// An accounting limit's attempted counter value, as a decimal string.
     #[serde(skip_serializing_if = "Option::is_none")]
     counter: Option<String>,
@@ -860,6 +886,11 @@ impl ItemCause {
     fn kind(kind: &'static str) -> Self {
         Self {
             kind: Some(kind),
+            provider_type: None,
+            store: None,
+            spill_operation: None,
+            storage_category: None,
+            segment: None,
             search_reason: None,
             at: None,
             locus: None,
@@ -885,6 +916,9 @@ impl ItemCause {
             required: None,
             count: None,
             min_count: None,
+            fingerprint_bits: None,
+            fingerprint_seed: None,
+            fingerprint_key_inputs: None,
             counter: None,
             lower: None,
             upper: None,
@@ -942,7 +976,7 @@ impl ItemCause {
     }
 
     #[implements("FR-290-AC-16")]
-    #[implements("FR-940-AC-61")]
+    #[implements("FR-127-AC-20", "FR-940-AC-61")]
     fn inconclusive(cause: &ReportedInconclusiveCause) -> Self {
         let mut item = Self::kind(cause.as_str());
         match cause {
@@ -968,6 +1002,15 @@ impl ItemCause {
             }) => {
                 item.count = Some(*count);
                 item.min_count = Some(*min_count);
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            }) => {
+                item.fingerprint_bits = Some(*fingerprint_bits);
+                item.fingerprint_seed = Some(hex_bytes(fingerprint_seed));
+                item.fingerprint_key_inputs = Some(*fingerprint_key_inputs);
             }
             ReportedInconclusiveCause::Cause(InconclusiveCause::HypothesesNotEstablished {
                 hypothesis,
@@ -1513,6 +1556,7 @@ impl OutcomeItem {
     #[implements("FSpec-FR-331-AC-39")]
     #[implements("FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6")]
+    #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     pub fn from_terminal(record: &TerminalRecord) -> Self {
         let value = record.value();
@@ -1540,6 +1584,9 @@ impl OutcomeItem {
                     ..ItemCause::kind(cause.as_str())
                 };
                 match cause {
+                    UnavailabilityCause::UnsupportedReduction { reduction } => {
+                        item.reduction = Some(reduction.as_str());
+                    }
                     UnavailabilityCause::NotMarkov(cause) => {
                         item.state = Some((&cause.state).into());
                         item.transition = Some(record.backend_transition().map_or_else(
@@ -1602,13 +1649,20 @@ impl OutcomeItem {
                     | UnavailabilityCause::BackendAbsent
                     | UnavailabilityCause::Disposition
                     | UnavailabilityCause::MissingFairnessPremise { .. }
-                    | UnavailabilityCause::UnsupportedReduction { .. }
                     | UnavailabilityCause::UnsupportedHyperForm { .. }
                     | UnavailabilityCause::UnsupportedSmtFragment
                     | UnavailabilityCause::ConfidenceBeyondPrecision
                     | UnavailabilityCause::PunctualInterval { .. } => {}
                     UnavailabilityCause::NotStochastic { state, identity } => {
-                        item.state = Some(state.into());
+                        item.state = Some(match state {
+                            crate::proof_result::NotStochasticState::Model(state) => state.into(),
+                            crate::proof_result::NotStochasticState::Product(key) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(
+                                    key.as_bytes().to_vec(),
+                                )
+                                .into()
+                            }
+                        });
                         item.identity = Some(record.backend_transition().map_or_else(
                             || CauseTransition::Native(TransitionIdentity::owned(identity.clone())),
                             |written| CauseTransition::Backend(written.clone()),
@@ -1670,6 +1724,15 @@ impl OutcomeItem {
                 code: Some(diagnostic.code().to_owned()),
                 ..ItemCause::kind(diagnostic.cause())
             }),
+            TerminalValue::SpillStorageFailed(failure) => Some(ItemCause {
+                kind: None,
+                provider_type: Some("spill-storage-failed"),
+                store: Some(failure.store),
+                spill_operation: Some(failure.operation),
+                storage_category: Some(failure.category),
+                segment: failure.segment,
+                ..ItemCause::kind("spill-storage-failed")
+            }),
             TerminalValue::Measured(verdict) => measured(verdict).1,
         };
         let (basis, certification) = match value {
@@ -1696,6 +1759,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_)
             | TerminalValue::Measured(_) => (None, None),
         };
@@ -1709,6 +1773,7 @@ impl OutcomeItem {
             | TerminalValue::Incomplete(_)
             | TerminalValue::Inconclusive(_)
             | TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
             | TerminalValue::ToolFailed(_) => None,
         };
         let diagnostic = match (
@@ -2603,6 +2668,16 @@ fn accounting_limit_cause(
     }
 }
 
+fn hex_bytes(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(bytes.len().saturating_mul(2));
+    for byte in bytes {
+        encoded.push(char::from(HEX[usize::from(*byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+    }
+    encoded
+}
+
 /// A diagnostic's position (ADR-013 T-5), as the document writes it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -3022,7 +3097,30 @@ impl OutcomeDiagnostic {
             }),
             CallRefusal::Record { locus: None, .. } | CallRefusal::Family { .. } => None,
         };
-        Self::new(Some(code.cause()), code.code(), locus, code.to_string())
+        let diagnostic = Self::new(Some(code.cause()), code.code(), locus, code.to_string());
+        match refusal {
+            CallRefusal::Record {
+                code,
+                fields,
+                location,
+                ..
+            } if *code == fsl_foundation::diagnostic::ALLOCATION_FAILED => {
+                let mut details: serde_json::Map<String, serde_json::Value> = fields
+                    .iter()
+                    .map(|(name, value)| {
+                        ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                    })
+                    .collect();
+                if let Some(location) = location {
+                    details.insert(
+                        "location".to_owned(),
+                        crate::result::expression_location_json(location),
+                    );
+                }
+                diagnostic.with_details(Some(details))
+            }
+            _ => diagnostic,
+        }
     }
 
     /// The diagnostic of a refused call site: its catalog code and cause, the
@@ -3261,8 +3359,8 @@ pub struct OutcomeDocument {
     diagnostics: Vec<OutcomeDiagnostic>,
     result: Option<OutcomeResult>,
     requirements: Option<Box<RequirementItems>>,
-    /// An `analyze` refusal: written with an empty `aggregate` and `registry` (FR-621).
-    empty_analyze_members: bool,
+    /// An `analyze` or `prove` document writes an `aggregate` and `registry`.
+    empty_lifecycle_members: bool,
 }
 
 /// A complete, schema-validated `filament-outcome/1` document read from wire.
@@ -3286,6 +3384,26 @@ pub struct OutcomeDocumentRead {
 }
 
 impl OutcomeDocumentRead {
+    /// Build and validate a settled `prove` document through the published
+    /// outcome schema. Source and package settlement share this constructor.
+    #[implements("FSpec-FR-833-AC-20")]
+    #[ix_trace_rs::string_edge]
+    pub fn prove(value: serde_json::Value) -> Result<Self, OutcomeReadError> {
+        if value.get("operation").and_then(serde_json::Value::as_str) != Some("prove") {
+            return Err(OutcomeReadError::Schema {
+                pointer: "/operation".to_owned(),
+                message: "the prove document builder requires operation `prove`".to_owned(),
+            });
+        }
+        let bytes = fsl_foundation::canonical_json::encode(&value)?;
+        read_outcome_document(&bytes)
+    }
+
+    /// The complete document as RFC 8785 JSON bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
+        fsl_foundation::canonical_json::encode(&self.as_json())
+    }
+
     /// The wire format identifier.
     pub fn format(&self) -> &str {
         &self.format
@@ -3348,6 +3466,9 @@ pub enum OutcomeReadError {
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
     Canonical(#[from] quire_canonical::ReadError),
+    /// The document could not be encoded as RFC 8785 JSON.
+    #[error("invalid outcome JSON: {0}")]
+    Encoding(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
     /// The JSON value does not satisfy the published outcome schema.
     #[error("outcome schema violation at {pointer}: {message}")]
     Schema {
@@ -3437,7 +3558,7 @@ impl Serialize for OutcomeDocument {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.requirements.is_some() {
             9
-        } else if self.empty_analyze_members {
+        } else if self.empty_lifecycle_members {
             10
         } else {
             8
@@ -3466,7 +3587,7 @@ impl Serialize for OutcomeDocument {
         document.serialize_field("result", &self.result)?;
         if let Some(requirements) = &self.requirements {
             document.serialize_field("registry", &requirements.registry)?;
-        } else if self.empty_analyze_members {
+        } else if self.empty_lifecycle_members {
             document.serialize_field("registry", &[(); 0])?;
             document.serialize_field(
                 "aggregate",
@@ -3608,6 +3729,26 @@ impl OutcomeDocument {
             StageFailure::Fault(fault) => Self::faulted(Operation::Check, fault),
         }
     }
+    /// Report an original native physical allocation failure, retaining its
+    /// request and the original expression point when evaluation supplied one.
+    #[implements("FR-286-AC-43")]
+    pub fn native_allocation(
+        operation: Operation,
+        requested: usize,
+        location: Option<&ExpressionLocation>,
+    ) -> Self {
+        let details = native_allocation_details(requested, location);
+        Self::new(operation, None, Category::Incomplete).with_diagnostics(vec![
+            OutcomeDiagnostic::new(
+                Some("allocation-failed"),
+                Code::ResourceExhausted.as_str(),
+                None,
+                "the original native allocation failed",
+            )
+            .with_details(Some(details)),
+        ])
+    }
+
     /// A document of `operation` that last reached `last_stage` with the
     /// outcome's `category`, and no items, diagnostics or artifacts.
     pub fn new(operation: Operation, last_stage: Option<OutcomeStage>, category: Category) -> Self {
@@ -3624,7 +3765,7 @@ impl OutcomeDocument {
             diagnostics: Vec::new(),
             result: None,
             requirements: None,
-            empty_analyze_members: false,
+            empty_lifecycle_members: false,
         }
     }
 
@@ -3720,12 +3861,21 @@ impl OutcomeDocument {
         self
     }
 
-    /// This `analyze` document of a whole-request refusal, written with the
-    /// empty `aggregate` (no gaps) and empty `registry` FR-621 requires of
-    /// every `analyze` document, so it validates against the published schema.
+    /// This `analyze` or `prove` document of a whole-request refusal, with the
+    /// empty `aggregate` and `registry` required by FR-621 and FSpec FR-833.
+    #[implements("FSpec-FR-833-AC-20")]
+    #[must_use]
+    pub fn with_empty_lifecycle_members(mut self) -> Self {
+        self.empty_lifecycle_members =
+            matches!(self.operation, Operation::Analyze | Operation::Prove);
+        self
+    }
+
+    /// This `analyze` document with the empty lifecycle members FR-621
+    /// requires. Kept for existing analyze callers.
     #[must_use]
     pub fn with_empty_analyze_members(mut self) -> Self {
-        self.empty_analyze_members = self.operation == Operation::Analyze;
+        self.empty_lifecycle_members = self.operation == Operation::Analyze;
         self
     }
 
@@ -4043,6 +4193,18 @@ impl OutcomeDocument {
             }
             _ => None,
         };
+        if let ReplayRefusal::ObservedTemporalRefusal(
+            fsl_eval::temporal::TemporalRefusal::NativeConstruction(
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                },
+            ),
+        ) = refusal
+        {
+            return Self::native_allocation(Operation::Replay, *requested, location.as_ref())
+                .with_last_stage(replay_stage(refusal));
+        }
         Self::new(
             Operation::Replay,
             replay_stage(refusal),
@@ -4259,6 +4421,19 @@ impl OutcomeDocument {
                     )],
                 )
             }
+            RunRefusal::PopulationIncomplete { incomplete, .. } => {
+                let mut document =
+                    Self::new(operation, Some(OutcomeStage::S6a), refusal.category());
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteLimit {
+                    limit: incomplete.limit_kind.setting().name(),
+                }));
+                document.with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("insufficient-next-charge"),
+                    refusal.code().as_str(),
+                    None,
+                    refusal.to_string(),
+                )])
+            }
             RunRefusal::Unsupported(entry) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -4289,7 +4464,9 @@ impl OutcomeDocument {
                     )],
                 )
             }
-            RunRefusal::UnsupportedResult { .. } | RunRefusal::UnsupportedParameter { .. } => {
+            RunRefusal::UnsupportedResult { .. }
+            | RunRefusal::UnsupportedParameter { .. }
+            | RunRefusal::PackageProjection(_) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
                         Some("unsupported-feature"),
@@ -4486,6 +4663,7 @@ mod tests {
 
     use super::*;
     use crate::identity::QualifiedName;
+    use crate::SpillStorageFailure;
 
     #[trace("TC-3136", "FR-621-AC-15")]
     #[test]
@@ -4516,6 +4694,59 @@ mod tests {
             json!({"code": "witnesses-beyond-limit",
                 "details": {"kept": "2", "found": "5"}})
         );
+    }
+
+    #[test]
+    #[trace("TC-3244", "FR-127-AC-20")]
+    fn fingerprint_collision_cause_reports_its_selected_parameters() {
+        let seed = [0xab; 32];
+        let cause =
+            ReportedInconclusiveCause::Cause(InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits: 64,
+                fingerprint_seed: seed,
+                fingerprint_key_inputs: 19,
+            });
+
+        let written = serde_json::to_value(ItemCause::inconclusive(&cause))
+            .expect("the fingerprint cause serializes");
+
+        assert_eq!(written["kind"], "fingerprint-collision-bound");
+        assert_eq!(written["fingerprint_bits"], 64);
+        assert_eq!(written["fingerprint_seed"], "ab".repeat(32));
+        assert_eq!(written["fingerprint_key_inputs"], 19);
+    }
+
+    /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
+    /// the provider cause's complete, path-free payload.
+    #[trace("TC-3245", "FSpec-FR-331-AC-77")]
+    #[test]
+    fn spill_storage_failure_serializes_the_provider_cause() {
+        let record = TerminalRecord::spill_storage_failed(
+            RequestIndex::new(0),
+            BackendId::new("fsl-model-check"),
+            SpillStorageFailure {
+                store: "frontier",
+                operation: "write",
+                category: "no-space",
+                segment: Some(3),
+            },
+        );
+        let item = OutcomeItem::from_terminal(&record);
+        let written = serde_json::to_value(item).expect("the failure cause serializes");
+
+        assert_eq!(written["result"], "failed");
+        assert_eq!(
+            written["cause"],
+            json!({
+                "type": "spill-storage-failed",
+                "store": "frontier",
+                "operation": "write",
+                "category": "no-space",
+                "segment": 3,
+            })
+        );
+        assert!(written.get("basis").is_none());
+        assert!(written.get("certificate").is_none());
     }
 
     fn measured_verdict_for_reader(decision: Decision) -> StatisticalVerdict {
@@ -5083,9 +5314,14 @@ mod tests {
         let parsed = parse(&request, limits.source, &cancel)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-            .expect("selects")
-            .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )
+        .expect("selects")
+        .into_value();
         let checked = check(
             &parsed,
             "fixture".to_owned(),
@@ -5168,7 +5404,7 @@ mod tests {
             }),
             "the imported declaration cannot be analyzed",
         )]);
-        expected.empty_analyze_members = true;
+        expected.empty_lifecycle_members = true;
         let bytes = expected.to_bytes().expect("the outcome writes");
         let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
         let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
@@ -5264,7 +5500,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6758,7 +6994,7 @@ mod tests {
                 "fixture".to_owned(),
                 "unit.native",
                 FIXTURE.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
                 &call,
@@ -6803,7 +7039,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -6835,7 +7071,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &starved,
@@ -6870,9 +7106,14 @@ mod tests {
         let parsed = parse(&request, limits.source, &live)
             .expect("parses")
             .into_value();
-        let models = select(&parsed, &BTreeMap::new(), limits.model, &live)
-            .expect("selects")
-            .into_value();
+        let models = select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &live,
+        )
+        .expect("selects")
+        .into_value();
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Requested);
         let result = check(
@@ -7151,7 +7392,7 @@ mod tests {
             "fixture".to_owned(),
             "unit.native",
             text.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &Call {
@@ -7487,4 +7728,24 @@ mod tests {
         let pair = OutcomeDiagnostic::new(Some("missing-selection"), "missing_import", None, "m");
         assert_eq!(pair.clone().with_selection(None), pair);
     }
+}
+
+/// FR-286's physical native allocation payload, using the original expression
+/// location codec without inventing source regions or configured limits.
+#[implements("FR-286-AC-43")]
+pub fn native_allocation_details(
+    requested: usize,
+    location: Option<&ExpressionLocation>,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut details = serde_json::Map::from_iter([(
+        "requested".to_owned(),
+        serde_json::Value::String(requested.to_string()),
+    )]);
+    if let Some(location) = location {
+        details.insert(
+            "location".to_owned(),
+            crate::result::expression_location_json(location),
+        );
+    }
+    details
 }

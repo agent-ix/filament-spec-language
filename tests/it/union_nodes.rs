@@ -5,7 +5,7 @@
 //! emitted package.
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::{BackendId, Setting, SourceIdentity};
@@ -46,7 +46,7 @@ fn a_union_unit_recompiles_to_its_emitted_package() {
         identity(),
         "unit.native",
         UNIT.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the unit compiles and emits");
@@ -88,7 +88,7 @@ fn a_claim_inside_a_case_arm_is_requested_as_a_value_validity_item() {
         identity(),
         "unit.native",
         UNIT.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the unit compiles and emits");

@@ -412,8 +412,12 @@ pub(super) fn run_in_scope(
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject),
         };
-        let Some(initial_state) = super::model_initial_state(&system, &product, *initial) else {
-            return broken();
+        let initial_state = match super::model_initial_state(&system, &product, *initial) {
+            Ok(Some(initial)) => initial,
+            Ok(None) => return broken(),
+            Err(stop) => {
+                return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+            }
         };
         let mut witness = ProbabilisticCounterexample {
             item: item.clone(),
@@ -923,8 +927,12 @@ fn every_scheduler(
         Ok(key) => key,
         Err(error) => return document_failure(error, subject),
     };
-    let Some(initial_state) = super::model_initial_state(system, product, *initial) else {
-        return broken();
+    let initial_state = match super::model_initial_state(system, product, *initial) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
     };
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
@@ -1117,7 +1125,12 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = system.initial();
+    let initial_model = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let [first] = initial_model.as_slice() else {
         return not_yet();
     };

@@ -33,8 +33,8 @@ use fsl_replay::{
     replay_protocol_trace_with_temporal_selections, settle_protocol_check, CounterexampleKind,
     InconclusiveCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord,
     ModelStep, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ModelTraceSubject,
-    ProofBasis, ProtocolCertificateRequest, ProtocolTraceSubject, ReplayLimits, ReplayRefusal,
-    ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
+    ProofBasis, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel,
+    TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
@@ -175,10 +175,13 @@ impl Case {
     ) -> ModelCheckOutcome<ProtocolTransition> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers,
                 temporal_clock_selections: &[],
                 subject: self.subject(protocol),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -266,17 +269,20 @@ impl Case {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(protocol),
-                item: ModelCheckItem::DeadlockFreedom,
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(protocol),
+                &[],
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(protocol, payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 }
 
@@ -696,6 +702,98 @@ fn a_protocol_subject_refuses_its_bindings() {
     assert_eq!(refusal.cause(), "invalid-value");
 }
 
+/// FR-205-AC-18 (TC-650): an object binding outside the universe of the
+/// supplied initial state is refused. With the same universe but no initial
+/// states, the binding is retained and the item settles as NoInitialState.
+#[trace("TC-650", "FR-205-AC-18")]
+#[ignore = "QSL-4137: valid over binding is refused when the initial set is empty"]
+#[test]
+fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
+    let with_initial = Case::new(&fill_unit("self.v = 0", ""), &[0]);
+    let mut subject = with_initial.subject("Fill");
+    subject.model.simulation.universes = universe(&["c", "d"]);
+    subject.over = instance("c");
+    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
+    assert!(ProtocolSystem::new(model, &subject, Sc).is_ok());
+
+    let mut outside = with_initial.subject("Fill");
+    outside.model.simulation.universes = universe(&["c", "d"]);
+    outside.over = instance("d");
+    let model = ModelSystem::new(outside.model.simulation.clone()).expect("the model admits");
+    let refusal = match ProtocolSystem::new(model, &outside, Sc) {
+        Ok(_) => panic!("d has no initial object"),
+        Err(refusal) => refusal,
+    };
+    assert_eq!(refusal.cause(), "invalid-value");
+
+    let empty_initial = Case::new(&fill_unit("self.v = 0", ""), &[]);
+    let empty_subject = || {
+        let mut subject = empty_initial.subject("Fill");
+        subject.model.simulation.universes = universe(&["c", "d"]);
+        subject.over = instance("d");
+        subject
+    };
+    let empty = empty_subject();
+    let model = ModelSystem::new(empty.model.simulation.clone()).expect("the model admits");
+    let system = match ProtocolSystem::new(model, &empty, Sc) {
+        Ok(system) => system,
+        Err(refusal) => panic!("an empty initial set has no binding to reject: {refusal:?}"),
+    };
+    assert!(system
+        .try_initial()
+        .expect("initial states settle")
+        .is_empty());
+
+    let outcome = check_protocol(
+        fsl_analyze::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            workers: 1,
+            temporal_clock_selections: &[],
+            subject: empty,
+            item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
+            max_depth: None,
+            max_store_buffer: None,
+            max_messages: None,
+            max_live_instances: None,
+            limits: ModelCheckLimits::default(),
+            ignore_memory_constraints: false,
+        },
+        &Cancel::new(),
+    )
+    .expect("the empty protocol subject checks");
+    assert!(matches!(
+        outcome,
+        ModelCheckOutcome::Undecided {
+            cause: fsl_replay::UndecidedCause::NoInitialState,
+            stats,
+        } if stats.product_states == 0
+    ));
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        empty_subject(),
+        &[],
+        ModelCheckItem::DeadlockFreedom,
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the deadlock-freedom item has a protocol request");
+    let record = settle_protocol_check(
+        &outcome,
+        &ModelCheckLimits::default(),
+        &request,
+        &Cancel::new(),
+        |_| panic!("NoInitialState has no replay"),
+    )
+    .expect("the empty protocol settles without native construction failure");
+    assert_eq!(
+        record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
+    );
+}
+
 /// EN-1 identifies the second distinct protocol root before settling it.
 #[test]
 #[trace("TC-521", "FR-126-AC-26")]
@@ -708,9 +806,12 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
         limits.limits.max_states = 1;
         let outcome = check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 temporal_clock_selections: &[],
                 subject: case.subject("Fill"),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -823,7 +924,11 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
         .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
     let direct: BTreeSet<(String, i64)> = model
-        .successors(&model.initial()[0])
+        .successors(
+            &model
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("expands")
         .successors
         .iter()
@@ -1412,13 +1517,12 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
 /// its one counterexample is written with the steps `fork(Both)` and
 /// `attempt(A)` as protocol transition identities with post-state keys,
 /// `kind: deadlock`, the blocked list of FR-429 and FR-433's `subject`.
-#[trace("TC-387", "FR-433-AC-1")]
+#[trace("TC-387", "FSpec-FR-433-AC-1")]
 #[test]
 fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::ProtocolItem;
     use fsl_analyze::analyze::{analyze_items, derived_protocol_item, split_records, Engines};
-    use fsl_replay::ProtocolCertificateRequest;
 
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").expect("Fill");
@@ -1444,10 +1548,13 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     };
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Fill"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -1455,14 +1562,16 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("Fill"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(|payload| case.replay("Fill", payload.clone())),
     };
@@ -1510,13 +1619,12 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
 }
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use crate::derived_request_support::items_of_kind;
     use fsl_analyze::analyze::{
         analyze_items, derived_protocol_item, split_records, Engines, ProtocolItem,
     };
-    use fsl_replay::ProtocolCertificateRequest;
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let protocol = case.checked.graph().protocol("Fill").unwrap();
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
@@ -1542,10 +1650,13 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     let calls = std::cell::Cell::new(0);
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("Fill"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -1553,14 +1664,16 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("Fill"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("Fill"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(|payload| {
             assert!(!payload.prefix.is_empty(), "actual native counterexample");
@@ -1804,10 +1917,13 @@ fn a_protocol_model_check_is_deterministic() {
     );
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: counted.subject("P"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -1934,10 +2050,13 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
     let wide = event_unit("record Wide { n: Int[0, 1]; t: Integer; }", "Wide");
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: wide.subject("P"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -2083,10 +2202,13 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
     let refusal = |case: &Case| {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -2156,10 +2278,13 @@ fn a_capacity_binding_defect_refuses_before_root_classification() {
     let refused = |case: &Case| {
         let refusal = check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -2246,10 +2371,13 @@ fn analyzed(
     };
     let item = ProtocolItem {
         request: ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: case.subject("P"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,
@@ -2257,14 +2385,16 @@ fn analyzed(
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        certificate: ProtocolCertificateRequest {
-            temporal_clock_selections: &[],
-            subject: case.subject("P"),
-            item: ModelCheckItem::DeadlockFreedom,
-            max_store_buffer: None,
-            max_messages: None,
-            max_live_instances: None,
-        },
+        certificate: fsl_analyze::model_check::protocol_certificate_request(
+            case.subject("P"),
+            &[],
+            ModelCheckItem::DeadlockFreedom,
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Box::new(|payload| case.replay("P", payload.clone())),
     };
@@ -2838,7 +2968,11 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
         .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
     let direct: BTreeSet<(String, i64)> = model
-        .successors(&model.initial()[0])
+        .successors(
+            &model
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("expands")
         .successors
         .iter()
@@ -3051,10 +3185,13 @@ fn a_replay_over_an_unbounded_protocol_subject_refuses_requires_bound() {
     );
     let refusal = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: unbounded.subject("Fill"),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,

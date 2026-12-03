@@ -1919,10 +1919,10 @@ fn action_groups(
 
 fn action_equal(left: &ProductAction, right: &ProductAction) -> bool {
     match (left, right) {
+        (ProductAction::Reset, ProductAction::Reset) => true,
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
         (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
-        (ProductAction::Reset, ProductAction::Reset)
-        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
         | (ProductAction::UnitDelay, ProductAction::UnitDelay)
         | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
         | (ProductAction::EnterIdleTail, ProductAction::EnterIdleTail)

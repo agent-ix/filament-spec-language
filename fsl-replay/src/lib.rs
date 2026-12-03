@@ -166,6 +166,16 @@ pub use written_operation::{OperationIdentities, OperationRestoreRefusal};
 
 use fsl_package::{ModelIdentity, ObligationIdentity};
 
+#[cfg(test)]
+pub(crate) fn test_invocation_ref() -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: "ix://test/invocation".to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "test-revision-1".to_owned(),
+    }
+}
+
 pub use admitted::{
     compile_admitted, compile_admitted_with_temporal_selections, AdmittedCompilation,
     AdmittedComposite, AdmittedCompositeForm, AdmittedContext, AdmittedDimension,
@@ -238,7 +248,9 @@ pub use certificate::smt::{
 pub use certificate::state_graph::{
     check_state_graph, StateGraphCertificate, StateGraphCertificateRequest,
 };
-pub use certificate::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
+pub use certificate::subject::{
+    CheckedSubject, ProtocolCheckSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+};
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
@@ -251,13 +263,13 @@ pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     explore_task_product, recomputed_member, AcceptanceSet, CertEdge, CertNode,
-    CertificateCheckLimits, CertificateItem, CertifiedItem, CheckerFault, ComponentReason,
-    Components, DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno,
-    ProductMark, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    CertificateCheckLimits, CertifiedItem, CheckerFault, ComponentReason, Components,
+    DivergenceWitness, DivergentTarget, FairnessMember, ItemIdentity, NonZeno, ProductMark,
+    QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
     RefinementIdentity, RefinementPart, SilentMove, StateGraphCertificateDecision,
     StateGraphCertificateForm, StateGraphPart, TaskProductQuotient, ZoneCertificate,
     ZoneCertificateReferenceError, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict, ZoneCertificateWireError, UNDEFINED_POSITION_STATE,
+    ZoneCertificateVerdict, ZoneCertificateWireError, ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateLocus, CertificateMember, CertificateRule, QueryPart};
 /// FR-322 "Operand index segments": a package's graph and its wire ids.
@@ -287,8 +299,6 @@ pub use composite::{
 pub use exact_probabilistic::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord,
 };
-#[cfg(feature = "bench-counters")]
-pub use execute::replay_with_parse_counter;
 pub use execute::{
     parity_obligation, replay, replay_composite_parity, replay_frame, replay_operator_parity,
     replay_value_parity, replay_with_cancel, replay_with_cancel_and_temporal_selections,
@@ -298,10 +308,14 @@ pub use execute::{
     ParityArgument, ParityBoundRefusal, ParityPreimage, ReplayRefusal, ScalarIdentityMismatch,
     ValueParityArgument, ValueParityPreimage, ValueParityReport, ValueParityResult,
 };
+#[cfg(feature = "bench-counters")]
+pub use execute::{replay_with_parse_counter, replay_with_parse_counts};
 pub use hybrid::{
-    hybrid_locus_site, hybrid_locus_wire, settle_hybrid_candidates, AdmittedHybridProcessItem,
-    AdmittedHybridProcessRequest, BoundDimension, BudgetRefusal, CertificateRecord,
-    CertificateStatus, ClaimHorizon, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,
+    exact_hybrid_plan_initial_state, hybrid_locus_site, hybrid_locus_wire,
+    settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
+    BoundDimension, BudgetRefusal, CertificateRecord, CertificateStatus, ClaimHorizon,
+    HybridAnswer, HybridEntryRefusal, HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule,
+    HybridPlanSolveRequest, HybridPlanVerdict, HybridProcessDependency,
     HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
     HybridProcessRequest, HybridProcessRequestRefusal, HybridProcessStage, HybridProvider,
     HybridSettlement, HybridSolveRequest, HybridVerdict, NegativeHorizon, OptionRefusal,
@@ -389,7 +403,8 @@ pub use model_check::identity::{
     node_occurrence, ClauseIdentity, ClauseRootRefusal, HyperIdentity, StateGraphIdentity,
 };
 pub use model_check::item::{
-    Instance, InvariantClause, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
+    CheckItem, CheckItemData, Instance, InvariantClause, ItemRefusal, LivenessTranslation,
+    ModelCheckItem, OwnedCheckItem, Translation,
 };
 pub use model_check::limits::{
     meter_bound, ExactProbLimit, ExactProbLimits, ModelCheckLimit, ModelCheckLimits, ReachedLimit,
@@ -434,7 +449,7 @@ pub use model_check::settle::{
 };
 pub use model_check::smt_query::{
     encode_smt_query, encode_temporal_smt_query, Refusal, SmtEncodingLimits, SmtEncodingRefusal,
-    SmtQueryKind,
+    SmtQueryKind, SmtQuerySubject,
 };
 pub use model_check::state_graph::{
     GraphEvidence, GraphEvidenceEnvelope, GraphUndefined, GraphWitness, LassoWitness, ModelLasso,
@@ -531,6 +546,7 @@ pub use planner::{
     read_premise_item, read_result_entry, read_settlement_request, Budget, PlannerDeclaration,
     PlannerResult, PremiseItem, PremiseResult, ResultEntry, SettlementRequest,
 };
+pub use probability_certificate::digital_probability_product_key_with_delay;
 pub use probability_certificate::FairnessRecord;
 pub use probability_certificate::MonitorMember;
 #[cfg(feature = "test-support")]
@@ -581,6 +597,7 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
+    product_key_membership_checks, reset_product_key_membership_checks,
     BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
 };
 #[cfg(feature = "test-support")]
@@ -590,25 +607,25 @@ pub use probability_certificate_wire::{
     check_probability_certificate, CertificateCheck, ProbabilityCertificateWireError,
 };
 pub use product_action::{
-    FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer, NotMixedRace,
-    ProductAction, ProductActionError, ProductActionRefusal, Schedule,
+    ClassDelta, FreeDelay, FreeDelayActionRow, FreeDelayRow, FreeDelaysRace, FreeRacer, GivenRacer,
+    NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
-    read_backend_provider_envelope, read_first_party_solver_basis, read_plugin_assignments,
-    read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
+    read_assignment_counterexample, read_backend_provider_envelope, read_first_party_solver_basis,
+    read_plugin_assignments, read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,
     BackendProviderSource, BoundsExploration, BoundsMethod, Certification, CertificationPolicy,
     CrossCheck, CrossCheckRefusal, CrossCheckRefused, CrossCheckRun, CrossCheckVerdict,
     DeclineCode, EmptyEnvelopeSet, ExactBound, ExactEntry, ExactOrBounds, ExactRational, Extremum,
     FslOnlyCause, IncompleteCause, InconclusiveCause, InstanceBound, MemoryBound,
-    MemoryBoundMember, PluginReplayContext, PluginReplayRefusal, PluginResultRefusal,
-    PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope, ProofResultRefusal,
-    Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis, SmtCrossCheckTool,
-    StaleIdentity, StatedInstanceBound, StatedMemoryBound, StatisticalRequestRefusal,
-    SymmetryBrokenCause, SymmetryRefusal, TerminalRecord, TerminalRecordRefusal, TerminalValue,
-    ToolFailure, TransferReason, UnavailabilityCause, ValueCheckUnsupported, ValueFault,
-    WeakAccessFailure,
+    MemoryBoundMember, NotStochasticState, PluginReplayContext, PluginReplayRefusal,
+    PluginResultRefusal, PremiseOutcome, ProofBasis, ProofRefusalCause, ProofResultEnvelope,
+    ProofResultRefusal, Proviso, RecordedWarning, ReportedInconclusiveCause, SettlementBasis,
+    SmtCrossCheckTool, SpillStorageFailure, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    StatisticalRequestRefusal, SymmetryBrokenCause, SymmetryRefusal, TerminalRecord,
+    TerminalRecordRefusal, TerminalValue, ToolFailure, TransferReason, UnavailabilityCause,
+    ValueCheckUnsupported, ValueFault, WeakAccessFailure,
 };
 // The inputs `call_site` takes and the typed operation name it and FR-115
 // select by. They are defined in `spine` because the spine compile reads
@@ -689,9 +706,9 @@ pub use object_environment::{
     ObjectReferenceError,
 };
 pub use request::{
-    ByteProvision, DependencyEntry, DependencyEntryWire, PackageMemberCause, ReplayPackage,
-    ReplayPackageAdmissionRefusal, ReplayRequest, ReplayRequestRefusal, ReplayRequestWire,
-    StageLimitNameRefusal, StageLimits, StateEnvironment,
+    ByteProvision, DependencyEntry, DependencyEntryWire, InvocationIdentityCause,
+    PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
+    ReplayRequestRefusal, ReplayRequestWire, StageLimitNameRefusal, StageLimits, StateEnvironment,
 };
 pub use result::{
     read_bounded, runtime_value_path_json, CauseCodecError, DecidingElement, DisagreementCause,
@@ -712,8 +729,8 @@ pub use target::{
 // through this crate (ADR-011 FB-05).
 pub use fsl_foundation::node_wire::NodeWireError;
 pub use fsl_foundation::witness::{
-    InvocationBinding, ObservationIdentity, RuntimeValuePath, SeparationStep, ValuePathStep,
-    ValuePathSubject,
+    InvocationBinding, InvocationDocumentRef, ObservationIdentity, RuntimeValuePath,
+    SeparationStep, ValuePathStep, ValuePathSubject,
 };
 pub use scalar::{
     GeneratedFault, NativeOutcome, OperandIdentity, OperandRefusal, OperatorClaim,
@@ -844,6 +861,8 @@ mod redaction_tests {
                 parameter: crate::fixture_node(9),
                 value: WitnessValue::Integer(1),
             }]),
+            invocation: Some(crate::test_invocation_ref()),
+            source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),

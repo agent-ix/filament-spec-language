@@ -1315,6 +1315,29 @@ fn package_twin_occurrences_authenticate_clock_rows_by_key() {
         }
         rows.sort_by_key(|row| row["occurrence"].as_u64());
     }
+    // Use-location roots name the same claim occurrences. Their separate
+    // expression occurrences and captured source facts keep their original keys.
+    let uses = wire["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("the emitted twin clauses retain consuming-use rows");
+    assert!(
+        uses.iter()
+            .all(|row| is_clause(&row["root"]["declaration"])),
+        "this fixture has one shared owning clause, so only claim order changes"
+    );
+    assert_eq!(
+        uses.iter()
+            .map(|row| row["root"]["occurrence"].as_u64().expect("claim ordinal"))
+            .collect::<std::collections::BTreeSet<_>>(),
+        std::collections::BTreeSet::from([0, 1]),
+        "both original claim roots are present"
+    );
+    for row in uses.iter_mut() {
+        row["root"]["occurrence"] = renumber(&row["root"]["occurrence"]);
+    }
+    // The declaration is shared; stable sorting retains slot/visit order and
+    // each root's existing relative path sequence while claims ascend 3,7.
+    uses.sort_by_key(|row| row["root"]["occurrence"].as_u64());
     if let Some(rows) = wire
         .get_mut("requirement_items")
         .and_then(serde_json::Value::as_array_mut)

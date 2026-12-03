@@ -18,7 +18,6 @@ use crate::protocol_composition::{order_steps, trace_document};
 /// provisioned, then the package run of the same request once the authored
 /// unit and the handoff's `sources/` directory are deleted.
 fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, Run) {
-    let ws = Workspace::new(name);
     let has_recording = documents
         .iter()
         .any(|(_, document)| document["format"] == "filament.protocol-recording/1");
@@ -35,7 +34,28 @@ fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, R
     } else {
         order_protocol(true)
     };
-    let path = litmus_request(&ws, &protocol, json!({"items": items}));
+    both_routes_with_protocol(name, &protocol, items, documents)
+}
+
+/// [`both_routes`] with an explicitly supplied protocol unit.
+fn both_routes_with_protocol(
+    name: &str,
+    protocol: &str,
+    items: Value,
+    documents: &[(&str, Value)],
+) -> (Run, Run) {
+    both_routes_with_protocol_expect(name, protocol, items, documents, 0)
+}
+
+fn both_routes_with_protocol_expect(
+    name: &str,
+    protocol: &str,
+    items: Value,
+    documents: &[(&str, Value)],
+    expected_exit: i32,
+) -> (Run, Run) {
+    let ws = Workspace::new(name);
+    let path = litmus_request(&ws, protocol, json!({"items": items}));
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
     for (file, document) in documents {
@@ -47,7 +67,7 @@ fn both_routes(name: &str, items: Value, documents: &[(&str, Value)]) -> (Run, R
     }
     ws.write("analyze.json", request.to_string().as_bytes());
     let source = analyze(&path);
-    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(source.exit, expected_exit, "{}", source.document());
     let (members, bytes) = package_selection(&ws, &request["request"]);
     for (_, document) in documents {
         if document["format"] == "filament.protocol-recording/1" {
@@ -124,10 +144,11 @@ fn both_routes_for_unit_with_snapshots(
     subject: Option<Value>,
 ) -> (Run, Run) {
     let ws = Workspace::new(name);
-    let extra = match subject {
+    let mut extra = match subject {
         Some(subject) => json!({"items": items, "subject": subject}),
         None => json!({"items": items}),
     };
+    extra["invocation"] = json!({"authority": "test", "identity": "analyze", "revision_namespace": "test", "revision": "1"});
     let path = request_over(
         &ws,
         &crate::litmus::unit_text(unit),
@@ -301,6 +322,351 @@ fn a_finite_replay_of_a_recorded_trace_settles_as_the_source_route() {
     assert_equal(&source, &package);
 }
 
+#[trace("FR-850-AC-2", "FR-941-AC-4")]
+#[test]
+fn a_required_formula_finite_replay_settles_as_the_source_route() {
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    for (name, clauses, result, temporal, exit) in [
+        (
+            "holds",
+            vec![("R", "eventually holds(k.r1 = k.r1)")],
+            "proved",
+            "holds",
+            0,
+        ),
+        (
+            "violated",
+            vec![("R", "always holds(k.r1 != k.r1)")],
+            "refuted",
+            "violated",
+            10,
+        ),
+        (
+            "pending",
+            vec![("R", "always holds(k.r1 = k.r1)")],
+            "inconclusive",
+            "pending",
+            0,
+        ),
+        (
+            "ordered",
+            vec![
+                ("P", "always holds(k.r1 = k.r1)"),
+                ("R", "always holds(k.r1 != k.r1)"),
+            ],
+            "refuted",
+            "violated",
+            10,
+        ),
+    ] {
+        let protocol = crate::protocol_composition::order_requiring(&clauses);
+        let mut trace = trace_document(name, &steps);
+        trace["initial_state"] = json!(0);
+        let (source, package) = both_routes_with_protocol_expect(
+            &format!("required-finite-{name}"),
+            &protocol,
+            json!([{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": name}}]),
+            &[("trace.json", trace)],
+            exit,
+        );
+        assert_equal(&source, &package);
+        let item = package.item(0);
+        assert_eq!(label(&item), result, "{item}");
+        assert_eq!(item["disposition"]["temporal"]["kind"], temporal, "{item}");
+        if result == "refuted" {
+            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        }
+    }
+}
+
+#[trace("FR-850-AC-2", "FR-941-AC-5")]
+#[test]
+fn an_undefined_protocol_finite_replay_refutes_as_the_source_route() {
+    use crate::protocol_composition::{
+        kernel_replay_items, order_steps_over, undefined_receive_unit,
+    };
+    let protocol = undefined_receive_unit();
+    let checked = crate::litmus::package_kernel(&protocol);
+    let sent = order_steps_over(&checked, &[StepKind::Send]);
+    for (name, trace, expected) in [
+        ("undefined", trace_document("undefined", &sent), "refuted"),
+        (
+            "undefined-before-stale",
+            {
+                let mut steps = sent.clone();
+                let mut stale = sent[0].clone();
+                stale["post_state"]["key"] = json!("AAAA");
+                steps.push(stale);
+                trace_document("undefined-before-stale", &steps)
+            },
+            "refuted",
+        ),
+        (
+            "stale-first",
+            {
+                let mut steps = sent.clone();
+                steps[0]["post_state"]["key"] = json!("AAAA");
+                trace_document("stale-first", &steps)
+            },
+            "declined",
+        ),
+    ] {
+        let source = kernel_replay_items(&protocol, name, &trace);
+        assert_eq!(label(&source[0]), expected, "{}", source[0]);
+        let package = kernel_package_replay(&protocol, name, &trace);
+        let item = package.item(0);
+        assert_eq!(label(&item), expected, "{item}");
+        assert_eq!(source[0], item, "source/package undefined replay parity");
+        if expected == "refuted" {
+            assert_eq!(
+                item["record"]["cause"]["kind"], "undefined-evaluation",
+                "{item}"
+            );
+            assert_eq!(item["record"]["cause"]["where"]["position"], 1, "{item}");
+            assert_eq!(
+                item["counterexample"]["kind"]["cause"], "division-by-zero",
+                "{item}"
+            );
+            assert_eq!(
+                item["counterexample"]["prefix"].as_array().unwrap().len(),
+                1,
+                "{item}"
+            );
+            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        } else {
+            assert_eq!(
+                item["record"]["diagnostic"]["detail"]["position"], 0,
+                "{item}"
+            );
+        }
+    }
+}
+
+/// Compile a Kernel-checked protocol through the public handoff writer,
+/// remove every authored source, then enter the package reader and engine.
+fn kernel_package_replay(protocol: &str, identity: &str, trace: &Value) -> Run {
+    let ws = Workspace::new("kernel-package-finite-replay");
+    let path = litmus_request(
+        &ws,
+        protocol,
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": identity}}]}),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    ws.write("trace.json", trace.to_string().as_bytes());
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    let (members, _) = crate::analyze_cli_support::package_selection_named_with_mode(
+        &ws,
+        &request["request"],
+        "package",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    std::fs::remove_file(ws.path("program.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    analyze(
+        &ws.write(
+            "package.json",
+            json!({"format": "native-analyze/1", "request": members})
+                .to_string()
+                .as_bytes(),
+        ),
+    )
+}
+
+#[trace("TC-2965", "TC-2410", "FR-941-AC-7", "FR-850-AC-17")]
+#[test]
+fn two_refuting_requirements_select_the_same_canonical_evidence_in_either_source_order() {
+    use crate::protocol_composition::{kernel_replay_items, order_requiring, order_steps_over};
+    use fsl_semantics::check::wire_id::structural_id;
+    let mut witnessed_orders = [false; 2];
+    for (fails_formula, undefined_formula) in [
+        (
+            "always holds(k.r1 != k.r1)",
+            "not eventually holds(q(k.r1 - k.r1) >= 0)",
+        ),
+        (
+            "not eventually holds(k.r1 = k.r1)",
+            "always holds(q(k.r1 - k.r1) >= 0)",
+        ),
+    ] {
+        let (fails, undefined) = ("Fails", "Undefined");
+        let declarations = format!(
+            "function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{}",
+            order_requiring(&[(fails, fails_formula), (undefined, undefined_formula)])
+        );
+        let checked = crate::litmus::package_kernel(&declarations);
+        let clauses = checked.graph().temporal_clauses();
+        let fail_key = clauses
+            .iter()
+            .find(|node| node.clause().name() == fails)
+            .unwrap()
+            .identity();
+        let undefined_key = clauses
+            .iter()
+            .find(|node| node.clause().name() == undefined)
+            .unwrap()
+            .identity();
+        let fail_first = structural_id(&fail_key) < structural_id(&undefined_key);
+        assert_ne!(fail_key, undefined_key);
+        witnessed_orders[usize::from(fail_first)] = true;
+        let trace = trace_document(
+            "canonical",
+            &order_steps_over(
+                &checked,
+                &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+            ),
+        );
+        let reversed = declarations.replacen(
+            &format!("requires temporal {fails};\nrequires temporal {undefined};"),
+            &format!("requires temporal {undefined};\nrequires temporal {fails};"),
+            1,
+        );
+        assert_ne!(declarations, reversed, "only the requirements are reversed");
+        let mut first = None;
+        for protocol in [&declarations, &reversed] {
+            let source = kernel_replay_items(protocol, "canonical", &trace);
+            let package = kernel_package_replay(protocol, "canonical", &trace);
+            let item = package.item(0);
+            assert_eq!(source[0], item, "canonical source/package parity");
+            assert_eq!(label(&item), "refuted", "{item}");
+            assert_eq!(
+                item["disposition"]["temporal"]["kind"],
+                if fail_first { "violated" } else { "undefined" },
+                "{item}"
+            );
+            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            if fail_first {
+                assert_eq!(item["counterexample"]["kind"], "formula", "{item}");
+            } else {
+                assert_eq!(
+                    item["counterexample"]["kind"]["cause"], "division-by-zero",
+                    "{item}"
+                );
+            }
+            let selected = (
+                item["disposition"]["temporal"].clone(),
+                item["counterexample"].clone(),
+                item["record"]["cause"].clone(),
+            );
+            match &first {
+                Some(first) => {
+                    assert_eq!(first, &selected, "authored order must not select evidence")
+                }
+                None => first = Some(selected),
+            }
+        }
+    }
+    assert_eq!(
+        witnessed_orders,
+        [true, true],
+        "fixture covers both resolved-key orders"
+    );
+}
+
+#[trace("FR-620-AC-17", "FR-850-AC-2")]
+#[test]
+fn finite_protocol_replay_requires_the_callers_invocation_before_execution() {
+    let ws = Workspace::new("finite-replay-invocation");
+    let path = litmus_request(
+        &ws,
+        &order_protocol(true),
+        json!({"items": [{"claim": "Flow", "kind": "finite-replay", "trace": {"authority": "test", "identity": "empty"}}]}),
+    );
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    ws.write(
+        "trace.json",
+        trace_document("empty", &[]).to_string().as_bytes(),
+    );
+    request["request"]["documents"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"file": "trace.json"}));
+    let (mut selected, _) = package_selection(&ws, &request["request"]);
+    request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("invocation");
+    selected.as_object_mut().unwrap().remove("invocation");
+    for (name, request) in [
+        ("missing-source.json", request["request"].clone()),
+        ("missing-package.json", selected),
+    ] {
+        let run = analyze(
+            &ws.write(
+                name,
+                json!({"format": "native-analyze/1", "request": request})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(run.exit, 20, "{}", run.document());
+        assert_eq!(
+            run.document()["diagnostics"][0]["code"],
+            "invalid-request",
+            "{}",
+            run.document()
+        );
+        assert_eq!(run.document()["items"], json!([]), "{}", run.document());
+    }
+}
+
+#[trace("FR-850-AC-2", "FR-941-AC-4")]
+#[test]
+fn a_package_finite_replay_preserves_an_undefined_required_atom() {
+    use crate::protocol_composition::{kernel_replay_items, order_requiring, order_steps_over};
+    let protocol = format!(
+        "function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{}",
+        order_requiring(&[("R", "always holds(q(k.r1 - k.r1) >= 0)")])
+    );
+    let checked = crate::litmus::package_kernel(&protocol);
+    let trace = trace_document(
+        "undefined-atom",
+        &order_steps_over(
+            &checked,
+            &[StepKind::Send, StepKind::Receive, StepKind::Finish],
+        ),
+    );
+    let source = kernel_replay_items(&protocol, "undefined-atom", &trace);
+    assert_eq!(label(&source[0]), "refuted", "{}", source[0]);
+    let package = kernel_package_replay(&protocol, "undefined-atom", &trace);
+    let item = package.item(0);
+    assert_eq!(label(&item), "refuted", "{item}");
+    assert_eq!(source[0], item, "source/package required-atom parity");
+    assert_eq!(
+        item["disposition"]["temporal"]["kind"], "undefined",
+        "{item}"
+    );
+    assert_eq!(
+        item["counterexample"]["kind"]["cause"], "division-by-zero",
+        "{item}"
+    );
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
+}
+
+/// FR-205-AC-1: source and checked-package finite replay derive whole-model
+/// role bindings instead of sending them as caller bindings.
+#[trace("FR-205-AC-1")]
+#[test]
+fn a_whole_model_role_finite_replay_settles_as_the_source_route() {
+    let protocol = order_protocol(true)
+        .replace("role Buyer on M::Cell;", "role Buyer on M;")
+        .replace("role Seller on M::Cell;", "role Seller on M;");
+    let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
+    let mut trace = trace_document("whole-model-replay", &steps);
+    trace["initial_state"] = json!(0);
+    let (source, package) = both_routes_with_protocol(
+        "package-whole-model-finite-replay",
+        &protocol,
+        json!([{"claim": "Flow", "kind": "finite-replay",
+            "trace": {"authority": "test", "identity": "whole-model-replay"}}]),
+        &[("trace.json", trace)],
+    );
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
+    assert_equal(&source, &package);
+}
+
 /// FR-895, FR-896, FR-850-AC-2: a supplied non-empty recording is checked in
 /// replay mode against its closure premises, and the package settles it
 /// exactly as the source does.
@@ -316,6 +682,24 @@ fn a_conformance_recording_settles_as_the_source_route() {
     );
     assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_eq!(source.item(0)["global"]["complete"], true);
+    assert_equal(&source, &package);
+}
+
+/// FR-205-AC-1: source and checked-package global conformance derive
+/// whole-model role bindings instead of sending them as caller bindings.
+#[trace("FR-205-AC-1")]
+#[test]
+fn whole_model_roles_in_global_conformance_settle_as_the_source_route() {
+    let protocol = order_protocol(true)
+        .replace("role Buyer on M::Cell;", "role Buyer on M;")
+        .replace("role Seller on M::Cell;", "role Seller on M;");
+    let (source, package) = both_routes_with_protocol(
+        "package-whole-model-global-conformance",
+        &protocol,
+        json!([{"claim": "Flow", "kind": "global-conformance"}]),
+        &[],
+    );
+    assert_eq!(label(&source.item(0)), "proved", "{}", source.document());
     assert_equal(&source, &package);
 }
 
@@ -757,9 +1141,9 @@ fn recording_document(protocol: &str) -> Value {
     })
 }
 
-/// FR-895 Admission: an admitted recording of another declared protocol
+/// Admission: an admitted recording of another declared protocol
 /// cannot settle the selected claim, even when its own closed execution holds.
-#[trace("FR-895", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
     let flow = order_protocol(true);
@@ -860,7 +1244,7 @@ fn refused_routes(name: &str, item: Value, file: &str, document: &Value) -> (Run
 }
 
 /// An authentic transition identity does not authenticate a forged post-state.
-#[trace("FR-941", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_package_finite_replay_rejects_a_foreign_post_state_as_the_source_route() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
@@ -878,7 +1262,7 @@ fn a_package_finite_replay_rejects_a_foreign_post_state_as_the_source_route() {
 }
 
 /// Recording identity never substitutes for membership in the admitted package.
-#[trace("FR-895", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_package_recording_rejects_a_foreign_protocol_as_the_source_route() {
     let recording = json!({"format": "filament.protocol-recording/1", "protocol": "Foreign",

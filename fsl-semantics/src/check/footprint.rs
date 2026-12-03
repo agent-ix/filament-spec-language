@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 use crate::check::observation::Observations;
 use crate::check::{CheckedNode, CheckedStateClause, FslCheckedGraph};
@@ -21,7 +22,6 @@ use crate::model::state::StateModel;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::NodeKind;
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
-use ix_trace_rs::implements;
 
 mod read_node;
 
@@ -901,7 +901,7 @@ impl<'a> Reader<'a> {
                 }
                 NodeKind::Call { function, .. } => {
                     if self.call_reads_no_model_state(node, *function, &mut BTreeSet::new()) {
-                        pending.extend(node.children().into_iter().map(ReadWork::Node));
+                        pending.extend(node.children().map(ReadWork::Node));
                         continue;
                     }
                     let NodeKind::Call { arguments, .. } = node.kind() else {
@@ -918,7 +918,7 @@ impl<'a> Reader<'a> {
                     );
                     // The callee body is read before the operands and
                     // children below, so its entry is pushed last.
-                    pending.extend(node.children().into_iter().map(ReadWork::Node));
+                    pending.extend(node.children().map(ReadWork::Node));
                     pending.push(ReadWork::Enter {
                         call: node,
                         function: *function,
@@ -942,7 +942,7 @@ impl<'a> Reader<'a> {
                     let Some(functions) = node.dispatch_functions(self.graph) else {
                         return Err(unsupported("dispatched call"));
                     };
-                    pending.extend(node.children().into_iter().map(ReadWork::Node));
+                    pending.extend(node.children().map(ReadWork::Node));
                     // Each function body is read in order before the
                     // operands and children, so the first is pushed last.
                     for function in functions.into_iter().rev() {
@@ -1008,7 +1008,7 @@ impl<'a> Reader<'a> {
                 }
                 _ => {}
             }
-            pending.extend(node.children().into_iter().map(ReadWork::Node));
+            pending.extend(node.children().map(ReadWork::Node));
         }
         Ok(())
     }
@@ -1490,13 +1490,19 @@ pub enum AtomForm<'a, N> {
 
 /// A node of an expression tree an atom footprint is derived from.
 pub trait AtomNode<'a>: Copy {
+    /// The allocation-free child iterator for this node.
+    type Children: DoubleEndedIterator<Item = Self> + ExactSizeIterator;
+
     /// What the node reads.
     fn form(self) -> AtomForm<'a, Self>;
     /// The node's operands.
-    fn children(self) -> Vec<Self>;
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children;
 }
 
 impl<'a> AtomNode<'a> for CheckedNode<'a> {
+    type Children = super::ir::CheckedChildren<'a>;
+
     fn form(self) -> AtomForm<'a, Self> {
         atom_form(
             self.kind(),
@@ -1506,11 +1512,9 @@ impl<'a> AtomNode<'a> for CheckedNode<'a> {
         )
     }
 
-    fn children(self) -> Vec<Self> {
-        super::ir::node_children(self.kind())
-            .into_iter()
-            .map(|id| self.at(id))
-            .collect()
+    #[implements("NFR-141-AC-6")]
+    fn children(self) -> Self::Children {
+        CheckedNode::children_iter(self)
     }
 }
 
@@ -1590,10 +1594,10 @@ pub fn atom_form<'a, C: Copy, L, N>(
 /// Every node under `root`, root excluded, in pre-order.
 fn descendants<'a, N: ReadNode<'a>>(root: N) -> Vec<N> {
     let mut found = Vec::new();
-    let mut pending: Vec<N> = root.children().into_iter().rev().collect();
+    let mut pending: Vec<N> = root.children().rev().collect();
     while let Some(node) = pending.pop() {
         found.push(node);
-        pending.extend(node.children().into_iter().rev());
+        pending.extend(node.children().rev());
     }
     found
 }
@@ -1661,6 +1665,7 @@ mod stack_safe {
     impl<'a> ReadNode<'a> for Tree<'a> {
         type Child = usize;
         type Literal = ();
+        type Children = std::vec::IntoIter<Self>;
 
         fn kind(self) -> &'a Kind {
             &self.arena.kinds[self.at]
@@ -1681,7 +1686,7 @@ mod stack_safe {
             None
         }
 
-        fn children(self) -> Vec<Self> {
+        fn children(self) -> Self::Children {
             let children: Vec<usize> = match self.kind() {
                 NodeKind::Value(child) | NodeKind::Not(child) => vec![*child],
                 NodeKind::Call { arguments, .. } => arguments.clone(),
@@ -1695,7 +1700,11 @@ mod stack_safe {
                     .collect(),
                 _ => Vec::new(),
             };
-            children.into_iter().map(|child| self.at(child)).collect()
+            children
+                .into_iter()
+                .map(|child| self.at(child))
+                .collect::<Vec<_>>()
+                .into_iter()
         }
 
         fn callee(self, _graph: Option<&'a FslCheckedGraph>, function: usize) -> Option<Self> {

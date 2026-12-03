@@ -1,0 +1,13 @@
+language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+profile p = "filament.protocol.finite-global/v1";
+model M = "conformance/topology";
+protocol Bound using p over (s: M::Sys) on origin {
+  role sender on M::outlet;
+  role receiver on M::inlet;
+  run sequence Main {}
+  finish Done as (d: Boolean) { true };
+}
+function f using v(p: Population<M::Sys>[1]): Boolean pure {
+  forall(r in allInstances<M::Sys>(p): deref(r).level = 1)
+}

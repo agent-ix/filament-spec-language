@@ -47,7 +47,7 @@ pub(super) fn clocked_document_with(collection: bool) -> Vec<u8> {
 /// FR-088-AC-13 / TC-2360: a source record type reached from a timed source
 /// object keeps one structural identity across the clock place, record row,
 /// and next declaring type.
-#[trace("FR-088-AC-13", "TC-2360", "QSL-2314")]
+#[trace("FR-088-AC-13", "TC-2360")]
 #[test]
 fn emitted_source_place_member_type_matches_its_target_node_identity() {
     let source = "language \"ix:native\" edition \"1-draft\";\n\
@@ -320,7 +320,10 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         let mut evidence = super::read_evidence(&emission);
         for document in packages.values() {
             evidence
-                .insert_domain_package_document(package_identity(document), document.clone())
+                .insert_domain_package_document(
+                    package_identity(document),
+                    document.as_ref().clone(),
+                )
                 .expect("the actual selected Model document is supplied once");
         }
         let admitted = read_checked_package_v2(

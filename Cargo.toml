@@ -5,7 +5,7 @@ resolver = "2"
 exclude = ["fuzz"]
 
 [workspace.dependencies]
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "da16dc63370ba70e780c63665c30bd0dc77a8928" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "eb579cd7862c680f413c47279eb7fae5c413a1fb" }
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
@@ -13,8 +13,8 @@ quire-canonical = { git = "https://github.com/agent-ix/quire-canonical", tag = "
 serde = { version = "1.0.228", features = ["derive"] }
 # The shared no_std exact-value kernel and the semantic-value leaf above it,
 # each its own repository so IR, RT and CG depend on them without the FSL repo.
-filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "36ac251c28d5f67e2efce4e594fd331b974a6fc1", features = ["json-object"] }
-filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "9002b84ce8e551a04b7aef01c5a2d268ade7e25c" }
+filament-exact = { git = "https://github.com/agent-ix/filament-exact", rev = "beecf0359b2d6c0d3abf2e3f9a50d711b5ab3f19", features = ["json-object"] }
+filament-semantic-value = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "e625fe1cfe71a2a2046dcc067cbdb9d7eed1ab6a" }
 # ADR-011 §6.1 layer W: the shared no_std walker toolkit (ADR-030 D-1 item 2),
 # its own repository so IR, RT and CG depend on it without the FSL repo.
 filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1.1" }
@@ -22,17 +22,17 @@ filament-walk = { git = "https://github.com/agent-ix/filament-walk", tag = "v0.1
 # repository so IR, RT and CG depend on it without the FSL repo. Only
 # `fsl-semantics` requests `construct` in its manifest; Cargo unifies the
 # feature across the workspace build.
-filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "98c5db4717005dc2410724b796681c6e1e513dae" }
+filament-checked = { git = "https://github.com/agent-ix/filament-eval", rev = "6b48dc007b2d111db6dc9a4f528f2ea2e5c85cc3" }
 # ADR-011 §6.1 layer E: the shared evaluation-core interface (FR-262, FR-401),
 # its own repository so RT and CG depend on it without the FSL repo.
-filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "98c5db4717005dc2410724b796681c6e1e513dae" }
+filament-eval = { git = "https://github.com/agent-ix/filament-eval", rev = "6b48dc007b2d111db6dc9a4f528f2ea2e5c85cc3" }
 # Quire's extraction result types (`semantic`), which
 # `fsl-replay` reads and writes and `fsl-source` produces: one pin, one type.
-quire-rs = { git = "https://github.com/agent-ix/quire-rs", tag = "v0.62.3", default-features = false }
+quire-rs = { git = "https://github.com/agent-ix/quire-rs", rev = "1ee3800e7c5fab09aa6de2c0a54d645bf7478099", default-features = false }
 # IR-owned staged identity, operation-member, and model-enum witness joins.
-filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "aa1f968fbeee55992d2ecd54abf435968425cfe7" }
+filament-contract-model = { git = "https://github.com/agent-ix/filament-contract-ir", rev = "5e0151e55bebb0145300748c7ccf17d881c22a83" }
 # Observation's checked-value vocabulary aligned to the same exact/semantic-value revisions.
-filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "1e4c2d27729ca86d614c00e9961ffb6734f23855" }
+filament-observation = { git = "https://github.com/agent-ix/filament-observation", rev = "04af8d9b9e62adebc28ec16e5f92fa39aec45e0c" }
 
 [package]
 name = "filament-spec-language"
@@ -100,6 +100,7 @@ unicode-normalization = "0.1.25"
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }
 
 [dev-dependencies]
+arch-lint = { path = "tools/arch-lint" }
 # Independent decoding of native model state keys in acceptance tests.
 base64 = "0.22"
 filament-observation = { workspace = true }

@@ -51,12 +51,16 @@ fn objective(
 #[implements("FR-877-AC-9", "FR-877-AC-13", "FR-877-AC-14", "FR-877-AC-18")]
 #[implements("FR-877-AC-19")]
 #[implements("FR-877-AC-10", "FR-202-AC-4")]
+#[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
 fn refute_symbolic(
     request: Refutation<'_>,
     solution: &crate::exact_probabilistic::elapsed_region::Solution,
     region: bool,
     scale: u64,
 ) -> EngineReport {
+    if solution.initial != request.start {
+        return broken();
+    }
     let finite = if crate::exact_probabilistic::every_delay_given(request.system, request.claim) {
         Ok(None)
     } else {
@@ -204,10 +208,16 @@ fn refute_symbolic(
         ));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let Some(initial_state) =
-        super::model_initial_state(request.system, request.product, request.start)
-    else {
-        return broken();
+    let initial_state = match super::model_initial_state(
+        request.system,
+        request.product,
+        request.start,
+    ) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
     };
     let initial_key = match key_of(&request.product.states[request.start.index()]) {
         Ok(key) => key,
@@ -270,6 +280,7 @@ fn refute_symbolic(
 )]
 #[implements("FR-877-AC-19")]
 #[implements("FR-203-AC-27")]
+#[implements("FR-877-AC-20", "FR-877-AC-21", "FR-877-AC-22")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -331,6 +342,9 @@ pub(super) fn run(
     }
     let route = timed_route(&system, &timed, claim, &limits, cancel);
     match route {
+        Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
+            stop,
+        ))) => return EngineReport::Refused(crate::analyze::items::native_construction(stop)),
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::Limit {
             limit,
             value,
@@ -494,7 +508,7 @@ pub(super) fn run(
         return settled(&ExactProbBuildIssue::RegionNotBuilt(cause), subject);
     }
     let zero = Rational::from_integer(0_i64.into());
-    let solved = match crate::exact_probabilistic::elapsed_region::solve(
+    let mut solved = match crate::exact_probabilistic::elapsed_region::solve(
         &product,
         q,
         at_least,
@@ -506,9 +520,6 @@ pub(super) fn run(
         Ok(solution) => solution,
         Err(refusal) => return build_refusal(refusal, subject),
     };
-    // Construction-only continuation data is not retained during evidence
-    // materialization; replay independently rebuilds it from the subject.
-    drop(region_analysis);
     let values = solved.values.clone();
     let start_values = starts
         .iter()
@@ -533,20 +544,58 @@ pub(super) fn run(
     // as a witness path set under a scheduler attaining the extremum.
     // A maximum of exactly 0 proves the claim only when no tight action leads
     // to an activated state (FR-201, ADR-028 CE-4).
-    let misses_bound = start_values.iter().any(|(_, value)| {
-        (at_least && **value > zero)
-            || (at_least && **value == zero && solved.tight_activates)
-            || (!at_least && **value < zero)
-    });
-    let start = start_values
+    let mut violating = start_values
         .iter()
-        .find(|(_, value)| {
-            (at_least && **value > zero)
-                || (at_least && **value == zero && solved.tight_activates)
-                || (!at_least && **value < zero)
-        })
-        .map(|(start, _)| *start)
-        .unwrap_or(*start);
+        .find(|(_, value)| (at_least && **value > zero) || (!at_least && **value < zero))
+        .map(|(start, _)| *start);
+    // Tight activation is root-specific. A zero-valued inactive initial
+    // cannot decide equality for another initial's activating strategy.
+    if at_least && violating.is_none() {
+        for (candidate, value) in &start_values {
+            if **value != zero {
+                continue;
+            }
+            if solved.initial != *candidate {
+                solved = match crate::exact_probabilistic::elapsed_region::solve_at(
+                    &product,
+                    *candidate,
+                    q,
+                    at_least,
+                    region_analysis.as_ref(),
+                    &limits,
+                    cancel,
+                    &work,
+                ) {
+                    Ok(solution) => solution,
+                    Err(refusal) => return build_refusal(refusal, subject),
+                };
+            }
+            if solved.tight_activates {
+                violating = Some(*candidate);
+                break;
+            }
+        }
+    }
+    let misses_bound = violating.is_some();
+    let start = violating.unwrap_or(*start);
+    if misses_bound && tamper.is_none() && solved.initial != start {
+        solved = match crate::exact_probabilistic::elapsed_region::solve_at(
+            &product,
+            start,
+            q,
+            at_least,
+            region_analysis.as_ref(),
+            &limits,
+            cancel,
+            &work,
+        ) {
+            Ok(solution) => solution,
+            Err(refusal) => return build_refusal(refusal, subject),
+        };
+    }
+    // Root selection is complete. Replay rebuilds source continuation data
+    // independently, so evidence materialization need not retain it.
+    drop(region_analysis);
     // A set `tamper` (test support) builds the certificate of the claim's own
     // graph even where the bound fails, so a test can forge it and show the
     // checker rejecting it (FR-1051-AC-17); unset, a missed bound is refuted.

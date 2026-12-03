@@ -496,7 +496,8 @@ fn settled_non_zeno(world: &World) -> String {
                 terminals: Default::default(),
             })
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     format!("{record:?}")
 }
 

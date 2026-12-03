@@ -11,14 +11,7 @@ use serde_json::{json, Value};
 use super::{export, Case, INVALID_UTF8};
 
 /// The Counter unit: one model invariant the export obligation names.
-pub(super) const COUNTER: &str = "language \"ix:native\" edition \"1-draft\";\n\
-     profile v = \"filament.value.complete/v1\";\n\
-     profile m = \"filament.model.complete/v1\";\n\
-     model Queue = \"test/counter\";\n\
-     pre SpaceAvailable using v on Queue::Counter::inc { self.value < 2 }\n\
-     post AppendOne using v on Queue::Counter::inc \
-     { pre(self.value) < 2 and self.value = pre(self.value) + 1 }\n\
-     invariant Bounded using m on Queue::Counter at current { self.value <= 2 }\n";
+pub(super) const COUNTER: &str = include_str!("../../fixtures/cli-contract/counter.native");
 
 const MODEL: &[u8] = include_bytes!("../../fixtures/cli-contract/counter.semantic-ir.json");
 
@@ -103,10 +96,10 @@ fn minimum_read_storage_bound(mut is_refused: impl FnMut(u64) -> bool) -> u64 {
     high
 }
 
-/// FR-286-AC-22, FR-027: an assembled export writes one `export` outcome,
+/// FR-286-AC-22: an assembled export writes one `export` outcome,
 /// success at S4, `result.kind` `exported`, exit 0.
 #[test]
-#[trace("FR-286-AC-22", "FR-027")]
+#[trace("FR-286-AC-22")]
 fn an_assembled_export_exits_0() {
     let (_case, path) = braking(COUNTER.as_bytes(), member());
     let outcome = plain(&path);
@@ -154,7 +147,6 @@ fn source_export_honors_exact_strict_read_storage_bounds() {
 /// A genuine assembled package reaches evidence admission, which reports
 /// the build's pending capability without claiming package or proof verification.
 #[test]
-#[trace("FR-1022")]
 #[trace("FR-1022-AC-3", "FR-1022-AC-8")]
 fn an_assembled_package_reaches_pending_evidence_admission() {
     use fsl_command::command::{export_with_limits_and_overrides, ExportSelection, RunLimits};
@@ -219,7 +211,7 @@ fn an_assembled_package_reaches_pending_evidence_admission() {
 
 /// Explicit selection retains FSL's dependent bounds, output ownership and stage limits.
 #[test]
-#[trace("FR-1015", "FR-026", "FR-810", "TC-104")]
+#[trace("TC-104")]
 fn explicit_export_selection_preserves_bounds_and_output_overrides() {
     use fsl_command::command::{export_with_limits_and_overrides, ExportSelection, RunLimits};
 
@@ -276,7 +268,7 @@ fn explicit_export_selection_preserves_bounds_and_output_overrides() {
 /// the existing path refuses `invalid-request`, exit 20, `last_stage` null,
 /// leaving the bytes unchanged.
 #[test]
-#[trace("FR-286-AC-22", "FR-810")]
+#[trace("FR-286-AC-22")]
 fn output_override_writes_once_and_never_overwrites() {
     let (case, path) = braking(COUNTER.as_bytes(), member());
     let target = case.path("counter.tla");
@@ -297,7 +289,6 @@ fn output_override_writes_once_and_never_overwrites() {
 /// `--output` beside an `export.output` member refuses, exit 20, and writes
 /// neither file.
 #[test]
-#[trace("FR-810")]
 fn output_override_beside_an_output_member_refuses() {
     let mut with_output = member();
     with_output["output"] = json!({"file": "member.tla"});
@@ -375,10 +366,10 @@ fn the_output_byte_limit_is_reached_through_the_override() {
     );
 }
 
-/// FR-255: a `limits` entry that is not a setting name refuses
+/// a `limits` entry that is not a setting name refuses
 /// `invalid-request`, exit 20.
 #[test]
-#[trace("FR-255", "FR-1015-AC-2")]
+#[trace("FR-1015-AC-2")]
 fn an_unknown_limit_name_refuses() {
     let mut unknown = member();
     unknown["limits"] = json!({"output_bytes": 1});
@@ -388,10 +379,10 @@ fn an_unknown_limit_name_refuses() {
     assert!(refusal.to_string().contains("output_bytes"), "{refusal}");
 }
 
-/// FR-001: invalid UTF-8 in the program, and a missing, a directory and an
+/// invalid UTF-8 in the program, and a missing, a directory and an
 /// empty request operand, each refuse, exit 20, with one diagnostic.
 #[test]
-#[trace("FR-001-AC-3", "FR-001")]
+#[trace("FR-001-AC-3")]
 fn odd_input_refuses() {
     let (case, path) = braking(INVALID_UTF8, member());
     plain(&path).expect("export", "refusal", 20);

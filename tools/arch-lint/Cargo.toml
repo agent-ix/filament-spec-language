@@ -21,8 +21,14 @@ path = "lib.rs"
 name = "arch-lint"
 path = "main.rs"
 
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
+
 [dependencies]
 serde_json = { version = "1.0.151" }
+serde = { version = "1.0.228", features = ["derive"] }
+toml = "0.8.23"
 thiserror = "2.0.20"
 # `#[implements]` names the requirement a function implements.
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.2" }

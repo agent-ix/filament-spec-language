@@ -3,7 +3,6 @@
 //! default limits and a handle nobody cancels, for the tests that compare a
 //! command's output with the library's.
 
-use std::collections::BTreeMap;
 use std::fmt;
 
 use filament_exact::Cancel;
@@ -507,7 +506,7 @@ pub fn dependency_fixture_identity(
     let original_input = DependencyInput::new(libraries).unwrap();
     let formatted_input = DependencyInput::new(formatted_libraries).unwrap();
     let formatted_text = format(source.clone(), path, text.as_bytes());
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let limits = SpineLimits::default();
     let formatted_source = source.clone();
     // The two sides are independent: check them on two threads.

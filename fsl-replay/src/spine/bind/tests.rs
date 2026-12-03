@@ -2,8 +2,6 @@
 //! TC-1053: FR-367's binding of a call's named values to a scalar
 //! application occurrence.
 
-use std::collections::BTreeMap;
-
 use filament_contract_model::{
     read_checked_package, CheckedOccurrence, CheckedPackageDispatchResult, CheckedPackageReadLimits,
 };
@@ -86,7 +84,10 @@ fn compile_with(
 }
 
 fn compile(functions: &str) -> Unit {
-    compile_source(format!("{HEADER}{functions}\n"), BTreeMap::new())
+    compile_source(
+        format!("{HEADER}{functions}\n"),
+        fsl_semantics::model::intake::PackageInput::new(),
+    )
 }
 
 /// The caller's one admission of `unit`'s emitted bytes.
@@ -827,7 +828,7 @@ fn tc_1053_step_7_binding_does_not_evaluate() {
         "fixture".to_owned(),
         "bind.native",
         unit.source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &unit.dependencies,
         SpineLimits::default(),
         &starved,
@@ -952,7 +953,7 @@ fn tc_1053_step_1_a_unit_importing_a_library_binds() {
             "{HEADER}import \"test/geometry\" as g;\n\
              function plus using v(a: Int[0, 9]): Int[1, 10] pure {{ a + 1 }}\n"
         ),
-        BTreeMap::new(),
+        fsl_semantics::model::intake::PackageInput::new(),
         DependencyInput::new(vec![geometry]).expect("an admissible dependency input"),
     );
     assert_eq!(unit.checked.package().dependencies().len(), 1);

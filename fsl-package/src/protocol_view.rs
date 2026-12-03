@@ -281,12 +281,22 @@ pub struct ProtocolRoleView<'p> {
     pub node: &'p CheckedSemanticNodeV2,
     /// Its static declaration path.
     pub path: Vec<String>,
-    /// The model type node selected by the role.
-    pub model: &'p CheckedNodeId,
+    /// The model selected by the role: a type node, or the whole model's
+    /// selected package identity as FR-383 writes it.
+    pub model: ProtocolRoleModel<'p>,
     /// Whether the role is replicated.
     pub replicated: bool,
     /// The authored maximum for a replicated role, if any.
     pub maximum: Option<u64>,
+}
+
+/// A protocol role selects either a model type or the selected model itself.
+#[derive(Clone, Copy, Debug)]
+pub enum ProtocolRoleModel<'p> {
+    /// A selected model type node.
+    Type(&'p CheckedNodeId),
+    /// The whole model's selected package identity.
+    WholeModel(&'p str),
 }
 
 /// The package-native structural form of one protocol declaration.
@@ -1616,13 +1626,19 @@ pub fn choice_visibility(
     })
 }
 
-/// The model node selected by role `role`.
+/// The model selection carried by role `role`.
 ///
 /// # Errors
 ///
 /// [`ViewRefusal`] naming the missing or misshapen `model` member.
-pub fn role_model(role: &CheckedSemanticNodeV2) -> Result<&CheckedNodeId, ViewRefusal> {
-    single(role, "model")
+#[implements("FR-205-AC-1")]
+pub fn role_model(role: &CheckedSemanticNodeV2) -> Result<ProtocolRoleModel<'_>, ViewRefusal> {
+    match required(role, "model")? {
+        CheckedTerm::Reference { target } => Ok(ProtocolRoleModel::Type(target)),
+        term => text(term)
+            .map(ProtocolRoleModel::WholeModel)
+            .ok_or_else(|| malformed(&role.node_id, "model")),
+    }
 }
 
 /// Whether the role node `role` is a replicated role, a template of role

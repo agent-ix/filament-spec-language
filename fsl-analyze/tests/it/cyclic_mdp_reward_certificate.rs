@@ -3,13 +3,12 @@
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_analyze::analyze::claim_identity;
-use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
-};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_replay::{
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
+    ProofBasis, TerminalValue,
 };
 use ix_trace_rs::trace;
 pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
@@ -27,9 +26,9 @@ pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Mode
         initial:serde_json::json!({"phase":{"integer":initial.to_string()}}),
     }
 }
-#[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
+#[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45", "FSpec-FR-412-AC-45")]
 #[test]
-fn native_mixed_infinity_is_unsupported_even_with_finite_initial_minimum() {
+fn native_mixed_infinity_exact_minimum_is_certified() {
     let world = World::new(&model(0, "x.phase = 1", ">= 1", true));
     let records = analyze_items(
         &Engines::fsl().unwrap(),
@@ -40,15 +39,36 @@ fn native_mixed_infinity_is_unsupported_even_with_finite_initial_minimum() {
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
     );
-    let Settlement::Disposed(disposal) = &records[0].settlement else {
-        panic!("must not emit evidence: {records:?}");
+    let terminal = records[0].terminal().expect("the finite minimum is proved");
+    let TerminalValue::Proved {
+        basis: ProofBasis::ExactValue { value, .. },
+        ..
+    } = terminal.value()
+    else {
+        panic!("expected an exact proof: {records:#?}");
     };
-    assert_eq!(disposal.kind, DispositionKind::Unsupported);
     assert_eq!(
-        disposal.diagnostic.as_ref().unwrap().code.cause(),
-        "mixed-infinite-coverage"
+        value.value(),
+        &Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap()
     );
-    assert!(records[0].terminal().is_none());
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("the proof retains its independently checked document");
+    let document = read_probability_proof_document(
+        bytes,
+        fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &fsl_replay::ExactProbLimits::default(),
+            fsl_replay::AccountingLimits::default().0,
+        ),
+        &Cancel::new(),
+    )
+    .expect("the proof document is readable");
+    assert_eq!(document.positive_infinity_values().len(), 1);
+    assert!(!document
+        .document()
+        .values
+        .iter()
+        .any(|row| { document.positive_infinity_values().contains(&row.state) }));
 }
 #[trace("TC-1405", "FR-201-AC-45", "FR-201-AC-46")]
 #[test]

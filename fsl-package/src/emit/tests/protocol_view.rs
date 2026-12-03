@@ -659,7 +659,7 @@ fn a_parallel_joins_only_the_branches_its_join_names() {
 /// FR-519-AC-1 (TC-1314 row 1): an `await` anchored at a compensation checks,
 /// emits `after` as kind `compensation` naming the template, and takes its
 /// anchor edge from the enter port of the template's forward effect.
-#[trace("FR-519-AC-1", "FR-466-AC-6", "TC-1314", "TC-948")]
+#[trace("FR-519-AC-1", "FSpec-FR-466-AC-6", "TC-1314", "FSpec-TC-948")]
 #[test]
 fn an_await_after_a_compensation_is_anchored_at_the_forward_effect() {
     let text = source_text().replace(
@@ -745,7 +745,7 @@ fn an_await_after_a_compensation_is_anchored_at_the_forward_effect() {
 /// Two awaits after one template read one template node, and a template with
 /// `commit never` is anchored at its forward effect alone. Both emit and
 /// derive the same relation as the checked clause.
-#[trace("FR-519-AC-1", "FR-466-AC-6", "TC-1314", "TC-948")]
+#[trace("FR-519-AC-1", "FSpec-FR-466-AC-6", "TC-1314", "FSpec-TC-948")]
 #[test]
 fn awaits_after_one_template_and_a_template_without_a_commit_check() {
     let second = "await WaitAgain after Refund using T clock \"ticks\" within [0,1] \
@@ -1320,7 +1320,7 @@ fn an_interval_channel_needs_no_temporal_profile_and_reads_no_clock() {
 
 /// The package execution view reads the attempt facts from the admitted
 /// protocol nodes, including the role, operation, contracts and ordering.
-#[trace("FR-519", "FR-519-AC-5", "TC-1314")]
+#[trace("FR-519-AC-5", "TC-1314")]
 #[test]
 fn the_execution_view_reads_attempt_facts_from_package_nodes() {
     // The compensation clause carries a clock reference the package reader does
@@ -1389,8 +1389,11 @@ fn the_execution_view_reads_attempt_facts_from_package_nodes() {
         .iter()
         .find(|candidate| &candidate.node.node_id == *role)
         .expect("the attempt role belongs to the protocol");
+    let crate::protocol_view::ProtocolRoleModel::Type(model) = selected_role.model else {
+        panic!("the Payments role selects its declared model type");
+    };
     assert_eq!(
-        bare.protocol_role_model(selected_role.model)
+        bare.protocol_role_model(model)
             .expect("the static role model resolves through package identity rows"),
         operation.declaring
     );
@@ -1530,7 +1533,7 @@ fn the_lock_views_return_the_selections_and_refuse_an_absent_one() {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         &root,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,

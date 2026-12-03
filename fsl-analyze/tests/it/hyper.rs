@@ -361,9 +361,9 @@ fn a_subject_that_alone_exceeds_max_states_stops_before_the_product_is_built() {
     );
 }
 
-/// FR-495: a possibly-zero divisor in a declared hyper `match` is refused by
+/// a possibly-zero divisor in a declared hyper `match` is refused by
 /// S3 at the divisor expression.
-#[trace("TC-1264", "FR-495")]
+#[trace("TC-1264")]
 #[test]
 fn an_unproved_match_divisor_is_refused_at_s3() {
     let divided = "match { a.step.op = b.step.op and \
@@ -394,7 +394,7 @@ fn the_leaky_request_run_twice_gives_equal_counterexamples() {
 /// ADR-023 HM-7: a subject with no initial state decides nothing
 /// (`NoInitialState`), and a clause with an object parameter whose universe
 /// is empty has no instance (`NoInstance`), before any state is explored.
-#[trace("TC-601", "FR-495")]
+#[trace("TC-601")]
 #[test]
 fn a_subject_without_an_initial_state_or_an_instance_decides_nothing() {
     let empty_start = World::new(Vault::Secure, false, &[], &non_interference(EQUAL_INPUTS));

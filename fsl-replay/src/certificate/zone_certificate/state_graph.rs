@@ -114,7 +114,7 @@ impl<O> Checker<'_, '_, O> {
         let mut space = Space::default();
         let mut points = Vec::new();
         let mut seeds = Vec::new();
-        for start in self.timed.initial() {
+        for start in self.timed.initial()? {
             self.poll()?;
             let location = self.locate(&mut space, start.discrete())?;
             let mut point = Zone::zero(self.dim());

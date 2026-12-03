@@ -1017,10 +1017,13 @@ fn an_unrelated_weak_parallel_does_not_refuse_correlation_and_sc_override_execut
 fn witness(fixture: &Fixture) -> fsl_replay::TemporalCounterexample<ProtocolTransition> {
     let outcome = fsl_analyze::model_check::check_protocol(
         fsl_analyze::model_check::ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: fixture.subject(),
             item: fsl_replay::ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,

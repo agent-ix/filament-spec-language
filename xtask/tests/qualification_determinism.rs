@@ -14,6 +14,7 @@ const FSPEC_ROOT: &str = "QSL_2095_FSPEC_ROOT";
 const CORPUS_ROOT: &str = "QSL_2095_CORPUS_ROOT";
 const OUTPUT_ROOT: &str = "QSL_2095_OUTPUT_ROOT";
 const CONCURRENT_CHILD: &str = "QSL_2095_CONCURRENT_CHILD";
+const TEST_SUPPORT: &str = "QSL_2095_TEST_SUPPORT";
 
 fn fspec_directory() -> tempfile::TempDir {
     xtask::published_fspec::directory("proposals/")
@@ -183,6 +184,12 @@ fn child_run(name: &str) {
     ) else {
         return;
     };
+    assert_eq!(
+        std::env::var(TEST_SUPPORT)
+            .expect("parent supplies the expected test-support feature mode"),
+        cfg!(feature = "test-support").to_string(),
+        "child Cargo test preserves the parent's test-support feature mode"
+    );
     let output = PathBuf::from(output).join(name);
     fs::create_dir_all(&output).expect("child output directory is created");
     let execution = run_sample(&PathBuf::from(fspec), &PathBuf::from(corpus));
@@ -223,18 +230,24 @@ fn cargo_child(
     threads: &str,
     concurrent: bool,
 ) -> Output {
+    let jobs = std::env::var("CARGO_BUILD_JOBS")
+        .ok()
+        .and_then(|jobs| jobs.parse::<std::num::NonZeroUsize>().ok())
+        .map_or(4, |jobs| jobs.get().min(4));
     let mut command = Command::new("cargo");
     command
         .current_dir(manifest.parent().expect("xtask parent is workspace root"))
+        .env("CARGO_BUILD_JOBS", jobs.to_string())
         .args([
             "test",
             "--locked",
             "-p",
             "xtask",
-            "-j6",
             "--test",
             "qualification_determinism",
         ]);
+    #[cfg(feature = "test-support")]
+    command.args(["--features", "test-support"]);
     if concurrent {
         command.args(["child_determinism", "--", "--test-threads=2"]);
     } else {
@@ -247,6 +260,7 @@ fn cargo_child(
     }
     command
         .env("RUST_TEST_THREADS", threads)
+        .env(TEST_SUPPORT, cfg!(feature = "test-support").to_string())
         .env(FSPEC_ROOT, fspec)
         .env(CORPUS_ROOT, corpus)
         .env(OUTPUT_ROOT, output)
@@ -254,13 +268,15 @@ fn cargo_child(
     if concurrent {
         command.env(CONCURRENT_CHILD, "1");
     }
-    let executable = std::env::current_exe().expect("test executable path is available");
-    let target = executable
-        .parent()
-        .and_then(Path::parent)
-        .and_then(Path::parent)
-        .expect("test executable is under a target directory");
-    command.env("CARGO_TARGET_DIR", target);
+    if std::env::var_os("CARGO_TARGET_DIR").is_none() {
+        let executable = std::env::current_exe().expect("test executable path is available");
+        let target = executable
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .expect("test executable is under a target directory");
+        command.env("CARGO_TARGET_DIR", target);
+    }
     command.output().expect("child cargo test starts")
 }
 

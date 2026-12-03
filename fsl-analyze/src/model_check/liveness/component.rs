@@ -32,6 +32,7 @@ impl<S: LiveSubject> Run<'_, S> {
     /// The component certificate of the fully explored `explored` products,
     /// one per binding in canonical instance order; the cancellation that
     /// stopped the fairness analysis instead.
+    #[implements("FR-126-AC-18", "FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn component_certificate(
         &self,
         explored: &[Explored<'_, S>],
@@ -45,14 +46,15 @@ impl<S: LiveSubject> Run<'_, S> {
             refs.push(self.product_refs(run, instance)?);
         }
         let universe = self.universe(explored)?;
-        let numbered = |transition: &Tr<S>| {
-            self.system
-                .transition_key(transition)
-                .ok()
-                .and_then(|key| universe.identities.get(&key).copied())
-        };
         let identity = |transition: &Tr<S>| {
-            numbered(transition).ok_or_else(|| fault("every-seen-transition-is-numbered"))
+            let key = self
+                .system
+                .encoded_transition_key(transition, self.request.limits.identity)?;
+            universe
+                .identities
+                .get(&key)
+                .copied()
+                .ok_or_else(|| fault("every-seen-transition-is-numbered"))
         };
         let constraints =
             self.system
@@ -118,6 +120,7 @@ impl<S: LiveSubject> Run<'_, S> {
 
     /// The transitions of every binding's graph, ascending by canonical
     /// bytes, and the identity each carries.
+    #[implements("FR-126-AC-18", "FR-259-AC-6", "FR-259-AC-7")]
     fn universe(&self, explored: &[Explored<'_, S>]) -> Result<Universe<S>, ModelCheckRefusal> {
         let mut seen: BTreeMap<Vec<u8>, Tr<S>> = BTreeMap::new();
         for run in explored {
@@ -136,8 +139,11 @@ impl<S: LiveSubject> Run<'_, S> {
                 })
             });
             for transition in edges.chain(enabled) {
-                seen.entry(self.system.transition_key(transition)?)
-                    .or_insert_with(|| transition.clone());
+                seen.entry(
+                    self.system
+                        .encoded_transition_key(transition, self.request.limits.identity)?,
+                )
+                .or_insert_with(|| transition.clone());
             }
         }
         let identities = seen

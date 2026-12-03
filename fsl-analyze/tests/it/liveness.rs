@@ -169,7 +169,8 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         &request,
         &Cancel::new(),
         |_| panic!("a holding outcome has no counterexample to replay"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             settled.value,
@@ -255,11 +256,12 @@ fn positions_past_a_dead_automaton_are_still_read() {
 /// naming 20 and the products together hold at most 20 states, and a run
 /// with no such limit reports more. The negation automaton of both
 /// instances is one automaton: two states, not two per instance.
+#[trace("TC-521", "FR-126-AC-5", "FR-126-AC-8")]
 #[test]
 fn the_state_budget_is_shared_by_every_instance() {
     // `p` holds everywhere, so the negation has no run and nothing is
     // violated: each instance's product is the whole model.
-    let formula = "always eventually holds(c.value = 3)";
+    let formula = "always eventually holds(c.value >= 0)";
     let always = |_: i64| Some(true);
     let one = fixture(document(false), CONTRACT, "", formula, &[("a", 0)]);
     let alone = one.certified(always).1;
@@ -631,7 +633,9 @@ fn is_at_most_three(value: i64) -> Option<bool> {
 /// until a state has none (the terminal state).
 fn behaviour_values(fixture: &Fixture) -> Vec<i64> {
     let system = fixture.system();
-    let mut initial = system.initial();
+    let mut initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut current = initial.remove(0);
     let mut values = vec![value(&current, "c")];
@@ -801,7 +805,9 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     let property = Silent;
     let product = Product::infinite(&model, &property);
 
-    let mut initial = product.initial();
+    let mut initial = product
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut state = initial.remove(0);
     let mut values = vec![value(&state.model, "c")];
@@ -888,6 +894,8 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     let letters = fixture.letters(is_three);
     let run = |bound: Option<u64>| {
         let request = fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: crate::counter::subject(
@@ -954,6 +962,8 @@ fn liveness_expands_each_model_key_once() {
     // the shared raw expansion is then observed across both bindings.
     let letters = fixture.letters(|_| Some(true));
     let request = fsl_analyze::model_check::ModelCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &fixture.temporal_clock_selections,
         subject: crate::counter::subject(

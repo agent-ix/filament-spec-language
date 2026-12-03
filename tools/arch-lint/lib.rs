@@ -6,3 +6,8 @@
 
 pub mod graph;
 pub mod walk;
+
+/// Architecture-check diagnostic types.
+pub mod error;
+/// Authoritative repository crate policy and its checker.
+pub mod layering;

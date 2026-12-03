@@ -105,6 +105,7 @@ pub(super) fn refinement_item<'a>(
                     &concrete,
                     abstract_initial,
                     &form,
+                    limits.model_check_search,
                     &retained,
                     cancel,
                 )
@@ -127,6 +128,7 @@ fn run(
     concrete: &ModelSimulationRequest<'_>,
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
+    search: super::ModelCheckSearchOptions,
     retained: &Budget,
     cancel: &Cancel,
 ) -> EngineReport {
@@ -137,6 +139,8 @@ fn run(
     } = target;
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: search.fingerprint,
+            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete.clone(),
@@ -158,7 +162,7 @@ fn run(
                 settle_refinement_refusal(&fault, &form.limits).record,
             ))
         }
-        Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+        Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
     };
     // The checker reads the concrete subject's model input from its package.
     let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
@@ -200,7 +204,10 @@ fn run(
         }
         Ok(settled)
     };
-    let settled = settle_refinement(&outcome, &form.limits, &certified, cancel, replay);
+    let settled = match settle_refinement(&outcome, &form.limits, &certified, cancel, replay) {
+        Ok(settled) => settled,
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
     match output {
         Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
         Err(cause) => EngineReport::Refused(cause),
@@ -319,6 +326,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     &concrete,
                     AbstractInitial::from(self.form.abstract_initial.clone()),
                     &self.form,
+                    self.limits.model_check_search,
                     &retained,
                     cancel,
                 )

@@ -36,6 +36,7 @@ const PACKAGE: &str = "test/rpc";
 
 mod clock_wire_resources;
 mod stack_safe_collection_write;
+mod stack_safe_post_routes;
 mod stack_safe_step_value;
 mod task_source_memo;
 
@@ -479,7 +480,10 @@ fn rpc_delays_and_steps_read_exact_clock_values() {
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     assert_eq!(timed.places().len(), 1);
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     assert!(timed
@@ -556,7 +560,10 @@ fn a_timed_source_step_carries_its_checked_task_release_bindings() {
             release.task().to_owned(),
             release.operation().key().clone(),
         )]);
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let send = timed
@@ -591,7 +598,10 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     let world = world(&rpc_unit(3, declarations));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut behaviour = TimedBehaviour::new(initial);
     let send = transition(&timed, &behaviour, "send");
     behaviour
@@ -700,7 +710,12 @@ fn stochastic_rpc_exposes_checked_delay_windows() {
     assert!(!timed_sample.steps.is_empty());
     assert!(*timed_sample.run.last().stamp() <= exact(3, 1));
 
-    let mut replied = TimedBehaviour::new(timed.initial().remove(0));
+    let mut replied = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     let send = transition(&timed, &replied, "send");
     replied.advance(&timed, &exact(0, 1), &send).expect("send");
     let reply = transition(&timed, &replied, "reply");
@@ -758,7 +773,10 @@ fn timed_sample_stops_at_its_transition_budget() {
     let world = world(&rpc_unit(3, declarations));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload = world
         .package
         .graph()
@@ -799,7 +817,10 @@ fn timed_sampling_refuses_a_free_delay_race() {
     let world = world(&rpc_unit(3, declarations));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut behaviour = TimedBehaviour::new(initial);
     let send = transition(&timed, &behaviour, "send");
     behaviour
@@ -880,7 +901,10 @@ fn a_timed_post_state_key_changes_with_its_clock_value_alone() {
     let world = world(&rpc_unit(3, ""));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let mut behaviour = TimedBehaviour::new(initial.clone());
@@ -1548,7 +1572,9 @@ fn source_clock_reference_admission_retains_values_per_owner() {
         json!([object("c1"), object("c2")]),
     );
     let system = system_over(&world, &["c1", "c2"]);
-    let initial = &system.initial_states()[0];
+    let initial = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
     let state = initial.state();
 
     let text = |value: &filament_exact::Value| match value {
@@ -1689,7 +1715,10 @@ fn an_urgent_state_admits_no_positive_delay() {
     let urgent = world(&rpc_unit(4, "urgent Eager when { self.phase = 1 };"));
     let urgent_system = system(&urgent);
     let timed = TimedSystem::new(&urgent_system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut behaviour = TimedBehaviour::new(initial);
     let send = transition(&timed, &behaviour, "send");
     behaviour
@@ -1711,7 +1740,12 @@ fn an_urgent_state_admits_no_positive_delay() {
     let plain = world(&rpc_unit(4, ""));
     let plain_system = system(&plain);
     let timed = TimedSystem::new(&plain_system, "M").expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -1756,7 +1790,10 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
     .unwrap_or_else(|refusals| panic!("the timed unit checks: {refusals:?}"));
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed model");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the original timed initial states complete")
+        .remove(0);
     let expansion = timed
         .guarded_expansion(initial.discrete())
         .expect("the state expands");
@@ -1812,7 +1849,12 @@ fn a_quiescent_end_reads_as_an_idle_tail() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -1889,7 +1931,12 @@ fn under_event_position_the_execution_closes_at_its_last_position() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     for (operation, delay) in [("send", 0), ("reply", 1)] {
         let step = transition(&timed, &behaviour, operation);
         behaviour
@@ -1970,7 +2017,12 @@ fn a_tick_source_stamps_positions_by_tick_count() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     assert!(timed
         .delay(behaviour.last().state(), &exact(1, 1))
         .expect("decided")
@@ -2036,7 +2088,10 @@ fn every_object_holds_its_own_clock_of_every_clock_field() {
         guard.parts()[0].clocks()[0].bound().numerator().to_string(),
         huge
     );
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     assert_eq!(timed.live_clocks(initial.discrete()), 64);
     assert!(initial
         .clocks()
@@ -2081,7 +2136,12 @@ fn a_claim_reads_alike_with_and_without_time_stamps() {
         );
         let system = system(&world);
         let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-        let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+        let mut behaviour = TimedBehaviour::new(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0),
+        );
         let send = transition(&timed, &behaviour, "send");
         behaviour
             .advance(&timed, &exact(0, 1), &send)
@@ -2147,7 +2207,10 @@ fn a_created_objects_clock_starts_at_its_write() {
     let system = system_over(&world, &["c", "d"]);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     assert_eq!(timed.places().len(), 2);
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     assert_eq!(timed.live_clocks(initial.discrete()), 1);
     let delayed = timed
         .delay(&initial, &exact(2, 1))
@@ -2199,7 +2262,12 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
     let strict = world(&rpc_unit_guarded(3, ">", ""));
     let strict_system = system(&strict);
     let timed = TimedSystem::new(&strict_system, "M").expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -2221,7 +2289,12 @@ fn a_strict_guard_time_locks_where_a_closed_one_does_not() {
     let plain = world(&rpc_unit(3, ""));
     let plain_system = system(&plain);
     let timed = TimedSystem::new(&plain_system, "M").expect("a timed subject");
-    let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+    let mut behaviour = TimedBehaviour::new(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
+    );
     let send = transition(&timed, &behaviour, "send");
     behaviour
         .advance(&timed, &exact(0, 1), &send)
@@ -2261,7 +2334,10 @@ fn a_stall_that_only_pings_is_a_non_local_time_lock() {
     ));
     let stall_system = system(&stall);
     let timed = TimedSystem::new(&stall_system, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     assert_eq!(timed.time_lock(&initial, 64).expect("decided"), None);
     let stuck = timed
         .delay(&initial, &exact(1, 1))
@@ -2295,7 +2371,12 @@ fn weak_fairness_reads_enabledness_at_every_instant_of_the_loop() {
         ));
         let serve_system = system(&serve);
         let timed = TimedSystem::new(&serve_system, "M").expect("a timed subject");
-        let mut behaviour = TimedBehaviour::new(timed.initial().remove(0));
+        let mut behaviour = TimedBehaviour::new(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0),
+        );
         let idle = transition(&timed, &behaviour, "work");
         behaviour
             .advance(&timed, &exact(2, 1), &idle)
@@ -2332,7 +2413,12 @@ fn an_idle_tail_is_unfair_to_a_constraint_its_delay_enables() {
         ));
         let serve_system = system(&serve);
         let timed = TimedSystem::new(&serve_system, "M").expect("a timed subject");
-        let behaviour = TimedBehaviour::new(timed.initial().remove(0));
+        let behaviour = TimedBehaviour::new(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0),
+        );
         timed
             .weakly_fair(&behaviour, 0, &exact(2, 1), |step| {
                 step.operation().contains("Call/timeout")
@@ -2361,7 +2447,12 @@ fn a_huge_guard_constant_decides_fairness_as_a_small_one_does() {
         ));
         let serve_system = system(&serve);
         let timed = TimedSystem::new(&serve_system, "M").expect("a timed subject");
-        let behaviour = TimedBehaviour::new(timed.initial().remove(0));
+        let behaviour = TimedBehaviour::new(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .remove(0),
+        );
         timed
             .weakly_fair(&behaviour, 0, &exact(2, 1), |step| {
                 step.operation().contains("Call/timeout")
@@ -2462,7 +2553,10 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
             .collect();
         assert_eq!(owners, ["c", "d", "e"]);
     }
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     // The initial state holds `c` alone, with its three clocks at 0.
@@ -2509,7 +2603,10 @@ fn every_object_holds_its_own_clock_of_every_record_place() {
     let other = holding("1");
     let other_system = system_over(&other, &["c", "d", "e"]);
     let other_timed = TimedSystem::new(&other_system, "M").expect("a timed subject");
-    let [other_initial] = &other_timed.initial()[..] else {
+    let [other_initial] = &other_timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     assert_ne!(
@@ -2540,7 +2637,10 @@ fn a_record_holding_state_steps() {
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = timed
@@ -2640,7 +2740,10 @@ fn a_record_holding_an_enum_steps_where_its_frame_does_not_grant_it() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let offered: Vec<String> = timed
@@ -2714,7 +2817,10 @@ fn peer_guarded_work(declaration: &str, guard: &str, holds: bool) {
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let key =
         |place: usize| -> String { timed.places()[place].object().object().as_str().to_owned() };
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     // Each receiver's `work` names its peer's clock.
@@ -2886,7 +2992,10 @@ fn every_slot_of_a_record_sequence_holds_its_own_clocks() {
             ("x", &[][..]),
         ]
     );
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let live: Vec<bool> = timed
@@ -2967,7 +3076,10 @@ fn an_unbounded_collection_is_bounded_by_max_clocks() {
         let bound = std::num::NonZeroU64::new(max_clocks).expect("a positive bound");
         let timed =
             TimedSystem::with_max_clocks(&held_system, "M", bound).expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         assert_eq!(timed.live_clocks(initial.discrete()), 3 + 2 * held as u64);
@@ -2975,7 +3087,10 @@ fn an_unbounded_collection_is_bounded_by_max_clocks() {
         if stops {
             assert_eq!(steps.err(), Some(TimedStop::MaxClocks { max_clocks }));
             let roomy = TimedSystem::new(&held_system, "M").expect("a timed subject");
-            let [initial] = &roomy.initial()[..] else {
+            let [initial] = &roomy
+                .initial()
+                .expect("the fixture native initial domain constructs")[..]
+            else {
                 panic!("one initial state");
             };
             assert!(!roomy.steps(initial).expect("the state steps").is_empty());
@@ -3013,7 +3128,10 @@ fn a_quantified_guard_reads_the_clocks_of_the_held_slots() {
         );
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         let read = |state: &TimedState| {
@@ -3085,7 +3203,10 @@ fn an_unbounded_quantified_guard_reads_each_held_slot() {
             std::num::NonZeroU64::new(16).expect("positive"),
         )
         .expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         let read = |state: &TimedState| {
@@ -3161,7 +3282,10 @@ fn a_forall_reset_writes_the_selected_slots() {
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
     assert!(!timed.carries_clocks());
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = timed
@@ -3246,7 +3370,10 @@ fn a_set_or_bag_of_records_holds_a_clock_per_held_slot() {
         );
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         let live: Vec<(Vec<usize>, bool)> = timed
@@ -3376,7 +3503,10 @@ fn a_collection_write_moves_each_clock_with_its_element() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let delayed = |state: &TimedState, by: i64| {
@@ -3415,7 +3545,10 @@ fn a_collection_write_moves_each_clock_with_its_element() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let sent = only_step(&timed, &delayed(initial, 3), "send");
@@ -3447,7 +3580,10 @@ fn equal_occurrences_of_a_set_literal_are_one_element() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = timed
@@ -3483,7 +3619,10 @@ fn a_collection_write_read_in_the_post_state_refuses_its_step() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let Err(TimedStop::Expansion(stop)) = timed.steps(initial) else {
@@ -3540,7 +3679,10 @@ fn a_quantified_guard_reads_a_collection_below_a_record_field() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let read = |state: &TimedState| {
@@ -3616,7 +3758,10 @@ fn a_max_constraint_on_a_clock_alias_bounds_the_live_places() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let bounded: Vec<(String, Vec<usize>)> = timed
@@ -3685,7 +3830,10 @@ fn a_family_product_is_charged_against_max_candidates() {
         );
         let limited = system_limited(&world, &["c"], 12);
         let timed = TimedSystem::new(&limited, "M").expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         timed
@@ -3757,7 +3905,10 @@ fn an_unbounded_collection_of_records_places_every_live_clock() {
             std::num::NonZeroU64::new(max_clocks).expect("positive"),
         )
         .expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         let live = timed.live_clocks(initial.discrete());
@@ -3808,7 +3959,10 @@ fn a_granted_field_ranges_over_its_finite_domain_or_stops() {
             json!({"t": timer.clone()}),
         );
         let held = system(&world);
-        let initial = held.initial().remove(0);
+        let initial = held
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         held.successors(&initial)
             .map(|expansion| expansion.successors.len())
     };
@@ -4016,7 +4170,10 @@ fn cells_document(
 fn granted_values(world: &World, operation: &str, field: &str) -> Vec<String> {
     use fsl_eval::simulation::TransitionSystem;
     let held = system(world);
-    let initial = held.initial().remove(0);
+    let initial = held
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = DeclarationKey {
         package: PACKAGE.to_owned(),
         node: ident(&format!("Call/{field}")),
@@ -4316,7 +4473,10 @@ fn an_enum_parameter_and_result_are_finite() {
     let held = system(&world);
     check_model_bounds(&held, BOUND_POSITIONS)
         .unwrap_or_else(|refusal| panic!("an enum is bounded: {refusal:?}"));
-    let initial = held.initial().remove(0);
+    let initial = held
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let work = held
         .successors(&initial)
         .expect("the state expands")
@@ -4417,7 +4577,10 @@ fn a_unit_bound_is_checked_on_supplied_quantities() {
         "self.ds = pre(self.ds)",
     );
     let held = system(&world);
-    let initial = held.initial().remove(0);
+    let initial = held
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let ds = format!("{:?}", initial.state().populations);
     assert!(
         ds.contains("numerator: Integer(1), denominator: Integer(2)")
@@ -4666,7 +4829,10 @@ fn a_candidate_slot_keeps_its_matched_clock_or_is_fresh() {
         // Elements matched by data wherever they land carry clocks between
         // slots; a sequence matches by position.
         assert_eq!(timed.carries_clocks(), unique, "{kind}");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         let later = TimedState::new(
@@ -4875,7 +5041,10 @@ fn set_and_bag_elements_keep_their_clocks_on_every_object() {
     );
     let held = system_over(&world, &["c", "d"]);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = TimedState::new(
@@ -4917,7 +5086,10 @@ fn set_and_bag_elements_keep_their_clocks_on_every_object() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = TimedState::new(
@@ -4977,7 +5149,10 @@ fn matching_reads_every_collection_on_the_clock_path() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = TimedState::new(
@@ -5010,7 +5185,10 @@ fn matching_reads_every_collection_on_the_clock_path() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = TimedState::new(
@@ -5069,7 +5247,10 @@ fn a_selection_reset_writes_the_post_state_element() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one initial state");
     };
     let later = timed
@@ -5170,7 +5351,10 @@ fn every_candidate_of_a_record_product_is_charged() {
     let world = retime_world(&["cfg", "t", "w"], "");
     let held = system(&world);
     check_model_bounds(&held, BOUND_POSITIONS).expect("cfg, t and w are bounded");
-    let initial = held.initial().remove(0);
+    let initial = held
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let work = held
         .successors(&initial)
         .expect("the state expands")
@@ -5180,7 +5364,10 @@ fn every_candidate_of_a_record_product_is_charged() {
         .count();
     assert_eq!(work, 432);
     let limited = system_limited(&world, &["c"], 431);
-    let initial = limited.initial().remove(0);
+    let initial = limited
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let stopped = limited
         .successors(&initial)
         .map(|expansion| expansion.successors.len());
@@ -5207,7 +5394,10 @@ fn a_granted_record_keeps_its_clocks_unless_reset() {
         let world = retime_world(&["t", "sw", "mx"], body);
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the fixture native initial domain constructs")[..]
+        else {
             panic!("one initial state");
         };
         let later = TimedState::new(
@@ -5895,7 +6085,12 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
         let held = system(world);
         check_model_bounds(&held, BOUND_POSITIONS)
             .unwrap_or_else(|refusal| panic!("{name} is bounded: {refusal:?}"));
-        (held.initial().len(), granted_values(world, "work", name))
+        (
+            held.try_initial()
+                .expect("the fixture native initial domain constructs")
+                .len(),
+            granted_values(world, "work", name),
+        )
     };
     let (initial, values) = counts(&world_of("sk", Some(3), true, false), "sk");
     assert_eq!((initial, values.len()), (4, 4), "{values:?}");
@@ -5929,6 +6124,7 @@ fn a_collection_of_bare_clocks_ranges_over_its_counts() {
     };
     let one = timed
         .initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .find(|state| count(state).contains("Integer(1)"))
         .expect("an initial state holding one clock");
@@ -6034,7 +6230,10 @@ fn a_clock_parameter_has_one_instance_per_place() {
     );
     let held = system_over(&reset, &["c1", "c2"]);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let two = Rational::new(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
     let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two));
     let steps = timed.steps(&later).expect("the state expands");
@@ -6075,7 +6274,10 @@ fn a_clock_parameter_has_one_instance_per_place() {
     );
     let held = system_over(&check, &["c1", "c2"]);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let live = timed
         .places()
         .iter()
@@ -6115,7 +6317,10 @@ fn two_calls_at_two(
     let world = world_of(document, "", &only(&["work"], body), objects);
     let held = system_over(&world, &["c1", "c2"]);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let two = Rational::new(Integer::from(2_i64), Integer::from(1_i64)).expect("2");
     let later = TimedState::new(initial.discrete().clone(), initial.clocks().delayed(&two));
     let steps = timed.steps(&later).expect("the state expands");
@@ -6171,7 +6376,10 @@ fn a_data_argument_after_a_clock_parameter_keeps_its_index() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let steps = timed.steps(&initial).expect("the state expands");
     // `a` takes both values, `b` only `true`, and `c` the one place.
     assert_eq!(steps.len(), 2);
@@ -6237,7 +6445,10 @@ fn an_operation_with_a_clock_result_steps() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let steps = timed.steps(&initial).expect("the state expands");
     assert_eq!(steps.len(), 1);
     assert!(steps[0].0.transition().arguments().is_empty());
@@ -6339,6 +6550,7 @@ fn a_timed_presence_quantifier_evaluates_over_empty_and_absent_slots() {
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
         let initial = timed
             .initial()
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .find(|state| option_bits(state) == bits)
             .unwrap_or_else(|| panic!("an initial q with presence bits {bits:?}"));
@@ -6384,7 +6596,9 @@ fn a_sequence_of_option_clocks_holds_one_bit_per_element() {
     let world = option_sequence_world(&[], "");
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     let bits: Vec<Vec<bool>> = initial.iter().map(option_bits).collect();
     assert_eq!(
         bits,
@@ -6457,7 +6671,9 @@ fn an_option_element_keeps_its_bit_without_a_write() {
     let world = option_sequence_world(&["q"], "");
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     for state in &initial {
         let before = option_bits(state);
         let after: Vec<Vec<bool>> = timed
@@ -6499,7 +6715,10 @@ fn a_reset_over_option_elements_makes_each_present() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    for state in &timed.initial() {
+    for state in &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+    {
         let before = option_bits(state);
         let steps: Vec<_> = timed
             .steps(state)
@@ -6541,6 +6760,7 @@ fn a_dropped_element_regrows_absent() {
     };
     let present = timed
         .initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .find(|state| option_bits(state) == [true])
         .expect("an initial [true]");
@@ -6572,7 +6792,9 @@ fn a_presence_selection_reset_leaves_an_absent_element_absent() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     let from = |bits: &[bool]| {
         let state = initial
             .iter()
@@ -6644,7 +6866,9 @@ fn quantified_presence_reads_the_element_bits() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 7);
     for state in &initial {
         let bits = option_bits(state);
@@ -6709,6 +6933,7 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
         .expect("a timed subject");
         timed
             .initial()
+            .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| format!("{:?}", field_of(state, "c", "u")))
             .collect::<Vec<_>>()
@@ -6735,7 +6960,9 @@ fn a_bare_clock_collection_ranges_its_initial_count() {
     let held = system(&world);
     let timed = TimedSystem::with_max_clocks(&held, "M", std::num::NonZeroU64::new(5).expect("5"))
         .expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     assert!(timed.steps(&initial[2]).is_ok());
     assert_eq!(
         timed.steps(&initial[3]).err(),
@@ -6856,7 +7083,9 @@ fn an_option_clock_has_a_presence_bit() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     let [absent, present] = &initial[..] else {
         panic!("two initial states: {initial:?}");
     };
@@ -6936,7 +7165,9 @@ fn present_reads_the_bit_in_invariants_bounds_and_urgency() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     let [absent, present] = &initial[..] else {
         panic!("two initial states: {initial:?}");
     };
@@ -7016,7 +7247,9 @@ fn another_objects_presence_reads_its_bit() {
             .name()
             .to_owned()
     };
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 4, "{initial:?}");
     let mut seen = Vec::new();
     for state in &initial {
@@ -7082,7 +7315,9 @@ fn a_postcondition_presence_filters_the_successors() {
         );
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-        let initial = timed.initial();
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs");
         let [absent, present] = &initial[..] else {
             panic!("two initial states: {initial:?}");
         };
@@ -7158,7 +7393,9 @@ fn a_presence_requirement_contradicting_a_write_leaves_no_successor() {
         );
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-        let initial = timed.initial();
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs");
         let [absent, present] = &initial[..] else {
             panic!("two initial states: {initial:?}");
         };
@@ -7204,7 +7441,10 @@ fn a_write_makes_an_option_clock_present() {
     );
     let held = system(&world);
     let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-    let absent = timed.initial().remove(0);
+    let absent = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let v = timed
         .places()
         .iter()
@@ -7252,7 +7492,10 @@ fn absent_drops_an_option_clock() {
                 .is_some_and(|clock| clock.name() == "v")
         })
         .expect("v's place");
-    for initial in timed.initial() {
+    for initial in timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+    {
         let steps = timed.steps(&initial).expect("decided");
         let [(step, next)] = &steps[..] else {
             panic!("one step: {steps:?}");
@@ -7353,7 +7596,9 @@ fn the_clock_presence_frame_vectors_step_as_published() {
                     .is_some_and(|clock| clock.name() == "v")
             })
             .expect("the option clock place");
-        let initial = timed.initial();
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs");
         let start = initial
             .iter()
             .find(|state| {
@@ -7447,6 +7692,7 @@ fn a_clock_parameter_reset_writes_the_place_its_instance_binds() {
         .expect("v's place");
     let absent = timed
         .initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .find(|state| !timed.live(&timed.places()[v], state.discrete()))
         .expect("an initial state with v absent");
@@ -7533,7 +7779,10 @@ fn population_world(declaration: &str, c2_late: bool, objects: bool) -> World {
 fn population_reading(world: &World, keys: &[&str]) -> (bool, bool, bool, bool) {
     let system = system_over(world, keys);
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let state = timed.initial().remove(0);
+    let state = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let admits = |delay: Rational| timed.delay(&state, &delay).expect("decided").is_some();
     (
         admits(exact(5, 1)),
@@ -7582,7 +7831,10 @@ fn a_predicate_naming_the_population_reads_the_state_once() {
         );
         let system = system_over(&world, &two);
         let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-        let state = timed.initial().remove(0);
+        let state = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         assert!(timed
             .delay(&state, &exact(1, 1))
             .expect("decided")
@@ -7702,7 +7954,9 @@ fn clock_reference_routes_range_over_the_declared_identities() {
     expected.sort();
     assert_eq!(sorted, expected);
 
-    let initial = &system.initial_states()[0];
+    let initial = &system
+        .initial_states()
+        .expect("the fixture native initial domain constructs")[0];
     let visible = initial.state();
     let (population, objects) = visible.populations.iter().next().expect("calls");
     let object = &objects["c"];

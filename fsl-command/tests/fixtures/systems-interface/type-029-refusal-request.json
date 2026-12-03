@@ -1,0 +1,38 @@
+{
+  "format": "native-run/1",
+  "request": {
+    "models": [
+      {
+        "format": "native-model-unit/1",
+        "source": {
+          "authority": "agent-ix",
+          "document": "topology-model",
+          "file": "type-029-refusal-model.native",
+          "formal_revision": 1,
+          "identity": "conformance/topology-model"
+        }
+      }
+    ],
+    "program": {
+      "source": {
+        "authority": "agent-ix",
+        "document": "type-029-refusal",
+        "file": "type-029-refusal.native",
+        "formal_revision": 1,
+        "identity": "inputs/type-029-refusal.native"
+      }
+    },
+    "call": {
+      "function": "f",
+      "arguments": [
+        {
+          "parameter": "p",
+          "value": {
+            "population": "ix://conformance/topology/systems"
+          }
+        }
+      ],
+      "snapshot": "type-029-systems.json"
+    }
+  }
+}

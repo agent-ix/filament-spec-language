@@ -7,9 +7,7 @@
 //! part of a valid certificate.
 
 use filament_exact::Cancel;
-use fsl_analyze::zone_check::{
-    certificate_item, settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneItem,
-};
+use fsl_analyze::zone_check::{settle_zone_check, ZoneCheckLimits, ZoneCheckOutcome, ZoneItem};
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::{
     CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
@@ -135,7 +133,7 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
 /// `Rpc` with `T = 4 ms`, is accepted, and so is the deadlock-freedom
 /// item's over the same subject. FR-244-AC-2's and AC-3's are accepted in
 /// `crate::zone_live_certificate`.
-#[trace("TC-700")]
+#[trace("TC-700", "FR-244-AC-1")]
 #[test]
 fn the_search_certificates_are_accepted() {
     let (world, certificate) = no_late_reply();
@@ -180,26 +178,28 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
     let system = refused.system();
     let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
     let expansion = timed
-        .guarded_expansion(timed.initial().remove(0).discrete())
+        .guarded_expansion(
+            timed
+                .initial()
+                .expect("the initial timed states construct")
+                .remove(0)
+                .discrete(),
+        )
         .expect("the initial state expands");
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");
     let clause_node = &refused.package.graph().temporal_clauses()[0];
-    let letters = system
-        .clause_letters(clause_node)
-        .expect("the claim has letters");
     let check = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: refused.request(),
+            subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Clause {
-                clause: clause_node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(clause_node),
             },
         },
         &certificate.obligation,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -309,7 +309,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
 /// limit and value, and with `max_certificate_bytes` 1 at that one. Not
 /// covered: the source edit, whose FR-098 recompile waits on S4 writing a
 /// timed model's members (QSL-580).
-#[trace("TC-700")]
+#[trace("TC-700", "FR-245-AC-3")]
 #[test]
 fn identity_and_budgets_are_checked_first() {
     let (world, certificate) = no_late_reply();
@@ -320,13 +320,13 @@ fn identity_and_budgets_are_checked_first() {
     };
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -417,7 +417,10 @@ fn a_locked_node_is_checked_for_divergence() {
     let resetting = lock_resetting(true);
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
@@ -543,6 +546,7 @@ fn a_zone_proof_settles_through_the_core_checker() {
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
     };
     let record = settle(&proof);
     assert_eq!(
@@ -587,6 +591,7 @@ fn a_settles_proof_settles_through_the_core_checker() {
             |certificate| Ok(verdict(&world, certificate)),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
     };
     assert_eq!(
         settle(&proof).value,
@@ -817,7 +822,10 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
@@ -1004,13 +1012,13 @@ fn an_identity_mismatch_names_both_identities() {
     let (world, certificate) = no_late_reply();
     let refusal = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        certificate_item,
         &certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),
@@ -1050,6 +1058,7 @@ fn a_refused_certificate_check_settles_stale_or_failed() {
             |_| Err(refusal),
             |_| Err(fault()),
         )
+        .expect("the fixture native construction succeeds")
         .value
     };
     assert_eq!(
@@ -1206,7 +1215,7 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
 /// a Zeno loop. The `go`/`tock` cycle, whose `tock` needs `x >= 1 ms`, is
 /// the real divergence. Naming the `ping` loop as the witness is rejected
 /// `witness-fails`; the engine's own certificate is accepted.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
     let world = quiet(
@@ -1490,21 +1499,18 @@ pub(crate) fn verdict_within(
     max_clocks: std::num::NonZeroU64,
     certificate: &Certificate,
 ) -> ZoneCertificateVerdict {
-    let system = world.system();
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks,
             item: fsl_replay::CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         &certificate.obligation,
-        certificate_item,
         certificate,
         CertificateCheckLimits::default(),
         &Cancel::new(),

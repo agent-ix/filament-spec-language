@@ -59,7 +59,7 @@ fn add_value_invariant(directory: &Path) {
         .expect("ConfigVersion model type");
     object_type["clauses"] = json!([{
         "identity": format!("ix://{}/ConfigVersion/PositiveVersion", spine::PACKAGE_IDENTITY),
-        "language": "quire",
+        "language": "filament",
         "clauseId": "PositiveVersion",
         "text": "self.versionNumber > 1",
         "origin": {"generated": {
@@ -136,7 +136,7 @@ fn add_context_fixture(directory: &Path) {
         "roles": [], "origin": origin(&machine), "constraints": [], "extensions": [],
         "unknownPolicy": "reject", "fields": [field("placed"), field("cancelled")],
         "operations": [operation("place", &["placed"]), operation("cancel", &["cancelled"])],
-        "clauses": [{"identity": clause_identity, "language": "quire", "clauseId": "Consistent",
+        "clauses": [{"identity": clause_identity, "language": "filament", "clauseId": "Consistent",
             "text": "not (self.placed and self.cancelled)", "origin": origin(&clause_identity)}],
         "states": [state("Draft"), state("Placed"), state("Cancelled")],
         "transitions": [transition("transition0", "Draft", "Placed", "place"),
@@ -1401,7 +1401,7 @@ fn canonical_function_selection_refuses_native_argument_shortcuts() {
 }
 
 #[test]
-#[trace("FR-650-AC-7", "FR-277")]
+#[trace("FR-650-AC-7")]
 fn canonical_function_selection_spends_one_cumulative_supplied_allowance() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
@@ -1446,7 +1446,7 @@ fn canonical_function_selection_spends_one_cumulative_supplied_allowance() {
 }
 
 #[test]
-#[trace("FR-650-AC-7", "FR-277")]
+#[trace("FR-650-AC-7")]
 fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
     let directory = tempfile::tempdir().unwrap();
     write_cases(directory.path());
@@ -1478,7 +1478,7 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
     let report = fsl_replay::spine::run_clause(request).unwrap();
     assert_eq!(report.disposition.category().exit_code(), 22);
     assert!(report.disposition.truth().is_none());
-    let fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) = report.disposition else {
+    let fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) = &report.disposition else {
         panic!("original cancellation refusal");
     };
     assert_eq!(

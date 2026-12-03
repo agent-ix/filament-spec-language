@@ -153,6 +153,18 @@ pub trait TransitionSystem {
         None
     }
 
+    /// Canonicalize under an explicit operation identity allowance.
+    fn canonical_with_identity(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        _identity: IdentityLimits,
+    ) -> Option<Result<(Self::State, Permutation), crate::simulation::model::ModelKeyExpansionError>>
+    {
+        self.canonical(state, group)
+            .map(|result| result.map_err(Into::into))
+    }
+
     /// FR-158: how the state constraint `constraint`, a checked clause name
     /// the caller resolved, reads at `state`; `None` when the system does
     /// not offer state constraints.
@@ -258,6 +270,7 @@ impl Eq for PackedPayload {}
 /// The stop a cancelled evaluation of a state's findings carries:
 /// `cancelled`/`caller-cancelled`, the cause of a cancelled run (FR-101).
 pub const CANCELLED_STOP: ExpansionStop = ExpansionStop {
+    allocation_requested: None,
     cause: CANCELLED_CAUSE,
     limit: None,
 };
@@ -458,6 +471,7 @@ impl<S> QueuedState<S> {
         match self {
             Self::Packed(payload) => system.restore_packed_state(&payload).unwrap_or_else(|| {
                 Err(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
                 })
@@ -497,7 +511,7 @@ pub(crate) fn explore<S: TransitionSystem>(
     let mut findings = Vec::new();
     let states = system
         .try_initial()
-        .map_err(|error| NotSimulated::ProtocolInitial(Box::new(error.into())))?;
+        .map_err(|error| NotSimulated::initial(error.into()))?;
     let initial = sort_initial(system, identity, states)?;
     if initial.len() > limits.max_states {
         let frontier: Frontier = initial.iter().map(|item| item.key.clone()).collect();
@@ -582,6 +596,9 @@ pub(crate) fn explore<S: TransitionSystem>(
                 findings,
             } => (successors, findings),
             Expanded::Stopped(stop) => {
+                if let Some(requested) = stop.allocation_requested {
+                    return Err(EncodingRefusal::Allocation { requested }.into());
+                }
                 break Outcome::Stopped {
                     stats: Stats {
                         states,

@@ -31,7 +31,8 @@ use filament_checked::model::temporal::FormulaNodeId;
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::model_check::{
-    check_model, check_state_graph, ModelCheckRequest, StateGraphItem, StateGraphRequest,
+    check_model, check_state_graph, FingerprintBits, FingerprintOptions, FingerprintSeed,
+    ModelCheckRequest, StateGraphItem, StateGraphRequest,
 };
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::{
@@ -88,6 +89,10 @@ pub struct Work {
     pub samples: u64,
     /// Bytes of one encoded state key, for `key/encode`.
     pub key_bytes: u64,
+    /// Canonical-key occurrences fingerprinted, including repeats.
+    pub fingerprint_key_inputs: u64,
+    /// EN-1 bytes charged for retained state keys and monitor metadata.
+    pub stored_state_bytes: u64,
 }
 
 /// `value` as the count type the engines report.
@@ -300,6 +305,8 @@ fn run_state_graph_subject(
             limits,
             workers: 1,
             seed: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             retained: None,
         },
         &Cancel::new(),
@@ -351,11 +358,41 @@ fn model_work(outcome: &ModelCheckOutcome, atoms: u64) -> Result<(Work, u64), Ax
             },
             atoms,
         )),
+        ModelCheckOutcome::FingerprintComplete {
+            fingerprint_key_inputs,
+            stats,
+            ..
+        } => Ok((
+            Work {
+                states: stats.product_states,
+                edges: stats.product_edges,
+                fingerprint_key_inputs: *fingerprint_key_inputs,
+                ..Work::default()
+            },
+            atoms,
+        )),
         other => Err(fail("check_model", other)),
     }
 }
 
 fn check_item(world: &World, item: ModelCheckItem<'_>) -> Result<ModelCheckOutcome, AxisError> {
+    check_item_with_fingerprint(world, item, None)
+}
+
+fn check_item_with_fingerprint(
+    world: &World,
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+) -> Result<ModelCheckOutcome, AxisError> {
+    check_item_with_options(world, item, fingerprint, None)
+}
+
+fn check_item_with_options(
+    world: &World,
+    item: ModelCheckItem<'_>,
+    fingerprint: Option<FingerprintOptions>,
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> Result<ModelCheckOutcome, AxisError> {
     check_model(
         ModelCheckRequest {
             workers: 1,
@@ -364,6 +401,8 @@ fn check_item(world: &World, item: ModelCheckItem<'_>) -> Result<ModelCheckOutco
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            fingerprint,
+            spill_memory_ceiling_bytes,
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -403,6 +442,47 @@ pub fn run_safety(world: &World, deadlock: bool) -> Result<(Work, u64), AxisErro
             clause,
             letters: &letters,
         },
+    )?;
+    model_work(&outcome, letters.evaluations())
+}
+
+/// `mc/safety_fingerprint64`: the same safety work with 64-bit seeded state
+/// identities, recording the key-input count for the collision bound.
+pub fn run_safety_fingerprint64(world: &World) -> Result<(Work, u64), AxisError> {
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", |value| value >= 0);
+    let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid");
+    let outcome = check_item_with_fingerprint(
+        world,
+        ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        },
+        Some(FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed,
+        }),
+    )?;
+    model_work(&outcome, letters.evaluations())
+}
+
+/// `mc/safety_spill`: the same safety request with the shared spill backend
+/// forced by a small resident frontier and seen-set ceiling.
+pub fn run_safety_spill(world: &World, fingerprinted: bool) -> Result<(Work, u64), AxisError> {
+    let clause = first_clause(world)?;
+    let letters = FieldLetters::new(world, "Cell", "v", |value| value >= 0);
+    let fingerprint = fingerprinted.then(|| FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
+    });
+    let outcome = check_item_with_options(
+        world,
+        ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        },
+        fingerprint,
+        Some(1024),
     )?;
     model_work(&outcome, letters.evaluations())
 }
@@ -461,7 +541,11 @@ pub fn run_engine_probe(
 
     let top = values.saturating_sub(1);
     let declarations = match axis {
-        "safety" => format!(
+        "safety" | "safety_spill" | "safety_fingerprint64_spill" => format!(
+            "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
+             {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
+        ),
+        "safety_fingerprint64" => format!(
             "temporal Probe using t0 over (c: M::Cell) clock \"model-steps\" on origin \
              {{ always (holds(c.v >= 0) and holds(c.v <= {top})) }}\n"
         ),
@@ -489,6 +573,15 @@ pub fn run_engine_probe(
             item,
             max_depth: None,
             limits: ModelCheckLimits::default(),
+            fingerprint: if matches!(axis, "safety_fingerprint64" | "safety_fingerprint64_spill") {
+                Some(FingerprintOptions {
+                    bits: FingerprintBits::Bits64,
+                    seed: FingerprintSeed::from_hex(&"11".repeat(32)).expect("fixed seed is valid"),
+                })
+            } else {
+                None
+            },
+            spill_memory_ceiling_bytes: axis.ends_with("_spill").then_some(1024),
             smt_encoding: Default::default(),
             smt_run: Default::default(),
             reductions: Default::default(),
@@ -497,7 +590,16 @@ pub fn run_engine_probe(
         &probe,
     )
     .map_err(|refusal| fail("check_model engine probe", refusal))?;
-    if !matches!(&outcome, ModelCheckOutcome::Holds { .. }) {
+    if !matches!(
+        (&outcome, axis),
+        (
+            ModelCheckOutcome::Holds { .. },
+            "safety" | "safety_spill" | "liveness",
+        ) | (
+            ModelCheckOutcome::FingerprintComplete { .. },
+            "safety_fingerprint64" | "safety_fingerprint64_spill"
+        )
+    ) {
         return Err(fail("check_model engine probe outcome", outcome));
     }
     Ok(probe.snapshot())
@@ -584,6 +686,7 @@ pub fn observation_case(
         .map_err(|failure| fail("ModelSystem::new", failure))?;
     let initial = system
         .initial_states()
+        .map_err(|stop| fail("ModelSystem::initial_states", stop))?
         .first()
         .ok_or_else(|| fail("initial state", "none"))?
         .clone();
@@ -732,7 +835,9 @@ pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<Wor
 /// [`AxisError`] when the subject has no initial state or the key has no
 /// encoding.
 pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
     let state = initial
         .first()
         .ok_or_else(|| fail("initial", "the subject has no initial state"))?;
@@ -909,6 +1014,8 @@ pub fn run_identity_probe(
                     smt_encoding: Default::default(),
                     smt_run: Default::default(),
                     reductions: Default::default(),
+                    fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                 },
                 &Cancel::new(),
                 &probe,
@@ -1059,6 +1166,25 @@ mod tests {
         let world = ring_safety(2, 2, &parser).expect("the ring builds");
         assert_eq!(run_safety(&world, false).expect("runs"), (work(4, 8), 8));
         assert_eq!(run_safety(&world, true).expect("runs"), (work(4, 8), 0));
+    }
+
+    /// Exact spill shares model keys across per-object product states without
+    /// changing the sorted closure certificate.
+    #[test]
+    #[trace("FR-126-AC-34", "TC-3245")]
+    fn exact_spill_preserves_multi_instance_closure_certificate() {
+        let parser = ParserContext::new();
+        let world = ring_safety(2, 2, &parser).expect("the ring builds");
+        let clause = first_clause(&world).expect("the world has a clause");
+        let letters = FieldLetters::new(&world, "Cell", "v", |value| value >= 0);
+        let item = ModelCheckItem::Clause {
+            clause,
+            letters: &letters,
+        };
+        let exact = check_item_with_options(&world, item, None, None).expect("exact run");
+        let spilled = check_item_with_options(&world, item, None, Some(1024)).expect("spill run");
+
+        assert_eq!(spilled, exact);
     }
 
     #[test]

@@ -222,7 +222,7 @@ fn value_record_views_and_native_charges_equal_the_source() {
         }
     }
     let world = bare.world().unwrap();
-    let fsl_replay::value_check::ParameterDomain::Values(enums) =
+    let fsl_replay::value_check::ParameterDomain::Values(ref enums) =
         fsl_replay::value_check::ValueTarget::select_package(
             &bare,
             "Ready",

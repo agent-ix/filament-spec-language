@@ -118,11 +118,13 @@ fn event(documents: &Documents, body: &str) -> Compiled {
     )
 }
 
-/// Inspect producer facts separately from assertions about the rendered name.
-fn aggregate_candidates(
+/// Literal inputs define the expected byte spans independently of rendering.
+/// Each original formula capture must name one of those exact expression sites.
+fn authored_uses(
     compiled: &Compiled,
     expected_uses: usize,
-) -> (Vec<usize>, Vec<SourceRegion>, SourceRegion) {
+    spellings: &[&str],
+) -> Vec<(usize, spine::RenderedClauseAtom)> {
     let graph = compiled.unit.package().graph();
     let node = graph
         .temporal_clauses()
@@ -139,40 +141,79 @@ fn aggregate_candidates(
     let key = node
         .formula_node_key(FormulaNodeId::from_arena_index(atoms[0]))
         .expect("the atom has an actual checked key");
-    for atom in &atoms {
-        assert_eq!(
-            node.formula_node_key(FormulaNodeId::from_arena_index(*atom)),
-            Some(key),
-            "all uses resolve to the same checked aggregate"
-        );
+    let source = &compiled.sources[0];
+    let mut expected = std::collections::BTreeMap::new();
+    for spelling in spellings {
+        for (start, _) in source.text().match_indices(*spelling) {
+            let end = start + spelling.len();
+            let region = SourceRegion::new(
+                source.reference().clone(),
+                u64::try_from(start).unwrap(),
+                u64::try_from(end).unwrap(),
+            )
+            .unwrap();
+            assert!(
+                expected
+                    .insert(
+                        (start, end),
+                        spine::RenderedClauseAtom {
+                            name: (*spelling).to_owned(),
+                            region,
+                        }
+                    )
+                    .is_none(),
+                "literal oracle sites must be distinct"
+            );
+        }
     }
-    let claim_region = graph
-        .occurrence(node.identity(), node.claim())
-        .and_then(|location| graph.region(location))
-        .expect("the actual Claim occurrence identifies its source");
-    let text = compiled.sources[0].text();
-    let start = text
-        .find("temporal Window")
-        .expect("literal declaration start");
-    let end = text.rfind('}').expect("literal final declaration brace") + 1;
-    let declaration = SourceRegion::new(
-        claim_region.source().clone(),
-        u64::try_from(start).expect("the literal start fits a source region"),
-        u64::try_from(end).expect("the literal end fits a source region"),
-    )
-    .expect("the authored whole declaration is a valid region");
+    assert_eq!(expected.len(), expected_uses, "independent authored sites");
     let candidates = graph
         .occurrences()
         .filter(|(identity, origin, _)| identity == key && origin.role().as_str() == "expression")
         .filter_map(|(_, _, location)| graph.region(location))
-        .filter(|region| {
-            region.source() == declaration.source()
-                && region.start() >= declaration.start()
-                && region.end() <= declaration.end()
-        })
         .collect::<Vec<_>>();
-    assert_eq!(candidates.len(), expected_uses, "actual caller regions");
-    (atoms, candidates, declaration)
+    assert_eq!(
+        candidates.len(),
+        expected_uses,
+        "real shared expression associations"
+    );
+    let uses = atoms
+        .into_iter()
+        .map(|atom| {
+            let id = FormulaNodeId::from_arena_index(atom);
+            assert_eq!(
+                node.formula_node_key(id),
+                Some(key),
+                "checked aggregate identity is shared"
+            );
+            let span = node
+                .clause()
+                .formula_span(id)
+                .expect("the original formula capture");
+            let oracle = expected
+                .remove(&(span.start, span.end))
+                .expect("each captured use identifies one independent literal expression site");
+            assert!(
+                candidates.contains(&oracle.region),
+                "the exact site has an original expression association"
+            );
+            (atom, oracle)
+        })
+        .collect();
+    assert!(expected.is_empty(), "no authored use is merged or omitted");
+    uses
+}
+
+fn assert_rendered_uses(compiled: &Compiled, uses: &[(usize, spine::RenderedClauseAtom)]) {
+    for (atom, expected) in uses {
+        let rendered =
+            spine::render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", *atom)
+                .expect("the actual checked aggregate is rendered");
+        assert_eq!(
+            rendered, *expected,
+            "the explicit formula use keeps its own text and region"
+        );
+    }
 }
 
 fn monitor_samples(
@@ -228,33 +269,33 @@ fn monitor_samples(
 
 fn assert_shortage(
     outcome: &MonitorOutcome,
-    expected: &str,
-    expected_region: &SourceRegion,
+    expected_atom: usize,
+    expected: &spine::RenderedClauseAtom,
     count: u64,
     min_count: u64,
 ) {
     let [record] = outcome.records.as_slice() else {
         panic!("one actual monitor record");
     };
-    assert_eq!(record.atom(), Some(expected));
-    assert_eq!(record.atom_locus(), Some(expected_region));
+    assert_eq!(record.atom(), Some(expected.name.as_str()));
+    assert_eq!(record.atom_locus(), Some(&expected.region));
     assert_eq!(record.verdict, MonitorVerdict::InsufficientData);
     assert_eq!(record.category, Category::Undefined);
     let ClauseDisposition::Temporal(TemporalVerdict::Undefined {
         at,
         cause:
             spine::TemporalUndefinedCause::InsufficientData {
+                atom: actual_atom,
                 count: actual_count,
                 min_count: actual_min_count,
-                ..
             },
     }) = &record.report().disposition
     else {
         panic!("actual shortage, got {:?}", record.report().disposition);
     };
     assert_eq!(
-        (*at, *actual_count, *actual_min_count),
-        (0, count, min_count)
+        (*actual_atom, *at, *actual_count, *actual_min_count),
+        (expected_atom, 0, count, min_count)
     );
 }
 
@@ -265,21 +306,17 @@ fn unique_and_identical_shared_aggregates_keep_exact_caller_text_and_shortage() 
     let atom = "count over past[0,9] min_count 2 >= 1";
     for (body, uses) in [(atom.to_owned(), 1), (format!("({atom}) and ({atom})"), 2)] {
         let compiled = event(&documents, &body);
-        let (_, candidates, declaration) = aggregate_candidates(&compiled, uses);
-        let expected_region = if uses == 1 {
-            &candidates[0]
-        } else {
-            &declaration
-        };
+        let uses = authored_uses(&compiled, uses, &[atom]);
+        assert_rendered_uses(&compiled, &uses);
         let outcome = monitor_samples(&documents, &compiled, &compiled.sources)
             .expect("the actual sample monitor completes");
-        assert_shortage(&outcome, atom, expected_region, 1, 2);
+        assert_shortage(&outcome, uses[0].0, &uses[0].1, 1, 2);
     }
 }
 
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
-fn shared_aggregate_names_use_checked_components_without_changing_the_result() {
+fn shared_aggregate_names_keep_each_authored_use_without_changing_the_result() {
     let documents = Documents::new(document(false));
     for atom in [
         "count over past[0, 9] min_count 2 >= 1",
@@ -289,47 +326,42 @@ fn shared_aggregate_names_use_checked_components_without_changing_the_result() {
         "fraction holds(e.v > 1) over past[0, 9] min_count 2 >= rational(1, 2)",
         "quantile rational(1, 2) of e.v where holds(e.w = 1) over past[0, 9] min_count 2 <= 9",
     ] {
-        let other = atom.replace(' ', "  ");
+        let other = if atom.starts_with("quantile ") {
+            atom.replace("rational(1, 2)", "0.5")
+        } else {
+            atom.to_owned()
+        }
+        .replace(' ', "  ");
         for body in [
             format!("({atom}) and ({other})"),
             format!("({other}) and ({atom})"),
         ] {
             let compiled = event(&documents, &body);
-            let (atoms, _, declaration) = aggregate_candidates(&compiled, 2);
-            for index in atoms {
-                let rendered = spine::render_clause_atom(
-                    compiled.unit.package(),
-                    &compiled.sources,
-                    "Window",
-                    index,
-                )
-                .expect("the actual checked aggregate is rendered");
-                assert_eq!(rendered.name, atom);
-                assert_eq!(rendered.region, declaration);
-            }
+            let uses = authored_uses(&compiled, 2, &[atom, other.as_str()]);
+            assert_rendered_uses(&compiled, &uses);
             let outcome = monitor_samples(&documents, &compiled, &compiled.sources)
                 .expect("the actual sample monitor completes");
-            assert_shortage(&outcome, atom, &declaration, 1, 2);
+            assert_shortage(&outcome, uses[0].0, &uses[0].1, 1, 2);
         }
     }
 }
 
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
-fn an_omitted_min_count_and_reformatted_filter_have_one_canonical_name() {
+fn omitted_min_count_and_reformatted_filter_share_identity_but_keep_authored_names() {
     let documents = Documents::new(document(false));
     let first = "count where holds(e.v > 1) over past[0,9] >= 1";
     let second = "count where holds( e.v>1 ) over past[ 0 , 9 ] min_count 1 >= 1";
-    let expected = "count where holds(e.v > 1) over past[0, 9] min_count 1 >= 1";
     for body in [
         format!("({first}) and ({second})"),
         format!("({second}) and ({first})"),
     ] {
         let compiled = event(&documents, &body);
-        let (_, _, declaration) = aggregate_candidates(&compiled, 2);
+        let uses = authored_uses(&compiled, 2, &[first, second]);
+        assert_rendered_uses(&compiled, &uses);
         let outcome = monitor_samples(&documents, &compiled, &compiled.sources)
             .expect("the actual sample monitor completes");
-        assert_shortage(&outcome, expected, &declaration, 0, 1);
+        assert_shortage(&outcome, uses[0].0, &uses[0].1, 0, 1);
     }
 }
 
@@ -351,19 +383,18 @@ fn config_units_document() -> Vec<u8> {
     serde_json::to_vec(&domain).expect("the real package plus its declared units remains JSON")
 }
 
-const DURATION_LABEL: &str = "count where holds(e.v > 1) over past[rational(0, 1) ix://example/config-version/unit/ms, rational(3000, 1) ix://example/config-version/unit/ms] min_count 1 >= 1";
+const DURATION_FIRST: &str = "count where holds(e.v > 1) over past[0 Config::s, 3 Config::s] >= 1";
+const DURATION_SECOND: &str =
+    "count where holds( e.v>1 ) over past[ 0 Config::ms , 3000 Config::ms ] min_count 1 >= 1";
 
 fn duration_case() -> (Documents, Compiled) {
     let documents = Documents::new(config_units_document());
-    let first = "count where holds(e.v > 1) over past[0 Config::s, 3 Config::s] >= 1";
-    let second =
-        "count where holds( e.v>1 ) over past[ 0 Config::ms , 3000 Config::ms ] min_count 1 >= 1";
     let compiled = compile(
         &documents,
         &unit_text(
             TIMESTAMPED,
             "example/config-version",
-            &format!("holds(e.w = 1) and (({first}) and ({second}))"),
+            &format!("holds(e.w = 1) and (({DURATION_FIRST}) and ({DURATION_SECOND}))"),
         ),
         ClockConfiguration::TimestampedEvent {
             timestamp_unit: "ix://example/config-version/unit/ms".into(),
@@ -401,89 +432,90 @@ fn duration_case() -> (Documents, Compiled) {
 
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
-fn equivalent_config_duration_bounds_name_the_checked_normalized_window() {
+fn equivalent_config_duration_bounds_share_identity_but_keep_authored_names() {
     let (_, compiled) = duration_case();
-    let (atoms, _, declaration) = aggregate_candidates(&compiled, 2);
-    for index in atoms {
-        let rendered =
-            spine::render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", index)
-                .expect("the actual checked duration aggregate is rendered");
-        assert_eq!(rendered.name, DURATION_LABEL);
-        assert_eq!(rendered.region, declaration);
-    }
+    let uses = authored_uses(&compiled, 2, &[DURATION_FIRST, DURATION_SECOND]);
+    assert_rendered_uses(&compiled, &uses);
 }
 
 #[trace("TC-1295", "FR-283-AC-19")]
 #[test]
-fn canonical_aggregate_names_never_replace_missing_or_invalid_caller_sources() {
+fn aggregate_names_never_replace_missing_or_invalid_selected_caller_sources() {
     let documents = Documents::new(document(false));
-    let compiled = event(
-        &documents,
-        "(count where holds(e.v > 1) over past[0,9] >= 1) and \
-         (count where holds( e.v>1 ) over past[ 0 , 9 ] min_count 1 >= 1)",
-    );
-    let (_, candidates, declaration) = aggregate_candidates(&compiled, 2);
+    let first = "count where holds(e.v > 1) over past[0,9] >= 1";
+    let second = "count where holds( e.v>1 ) over past[ 0 , 9 ] min_count 1 >= 1";
+    let compiled = event(&documents, &format!("({first}) and ({second})"));
+    let uses = authored_uses(&compiled, 2, &[first, second]);
     let valid = compiled.sources[0].text().as_bytes();
-    let mut invalid_sources = vec![Vec::new()];
-    invalid_sources.push(vec![Source::read_typed(
+    let source = |bytes: &[u8]| {
+        Source::read_typed(identity(), PATH, bytes, 1 << 20)
+            .unwrap_or_else(|refusal| panic!("caller bytes are UTF-8: {}", refusal.error.message))
+    };
+    let render_missing = |atom, sources: &[Source]| {
+        let refusal = spine::render_clause_atom(compiled.unit.package(), sources, "Window", atom)
+            .expect_err("the explicitly selected caller region is unavailable");
+        let spine::RunRefusal::SourceNotSupplied { reference, clause } = *refusal else {
+            panic!("the original source refusal is retained");
+        };
+        assert_eq!(reference, identity());
+        assert_eq!(clause.as_deref(), Some("Window"));
+    };
+    let monitor_missing = |sources: &[Source]| {
+        let Err(StageFailure::Refused(MonitorRefusal::SourceNotSupplied { clause, source })) =
+            monitor_samples(&documents, &compiled, sources)
+        else {
+            panic!("the selected monitor use has no valid caller region");
+        };
+        assert_eq!(clause, "Window");
+        assert_eq!(source, identity());
+    };
+    let wrong = Source::read_typed(
         SourceIdentity::new("agent-ix", "different-reference"),
         PATH,
         valid,
         1 << 20,
     )
-    .unwrap_or_else(|refusal| {
-        panic!("valid caller source reads: {}", refusal.error.message)
-    })]);
-    for region in candidates.into_iter().chain(std::iter::once(declaration)) {
-        let start = usize::try_from(region.start()).expect("fixture start fits usize");
-        let end = usize::try_from(region.end()).expect("fixture end fits usize");
-        invalid_sources.push(vec![Source::read_typed(
-            identity(),
-            PATH,
-            &valid[..end - 1],
-            1 << 20,
-        )
-        .unwrap_or_else(|refusal| {
-            panic!("valid caller source reads: {}", refusal.error.message)
-        })]);
-        let mut split = valid.to_vec();
-        split[start - 1..=start].copy_from_slice("é".as_bytes());
-        invalid_sources.push(vec![Source::read_typed(identity(), PATH, &split, 1 << 20)
-            .unwrap_or_else(|refusal| {
-                panic!("valid caller source reads: {}", refusal.error.message)
-            })]);
+    .unwrap_or_else(|refusal| panic!("valid caller source reads: {}", refusal.error.message));
+    for sources in [Vec::new(), vec![wrong]] {
+        for (atom, _) in &uses {
+            render_missing(*atom, &sources);
+        }
+        monitor_missing(&sources);
+    }
+    for (atom, expected) in &uses {
+        let start = usize::try_from(expected.region.start()).unwrap();
+        let end = usize::try_from(expected.region.end()).unwrap();
+        let mut split_start = valid.to_vec();
+        split_start[start - 1..=start].copy_from_slice("é".as_bytes());
         let mut split_end = valid.to_vec();
         split_end[end - 1..=end].copy_from_slice("é".as_bytes());
-        invalid_sources.push(vec![Source::read_typed(
-            identity(),
-            PATH,
-            &split_end,
-            1 << 20,
-        )
-        .unwrap_or_else(|refusal| {
-            panic!("valid caller source reads: {}", refusal.error.message)
-        })]);
-    }
-    for sources in invalid_sources {
-        let Err(StageFailure::Refused(MonitorRefusal::SourceNotSupplied { clause, source })) =
-            monitor_samples(&documents, &compiled, &sources)
-        else {
-            panic!("canonical printing must not hide an unavailable caller region");
-        };
-        assert_eq!(clause, "Window");
-        assert_eq!(source, identity());
+        for bytes in [
+            &valid[..end - 1],
+            split_start.as_slice(),
+            split_end.as_slice(),
+        ] {
+            let sources = [source(bytes)];
+            render_missing(*atom, &sources);
+            if *atom == uses[0].0 {
+                monitor_missing(&sources);
+            } else {
+                let outcome = monitor_samples(&documents, &compiled, &sources)
+                    .expect("damage outside the selected use invents no refusal");
+                assert_shortage(&outcome, uses[0].0, &uses[0].1, 0, 1);
+            }
+        }
     }
 }
 
 /// The compiled-source entry accepts timestamped record samples even though
 /// the higher-level monitor's `Samples` adapter only takes event positions.
-#[trace("TC-1295", "FR-283-AC-19")]
+#[trace("TC-1295", "FR-283-AC-19", "FR-501-AC-32")]
 #[test]
 fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
     let (documents, compiled) = duration_case();
-    let (atoms, _, declaration) = aggregate_candidates(&compiled, 2);
+    let uses = authored_uses(&compiled, 2, &[DURATION_FIRST, DURATION_SECOND]);
     assert!(
-        atoms.iter().all(|atom| *atom != 0),
+        uses.iter().all(|(atom, _)| *atom != 0),
         "a hardcoded atom-zero result must not satisfy this control"
     );
     let trace = TraceInput::Timestamped {
@@ -546,9 +578,10 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
     };
     assert_eq!((*at, *count, *min_count), (0, 0, 1));
     assert!(
-        atoms.contains(atom),
+        uses.iter().any(|(id, _)| id == atom),
         "the result names an actual checked aggregate"
     );
+    let (_, expected) = uses.iter().find(|(id, _)| id == atom).unwrap();
     assert_eq!(report.category(), Category::Undefined);
     assert_eq!(report.basis.as_str(), "unavailable");
     let window = report
@@ -560,12 +593,11 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         window
             .atom_regions
             .get(&FormulaNodeId::from_arena_index(*atom)),
-        Some(&declaration),
-        "the result retains the shared aggregate's selected declaration locus",
+        Some(&expected.region),
+        "the result retains the exact selected aggregate use's expression locus",
     );
     let rendered =
         spine::render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", *atom)
             .expect("the result's actual aggregate is rendered");
-    assert_eq!(rendered.name, DURATION_LABEL);
-    assert_eq!(rendered.region, declaration);
+    assert_eq!(rendered, *expected);
 }

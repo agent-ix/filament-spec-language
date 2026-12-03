@@ -109,12 +109,16 @@ pub(super) fn settle_call(
         engines: settle.engines,
         limits,
         certification,
+        invocation: None,
     };
     settle_run(run, settle.negotiate, settle.cancel).map_err(|error| match error {
         AnalyzeDocumentError::ReferenceOutput(error) => {
             super::analyze::reference_output_cause(error)
         }
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::NativeConstruction(outcome) => {
+            super::analyze::native_construction_cause(outcome)
+        }
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,

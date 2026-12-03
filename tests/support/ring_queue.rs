@@ -15,13 +15,12 @@
 )]
 
 use filament_semantic_value::checking::CheckMode;
-use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, meaning, package_input};
+use fsl_semantics::model::intake::{admit_unit, meaning, package_input, PackageInput};
 use fsl_semantics::CheckedGraph;
 use serde_json::{json, Value};
 
@@ -455,12 +454,14 @@ pub fn check_models_with_profiles(
     profiles: &str,
     body: &str,
 ) -> Result<Checked, Vec<Refused>> {
-    let mut packages = BTreeMap::new();
+    let mut packages = PackageInput::new();
     let mut selections = String::new();
     for (alias, identity, bytes) in [("Q", QUEUE, queue), concrete] {
         let single = package_input([bytes]).unwrap();
         selections.push_str(&format!("model {alias} = {identity:?};\n"));
-        packages.extend(single);
+        packages
+            .append(single)
+            .expect("package identities are unique");
     }
     let temporal = if timed {
         "profile t = \"filament.temporal.complete/v1\";\n"
@@ -560,24 +561,43 @@ pub const CLOCKS: &str = "example/clock-calls";
 /// The package `example/clock-calls`: a `Call` with `n` in `0..=2` and the
 /// clock field `x`.
 pub fn clock_calls() -> Vec<u8> {
+    clock_calls_with_heap_fields(false, false)
+}
+
+/// The same timed Clock package with required and optional arbitrary
+/// integers used by the evaluator's observation-backed allocation controls.
+pub fn clock_calls_with_heap_integer() -> Vec<u8> {
+    clock_calls_with_heap_fields(true, false)
+}
+
+/// The same package with both required and optional heap-backed integers.
+pub fn clock_calls_with_optional_heap_integer() -> Vec<u8> {
+    clock_calls_with_heap_fields(true, true)
+}
+
+fn clock_calls_with_heap_fields(include_heap: bool, include_optional_heap: bool) -> Vec<u8> {
     let two = node(CLOCKS, "Two");
     let mut clock = single(CLOCKS, "Call", "x", "ix://filament/native/Clock");
     clock["multiplicity"]["unique"] = json!(false);
+    let mut fields = vec![
+        single(CLOCKS, "Call", "n", &two),
+        single(CLOCKS, "Call", "d", &node(CLOCKS, "Digit")),
+        clock,
+    ];
+    if include_heap {
+        fields.push(single(CLOCKS, "Call", "heap", INTEGER));
+    }
+    if include_optional_heap {
+        let mut optional_heap = single(CLOCKS, "Call", "optionalHeap", INTEGER);
+        optional_heap["presence"] = json!("optional");
+        fields.push(optional_heap);
+    }
     document(
         CLOCKS,
         vec![
             bounded(CLOCKS, "Two", 2),
             bounded(CLOCKS, "Digit", 1),
-            object_type(
-                CLOCKS,
-                "Call",
-                vec![
-                    single(CLOCKS, "Call", "n", &two),
-                    single(CLOCKS, "Call", "d", &node(CLOCKS, "Digit")),
-                    clock,
-                ],
-                Vec::new(),
-            ),
+            object_type(CLOCKS, "Call", fields, Vec::new()),
         ],
         vec![population(CLOCKS, "calls", "Call")],
     )
@@ -603,4 +623,26 @@ pub fn clock_refinement(rows: &str) -> String {
 /// [`check_over`] with the timed concrete package `C` ([`clock_calls`]).
 pub fn check_clock_refinement(body: &str) -> Result<Checked, Vec<Refused>> {
     check_models(&queue_spec(), ("C", CLOCKS, &clock_calls()), true, body)
+}
+
+/// [`check_clock_refinement`] with the observation-backed heap integer fields.
+pub fn check_clock_refinement_with_heap_integer(body: &str) -> Result<Checked, Vec<Refused>> {
+    check_models(
+        &queue_spec(),
+        ("C", CLOCKS, &clock_calls_with_heap_integer()),
+        true,
+        body,
+    )
+}
+
+/// [`check_clock_refinement`] with required and optional observation-backed heap integers.
+pub fn check_clock_refinement_with_optional_heap_integer(
+    body: &str,
+) -> Result<Checked, Vec<Refused>> {
+    check_models(
+        &queue_spec(),
+        ("C", CLOCKS, &clock_calls_with_optional_heap_integer()),
+        true,
+        body,
+    )
 }

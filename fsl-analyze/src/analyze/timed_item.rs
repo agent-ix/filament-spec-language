@@ -71,7 +71,12 @@ pub(super) fn zone_clause_item<'a>(
         .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
-    let (binding, form, input) = (binding.clone(), form.clone(), input.clone());
+    let (binding, form, input, invocation) = (
+        binding.clone(),
+        form.clone(),
+        input.clone(),
+        analysis.invocation.clone(),
+    );
     Some(
         AnalyzeItem::new(
             index,
@@ -90,6 +95,7 @@ pub(super) fn zone_clause_item<'a>(
                         node,
                         model: &model,
                         form: &form,
+                        invocation: invocation.as_ref(),
                     },
                     cancel,
                 )
@@ -110,8 +116,10 @@ struct Run<'r, 'a> {
     node: &'a TemporalClauseNode,
     model: &'r str,
     form: &'r TemporalItem,
+    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
+#[implements("FR-1051-AC-4")]
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     let Run {
         package,
@@ -122,6 +130,7 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
         node,
         model,
         form,
+        invocation,
     } = *read;
     let simulation = ModelSimulationRequest {
         input: input.clone(),
@@ -166,8 +175,15 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             digital: false,
         }),
         stutter_closure: false,
+        invocation,
     };
     let reductions = form.reductions.clone();
+    let Some(certificate_subject) = fsl_replay::checked_subject(
+        &certificate_simulation(input, binding, limits, form),
+        Vec::new(),
+    ) else {
+        return EngineReport::Refused(Refusal::Failed(BROKEN));
+    };
     let item = TimedItem {
         request: ZoneCheckRequest {
             subject: &timed,
@@ -184,12 +200,11 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
-            simulation: certificate_simulation(input, binding, limits, form),
+            subject: certificate_subject,
             model,
             max_clocks,
             item: CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         certificate_limits: certificate_limits(&limits.engines),
@@ -219,6 +234,14 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
 /// checker rule out (a missing timed model, a broken extent check) stay an
 /// engine fault.
 pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
+    if let TimedSubjectRefusal::NotSimulated(refusal) = refusal {
+        if let Some(requested) = refusal.allocation_requested() {
+            return Refusal::Allocation {
+                requested,
+                location: None,
+            };
+        }
+    }
     match refusal {
         TimedSubjectRefusal::NotSimulated(NotSimulated::RequiresBound(_)) => Refusal::RequiresBound,
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
@@ -362,6 +385,7 @@ pub(super) fn certificate_simulation<'a>(
 /// timed model or an item kind EN-6 does not derive. A time-lock refutation
 /// is a symbolic run concretised with exact rational delays (FR-241), and a
 /// Zeno behaviour is reported by it (FR-240).
+#[implements("FR-1051-AC-4")]
 pub(super) fn zone_derived_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -371,7 +395,11 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    let (package, input) = (analysis.package, &analysis.model);
+    let (package, input, invocation) = (
+        analysis.package,
+        &analysis.model,
+        analysis.invocation.clone(),
+    );
     let model = timed_model(package)?;
     let kind = form.item_kind;
     if !matches!(kind, ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom) {
@@ -414,6 +442,7 @@ pub(super) fn zone_derived_item<'a>(
                         digital: false,
                     }),
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 };
                 let reductions = form.reductions.clone();
                 let (zone_item, certified, obligation) = match kind {
@@ -428,6 +457,12 @@ pub(super) fn zone_derived_item<'a>(
                         ObligationKind::DeadlockFreedom,
                     ),
                 };
+                let Some(certificate_subject) = fsl_replay::checked_subject(
+                    &certificate_simulation(&input, &binding, limits, &form),
+                    Vec::new(),
+                ) else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
                 let item = TimedItem {
                     request: ZoneCheckRequest {
                         subject: &timed,
@@ -441,7 +476,7 @@ pub(super) fn zone_derived_item<'a>(
                         reductions: &reductions,
                     },
                     certificate: ZoneCertificateRequest {
-                        simulation: certificate_simulation(&input, &binding, limits, &form),
+                        subject: certificate_subject,
                         model: &model,
                         max_clocks,
                         item: certified,

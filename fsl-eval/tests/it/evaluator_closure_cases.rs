@@ -47,7 +47,6 @@ fn completed(evaluation: Evaluation) -> Outcome<Value> {
 /// A node's frame is the caller's actual arguments. The independent kernel
 /// result and complete charge records detect wrong binding, arithmetic or
 /// metering; the two FSL entries are never called independent evaluators.
-#[trace("FR-406")]
 #[test]
 fn closed_and_protocol_bodies_observe_arguments_and_kernel_charges() {
     let package = package_with("function keep using v(x: Integer): Integer pure { x }")

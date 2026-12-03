@@ -12,10 +12,11 @@
 //! fsl-bench-probe check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N>   # one check, one process
 //! fsl-bench-probe eval <N>                  # one f0 call on an N-chain
 //! fsl-bench-probe model <types> <depth> <members> # record counts, outcomes
+//! fsl-bench-probe model-widening <normalize|assemble> <types> # one-shot scaling sample
 //! fsl-bench-probe mc <axis> <sizes...>      # one model-check, reach, key or sample run
 //! fsl-bench-probe mc-engine-probe <safety|liveness> <objects> <values> # two atoms, engine counters
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
-//! fsl-bench-probe package <emit|read|replay/request> <1|10|100> # isolated timed-package probe
+//! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! ```
 //!
@@ -45,7 +46,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <1|10|100>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
     );
     ExitCode::from(2)
 }
@@ -260,6 +261,7 @@ impl std::fmt::Display for PackageAxis {
     }
 }
 
+#[implements("NFR-141-AC-1", "NFR-141-AC-2")]
 fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     let fixture = match package::fixture(count) {
         Ok(fixture) => fixture,
@@ -270,7 +272,7 @@ fn probe_package_fixture(axis: PackageAxis, count: usize) -> ExitCode {
     };
     let read_identity =
         fsl_semantics::library::LibraryName::new("package").expect("benchmark library identity");
-    let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
+    let read_limits = package::read_limits();
     let witness_supplier = fsl_package::SourceWitnessSupplier::new(&fixture.emission);
     let started = Instant::now();
     let parse_calls: Option<u64> = None;
@@ -388,7 +390,8 @@ fn prepare_replay_probe_artifact(count: usize, path: &std::path::Path) -> ExitCo
         }
     };
     let unit = package::source(count);
-    let request = match package::replay_request(&fixture, &unit) {
+    let invocation = package::invocation_reference();
+    let request = match package::replay_request(&fixture, &unit, &invocation) {
         Ok(request) => request,
         Err(error) => {
             eprintln!("replay request refused: {error}");
@@ -502,6 +505,57 @@ fn probe_model(shape: ModelShape, members: usize) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// One normalization or assembly sample of the widening-redefinition shape.
+/// Fixture construction stays outside the timed region.
+/// `#[string_edge]`: `mode` selects which widening operation to measure.
+#[string_edge]
+#[implements("NFR-141-AC-16")]
+fn probe_model_widening(mode: &str, types: usize) -> ExitCode {
+    if !model::WIDENING_REDEFINITION_TYPES.contains(&types) {
+        eprintln!(
+            "widening-redefinition types must be one of {:?}",
+            model::WIDENING_REDEFINITION_TYPES
+        );
+        return ExitCode::from(2);
+    }
+
+    match mode {
+        "normalize" => {
+            let document = model::widening_redefinitions_document(types);
+            let domain_package = match model::intake(&model::offer(document)) {
+                Ok(package) => std::sync::Arc::new(package),
+                Err(failure) => {
+                    eprintln!("widening package intake refused: {failure:?}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let started = Instant::now();
+            let _view = model::view_for_large_shape(&domain_package);
+            println!(
+                "model.widening.normalize types={types} records={} elapsed_us={}",
+                domain_package.records.len(),
+                started.elapsed().as_micros()
+            );
+        }
+        "assemble" => {
+            let fixture = check::widening_assembly_fixture(types);
+            let started = Instant::now();
+            let package = match check::assemble_widening_model(fixture) {
+                Ok(package) => package,
+                Err(refusal) => {
+                    eprintln!("widening model assembly refused: {refusal:?}");
+                    return ExitCode::FAILURE;
+                }
+            };
+            let elapsed = started.elapsed().as_micros();
+            check::assert_widening_assembly_shape(&package, types);
+            println!("model.widening.assemble types={types} elapsed_us={elapsed}");
+        }
+        _ => return usage(),
+    }
+    ExitCode::SUCCESS
+}
+
 /// One parse of `functions` declarations with every S1 limit raised to fit
 /// it: wall time and outcome.
 fn probe_parse_volume(functions: usize, session: &ParseSession) -> ExitCode {
@@ -548,9 +602,25 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
             let world = mc::ring_state_graph(at(0)?, at(1)?, symmetric, parser)?;
             timed(&mut || mc::run_state_graph(&world, symmetric))
         }
-        "safety" | "deadlock" => {
+        "safety" | "safety_spill" | "deadlock" => {
             let world = mc::ring_safety(at(0)?, at(1)?, parser)?;
-            timed(&mut || mc::run_safety(&world, axis == "deadlock").map(|(work, _)| work))
+            timed(&mut || {
+                if axis == "safety_spill" {
+                    mc::run_safety_spill(&world, false).map(|(work, _)| work)
+                } else {
+                    mc::run_safety(&world, axis == "deadlock").map(|(work, _)| work)
+                }
+            })
+        }
+        "safety_fingerprint64" | "safety_fingerprint64_spill" => {
+            let world = mc::ring_safety(at(0)?, at(1)?, parser)?;
+            timed(&mut || {
+                if axis == "safety_fingerprint64_spill" {
+                    mc::run_safety_spill(&world, true).map(|(work, _)| work)
+                } else {
+                    mc::run_safety_fingerprint64(&world).map(|(work, _)| work)
+                }
+            })
         }
         "liveness" => {
             let world = mc::ring_liveness(at(0)?, at(1)?, parser)?;
@@ -631,7 +701,10 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
     match mc::run_engine_probe(axis, objects, values, parser) {
         Ok(counts) => {
             let atom_evaluations = match axis {
-                "safety" => counts.safety_atom_evaluations,
+                "safety"
+                | "safety_spill"
+                | "safety_fingerprint64"
+                | "safety_fingerprint64_spill" => counts.safety_atom_evaluations,
                 "liveness" => counts.liveness_atom_evaluations,
                 _ => 0,
             };
@@ -640,7 +713,7 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
             let per_model_key = (axis == "liveness" && counts.distinct_model_keys != 0)
                 .then(|| counts.raw_liveness_expansions as f64 / counts.distinct_model_keys as f64);
             println!(
-                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={}",
+                "mc_engine axis={axis} atoms=2 atom_evaluations={atom_evaluations} atom_evaluations_per_product_state={} safety_atom_evaluations={} liveness_atom_evaluations={} raw_liveness_expansions={} expansions_per_distinct_model_key={} product_states={} distinct_model_keys={} fingerprint_key_inputs={} stored_state_bytes={} stored_identity_bytes={} non_identity_charged_bytes={}",
                 per_product_state.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.safety_atom_evaluations,
                 counts.liveness_atom_evaluations,
@@ -648,6 +721,10 @@ fn probe_engine_mc(axis: &str, objects: usize, values: usize, parser: &ParserCon
                 per_model_key.map_or_else(|| "n/a".to_owned(), |value| format!("{value:.3}")),
                 counts.product_states,
                 counts.distinct_model_keys,
+                counts.fingerprint_key_inputs,
+                counts.stored_state_bytes,
+                counts.stored_identity_bytes,
+                counts.stored_state_bytes.saturating_sub(counts.stored_identity_bytes),
             );
             ExitCode::SUCCESS
         }
@@ -703,8 +780,16 @@ fn rates(work: &Work, seconds: f64) -> String {
         }
     };
     format!(
-        "states={} edges={} samples={} key_bytes={} states_per_s={:.1} edges_per_s={:.1} samples_per_s={:.1}",
-        work.states, work.edges, work.samples, work.key_bytes, per(work.states), per(work.edges), per(work.samples)
+        "states={} edges={} samples={} key_bytes={} fingerprint_key_inputs={} stored_state_bytes={} states_per_s={:.1} edges_per_s={:.1} samples_per_s={:.1}",
+        work.states,
+        work.edges,
+        work.samples,
+        work.key_bytes,
+        work.fingerprint_key_inputs,
+        work.stored_state_bytes,
+        per(work.states),
+        per(work.edges),
+        per(work.samples)
     )
 }
 
@@ -739,9 +824,12 @@ fn main() -> ExitCode {
             Some(pieces) => probe_timed_idle_tail(pieces, parser.context()),
             None => usage(),
         },
-        Some("package") => match (arguments.get(1), size(arguments.get(2))) {
-            (Some(axis), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
-                probe_package(axis, count)
+        Some("package") => match (arguments.get(1).map(String::as_str), size(arguments.get(2))) {
+            (Some("emit" | "read"), Some(count)) if count > 0 => {
+                probe_package(arguments[1].as_str(), count)
+            }
+            (Some("replay/request"), Some(count)) if package::MODEL_COUNTS.contains(&count) => {
+                probe_package("replay/request", count)
             }
             _ => usage(),
         },
@@ -765,6 +853,10 @@ fn main() -> ExitCode {
             (Some(types), Some(depth), Some(members)) => {
                 probe_model(ModelShape { types, depth }, members)
             }
+            _ => usage(),
+        },
+        Some("model-widening") => match (arguments.get(1), size(arguments.get(2))) {
+            (Some(mode), Some(types)) => probe_model_widening(mode, types),
             _ => usage(),
         },
         Some("mc") => match arguments.get(1) {
@@ -811,7 +903,17 @@ fn main() -> ExitCode {
             size(arguments.get(2)),
             size(arguments.get(3)),
         ) {
-            (Some(axis @ ("safety" | "liveness")), Some(objects), Some(values)) => {
+            (
+                Some(
+                    axis @ ("safety"
+                    | "safety_fingerprint64"
+                    | "safety_spill"
+                    | "safety_fingerprint64_spill"
+                    | "liveness"),
+                ),
+                Some(objects),
+                Some(values),
+            ) => {
                 #[cfg(feature = "engine-probe")]
                 {
                     probe_engine_mc(axis, objects, values, parser.context())

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+#![cfg(verus_keep_ghost)]
 //! Ghost mathematical binomial count and its exact transition identity.
 
 use super::arrangements_verus;

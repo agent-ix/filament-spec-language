@@ -4,7 +4,6 @@
 use super::*;
 use filament_exact::ChargePoint;
 
-#[trace("FR-406")]
 #[test]
 fn holds_atoms_read_actual_population_members_and_meter_each_visit() {
     let mut unit = Unit::new(
@@ -49,7 +48,6 @@ fn holds_atoms_read_actual_population_members_and_meter_each_visit() {
     }
 }
 
-#[trace("FR-268", "FR-406")]
 #[test]
 fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() {
     use fsl_eval::value::{Separation, SeparationStep, WitnessClaim};
@@ -120,7 +118,6 @@ fn separation_replays_the_actual_deciding_element_and_rejects_a_changed_index() 
     ));
 }
 
-#[trace("FR-391", "FR-406")]
 #[test]
 fn holds_distinguishes_complete_empty_from_missing_or_incomplete_populations() {
     let mut unit = Unit::new(

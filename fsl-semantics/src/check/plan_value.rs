@@ -19,7 +19,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    CollectionKind, CollectionType, EffectiveId, Identifier, NodeKey, Presence, ValueType,
+    CollectionKind, CollectionType, EffectiveId, Identifier, Integer, IntegerInterval, NodeKey,
+    OriginalDeclarationKey, Presence, RationalDomain, ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
@@ -88,6 +89,9 @@ pub struct PlanShape {
     /// The grammar's object type, whose attributes a state record carries
     /// directly.
     pub grammar: EffectiveId,
+    /// Whether this is FR-819's hybrid schedule record rather than a
+    /// state-model plan (FR-800).
+    pub hybrid: bool,
     /// The attribute names of the grammar's object type a state record
     /// carries directly.
     pub inline: Vec<String>,
@@ -199,6 +203,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 /// # Errors
 /// [`CheckCause::UnsupportedFeature`] at `location` when the unit's type
 /// environment cannot take the declarations.
+#[implements("FR-663-AC-4")]
 #[ix_trace_rs::string_edge]
 #[implements(
     "FSpec-FR-808-AC-1",
@@ -385,21 +390,12 @@ pub(crate) fn declare(
                     .plan_parameter_origins
                     .get(&(declaring.clone(), name.clone(), parameter.clone()))
                     .and_then(|origin| {
-                        let source = origin.get("source")?;
-                        let path = source.get("path")?.as_str()?;
-                        let artifact = source.get("sourceIdentity")?.as_str()?;
-                        let point = |line, column| {
-                            Some(fsl_foundation::SourcePoint {
-                                line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
-                                column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
-                            })
-                        };
-                        let start = point("startLine", "startColumn")?;
-                        let end = point("endLine", "endColumn").unwrap_or(start);
+                        let (path, artifact, span) =
+                            super::refusal::imported_source_location(origin)?;
                         Some(Box::new(super::refusal::PlanParameterOrigin {
                             artifact: artifact.to_owned(),
                             path: path.to_owned(),
-                            span: fsl_foundation::SourceCoordinates { start, end },
+                            span,
                             original: origin.clone(),
                         }))
                     });
@@ -634,6 +630,7 @@ pub(crate) fn declare(
             receiver_union,
             receiver_cases,
             grammar: grammar.clone(),
+            hybrid: false,
             inline,
             objects,
             populations,
@@ -656,6 +653,144 @@ pub(crate) struct PlanValueContext<'a> {
     pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
     pub(crate) package_name: &'a str,
     pub(crate) location: &'a Location,
+}
+
+/// Declare the generated plan record for a hybrid grammar (FSpec FR-819).
+/// Hybrid plans carry a mode at each boundary and an exact dwell at each
+/// transition; they do not have the object populations or operation records
+/// of a state-model plan.
+#[implements("FR-1021-AC-3")]
+pub(crate) fn declare_hybrid(
+    scope: &Scope,
+    form: &fsl_forms::SynthesisForm,
+    hybrid: &fsl_forms::HybridForm,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
+    package_name: &str,
+    location: &Location,
+) -> Result<CheckedPlan, SemanticCheckRefusal> {
+    let synthesis = form.name.name.as_str();
+    let mut cases = hybrid
+        .modes
+        .iter()
+        .map(|mode| mode.name.name.clone())
+        .collect::<Vec<_>>();
+    cases.sort();
+    cases.dedup();
+    let mode_name = format!("{}::Mode", hybrid.name.name);
+    let mode_enum = operation_enum(&mode_name, synthesis, cases, source, package_name)
+        .ok_or_else(|| unsupported(location))?;
+
+    let state = key(&[synthesis, "hybrid", "state"]).ok_or_else(|| unsupported(location))?;
+    let step = key(&[synthesis, "hybrid", "step"]).ok_or_else(|| unsupported(location))?;
+    let plan = key(&[synthesis, "hybrid", "plan"]).ok_or_else(|| unsupported(location))?;
+    let probability =
+        key(&[synthesis, "hybrid", "plan", "probability"]).ok_or_else(|| unsupported(location))?;
+    let composites = vec![
+        CompositeDeclaration::new(
+            state.clone(),
+            format!("{synthesis}::hybrid::state"),
+            CompositeShape::Record(vec![FieldDeclaration::new(
+                "mode",
+                ValueType::Enum(mode_enum.shape()),
+                Presence::Required,
+            )]),
+        ),
+        CompositeDeclaration::new(
+            step.clone(),
+            format!("{synthesis}::hybrid::step"),
+            CompositeShape::Record(vec![
+                FieldDeclaration::new(
+                    "delay",
+                    ValueType::Rational(
+                        RationalDomain::new(
+                            IntegerInterval::new(Integer::from(0_i64), Integer::from(i64::MAX))
+                                .map_err(|_| unsupported(location))?,
+                            IntegerInterval::new(Integer::from(1_i64), Integer::from(i64::MAX))
+                                .map_err(|_| unsupported(location))?,
+                        )
+                        .map_err(|_| unsupported(location))?,
+                    ),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "target",
+                    ValueType::Enum(mode_enum.shape()),
+                    Presence::Required,
+                ),
+            ]),
+        ),
+        CompositeDeclaration::new(
+            plan.clone(),
+            format!("{synthesis}::hybrid::plan"),
+            CompositeShape::Record(vec![
+                FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
+                FieldDeclaration::new(
+                    "final",
+                    ValueType::Composite(state.clone()),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "initial",
+                    ValueType::Composite(state.clone()),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "steps",
+                    ValueType::collection(CollectionType::new(
+                        CollectionKind::Sequence,
+                        ValueType::Composite(step.clone()),
+                        None,
+                    )),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "probability",
+                    ValueType::Rational(
+                        RationalDomain::new(
+                            IntegerInterval::new(Integer::zero(), Integer::one())
+                                .map_err(|_| unsupported(location))?,
+                            IntegerInterval::new(Integer::one(), Integer::from(u64::MAX))
+                                .map_err(|_| unsupported(location))?,
+                        )
+                        .map_err(|_| unsupported(location))?,
+                    ),
+                    Presence::Required,
+                ),
+            ]),
+        ),
+    ];
+    let scope = scope
+        .with_plan_types(composites, mode_enum.clone())
+        .ok_or_else(|| unsupported(location))?;
+    Ok(CheckedPlan {
+        shape: PlanShape {
+            plan,
+            probability,
+            state,
+            step,
+            arguments: key(&[synthesis, "hybrid", "arguments"])
+                .ok_or_else(|| unsupported(location))?,
+            receiver_type: None,
+            receiver_union: None,
+            receiver_cases: Vec::new(),
+            grammar: EffectiveId::new(
+                None,
+                OriginalDeclarationKey::new(
+                    "filament.plan-value",
+                    format!("{synthesis}::hybrid::grammar"),
+                ),
+            ),
+            hybrid: true,
+            inline: Vec::new(),
+            objects: BTreeMap::new(),
+            populations: Vec::new(),
+            operations: Vec::new(),
+            operation_enum: mode_enum,
+            time_source: None,
+            argument_fields: Vec::new(),
+        },
+        scope,
+    })
 }
 
 /// The unordered enum `name` over `cases`, admitted under the authored

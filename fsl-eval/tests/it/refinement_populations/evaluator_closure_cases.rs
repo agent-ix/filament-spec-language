@@ -3,7 +3,6 @@
 
 use super::*;
 
-#[trace("FR-406", "FR-139")]
 #[test]
 fn refinement_population_rows_use_current_values_and_charge_each_visit() {
     let world = World::new();
@@ -33,7 +32,6 @@ fn refinement_population_rows_use_current_values_and_charge_each_visit() {
     }
 }
 
-#[trace("FR-406", "FR-138")]
 #[test]
 fn history_updates_select_their_own_pre_and_post_observations() {
     let source = ring_is_queue(&all_rows()).replace(
@@ -82,7 +80,6 @@ fn history_updates_select_their_own_pre_and_post_observations() {
     }
 }
 
-#[trace("FR-406", "FR-138")]
 #[test]
 fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
     let source = ring_queue::ring_is_queue_over(&all_rows(), "value = self.last;").replace(
@@ -157,7 +154,6 @@ fn history_reads_use_the_observed_history_value_and_refuse_a_missing_field() {
     );
 }
 
-#[trace("FR-406", "FR-139")]
 #[test]
 fn population_objects_are_reference_ordered_with_stable_charge_records() {
     let world = World::new();

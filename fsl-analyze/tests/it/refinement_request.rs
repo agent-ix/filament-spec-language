@@ -281,6 +281,8 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     let concrete = world.concrete_request(UNLIMITED);
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: subject(world),
             abstract_package: world.package(),
@@ -326,6 +328,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             )
         },
     )
+    .expect("the fixture native construction succeeds")
     .value
 }
 

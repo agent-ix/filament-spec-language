@@ -1142,38 +1142,59 @@ fn a_package_simulation_follows_a_supported_clause() {
     }
 }
 
-/// FR-730 loop items run over checked source; until the package contract
-/// admits their item kinds, either spelling refuses the entire package
-/// request as unsupported, before resolving or running any claim.
-#[trace("TC-2022", "FR-730", "FR-850", "FR-940")]
+/// Loop proofs name a protocol repeat (FR-730, FSpec FR-368), not a
+/// Counter clause or model. Package selectors with no repeat anchor settle
+/// per item while the preceding ordinary claim still proves. The explicit
+/// Missing cases also compare source/package records (FR-620-AC-4 and
+/// FR-850-AC-5), without admitting a derived source replay form.
+#[trace("TC-1580", "TC-2410", "FR-620-AC-4", "FR-850-AC-5")]
 #[test]
-fn package_loop_proof_kinds_refuse_typed_unsupported() {
+fn non_repeat_loop_proof_selections_settle_without_blocking_siblings() {
     let ws = Workspace::new("package-loop-proof-wire");
     let (mut members, _) = package_request(&ws, &bounded(), json!([]));
+    let mut source_pairs = 0;
     for kind in ["loop-invariant", "loop-termination"] {
-        for claim in [json!("Bounded"), json!("test/counter"), Value::Null] {
+        for claim in [
+            json!("Bounded"),
+            json!("test/counter"),
+            Value::Null,
+            json!("Missing"),
+        ] {
             members["items"] = json!([
                 {"claim": "Bounded"},
                 {"claim": claim, "temporal": {"item_kind": kind}}
             ]);
             let run = analyze_members(&ws, "analyze-loop.json", &members);
-            let diagnostic = first_diagnostic(&run);
-            assert_eq!(run.exit, 21, "{}", run.document());
-            assert_eq!(diagnostic["code"], "unsupported_construct", "{diagnostic}");
-            assert_eq!(diagnostic["cause"], "not-yet-implemented", "{diagnostic}");
-            assert!(
-                diagnostic["message"].as_str().is_some_and(
-                    |message| message.contains(&format!("items[1] names the {kind} family"))
-                ),
-                "{diagnostic}"
-            );
+            let document = run.document();
             assert_eq!(
-                run.document()["items"],
-                json!([]),
-                "the earlier claim must not run"
+                document["items"].as_array().expect("items").len(),
+                2,
+                "{kind}/{claim}: {document}"
             );
+            assert_eq!(run.exit, 20, "{kind}/{claim}: {document}");
+            assert_eq!(label(&run.item(0)), "proved", "{document}");
+            let refused = run.item(1);
+            assert_eq!(refused["category"], "refusal", "{refused}");
+            let diagnostic = &refused["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "invalid_capability", "{diagnostic}");
+            assert_eq!(diagnostic["cause"], "unknown-claim", "{diagnostic}");
+            if claim.as_str() == Some("Missing") {
+                let source = analyze(&counter_request(&ws, &bounded(), members["items"].clone()));
+                let source_document = source.document();
+                assert_eq!(source.exit, run.exit, "{source_document}");
+                assert_eq!(
+                    source_document["items"].as_array().map(Vec::len),
+                    Some(2),
+                    "{kind}/{claim}: {source_document}"
+                );
+                assert_eq!(label(&source.item(0)), "proved", "{source_document}");
+                assert_eq!(run.item(0)["record"], source.item(0)["record"]);
+                assert_eq!(refused["record"], source.item(1)["record"]);
+                source_pairs += 1;
+            }
         }
     }
+    assert_eq!(source_pairs, 2, "both Missing-selector parity controls ran");
 }
 
 /// FR-850-AC-9 (TC-2987): on the package route a derived item names its

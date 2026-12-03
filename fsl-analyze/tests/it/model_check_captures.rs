@@ -13,9 +13,9 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
 use fsl_replay::{
-    check_closure, replay_model_trace, CertificateRequest, CertificateRule, CounterexampleKind,
-    DisagreementCause, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement,
-    ModelTraceSubject, ModelTraceValue, ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck,
+    check_closure, replay_model_trace, CertificateRule, CounterexampleKind, DisagreementCause,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelTraceSettlement, ModelTraceSubject,
+    ModelTraceValue, ReplayLimits, SmtEncodingLimits, TemporalCertificateCheck,
     TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
 };
 use ix_trace_rs::trace;
@@ -64,6 +64,8 @@ fn run_over(
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
             subject,
@@ -285,7 +287,10 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             population: world.domain.key(world.domain.population),
             key: "c".to_owned(),
         };
-        let start = system.initial_states()[0].clone();
+        let start = system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone();
         if !captures.is_empty() {
             let reading = letters
                 .captures(&instance, &start, &mut Meter::new(UNLIMITED))
@@ -324,6 +329,8 @@ fn a_capture_initializer_joins_the_activation_footprint() {
     let letters = system.clause_letters(node).expect("the clause has letters");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: world.subject(&["c"], UNLIMITED),
@@ -432,15 +439,17 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
         let node = &world.package.graph().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
         check_closure(
-            &CertificateRequest {
-                temporal_clock_selections: &[],
-                subject: world.subject(&["c"], UNLIMITED),
-                item: ModelCheckItem::Clause {
+            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+                &world.subject(&["c"], UNLIMITED),
+                &[],
+                &ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
                 },
-                smt_encoding: SmtEncodingLimits::default(),
-            },
+                Some(&fsl_replay::node_occurrence(node)),
+                SmtEncodingLimits::default(),
+            )
+            .expect("the certificate request names the subject's package and clause"),
             certificate,
             &ModelCheckLimits::default(),
             &Cancel::new(),
@@ -626,9 +635,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
             let mut source_meter = Meter::new(limits);
             let mut bytes_meter = Meter::new(limits);
-            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states()[0],
+            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states().expect("the fixture native initial domain constructs")[0],
                 &mut source_meter);
-            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states()[0],
+            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
                 &mut bytes_meter);
             if limits.work_units == UNLIMITED.work_units {
                 if key == "c" {
@@ -656,6 +665,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
                 },
                 item: ModelCheckItem::Clause { clause, letters }, max_depth: None,
+                fingerprint: None, spill_memory_ceiling_bytes: None,
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
@@ -683,7 +693,7 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     form: "capture-budget-control",
                 }).expect("consume the remaining invocation work");
         }
-        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states()[0],
+        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
             &mut Meter::new(UNLIMITED));
         assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
         assert!(bytes_letters.take_use_failure().is_some(),

@@ -35,8 +35,8 @@ use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
 use fsl_replay::{
     replay_protocol_trace, settle_protocol_check, ModelCheckItem, ModelCheckLimits,
     ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceReplayResult,
-    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolCertificateRequest,
-    ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCounterexample,
+    ModelTraceSettlement, ModelTraceSubject, ProofCertificate, ProtocolTraceSubject, ReplayLimits,
+    ReplayRefusal, ResultLabel, TemporalCounterexample,
 };
 use fsl_semantics::check::CheckedTemporalClause;
 use fsl_semantics::check::{
@@ -209,10 +209,13 @@ impl Chatter {
     fn check(&self) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
         check_protocol(
             ProtocolCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: self.subject(),
                 item: self.item(),
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -275,17 +278,20 @@ impl Chatter {
         settle_protocol_check(
             outcome,
             &ModelCheckLimits::default(),
-            &ProtocolCertificateRequest {
-                temporal_clock_selections: &[],
-                subject: self.subject(),
-                item: self.item(),
-                max_store_buffer: None,
-                max_messages: None,
-                max_live_instances: None,
-            },
+            &fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(),
+                &[],
+                self.item(),
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
             &Cancel::new(),
             |payload| self.replay(payload.clone()),
         )
+        .expect("the fixture native construction succeeds")
     }
 }
 
@@ -767,9 +773,9 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
 }
 
-/// FR-123: operation and protocol-target fairness members lower in the
+/// operation and protocol-target fairness members lower in the
 /// source order of their first occurrence when the forms are interleaved.
-#[trace("TC-657", "FR-123")]
+#[trace("TC-657")]
 #[test]
 fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
     let chatter = Chatter::new(
@@ -900,12 +906,12 @@ fn objects_of_kind<'a>(value: &'a Value, kind: &str, found: &mut Vec<&'a Value>)
     }
 }
 
-/// QSL-1705, FR-212 (TC-657): an authored fairness constraint naming one
+/// QSL-1705 (TC-657): an authored fairness constraint naming one
 /// compensation template lowers to that template's own node. `Zeta` is
 /// declared before `Alpha`, so the declaration order is the reverse of the
 /// name order, and each constraint targets the node whose declaration
 /// carries its name.
-#[trace("TC-657", "FR-212")]
+#[trace("TC-657")]
 #[test]
 fn an_authored_constraint_targets_its_own_compensation_templates_node() {
     // Binder names are unique across the protocol's templates.
@@ -1029,10 +1035,13 @@ fn liveness_over_an_ra_parallel_is_decided_under_visibility_fairness() {
     .expect("the selection resolves");
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject,
             item: chatter.item(),
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: Some(2),

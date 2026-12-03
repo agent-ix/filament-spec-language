@@ -122,7 +122,10 @@ pub fn package_input_from_sources<'a>(
     }
     let mut packages = super::PackageInput::new();
     for (identity, bytes) in documents {
-        if packages.insert(identity.clone(), bytes).is_some() {
+        if packages
+            .insert(identity.clone(), std::sync::Arc::new(bytes))
+            .is_some()
+        {
             return Err(super::ModelRefusal {
                 code: fsl_foundation::Code::InvalidPackage,
                 cause: super::ModelRefusalCause::ConflictingPackage {
@@ -3242,6 +3245,7 @@ fn read_member_target(tokens: &[Token], index: &mut usize) -> Option<Option<Memb
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-3")]
 fn read_clause_declaration(
     tokens: &[Token],
     mut index: usize,
@@ -3287,7 +3291,7 @@ fn read_clause_declaration(
         index += 1;
     }
     let mut clause = json!({
-        "language": "quire",
+        "language": "filament",
         "text": text,
         "origin": source_origin(parsed, Span { start, end }),
         "sourceSpan": source_span(parsed, Span { start, end }),

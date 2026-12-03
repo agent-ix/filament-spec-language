@@ -41,8 +41,20 @@ pub(crate) fn run(
     package: &CheckedPackage,
     abstract_initials: Vec<DocumentRef>,
 ) -> RefinementOutcome {
+    run_with_spill(refinement, concrete, package, abstract_initials, None)
+}
+
+pub(crate) fn run_with_spill(
+    refinement: &CheckedRefinement,
+    concrete: ModelSimulationRequest<'_>,
+    package: &CheckedPackage,
+    abstract_initials: Vec<DocumentRef>,
+    spill_memory_ceiling_bytes: Option<u64>,
+) -> RefinementOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete,

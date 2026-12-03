@@ -257,7 +257,10 @@ pub(crate) fn source(
         retained_bytes: 0,
     };
     let mut known = BTreeMap::new();
-    for state in timed.initial() {
+    for state in timed
+        .initial()
+        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
+    {
         if timed.places().iter().enumerate().any(|(at, place)| {
             timed.live(place, state.discrete())
                 && state.clocks().get(at).is_none_or(|value| !value.is_zero())

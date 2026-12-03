@@ -868,9 +868,9 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
     ));
 }
 
-/// FR-182: a step-relation proof has no FR-163 `Det` certificate behind it, so
+/// a step-relation proof has no FR-163 `Det` certificate behind it, so
 /// it settles `incomplete` with no proof or counterexample.
-#[trace("TC-607", "FR-182")]
+#[trace("TC-607")]
 #[test]
 fn a_step_relation_proof_is_never_certified_without_a_checked_certificate() {
     let outcome = HyperOutcome::HoldsUnchecked {
@@ -894,8 +894,43 @@ fn a_step_relation_proof_is_never_certified_without_a_checked_certificate() {
     assert_eq!(record.value.category(), Category::Incomplete);
 }
 
-/// FR-182: an undecided relation run settles inconclusive, never `failed`.
-#[trace("TC-607", "FR-182")]
+/// FR-126-AC-33: clean fingerprint completion carries collision-bound
+/// uncertainty and cannot settle through the exhaustive certificate path.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn clean_fingerprint_completion_settles_inconclusive_without_evidence() {
+    let outcome = HyperOutcome::FingerprintComplete {
+        fingerprint_bits: 64,
+        fingerprint_seed: [0x11; 32],
+        fingerprint_key_inputs: 7,
+        stats: RunStats::default(),
+    };
+    let record = settle_hyper_check(
+        &outcome,
+        &ModelCheckLimits::default(),
+        &[],
+        None,
+        &Cancel::new(),
+        |_| panic!("clean fingerprint completion replays no counterexample"),
+    )
+    .expect("a fingerprint completion settles");
+
+    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.basis, SettlementBasis::Unsettled);
+    assert_eq!(
+        record.value,
+        TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: 64,
+            fingerprint_seed: [0x11; 32],
+            fingerprint_key_inputs: 7,
+        })
+    );
+    assert!(record.certificates.is_empty());
+    assert!(record.counterexample.is_none());
+}
+
+/// an undecided relation run settles inconclusive, never `failed`.
+#[trace("TC-607")]
 #[test]
 fn an_undecided_relation_run_settles_inconclusive_not_failed() {
     let outcome = HyperOutcome::Undecided {

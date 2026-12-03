@@ -63,7 +63,6 @@ fn world() -> crate::timed_world::World {
 /// Seed QSL-3478, reference half: from both clocks at zero
 /// the reference's region quotient reaches an enabled `zero`, and after
 /// `first` at 1/2 ms (clocks `x = 0`, `y = 1/2`) it reaches none.
-#[trace("FR-1051")]
 #[test]
 fn seed_qsl_3478_the_reference_region_quotient_finds_the_trap() {
     let world = world();
@@ -172,7 +171,8 @@ fn settle(claim_name: &str) -> Settled {
         .expect("the typed zone certificate is built");
         check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation: world.request(),
+                subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                    .expect("the zone subject names its package"),
                 model: "M",
                 max_clocks: DEFAULT_MAX_CLOCKS,
                 item: CertifiedItem::StateGraph {
@@ -181,7 +181,6 @@ fn settle(claim_name: &str) -> Settled {
                 },
             },
             &obligation,
-            crate::zone_check::certificate_item,
             &certificate,
             CertificateCheckLimits::default(),
             &Cancel::new(),
@@ -201,7 +200,6 @@ fn settle(claim_name: &str) -> Settled {
 /// `always possible Done`, a certificate whose `ef_nodes` name every node
 /// (the trapped one included) is rejected by the check entry, and the honest
 /// certificate decides the claim violated, never holds.
-#[trace("FR-1051")]
 #[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3478_always_possible_forgery_is_rejected() {
@@ -229,7 +227,6 @@ fn seed_qsl_3478_always_possible_forgery_is_rejected() {
 /// claim violated. This is not a forgery: a `UniquePath` certificate carries
 /// no `ef_nodes`, so the certificate here is the only one there is and the
 /// checker's decision does not depend on anything it claims.
-#[trace("FR-1051")]
 #[test]
 fn seed_qsl_3478_unique_path_is_decided_violated() {
     let settled = settle("OnlyWay");
@@ -244,7 +241,6 @@ fn seed_qsl_3478_unique_path_is_decided_violated() {
 
 /// The reference refuses a model whose bounds exceed the maximum constant it
 /// was given, by name, instead of merging regions.
-#[trace("FR-1051")]
 #[test]
 fn seed_qsl_3478_the_reference_refuses_a_bound_above_the_maximum_constant() {
     let world = world();
@@ -265,7 +261,6 @@ fn seed_qsl_3478_the_reference_refuses_a_bound_above_the_maximum_constant() {
 
 /// A clock above the maximum constant is its own region: from x = 3, y = 3
 /// the cap `y <= 2` already fails, so nothing is enabled.
-#[trace("FR-1051")]
 #[test]
 fn seed_qsl_3478_the_reference_decides_clocks_above_the_maximum_constant() {
     let world = world();
@@ -291,7 +286,6 @@ fn seed_qsl_3478_the_reference_decides_clocks_above_the_maximum_constant() {
 /// the claim violated (it rejects the certificate `InitialMissing`: no
 /// initial node reaches phase 3). This is the R-28 situation and is recorded
 /// as not a forgery.
-#[trace("FR-1051")]
 #[test]
 fn r26_possible_certificate_of_the_refuted_claim_is_decided_violated() {
     let settled = settle("ReachThree");

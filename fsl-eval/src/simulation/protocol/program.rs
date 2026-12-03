@@ -320,6 +320,8 @@ pub(super) enum Rest {
 pub(super) struct SettleWalk {
     /// Whether it can end a branch body.
     pub(super) ends: bool,
+    /// Whether settling reaches another explicit protocol step first.
+    pub(super) stops: bool,
     /// The `choice`, `repeat` and `check` nodes whose guards it can read.
     pub(super) guards: BTreeSet<ProtocolNodeId>,
 }
@@ -469,10 +471,15 @@ fn refuse_unsupported(
 #[implements("FR-1048-AC-2", "FR-1048-AC-5")]
 fn refuse_unenumerable_records<'a>(
     model: &ModelSystem<'_>,
-    mut records: impl Iterator<Item = &'a ValueType>,
+    records: impl Iterator<Item = &'a ValueType>,
 ) -> Result<(), ProtocolRefusal> {
-    if records.any(|value_type| !model.enumerates(value_type)) {
-        return Err(unsupported(Unsupported::UnenumerableRecord));
+    for value_type in records {
+        if !model
+            .enumerates(value_type)
+            .map_err(ProtocolRefusal::InitialStop)?
+        {
+            return Err(unsupported(Unsupported::UnenumerableRecord));
+        }
     }
     Ok(())
 }
@@ -1964,7 +1971,9 @@ impl<'a> Program<'a> {
                         .collect();
                     Ok(Replicated {
                         name: role.name.clone(),
-                        object: role.model_identity.clone(),
+                        object: role.model_identity.clone().ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-replicated-role-has-a-model")
+                        })?,
                         max: role.maximum.ok_or_else(|| {
                             ProtocolRefusal::fault("a-package-replicated-role-has-a-maximum")
                         })?,
@@ -2313,8 +2322,8 @@ impl<'a> Program<'a> {
                             pending.push(Cursor::Exit(node));
                         }
                         ControlStep::Repeat => pending.push(Cursor::Guard(node)),
-                        ControlStep::Parallel
-                        | ControlStep::Attempt
+                        ControlStep::Parallel => {}
+                        ControlStep::Attempt
                         | ControlStep::Send
                         | ControlStep::Receive
                         | ControlStep::Event
@@ -2322,7 +2331,7 @@ impl<'a> Program<'a> {
                         | ControlStep::Await
                         | ControlStep::Finish
                         | ControlStep::CompensateTemplate
-                        | ControlStep::Unstepped(_) => {}
+                        | ControlStep::Unstepped(_) => walk.stops = true,
                     }
                 }
                 Cursor::Guard(node) => {

@@ -345,7 +345,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 CallFailure::Fault(internal) => AtomStop::Fault(internal),
                 _ => fault("the-evaluation-is-admitted"),
             })?;
-        match verdict(&evaluation.outcome) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => Ok(AtomReading::True),
             Verdict::False => Ok(AtomReading::False),
             Verdict::Undecided(outcome) => {

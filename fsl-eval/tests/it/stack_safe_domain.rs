@@ -127,8 +127,12 @@ fn a_deep_result_type_has_a_native_domain_on_a_small_stack() {
         })
         .expect("the system admits");
         let bounded = option_and_sequence_chain(DEPTH, ValueType::Boolean);
-        assert!(system.has_native_result_domain(&bounded));
+        assert!(system
+            .has_native_result_domain(&bounded)
+            .expect("the original bounded-domain query completes"));
         let unbounded = option_and_sequence_chain(DEPTH, ValueType::Integer);
-        assert!(!system.has_native_result_domain(&unbounded));
+        assert!(!system
+            .has_native_result_domain(&unbounded)
+            .expect("the original unbounded-domain query completes"));
     });
 }

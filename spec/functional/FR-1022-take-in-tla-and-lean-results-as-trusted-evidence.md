@@ -25,24 +25,10 @@ driver's `export --evidence <request>` verb runs the same intake.
 
 ## Behavior
 
-### Admission while evidence checking is unavailable
-
-Until target-result verification is implemented, FSL SHALL admit the closed
-`export_evidence` input shape, bind the evidence to the export it names as
-"Binding by re-derivation" states, and then refuse bound evidence with
-`unimplemented_capability` / `unimplemented-meaning`, `details.capability`
-`export_evidence`, category `unsupported`, exit `21`. Binding is verified and
-tool verification is pending: this boundary performs no artifact read, trace
-read, tool probe, tool execution or native trace replay, and writes no proof
-result. Malformed evidence retains its member-specific admission refusal, and
-a package that does not bind retains its binding refusal, before this
-capability refusal.
-
 ### Evidence checking contract
 
-The following checking rules and AC-1/AC-2 remain required of the future
-evidence checker; admission and the pending capability refusal establish
-none of their proof, replay or package-binding claims.
+The following rules define settlement after evidence is bound; binding alone
+does not establish a proof, replay or package-binding claim.
 
 - The `export_evidence` member SHALL carry `package` (the `package` member
   of an assembled export's outcome, FSpec FR-817, which with that export's
@@ -56,11 +42,12 @@ none of their proof, replay or package-binding claims.
   `tool-unavailable`, naming it, exit `21`.
 - A proof the tool accepts, or a complete run with no violation, SHALL
   settle `proved` with certification `trusted`, basis `decisive-witness`,
-  and a trust base naming the mapper and its version and the tool and its
-  version; a run under a state constraint or depth bound SHALL carry extent
-  `bounded` with the bound. A `conditional` record's result lists its
-  conditions as assumptions. An `unrepresented` or `refused` record refuses
-  `invalid_runtime_input`/`invalid-value` at `/export_evidence/obligation`.
+  and a trust base naming the mapper and its version and the tool's
+  runtime-reported version; a run under a state constraint or depth bound
+  SHALL carry extent `bounded` with the bound. A `conditional` record's
+  result lists its conditions as assumptions. An `unrepresented` or
+  `refused` record refuses `invalid_runtime_input`/`invalid-value` at
+  `/export_evidence/obligation`.
 - A tool trace SHALL be read back through the package's name map (FSpec
   FR-814) into FSL states and replayed natively; it settles `refuted` with a
   replayable counterexample only when replay reproduces the violation, and
@@ -81,7 +68,7 @@ re-derives the export from the request's own program and compares.
   non-empty string, a TLC trace file path, `tlc` and `apalache` only) and
   `export` (an object, the original `export` request). The shape stays
   closed: any other member refuses `invalid_runtime_input`/`unknown-member`.
-  `trace` is admitted and not read before the trace route exists.
+  The trace is read only after binding, support and tool checks succeed.
 - Profile. The tool fixes the output-mapping profile: `lean` takes
   `filament.output.lean4/v1`; `tlc`, `apalache` and `tlaps` take
   `filament.output.tla2/v1`. The re-derivation request is the nested
@@ -135,10 +122,6 @@ re-derives the export from the request's own program and compares.
   `unimplemented-meaning` (exit `21`), an `incomplete` export naming its
   `export.*` setting (exit `22`), or the compile or admission refusal with
   its own code. No later check runs.
-- Staging. Until a tool route verifies results, a request whose binding
-  succeeds is refused with the admission boundary's `unimplemented_capability`
-  of "Admission while evidence checking is unavailable".
-
 ### Lean route
 
 A Lean artifact is a Lean 4 source file, the module `FslArtifact`. The
@@ -183,21 +166,31 @@ refinement only refuses more).
   reads the oleans as data, never importing the artifact's environment, so no
   initializer, attribute handler or interpreter code of the artifact runs, and
   performs the import, statement and axiom checks above. Phase 3 replays the
-  artifact's declarations with the kernel checker of exactly the pinned Lean
-  release, only after phase 2 accepted, so that a declaration added without
-  kernel checking is refused. A phase 2 crash or malformed result on the
+  artifact's declarations with the host-configured kernel checker for the
+  same Lean release reported by the configured compiler, only after phase 2
+  accepted, so that a declaration added without kernel checking is refused.
+  FSL probes both configured tools' versions at runtime and records them in
+  the trust base; it does not compare them with a prose-maintained release
+  pin. A phase 2 crash or malformed result on the
   caller's olean, or a replay rejection, refuses at `/export_evidence/artifact`
-  (exit `20`); a missing `lean4checker` settles `unsupported`,
-  `tool-unavailable` naming `lean4checker` (exit `21`); a failure of the
-  checker on FSL's own olean is a toolchain failure (exit `30`). FSL never
-  runs `lake`.
-- Pinned release. Until the pin table names a Lean release that provides
-  the olean reading surface the checker uses and a `lean4checker` of exactly
-  that release, the Lean route settles `unsupported`, `tool-unavailable`
-  (exit `21`) and runs no phase.
+  (exit `20`); a missing configured `lean4checker`, a failed version probe,
+  or a checker that reports a different Lean release from the configured
+  compiler settles `unsupported`, `tool-unavailable` naming the unavailable
+  or incompatible tool (exit `21`); a failure of the checker on FSL's own
+  olean is a toolchain failure (exit `30`). FSL never runs `lake`.
+- Tool selection. The Lean compiler, `lean4checker`, and their libraries
+  come from absolute paths in host configuration, never from the request.
+  At runtime FSL probes the compiler and checker versions and requires the
+  checker to identify the same Lean release as the compiler. No particular
+  release or executable digest is maintained in this requirement. The
+  checker must provide the olean-reading and replay behavior specified here;
+  if its runtime probe or required interface is unavailable, the Lean route
+  settles `unsupported`, `tool-unavailable` (exit `21`) and runs no later
+  phase.
 - Trust base. A `proved` Lean result names the mapper and its version, the
-  Lean release, the `lean4checker` release, the pin hashes, the olean hash,
-  and the olean loader on untrusted input.
+  runtime-reported Lean and `lean4checker` releases, the SHA-256 of the copied
+  proof olean, and the olean loader on untrusted input. It does not include
+  hashes of tool executables or libraries.
 
 ### Sandbox and platform limit
 
@@ -205,8 +198,9 @@ Every Lean phase after phase 0 runs in a Linux user-namespace sandbox with
 no network, a private process-id space, a cleared environment, read-only
 toolchain and phase-0 directories, and a size-bounded writable directory,
 which FSL checks after the process exits; every executable is named by
-absolute path. Before use FSL probes the sandbox with the pinned
-`lean --version`. A failed probe, and every host without the sandbox, is
+absolute path. Before use FSL probes the sandbox with the host-configured
+`lean --version` and records the reported Lean version. A failed probe, and
+every host without the sandbox, is
 `unsupported`, `unsupported_projection`/`tool-unavailable` naming `sandbox`,
 exit `21`, never a Lean error. The sandbox exists on Linux only, so the Lean
 route settles `tool-unavailable` naming `sandbox` elsewhere, even with Lean
@@ -233,8 +227,11 @@ unsandboxed. The TLC route does not use the sandbox.
   writes them, not from the name map.
 - Run. TLC runs with one worker, a heap bound and a direct-memory bound
   from `export_evidence.max_memory`, and a fingerprint-memory option sized to
-  that bound, and writes its trace as JSON; the pinned release SHALL be one
-  whose usage text lists the JSON trace option.
+  that bound, and writes its trace as JSON. TLC comes from an absolute path
+  in host configuration, never from the request. FSL probes its runtime
+  version and confirms the configured tool supports the JSON trace option
+  before reading the artifact; it records the reported version in the trust
+  base and does not compare it with a prose-maintained release or digest pin.
 - Reading. TLC runs no caller code, so FSL reads its coded tool message
   stream: a complete run without violation settles `proved` with extent
   `unbounded`, or `bounded` naming the `CONSTRAINT` or `ACTION_CONSTRAINT`
@@ -253,7 +250,7 @@ value the decoder cannot decode, settle nothing (`inconclusive`, exit `22`)
 and are recorded as an observation. The `tool` is still probed (after the support check of 'Order of checks');
 an absent tool settles `tool-unavailable`.
 
-### Limits, pins and operator trust
+### Limits, tool identity and operator trust
 
 - Four settings bound a tool run, outside the request key: `export_evidence.max_wall_time`
   (whole seconds, default 120), `export_evidence.max_memory` (bytes,
@@ -266,27 +263,32 @@ an absent tool settles `tool-unavailable`.
   non-deterministic, unlike FR-255's counters, and FR-255 says so.
 - A nested `export.limits` entry and a caller `--limit` for the same `export.*` setting
   refuse `invalid-request` naming it, as FR-1015 does.
-- Pins. Each tool is pinned by version string and SHA-256 of its executable
-  (and of the TLC jar, `lean4checker` and the Lean shared libraries the pinned
-  binary loads). A verdict is reached only after a probe whose version and
-  hash both match; a tool that does not match settles `tool-unavailable`
-  naming the version found and the versions accepted. The pinned toolchain's
-  library tree is operator-trusted, as is the window between hashing an
-  executable and running it; host settings naming tool paths are host
-  configuration and never request-settable. A tool that vanishes after a
-  passing probe settles `failed`, exit `30`. FSL, not the request, sets
-  `LEAN_PATH` and `LEAN_SYSROOT`.
+- Tool identity. Executable paths, the TLC jar and required libraries come
+  from host configuration and are never request-settable. FSL probes each
+  configured tool at runtime before reading the artifact, records the
+  reported version in the trust base, and checks the runtime interface needed
+  by the route. No prose-maintained tool version or executable/library hash
+  is an acceptance pin. The host-configured toolchain and its library tree
+  are operator-trusted, as is the interval between probing a tool and running
+  it. A tool that vanishes after a passing probe settles `failed`, exit `30`.
+  FSL, not the request, sets `LEAN_PATH` and `LEAN_SYSROOT`. The SHA-256 in a
+  Lean trust base identifies the copied proof olean content, not a tool.
 - `apalache` and `tlaps` are admitted names without a backend: they settle
   `unsupported_projection`/`unsupported-requested-capability` naming the
   tool, exit `21`, as FR-1015 does for an observer it does not run.
 
 ### Paths
 
-`artifact` and `trace` resolve against the directory of the request file:
-no `..` component, no symbolic link, and a regular file, else
-`invalid-value` at the member. `export_evidence.max_artifact` is checked on
-the file's metadata before the read, and the bytes read are copied into the
-tool's own directory and never read twice.
+`artifact` and `trace` are relative paths rooted at the directory of the
+request file; absolute paths and any `..` component refuse
+`invalid-value` at the member. A `.` component is normalized and is allowed
+when the resulting path names a regular in-root file. FSL opens the request
+directory and resolves each path component relative to the held directory
+descriptor without following symlinks (or uses equivalent whole-path rooted
+no-symlink resolution). It checks the regular-file type and metadata size on
+the opened final descriptor, then copies from that same descriptor under the
+per-file `export_evidence.max_artifact` cap. Path replacement cannot redirect
+the copy, and the bounded copy also rejects growth past the cap.
 
 ### Result wire and exit codes
 
@@ -303,7 +305,7 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 | proof accepted, complete run without violation | `proved` | 0 |
 | native replay reproduces the violation | `refuted` | 10 |
 | trace does not replay or cannot be decoded; a limit reached | `inconclusive`, `incomplete` | 22 |
-| tool, `lean4checker` or sandbox absent, unpinned or mismatched; `apalache` or `tlaps` | `unsupported` | 21 |
+| configured tool, compatible `lean4checker` or sandbox absent, or the required runtime interface unavailable; `apalache` or `tlaps` | `unsupported` | 21 |
 | artifact does not elaborate, `Pf_<m>` missing, wrong or not a theorem, forbidden axiom, bad configuration, trace pairing mismatch, unrepresented or refused obligation, stale package | refusal `invalid-value` at the member | 20 |
 | tool vanishes after the probe, tool internal error, mapper defect | `failed` | 30 |
 
@@ -311,9 +313,9 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-1022-AC-1 | A Lean proof of `Ob_Low` accepted by the Lean child process settles `proved`, `trusted`, extent `unbounded`, never `certified`; with `lean` absent the intake settles `unsupported`, `tool-unavailable`, exit `21`. | Test (TC-2872) |
+| FR-1022-AC-1 | A Lean child compiles an artifact proving `Ob_Low`; the result settles `proved`, `trusted`, extent `unbounded`, never `certified`, only when FSL's olean checks accept it and the host-configured `lean4checker` for the runtime-reported Lean release replays its declarations. The Lean child's output and exit status do not decide the verdict. With the configured Lean toolchain or `lean4checker` absent, unprobeable, or incompatible, the intake settles `unsupported`, `tool-unavailable`, exit `21`. | Test (TC-2872) |
 | FR-1022-AC-2 | A TLC trace of a seeded violation reads back through the name map and settles `refuted` after native replay; the same trace edited so it no longer replays settles nothing. | Test (TC-2872) |
-| FR-1022-AC-3 | Until target-result verification is implemented, a well-shaped `export_evidence` input carrying the `package` of its own re-derived export, a nonempty obligation whose record is `preserved` or `conditional`, a declared tool and a nonempty artifact path is admitted, bound and then refused with `unimplemented_capability` / `unimplemented-meaning`, `details.capability` `export_evidence`, category `unsupported`, exit `21`, with null `last_stage` and `result`: binding verified, tool verification pending. No artifact or trace is read or tool probed or run; no proof, counterexample or verdict is accepted. Malformed evidence is refused at its own member, and an unbound package at `/export_evidence/package`, before this capability refusal. | Test |
+| FR-1022-AC-3 | The admission-only pending-capability stopgap is withdrawn: after a request binds, FSL applies the support, tool, artifact/trace and settlement rules below. A bound request is never refused with `unimplemented_capability` solely because target-result verification is pending. | Test (TC-2872) |
 | FR-1022-AC-4 | `export_evidence` admits the optional members `trace` (a non-empty string, with the tool `tlc` or `apalache`) and `export` (an object) beside `package`, `obligation`, `tool` and `artifact`, and refuses any other member `invalid_runtime_input`/`unknown-member` at that member; an `export` that is not an object, a `trace` that is not a non-empty string, and a `trace` with another tool refuse at their own member. | Test (TC-2872) |
 | FR-1022-AC-5 | A nested `export` carrying `output`, carrying `observer`, or whose `obligations` omit the evidence `obligation` refuses `invalid-value` at `/export_evidence/export/output`, `/export_evidence/export/observer` and `/export_evidence/export/obligations`; a nested `export` whose profile is not the tool's refuses at `/export_evidence/export/profile`; a defect the export reader finds in the nested object is refused at `/export_evidence/export/<pointer>`; no tool is probed and no artifact read. | Test (TC-2872) |
 | FR-1022-AC-6 | Binding checks run in this order and stop at the first failure: shape, re-derivation, the obligation's record, package equality. A request whose obligation record is `unrepresented`, `refused` or missing and whose `package` is also stale refuses at `/export_evidence/obligation`, not at `/export_evidence/package`. | Test (TC-2872) |
@@ -323,15 +325,15 @@ re-derived under) and `diagnostics`. Exit codes follow FR-301's categories:
 | FR-1022-AC-10 | A Lean artifact whose olean imports are not exactly `Init` and `M_<pkg>`, or whose `Pf_<m>` is not a root-level theorem without universe parameters of module `FslArtifact`, refuses `invalid-value` at `/export_evidence/artifact`; `Pf_<m>` is named from the FR-814 `Ob_<m>`. | Test (TC-2872), real Lean host |
 | FR-1022-AC-11 | A Lean theorem whose type is not structurally equal to `M_<pkg>.Ob_<m>` of the phase-0 olean, including one wrapped in metadata or written unfolded, refuses at `/export_evidence/artifact`. | Test (TC-2872), real Lean host |
 | FR-1022-AC-12 | A Lean artifact declaring any axiom outside `propext`, `Classical.choice`, `Quot.sound` and the export's declared axioms, or any constant referring to `sorryAx`, `Lean.reduceBool`, `Lean.reduceNat`, `Lean.ofReduceBool`, `Lean.ofReduceNat` or `Lean.trustCompiler`, even in a declaration `Pf_<m>` does not use, refuses at `/export_evidence/artifact` naming it, before any replay; an axiom in the phase-0 olean is a mapper defect, exit `30`. | Test (TC-2872), real Lean host |
-| FR-1022-AC-13 | Caller code runs only in the Lean artifact's compile phase. Its output and exit status never settle a verdict; FSL reads only the single regular artifact olean it names, and copies it before a later phase reads it; a symbolic link, FIFO or extra olean it leaves is ignored. The checker and the replay judge the copy; a replay rejection refuses at `/export_evidence/artifact`; a missing `lean4checker` settles `tool-unavailable` naming it, exit `21`. | Test (TC-2872), real Lean host |
-| FR-1022-AC-14 | A `proved` Lean or TLC result carries certification `trusted`, never `certified`, and a trust base naming the mapper and version, the tool release, for Lean the `lean4checker` release and the olean hash, and the pin hashes; a `conditional` record's result lists its conditions as assumptions. | Test (TC-2872), real tool host |
+| FR-1022-AC-13 | Caller code runs only in the Lean artifact's compile phase. Its output and exit status never settle a verdict; FSL reads only the single regular artifact olean it names, and copies it before a later phase reads it; a symbolic link, FIFO or extra olean it leaves is ignored. The checker and the replay judge the copy; a replay rejection refuses at `/export_evidence/artifact`; a missing, unprobeable or incompatible `lean4checker` settles `tool-unavailable` naming it, exit `21`. | Test (TC-2872), real Lean host |
+| FR-1022-AC-14 | A `proved` Lean or TLC result carries certification `trusted`, never `certified`, and a trust base naming the mapper and version and each used tool's runtime-reported release; for Lean it also names the `lean4checker` release, the SHA-256 of the copied proof olean, and the olean loader on untrusted input. Tool executable, jar and library hashes are not required. A `conditional` record's result lists its conditions as assumptions. | Test (TC-2872), real tool host |
 | FR-1022-AC-15 | On a host without the sandbox, or where its probe fails, the Lean route settles `unsupported`, `tool-unavailable` naming `sandbox`, exit `21`, and runs no caller code; the TLC route does not depend on it. | Test (TC-2872) |
 | FR-1022-AC-16 | A TLC configuration outside the closed grammar (a comment, `SPECIFICATION`, `INIT`, `NEXT`, `VIEW`, `ALIAS`, `SYMMETRY`, `CHECK_DEADLOCK`, a continuation line, a byte order mark, a non-ASCII byte, a `<-` substitution) refuses `invalid-value` at `/export_evidence/artifact`; an accepted one is regenerated and TLC runs on the regenerated file, never the caller's bytes. | Test (TC-2872) |
 | FR-1022-AC-17 | A TLC configuration whose `INVARIANT` and `PROPERTY` names do not contain the check definition the export wrote for the obligation refuses at `/export_evidence/artifact`; a complete TLC run settles `proved` with extent `unbounded`, or `bounded` naming the `CONSTRAINT` names when one is given; an uncoded or erroring TLC run is `failed`, exit `30`, never `proved`. | Test (TC-2872), real TLC host |
 | FR-1022-AC-18 | A `trace` is read back through the name map and settles `refuted` only when native replay reproduces the violation; a trace that does not replay, or holds a value the decoder cannot decode, settles `inconclusive`, exit `22`, with an observation recorded and no `refuted`. | Test (TC-2872) |
 | FR-1022-AC-19 | The four settings `export_evidence.max_wall_time` (120 seconds), `.max_memory` (2147483648 bytes), `.max_output` (4194304 bytes) and `.max_artifact` (16777216 bytes) bound a tool run; a reached limit settles `incomplete`, exit `22`, naming limit, value and setting, never a verdict; applying the settings and refusing them elsewhere is FR-255-AC-59; the same `export.*` setting in a nested `export.limits` and in `--limit` refuses `invalid-request` naming it. | Test (TC-2872) |
-| FR-1022-AC-20 | A tool whose probed version or SHA-256 differs from its pin settles `unsupported`, `tool-unavailable`, naming the version found and those accepted, exit `21`; a tool that vanishes after a passing probe settles `failed`, exit `30`; `apalache` and `tlaps` settle `unsupported_projection`/`unsupported-requested-capability` naming the tool, exit `21`. | Test (TC-2872) |
-| FR-1022-AC-21 | `artifact` and `trace` resolve against the request file's directory; a `..` component, a symbolic link, a non-regular file or a file over `export_evidence.max_artifact` refuses at the member, the size judged from metadata before the read. | Test (TC-2872) |
+| FR-1022-AC-20 | FSL probes the version of each host-configured tool at runtime and reports each used version in the trust base; it applies no static version allowlist or executable hash pin. The Lean checker must report the same Lean release as the configured compiler. A missing tool, failed version probe, incompatible Lean checker, or unavailable required runtime interface settles `unsupported`, `tool-unavailable` naming the tool, exit `21`. A tool that vanishes after a passing probe settles `failed`, exit `30`; `apalache` and `tlaps` settle `unsupported_projection`/`unsupported-requested-capability` naming the tool, exit `21`. | Test (TC-2872) |
+| FR-1022-AC-21 | `artifact` and `trace` are relative paths resolved against the request file's directory; `.` components are normalized, while an absolute path, a `..` component, a symbolic link in any path component, a non-regular file or a file over `export_evidence.max_artifact` refuses at that member. FSL opens the request directory and resolves every artifact/trace path component relative to that held directory descriptor without following symlinks (or uses equivalent whole-path, request-directory-rooted no-symlink resolution). It checks file type and metadata size on the opened file descriptor, then enforces the same per-file size cap while copying from that same descriptor; path replacement cannot redirect the copy or bypass the cap. | Test (TC-2872) |
 | FR-1022-AC-22 | A settled run returns `export_evidence` with `obligation`, `tool`, `value`, `certification`, `basis`, `extent`, `assumptions`, `trust_base`, `package`, `export` and `diagnostics`, and exits by the table in "Result wire and exit codes". | Test (TC-2872) |
 | FR-1022-AC-23 | After binding, the checks continue in this order and stop at the first failure: the support check, the tool probe, the artifact and trace read, the run. `apalache` and `tlaps`, with or without a `trace`, settle `unsupported_projection`/`unsupported-requested-capability` naming the tool before any probe; a request with a bound package, a supported tool that is absent and an artifact that does not exist settles `tool-unavailable` and reads no artifact. | Test (TC-2872) |
 

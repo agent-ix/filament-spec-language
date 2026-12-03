@@ -14,6 +14,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
+
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
 use fsl_eval::simulation::{EncodingRefusal, SubjectSystem};
 
@@ -29,6 +32,7 @@ struct Recorded {
 
 /// The product graph a closure check of a TP-4 item has computed so far.
 pub(super) struct Recording<S: SubjectSystem> {
+    identity: IdentityLimits,
     states: Vec<Recorded>,
     index: BTreeMap<ProductStateRef, usize>,
     numbers: BTreeMap<Vec<u8>, (Identity, S::TransitionId)>,
@@ -39,8 +43,10 @@ pub(super) struct Recording<S: SubjectSystem> {
 }
 
 impl<S: SubjectSystem> Recording<S> {
-    pub(super) const fn new() -> Self {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) const fn new(identity: IdentityLimits) -> Self {
         Self {
+            identity,
             states: Vec::new(),
             index: BTreeMap::new(),
             numbers: BTreeMap::new(),
@@ -83,12 +89,13 @@ impl<S: SubjectSystem> Recording<S> {
     }
 
     /// The identity number of `transition`, numbered on first sight.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn number(
         &mut self,
         system: &S,
         transition: &S::TransitionId,
     ) -> Result<Identity, EncodingRefusal> {
-        let key = system.transition_key(transition)?;
+        let key = system.encoded_transition_key(transition, self.identity)?;
         let next = Identity::new(u64::try_from(self.numbers.len()).unwrap_or(u64::MAX));
         let (identity, _) = self
             .numbers
@@ -139,6 +146,7 @@ impl<S: SubjectSystem> Recording<S> {
     }
 
     /// The recorded product graph, and the transitions it holds.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn finish(self) -> Result<Finished<S>, ProductGraphError> {
         let mut graph = ProductGraph::new();
         let mut vertices: Vec<Vertex> = Vec::with_capacity(self.states.len());
@@ -173,6 +181,7 @@ impl<S: SubjectSystem> Recording<S> {
             transitions.push(transition);
         }
         Ok(Finished {
+            identity: self.identity,
             graph,
             transitions,
             identities,
@@ -182,6 +191,7 @@ impl<S: SubjectSystem> Recording<S> {
 
 /// A finished recording.
 pub(super) struct Finished<S: SubjectSystem> {
+    identity: IdentityLimits,
     pub(super) graph: ProductGraph,
     /// The transitions of the graph's edges and enabled sets, ascending by
     /// their FR-101 canonical bytes.
@@ -192,8 +202,13 @@ pub(super) struct Finished<S: SubjectSystem> {
 impl<S: SubjectSystem> Finished<S> {
     /// The identity number `transition` carries in the graph; `None` for a
     /// transition the graph does not hold.
-    pub(super) fn identity(&self, system: &S, transition: &S::TransitionId) -> Option<Identity> {
-        let key = system.transition_key(transition).ok()?;
-        self.identities.get(&key).copied()
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn identity(
+        &self,
+        system: &S,
+        transition: &S::TransitionId,
+    ) -> Result<Option<Identity>, EncodingRefusal> {
+        let key = system.encoded_transition_key(transition, self.identity)?;
+        Ok(self.identities.get(&key).copied())
     }
 }

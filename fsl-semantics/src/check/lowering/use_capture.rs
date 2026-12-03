@@ -225,6 +225,8 @@ pub(super) struct Edge {
     pub(super) record: Option<usize>,
     pub(super) children: Vec<usize>,
     pub(super) parts: Vec<(FormulaPart, Option<usize>)>,
+    /// Whether the provider's consuming walk enters these retained children.
+    pub(super) follow_children: bool,
 }
 
 #[derive(Clone)]
@@ -532,6 +534,7 @@ impl<'g> SourceUseLocations<'g> {
         result
     }
 
+    #[implements("FR-531-AC-65", "FR-531-AC-67")]
     fn advance<B: SourceUseBudget>(
         &mut self,
         budget: &mut B,
@@ -544,13 +547,15 @@ impl<'g> SourceUseLocations<'g> {
                 .edges
                 .get(at)
                 .ok_or(SourceUseRefusal::Inconsistent(locus))?;
-            for child in edge.children.iter().rev() {
-                push(
-                    &mut self.pending,
-                    *child,
-                    SourceUseLocus::Edge(*child),
-                    budget,
-                )?;
+            if edge.follow_children {
+                for child in edge.children.iter().rev() {
+                    push(
+                        &mut self.pending,
+                        *child,
+                        SourceUseLocus::Edge(*child),
+                        budget,
+                    )?;
+                }
             }
             if let Some(record) = edge.record {
                 charge(
@@ -683,26 +688,31 @@ mod tests {
         ];
         let edges = vec![
             Edge {
+                follow_children: true,
                 record: Some(1),
                 children: vec![],
                 parts: vec![],
             },
             Edge {
+                follow_children: true,
                 record: Some(2),
                 children: vec![],
                 parts: vec![],
             },
             Edge {
+                follow_children: true,
                 record: None,
                 children: vec![1],
                 parts: vec![],
             },
             Edge {
+                follow_children: true,
                 record: None,
                 children: vec![1],
                 parts: vec![],
             },
             Edge {
+                follow_children: true,
                 record: None,
                 children: vec![2, 0, 3],
                 parts: vec![],
@@ -751,6 +761,48 @@ mod tests {
     }
 
     #[test]
+    #[trace("FR-531-AC-65", "FR-531-AC-67")]
+    fn source_use_opaque_edges_retain_children_without_visiting_them() {
+        let (mut captures, occurrences) = fixture();
+        captures.edges[2].follow_children = false;
+        let retained_children = captures.edges[2].children.clone();
+        let mut budget = Budget::finite(1_000, 1_000);
+        let root = captures
+            .roots(&occurrences)
+            .next_root(&mut budget)
+            .expect("bounded root")
+            .expect("state root");
+        let mut cursor = root.locations(&mut budget).expect("original root");
+        let mut visits = Vec::new();
+        while let Some(row) = cursor.next_location(&mut budget).expect("bounded cursor") {
+            visits.push((row.visit, row.occurrence.ordinal(), row.location.path()));
+        }
+        assert_eq!(visits, [(0, 0, vec![9]), (1, 1, vec![1])]);
+        assert_eq!(captures.edges[2].children, retained_children);
+        assert_eq!(captures.edges.len(), 5);
+        assert_eq!(captures.records.len(), 3);
+
+        captures.owners[0].direct[0].1 = Some(2);
+        let root = captures
+            .roots(&occurrences)
+            .next_root(&mut budget)
+            .expect("opaque root selection")
+            .expect("opaque root");
+        let mut cursor = root.locations(&mut budget).expect("opaque setup");
+        let before = (budget.work, budget.storage);
+        assert!(cursor
+            .next_location(&mut budget)
+            .expect("opaque edge")
+            .is_none());
+        assert_eq!(budget.work - before.0, 1, "the original edge read is paid");
+        assert_eq!(
+            budget.storage, before.1,
+            "no child stack entry is allocated"
+        );
+        assert_eq!(captures.edges[2].children, retained_children);
+    }
+
+    #[test]
     #[trace("FR-531-AC-65")]
     fn source_use_formula_coordinates_count_repeated_raw_edges() {
         let (mut captures, mut occurrences) = fixture();
@@ -768,11 +820,13 @@ mod tests {
             });
         }
         captures.edges.push(Edge {
+            follow_children: true,
             record: Some(4),
             children: vec![],
             parts: vec![(FormulaPart::Holds, Some(1))],
         });
         captures.edges.push(Edge {
+            follow_children: true,
             record: Some(3),
             children: vec![5, 5],
             parts: vec![],
@@ -868,6 +922,7 @@ mod tests {
         for _ in 0..10_000 {
             let next = captures.edges.len();
             captures.edges.push(Edge {
+                follow_children: true,
                 record: None,
                 children: vec![root],
                 parts: vec![],
@@ -879,6 +934,7 @@ mod tests {
         for _ in 0..12 {
             let next = captures.edges.len();
             captures.edges.push(Edge {
+                follow_children: true,
                 record: None,
                 children: vec![root, root],
                 parts: vec![],

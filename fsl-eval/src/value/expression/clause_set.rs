@@ -134,13 +134,21 @@ fn run_group<H: ClauseHost + ?Sized>(
     for (name, observations) in group {
         let mut meter = fresh_meter();
         let evaluation = package.clause(name, observations, types, &mut meter)?;
+        let allocation_failed = matches!(
+            &evaluation.evaluation.outcome,
+            FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause))
+                if cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
         let verdict = verdict(&evaluation);
         results.push(ClauseSetEntry {
             name: (*name).clone(),
             evaluation,
         });
         seen.push(verdict);
-        if verdict == Verdict::Incomplete || (short_circuit && verdict != Verdict::True) {
+        if allocation_failed
+            || verdict == Verdict::Incomplete
+            || (short_circuit && verdict != Verdict::True)
+        {
             return Ok(false);
         }
     }

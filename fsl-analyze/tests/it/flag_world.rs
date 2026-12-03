@@ -432,6 +432,8 @@ impl World {
         subject.simulation.meter = meter;
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject,
@@ -453,7 +455,10 @@ impl World {
     /// re-executing its steps from its initial state.
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
         let system = ModelSystem::new(self.model_subject().simulation).expect("the subject admits");
-        let mut current = system.initial()[counterexample.initial_state].clone();
+        let mut current = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+            .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
             current = system

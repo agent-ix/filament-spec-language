@@ -140,6 +140,10 @@ pub(super) fn hyper_item<'a>(
                 let retained = limits.engines.item_budget(limits.accounting, cancel);
                 let outcome = match check_hyper(
                     HyperCheckRequest {
+                        fingerprint: limits.model_check_search.fingerprint,
+                        spill_memory_ceiling_bytes: limits
+                            .model_check_search
+                            .spill_memory_ceiling_bytes,
                         clause,
                         evaluator_clause: &evaluator_clause,
                         subjects: clause
@@ -161,7 +165,7 @@ pub(super) fn hyper_item<'a>(
                     cancel,
                 ) {
                     Ok(outcome) => outcome,
-                    Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+                    Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
                 };
                 // The certificate is checked over each alias's own model, as the
                 // engine built it.
@@ -230,7 +234,14 @@ pub(super) fn hyper_item<'a>(
                         Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                         Err(cause) => EngineReport::Refused(cause),
                     },
-                    Err(_) => EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    Err(refusal) => match refusal.allocation_requested() {
+                        Some(requested) => {
+                            EngineReport::Refused(super::items::native_construction(
+                                fsl_eval::simulation::ExpansionStop::allocation(requested),
+                            ))
+                        }
+                        None => EngineReport::Refused(Refusal::Failed(BROKEN)),
+                    },
                 }
             },
         )
@@ -276,6 +287,8 @@ fn single(
     };
     let run = match crate::model_check::check_single_existential(
         crate::model_check::SingleExistentialRequest {
+            fingerprint: limits.model_check_search.fingerprint,
+            spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
             clause,
             evaluator_clause,
             subject,
@@ -288,7 +301,7 @@ fn single(
         cancel,
     ) {
         Ok(run) => run,
-        Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+        Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
     };
     let subjects = [ModelSubject {
         simulation: simulation.clone(),
@@ -315,7 +328,14 @@ fn single(
     for instance in &run.instances {
         let settled = match fsl_replay::settle_existential(&request, instance, &method, cancel) {
             Ok(settled) => settled,
-            Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
+            Err(refusal) => {
+                return EngineReport::Refused(match refusal.allocation_requested() {
+                    Some(requested) => super::items::native_construction(
+                        fsl_eval::simulation::ExpansionStop::allocation(requested),
+                    ),
+                    None => Refusal::Failed(BROKEN),
+                })
+            }
         };
         let mut wire = None;
         if let Some(evidence) = settled.evidence.as_ref() {
@@ -521,6 +541,7 @@ pub(super) fn relation_item<'a>(
     )
 }
 
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 fn run_relation(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
@@ -553,6 +574,8 @@ fn run_relation(
         .collect();
     let outcome = match crate::model_check::check_model_relation_input(
         crate::model_check::ModelRelationInput {
+            fingerprint: limits.model_check_search.fingerprint,
+            spill_memory_ceiling_bytes: limits.model_check_search.spill_memory_ceiling_bytes,
             relation,
             evaluator: input.evaluator,
             subjects: subjects
@@ -570,7 +593,7 @@ fn run_relation(
     ) {
         Ok(outcome) => outcome,
         Err(ModelRelationRefusal::Model(refusal)) => {
-            return EngineReport::Refused(model_refusal(&refusal));
+            return EngineReport::Refused(model_refusal(refusal));
         }
         Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
     };
@@ -582,6 +605,17 @@ fn run_relation(
     let outcome = match outcome {
         ModelRelationOutcome::Holds { certificate, stats } => HyperOutcome::Holds {
             certificates: vec![certificate],
+            stats: counts(stats),
+        },
+        ModelRelationOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            stats,
+        } => HyperOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
             stats: counts(stats),
         },
         ModelRelationOutcome::Refuted {
@@ -833,6 +867,8 @@ impl ReplayEnvelope<'_, '_> {
             dependencies: super::request::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
+            invocation: None,
+            source_invocation: None,
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),

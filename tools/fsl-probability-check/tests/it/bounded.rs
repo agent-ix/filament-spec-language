@@ -753,6 +753,22 @@ pub(super) fn check_request_document(
     mode: Option<filament_semantic_value::checking::CheckMode>,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
+    check_request_document_with_accounting(
+        request,
+        mode,
+        fsl_replay::AccountingLimits::default().0,
+        cancel,
+    )
+}
+
+/// Check a document with the same explicit scalar limits on its original
+/// simulation and independent document reconstruction.
+pub(super) fn check_request_document_with_accounting(
+    request: &Value,
+    mode: Option<filament_semantic_value::checking::CheckMode>,
+    accounting: filament_exact::ScalarLimits,
+    cancel: &Cancel,
+) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let snapshot: Vec<u8> = serde_json::from_value(request["documents"][1].clone()).unwrap();
     let (checked, packages) = compile_with_mode(
@@ -806,7 +822,7 @@ pub(super) fn check_request_document(
         expansion: ExpansionLimits {
             max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
         },
-        meter: fsl_replay::AccountingLimits::default().0,
+        meter: accounting,
         emit: stages.package.emit(),
     };
     let subject = checker(checked.package(), &simulation);
@@ -824,7 +840,10 @@ pub(super) fn check_request_document(
         claims,
         &item,
         request["certificate"].as_str().unwrap().as_bytes(),
-        document_limits(request),
+        fsl_replay::ProbabilityDocumentLimits {
+            accounting,
+            ..document_limits(request)
+        },
         cancel,
     )
 }

@@ -12,7 +12,7 @@ use fsl_analyze::exact_probabilistic::{
     backward_induction, build_product, decide_bounded_event, decide_fair_long_run_mdp,
     decide_fair_reachability, decide_fair_reachability_threshold, free_delays_choice,
     maximal_fair_end_components, Accumulator, Amount, ExactProbLimits, ExtRational, FhObjective,
-    FhResult, FormulaState, FreeDelayRow, MeasurePhase, MonitorState, MonitorVerdict,
+    FhResult, FormulaState, FreeDelay, FreeDelayRow, MeasurePhase, MonitorState, MonitorVerdict,
     PredicateRole, ProbBuild, ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction,
     ProductKind, ProductRefusal, ProductRequest, ProductStop, UnboundedObjective, UnboundedOutcome,
     UndefinedRead,
@@ -122,7 +122,7 @@ fn free_delay_edge(
         from,
         choice: ProductAction::FreeDelays(vec![FreeDelayRow {
             given: vec![(draw.clone(), draw_delay)],
-            free: vec![(action.clone(), action_delay)],
+            free: vec![(action.clone(), FreeDelay::Tick(action_delay))],
         }]),
         action: Some(action.clone()),
         draw: None,
@@ -1095,7 +1095,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
 
 /// FR-200-AC-4 (TC-635): bounded decisions are unchanged by fairness, while
 /// the checked fairness set accompanies the output.
-#[trace("TC-635", "FR-200-AC-4", "FR-411-AC-11")]
+#[trace("TC-635", "FR-200-AC-4", "FSpec-FR-411-AC-11")]
 #[test]
 fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
     let world = World::new(&prob_world::link(DELIVER));
@@ -2245,8 +2245,10 @@ fn fair_freedelays_weak_minimum_and_component_projection() {
         };
         assert_eq!(row.given, vec![(draw.clone(), 1)]);
         match row.free.as_slice() {
-            [(identity, 1)] if identity == &go => go_probability = go_probability.add(&probability),
-            [(identity, 1)] if identity == &wait => {
+            [(identity, FreeDelay::Tick(1))] if identity == &go => {
+                go_probability = go_probability.add(&probability)
+            }
+            [(identity, FreeDelay::Tick(1))] if identity == &wait => {
                 wait_probability = wait_probability.add(&probability)
             }
             other => panic!("the row policy maps to go or wait: {other:?}"),
@@ -2348,11 +2350,11 @@ fn fair_freedelays_multirow_interval_projects_bounds_and_policy() {
         Some(ProductAction::FreeDelays(vec![
             FreeDelayRow {
                 given: vec![(draw.clone(), 1)],
-                free: vec![(go.clone(), 1)],
+                free: vec![(go.clone(), FreeDelay::Tick(1))],
             },
             FreeDelayRow {
                 given: vec![(draw, 3)],
-                free: vec![(go, 1)],
+                free: vec![(go, FreeDelay::Tick(1))],
             },
         ]))
     );
@@ -2360,7 +2362,7 @@ fn fair_freedelays_multirow_interval_projects_bounds_and_policy() {
 
 /// FSpec FR-411-AC-10 and FR-412-AC-7: EN-5 emits a fair-MDP certificate
 /// for the fair Coin process and its independent checker accepts value one.
-#[trace("FR-411-AC-10", "FR-412-AC-7")]
+#[trace("FSpec-FR-411-AC-10", "FSpec-FR-412-AC-7")]
 #[test]
 fn fair_coin_analysis_emits_independently_checked_value_one() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -2401,6 +2403,136 @@ fn fair_coin_analysis_emits_independently_checked_value_one() {
         .values
         .iter()
         .all(|entry| entry.value == ratio(1, 1)));
+}
+
+/// FR-196-AC-9: malformed product-key octets and shape alternatives are
+/// refused by the strict reader before the value rows can reach membership.
+#[trace("TC-631", "FR-196-AC-9")]
+#[test]
+fn malformed_product_key_admission_stops_before_certificate_membership() {
+    use base64::Engine as _;
+    use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimits};
+
+    let world = World::new(&prob_world::process(REACH));
+    let records = analyze_items(
+        &Engines::fsl().expect("the exact engines are admitted"),
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            world.request("FairTerminates", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    let bytes = records[0]
+        .terminal()
+        .expect("the fair exact claim settles")
+        .exact_certificate_document()
+        .expect("the independent checker accepted the valid document");
+    let original: serde_json::Value = serde_json::from_slice(bytes).expect("canonical document");
+    let encoded = original["values"][0]["state"]
+        .as_str()
+        .expect("a product-key member");
+    let product_key = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(encoded)
+        .expect("canonical base64url");
+    let key: serde_json::Value =
+        serde_json::from_slice(&product_key).expect("canonical product-key array");
+    assert_eq!(key.as_array().expect("eight key members").len(), 8);
+
+    let limits = ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let reject = |name: &str, offered: Vec<u8>, expected: ProbabilityDocumentError| {
+        let mut forged = original.clone();
+        forged["values"][0]["state"] =
+            serde_json::json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(offered));
+        forged["values"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by(|left, right| {
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(left["state"].as_str().unwrap())
+                    .unwrap()
+                    .cmp(
+                        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .decode(right["state"].as_str().unwrap())
+                            .unwrap(),
+                    )
+            });
+        let wire = serde_json::to_vec(&forged).expect("canonical outer document");
+        let result = fsl_replay::read_probability_proof_document(&wire, limits, &Cancel::new());
+        assert!(
+            matches!(&result, Err(actual) if *actual == expected),
+            "{name} must be refused by key admission before membership: {result:?}"
+        );
+    };
+
+    let mut extra = key.clone();
+    extra.as_array_mut().unwrap().push(serde_json::json!(0));
+    extra.as_array_mut().unwrap().push(serde_json::json!("extra"));
+    reject(
+        "unknown/extra key member",
+        serde_json::to_vec(&extra).unwrap(),
+        ProbabilityDocumentError::Unsupported,
+    );
+    let mut wrong_root_type = key.clone();
+    wrong_root_type
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!("not-an-integer-root"));
+    reject(
+        "wrong root-index type",
+        serde_json::to_vec(&wrong_root_type).unwrap(),
+        ProbabilityDocumentError::Malformed,
+    );
+    let mut missing = key.clone();
+    missing.as_array_mut().unwrap().pop();
+    reject(
+        "missing key member",
+        serde_json::to_vec(&missing).unwrap(),
+        ProbabilityDocumentError::Unsupported,
+    );
+    let mut wrong_model_domain = key.clone();
+    wrong_model_domain[4][0] = serde_json::json!("foreign-state-domain");
+    reject(
+        "incorrect model-key domain",
+        serde_json::to_vec(&wrong_model_domain).unwrap(),
+        ProbabilityDocumentError::Malformed,
+    );
+    let mut inconsistent_activation = key.clone();
+    inconsistent_activation[3] = serde_json::json!("active");
+    reject(
+        "activation without an instance",
+        serde_json::to_vec(&inconsistent_activation).unwrap(),
+        ProbabilityDocumentError::Unsupported,
+    );
+    let mut wrong_control = key.clone();
+    wrong_control[6] = serde_json::json!(["steps", false, "0"]);
+    reject(
+        "accumulator on an exact-only claim",
+        serde_json::to_vec(&wrong_control).unwrap(),
+        ProbabilityDocumentError::Unsupported,
+    );
+    let mut noncanonical_number = product_key.clone();
+    let raw = String::from_utf8(noncanonical_number.clone()).unwrap();
+    let changed = raw.replace("\"ordinal\":0", "\"ordinal\":-0");
+    assert_ne!(changed, raw, "the model identity contains its ordinal zero");
+    noncanonical_number = changed.into_bytes();
+    reject(
+        "noncanonical numeric key octets",
+        noncanonical_number,
+        ProbabilityDocumentError::Noncanonical,
+    );
+    let mut noncanonical = product_key;
+    noncanonical.insert(1, b' ');
+    reject(
+        "non-JCS product-key octets",
+        noncanonical,
+        ProbabilityDocumentError::Noncanonical,
+    );
 }
 
 /// FR-1041-AC-1/2/4: W has `wait` at s and a fair coin `go` to terminal g/f;
@@ -2669,7 +2801,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
 /// FSL FR-1042-AC-22 / FSpec FR-412-AC-13: EN-5 encloses the exact fair
 /// minimum 1/2 under a one-bit rational budget and the independent reader
 /// accepts both emitted value-bound documents.
-#[trace("TC-3212", "FR-1042-AC-22", "FR-412-AC-13")]
+#[trace("TC-3212", "FR-1042-AC-22", "FSpec-FR-412-AC-13")]
 #[test]
 fn fair_eventual_value_bounds_are_independently_checked() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -2786,7 +2918,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
 /// FSL FR-1042-AC-4 / FSpec FR-412-AC-20: the upper fair bound's `go` hint
 /// selects a policy action with rank progress; a `wait` hint is rejected, and
 /// omitting the hint lets the checker find the satisfying action itself.
-#[trace("TC-3212", "FR-1042-AC-4", "FR-412-AC-20")]
+#[trace("TC-3212", "FR-1042-AC-4", "FSpec-FR-412-AC-20")]
 #[test]
 fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -2848,7 +2980,8 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         )
     };
     let initial = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("one literal initial w state");
@@ -2988,7 +3121,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
 /// FR-412-AC-7 and FR-1041-AC-1/5: a forged value-one certificate with a
 /// locally valid Bellman equation and progress rank must still be rejected
 /// when an independently reconstructed fair end component can avoid target.
-#[trace("FR-412-AC-7")]
+#[trace("FSpec-FR-412-AC-7")]
 #[test]
 fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -3283,7 +3416,9 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
     );
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("coin2 model system");
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let identity = system
         .actions(initial)
         .expect("initial actions")
@@ -3432,7 +3567,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
 /// FR-1041-AC-3 (TC-2110 step 3): a fair minimum uses the exact values
 /// s=0/u=0/g=1/f=0. The refutation witness chooses `drift` into u's fair
 /// loop, while replay rejects a forged wait-only cycle at s.
-#[trace("TC-2110", "FR-1041-AC-3", "FR-411-AC-10", "FR-412-AC-13")]
+#[trace("FSpec-TC-2110", "FR-1041-AC-3", "FSpec-FR-411-AC-10", "FSpec-FR-412-AC-13")]
 #[test]
 fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -3477,7 +3612,9 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("checked W model");
     let subject = world.checker();
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")
@@ -3794,12 +3931,18 @@ const COST: &str = "probabilistic Cost using ev on M over (m: M::Msg) under Even
 /// Checks FR-196 "Behavior", expected reward: the DTMC itself is the product, the
 /// target is the one state label and each send carries its `cost` on its
 /// edge; the stutter step of a terminal state carries cost 0.
-#[trace("TC-631")]
+#[trace("TC-631", "FR-196-AC-9")]
 #[test]
 fn an_expected_reward_product_keeps_rewards_on_edges() {
     let world = World::new(&prob_world::link(COST));
     let product = built(&world, "Cost");
     assert_eq!(product.kind, ProductKind::Dtmc);
+    assert!(
+        product.states.iter().all(|key| {
+            key.monitor.is_none() && key.accumulator.is_none() && key.pending.is_none()
+        }),
+        "exact-only expected-reward keys retain actual null controls"
+    );
     let cost = |edge: &ProbEdge| {
         let [(name, value)] = &edge.rewards[..] else {
             panic!("one reward: {:?}", edge.rewards);
@@ -3835,7 +3978,7 @@ const LONG_RUN: &str =
 
 /// Checks FR-196 "Behavior", long-run fraction: the DTMC itself is the product with
 /// the predicate as the state label and no control in any key.
-#[trace("TC-631")]
+#[trace("TC-631", "FR-196-AC-9")]
 #[test]
 fn a_long_run_fraction_product_is_the_chain_with_labels() {
     let world = World::new(&prob_world::service(LONG_RUN));
@@ -3846,7 +3989,7 @@ fn a_long_run_fraction_product_is_the_chain_with_labels() {
         let edges = product.outgoing(state);
         assert_eq!(total(edges), ratio(1, 1), "state {state:?}");
         let key = &product.states[state.index()];
-        assert!(key.monitor.is_none() && key.accumulator.is_none());
+        assert!(key.monitor.is_none() && key.accumulator.is_none() && key.pending.is_none());
     }
     // The chain cycles through Idle: some state is labelled and some is not.
     let idle = product.labels.iter().filter(|label| label[0]).count();
@@ -4435,7 +4578,7 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
     let model = prob_world::process(BINDINGS);
     let world = World::with_object_initials(
         &model,
-        &["p"],
+        &["p", "q"],
         &[
             serde_json::json!({"done": {"boolean": true}}),
             serde_json::json!({"done": {"boolean": true}}),
@@ -4481,12 +4624,10 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
 #[trace("FR-203-AC-26")]
 #[test]
 fn exact_reachability_accepts_all_product_initial_roots() {
-    let claims = format!(
-        "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin {{ probability >= 0.9 [ eventually holds(true) ] }}\n\
-         probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin {{ probability <= 0.1 [ eventually holds(false) ] }}\n\
-         probabilistic Failing using inf on M over (p: M::Proc) under every scheduler on origin {{ probability >= 0.9 [ eventually holds(false) ] }}"
-    );
-    let model = prob_world::process_coin2(&claims);
+    let claims = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.9 [ eventually holds(true) ] }\n\
+         probabilistic Upper using inf on M over (p: M::Proc) under every scheduler on origin { probability <= 0.1 [ eventually holds(false) ] }\n\
+         probabilistic Failing using inf on M over (p: M::Proc) under every scheduler on origin { probability >= 0.9 [ eventually holds(false) ] }";
+    let model = prob_world::process_coin2(claims);
     let world = World::with_object_initials(
         &model,
         &["p", "q"],
@@ -4560,7 +4701,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         .expect("both bindings are admitted");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -4659,7 +4800,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
         .expect("both bindings admit");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("initial key")
@@ -4686,7 +4827,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
 
 /// FR-203-AC-24: a finite minimum root can prove a lower expected-reward
 /// bound even when another admitted root has positive-infinite expectation.
-#[trace("FR-203-AC-24")]
+#[trace("FR-203-AC-24", "FR-201-AC-45", "FSpec-FR-412-AC-45")]
 #[test]
 fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
     let claim = "probabilistic Lower using inf on M over (p: M::Proc) under every scheduler on origin { expected accumulate cost until holds(p.done) >= rational(0, 1) }";
@@ -4749,7 +4890,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         )
         .expect("the admitted instance has a reference");
     let mut roots = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -4861,7 +5002,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
     let binding = claim_binding(&system, world.claim("Upper")).expect("the binding admits");
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let mut roots = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -4965,9 +5106,10 @@ fn exact_unbounded_keys_keep_none_and_a_state_budget_keeps_only_complete_keys() 
 /// monitor into EN-5's bounded product. A raw model self-cycle at the first
 /// loss therefore has a distinct remaining-horizon key, while the exact
 /// eventual and always values match their independent finite-horizon cases.
-#[trace("TC-631", "FR-196-AC-17")]
+#[trace("TC-631", "FR-196-AC-17", "FR-196-AC-9")]
 #[test]
 fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
+    use base64::Engine as _;
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
     use fsl_foundation::RequestIndex;
     use fsl_replay::{ModelCheckLimits, ProofBasis, TerminalValue};
@@ -5096,6 +5238,140 @@ fn bounded_event_position_formulas_use_formula_keys_and_exact_extrema() {
     assert_eq!(exact_value(&eventual, "WithinTwo"), ratio(3, 4));
     assert_eq!(exact_value(&always, "Minimum"), ratio(1, 4));
     assert_eq!(exact_value(&always, "Maximum"), ratio(3, 4));
+
+    let record = analyze_items(
+        &engines,
+        vec![exact_probabilistic_item(
+            RequestIndex::new(0),
+            eventual.request("WithinTwo", ModelCheckLimits::default()),
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let certificate = record
+        .terminal()
+        .expect("the bounded exact document settles")
+        .exact_certificate_document()
+        .expect("the checker accepts the formula-key document");
+    let original: serde_json::Value =
+        serde_json::from_slice(certificate).expect("canonical formula document");
+    let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &ExactProbLimits::default(),
+        fsl_replay::AccountingLimits::default().0,
+    );
+    let claim = eventual.claim("WithinTwo");
+    let identity = claim_identity(claim).expect("claim identity");
+    let checked = |document: &serde_json::Value| {
+        eventual
+            .checker()
+            .check_document(
+            eventual.package.graph().probabilistic_model().claims(),
+            &identity,
+            &serde_json::to_vec(document).expect("canonical document bytes"),
+            limits,
+            &Cancel::new(),
+        )
+    };
+    let sort_value_rows = |document: &mut serde_json::Value| {
+        document["values"]
+            .as_array_mut()
+            .unwrap()
+            .sort_by(|left, right| {
+                base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(left["state"].as_str().unwrap())
+                    .unwrap()
+                    .cmp(
+                        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                            .decode(right["state"].as_str().unwrap())
+                            .unwrap(),
+                    )
+            });
+    };
+    let formula_row = original["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| {
+            let key = serde_json::from_slice::<serde_json::Value>(
+                &base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(row["state"].as_str().unwrap())
+                    .unwrap(),
+            )
+            .unwrap();
+            key[5][0] == "formula"
+        })
+        .expect("a canonical formula monitor key");
+    let original_key = serde_json::from_slice::<serde_json::Value>(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(formula_row["state"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    for name in ["invalid monitor index", "foreign formula context"] {
+        let mut forged = original.clone();
+        let row = forged["values"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|row| row["state"] == formula_row["state"])
+            .unwrap();
+        let mut key = original_key.clone();
+        if name == "invalid monitor index" {
+            key[5][1][2] = serde_json::json!(["state-index", "999999"]);
+        } else {
+            let context = key[5][1][1].as_array_mut().expect("four context parts");
+            assert_eq!(context.len(), 4);
+            context[0] = serde_json::json!("foreign-formula-context");
+        }
+        row["state"] = serde_json::json!(base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(serde_json::to_vec(&key).expect("canonical forged key")));
+        sort_value_rows(&mut forged);
+        fsl_replay::reset_product_key_membership_checks();
+        let result = checked(&forged);
+        assert!(
+            matches!(
+                &result,
+                Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(
+                    fsl_replay::ProbabilityCertificateRejection {
+                        rule: fsl_replay::ProbabilityCertificateRule::Malformed,
+                        at: fsl_replay::ProbabilityCertificateLocus::Member("values"),
+                    }
+                ))
+            ),
+            "{name} is not a member of the independently reconstructed formula product: {result:?}"
+        );
+        assert_eq!(
+            fsl_replay::product_key_membership_checks(),
+            0,
+            "{name} refuses before certificate membership"
+        );
+    }
+    let mut wrong_alternative = original.clone();
+    let row = wrong_alternative["values"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["state"] == formula_row["state"])
+        .unwrap();
+    let mut key = original_key;
+    key[5] = serde_json::json!(["measure", null, "inactive"]);
+    row["state"] = serde_json::json!(base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .encode(serde_json::to_vec(&key).expect("canonical wrong-alternative key")));
+    sort_value_rows(&mut wrong_alternative);
+    let result = checked(&wrong_alternative);
+    assert!(
+        matches!(
+            &result,
+            Ok(fsl_replay::ExactProbabilityCertificateCheck::Rejected(
+                fsl_replay::ProbabilityCertificateRejection {
+                    rule: fsl_replay::ProbabilityCertificateRule::Malformed,
+                    at: fsl_replay::ProbabilityCertificateLocus::Member("values"),
+                }
+            ))
+        ),
+        "a measure control cannot stand in for the checked formula monitor: {result:?}"
+    );
 }
 
 /// Observe the real relation and full-target construction boundaries, rather
@@ -5740,7 +6016,8 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
         );
 
         let initial = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("one initial state");

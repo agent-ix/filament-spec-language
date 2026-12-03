@@ -495,6 +495,8 @@ fn run_execute(
         &ObjectEnvironment::default(),
         &backends,
         &PrepareLimits::default(),
+        None,
+        None,
         cancel,
     );
     Ok(Report::Document(Box::new(OutcomeDocument::from_run(
@@ -758,6 +760,7 @@ fn run_analyze(
                 items: vec![subject.work(item)?],
                 provision: subject.provision(),
                 certification: Default::default(),
+                invocation: None,
             };
             let limits = AnalyzeLimits {
                 accounting: parameters.accounting,

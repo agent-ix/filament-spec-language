@@ -9,8 +9,9 @@
 //! four spaces per level, a comma after every field) and the hexadecimal
 //! forms of their values (`{:x?}`, `{:X?}`).
 
-use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::Cell;
 use core::fmt;
 use ix_trace_rs::implements;
 
@@ -77,6 +78,66 @@ enum Pending<'a, N> {
     Node(N, usize),
 }
 
+enum DebugRadix {
+    Decimal,
+    Lower,
+    Upper,
+}
+
+struct FlagProbe(Cell<u32>);
+
+impl fmt::Debug for FlagProbe {
+    #[implements("FR-356-AC-11")]
+    #[allow(
+        deprecated,
+        reason = "flags is the stable accessor for debug radix; its bit positions are discovered by standard formatting probes"
+    )]
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.set(f.flags());
+        Ok(())
+    }
+}
+
+impl DebugRadix {
+    /// Infer only the debug-radix flags from the public formatter API,
+    /// without depending on their private bit positions. Pretty leaves
+    /// need a separate formatter so their lines can be indented.
+    #[implements("FR-356-AC-11")]
+    #[allow(
+        deprecated,
+        reason = "Formatter::flags is stable; dedicated debug-radix getters require unstable formatting_options"
+    )]
+    fn of(f: &fmt::Formatter<'_>) -> Result<Self, fmt::Error> {
+        let probe = FlagProbe(Cell::new(0));
+        let mut sink = String::new();
+        fmt::write(&mut sink, format_args!("{probe:?}"))?;
+        let plain = probe.0.get();
+        fmt::write(&mut sink, format_args!("{probe:x?}"))?;
+        let lower = probe.0.get() ^ plain;
+        fmt::write(&mut sink, format_args!("{probe:X?}"))?;
+        let upper = probe.0.get() ^ plain;
+        let flags = f.flags();
+        Ok(if flags & lower != 0 {
+            Self::Lower
+        } else if flags & upper != 0 {
+            Self::Upper
+        } else {
+            Self::Decimal
+        })
+    }
+
+    #[implements("FR-356-AC-11")]
+    fn pretty(&self, value: &dyn fmt::Debug) -> Result<String, fmt::Error> {
+        let mut text = String::new();
+        match self {
+            Self::Decimal => fmt::write(&mut text, format_args!("{value:#?}"))?,
+            Self::Lower => fmt::write(&mut text, format_args!("{value:#x?}"))?,
+            Self::Upper => fmt::write(&mut text, format_args!("{value:#X?}"))?,
+        }
+        Ok(text)
+    }
+}
+
 /// Write `root` in its derived `Debug` form, `describe` giving each node.
 ///
 /// # Errors
@@ -89,6 +150,11 @@ pub fn debug_tree<'a, N>(
     mut describe: impl FnMut(N) -> DebugNode<'a, N>,
 ) -> fmt::Result {
     let pretty = f.alternate();
+    let radix = if pretty {
+        DebugRadix::of(f)?
+    } else {
+        DebugRadix::Decimal
+    };
     let mut pending = Vec::from([Pending::Node(root, 0)]);
     while let Some(next) = pending.pop() {
         match next {
@@ -115,7 +181,7 @@ pub fn debug_tree<'a, N>(
                 if pretty {
                     // The value's own alternate form, each further line
                     // indented to this level.
-                    let text = format!("{value:#?}");
+                    let text = radix.pretty(value)?;
                     for (at, line) in text.split('\n').enumerate() {
                         if at > 0 {
                             f.write_str("\n")?;
@@ -191,6 +257,7 @@ pub fn debug_tree<'a, N>(
 #[cfg(test)]
 mod tests {
     use alloc::boxed::Box;
+    use alloc::format;
     use alloc::string::String;
     use alloc::vec;
     use ix_trace_rs::trace;
@@ -263,6 +330,113 @@ mod tests {
         assert_eq!(format!("{hand:#?}"), format!("{mirror:#?}"));
         assert_eq!(format!("{hand:x?}"), format!("{mirror:x?}"));
         assert_eq!(format!("{hand:X?}"), format!("{mirror:X?}"));
+        assert_eq!(format!("{hand:#x?}"), format!("{mirror:#x?}"));
+        assert_eq!(format!("{hand:#X?}"), format!("{mirror:#X?}"));
+    }
+
+    struct Multiline(u32);
+
+    impl fmt::Debug for Multiline {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("start\n\n")?;
+            fmt::Debug::fmt(&self.0, f)?;
+            f.write_str("\nend\n")
+        }
+    }
+
+    #[derive(Debug)]
+    struct LeafRecord {
+        value: Multiline,
+        children: Vec<LeafRecord>,
+    }
+
+    struct LeafHand<'a>(&'a LeafRecord);
+
+    impl fmt::Debug for LeafHand<'_> {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            debug_tree(f, self.0, |node| {
+                DebugNode::record(
+                    "LeafRecord",
+                    [
+                        ("value", DebugField::Value(&node.value)),
+                        (
+                            "children",
+                            DebugField::Nodes(node.children.iter().collect()),
+                        ),
+                    ],
+                )
+            })
+        }
+    }
+
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn multiline_custom_leaves_keep_debug_radix_and_derived_indentation() {
+        let mirror = LeafRecord {
+            value: Multiline(0xabcdef),
+            children: vec![LeafRecord {
+                value: Multiline(0x123abc),
+                children: vec![],
+            }],
+        };
+        let hand = LeafHand(&mirror);
+        assert_eq!(format!("{hand:?}"), format!("{mirror:?}"));
+        assert_eq!(format!("{hand:#?}"), format!("{mirror:#?}"));
+        assert_eq!(format!("{hand:x?}"), format!("{mirror:x?}"));
+        assert_eq!(format!("{hand:X?}"), format!("{mirror:X?}"));
+        assert_eq!(format!("{hand:#x?}"), format!("{mirror:#x?}"));
+        assert_eq!(format!("{hand:#X?}"), format!("{mirror:#X?}"));
+        assert!(format!("{hand:#x?}").contains("0xabcdef"));
+        assert!(format!("{hand:#X?}").contains("0xABCDEF"));
+    }
+
+    struct RefusedLeaf;
+
+    impl fmt::Debug for RefusedLeaf {
+        fn fmt(&self, _: &mut fmt::Formatter<'_>) -> fmt::Result {
+            Err(fmt::Error)
+        }
+    }
+
+    struct RefusedTree;
+
+    impl fmt::Debug for RefusedTree {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            debug_tree(f, (), |()| {
+                DebugNode::record(
+                    "RefusedTree",
+                    [("value", DebugField::<()>::Value(&RefusedLeaf))],
+                )
+            })
+        }
+    }
+
+    struct RefusedSink;
+
+    impl fmt::Write for RefusedSink {
+        fn write_str(&mut self, _: &str) -> fmt::Result {
+            Err(fmt::Error)
+        }
+    }
+
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn leaf_and_output_errors_propagate_in_all_debug_modes() {
+        let refused = RefusedTree;
+        let mirror = sample();
+        let hand = Hand(&mirror);
+        macro_rules! refused_modes {
+            ($pattern:literal) => {
+                assert!(fmt::write(&mut String::new(), format_args!($pattern, refused)).is_err());
+                assert!(fmt::write(&mut RefusedSink, format_args!($pattern, hand)).is_err());
+            };
+        }
+        refused_modes!("{:?}");
+        refused_modes!("{:#?}");
+        refused_modes!("{:x?}");
+        refused_modes!("{:X?}");
+        refused_modes!("{:#x?}");
+        refused_modes!("{:#X?}");
     }
 
     /// A tree 100,000 deep is written on a 512 KiB stack.
