@@ -51,6 +51,7 @@ fn unavailable_quire_extraction_is_not_a_successful_empty_list() {
 
 #[test]
 #[trace("FR-030-AC-6", "FR-355-AC-10")]
+#[trace("FSpec-FR-154-AC-55")]
 fn filament_fences_preserve_authored_identity_and_obsolete_tags_refuse() {
     let prefix = "# Ω original\n\n## Invariants\n\n";
     let valid = "### authored\n\n```filament\n  true\n```\n";

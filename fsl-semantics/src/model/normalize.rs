@@ -4578,7 +4578,7 @@ mod tests {
         assert!(details.iter().any(|detail| detail.contains("A, C, B")));
     }
 
-    #[trace("FR-366-AC-12")]
+    #[trace("FR-366-AC-12", "FSpec-FR-154-AC-54")]
     #[test]
     fn public_normalization_refuses_invalid_clause_languages_before_classification() {
         use crate::model::domain_package::OriginalDeclaration;
