@@ -1709,7 +1709,19 @@ fn native_compensation_publication_retains_earliest_registration_and_window_occu
     assert_eq!(windows[1]["witness"], json!([3]));
     assert_eq!(windows[1]["verdict"], "satisfied");
     assert_eq!(item["record"]["obligations"], item["obligations"]);
-    assert_eq!(item["replay"]["reproduced"], true);
+    let mut payload = recording;
+    payload
+        .as_object_mut()
+        .expect("recording object")
+        .remove("identity");
+    let assessment = assess_recording(&crate::fill::package(&body), payload.to_string().as_bytes())
+        .expect("same actual assessment before publication");
+    assert_eq!(item["global"]["label"], assessment.global.label);
+    assert_eq!(item["global"]["complete"], assessment.global.complete);
+    assert_eq!(
+        item["counterexample"]["trace_position"],
+        json!(assessment.trace_position)
+    );
 }
 
 #[trace("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
