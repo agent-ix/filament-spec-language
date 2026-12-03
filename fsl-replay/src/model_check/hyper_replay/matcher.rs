@@ -313,7 +313,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-487-AC-5")]
+    #[trace("FR-487-AC-5", "FR-172-AC-10")]
     fn own_package_match_preserves_pending_before_malformed_label_arity() {
         let unit = fixture("a.step.op = b.step.op");
         let clause = unit.package.graph().hyper_clauses()[0].evaluator_view();

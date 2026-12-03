@@ -3869,6 +3869,7 @@ fn decode_timed_windows(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-201-AC-54")]
 fn decode(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -4052,6 +4053,7 @@ fn decode(
 /// A Schedule is supplied syntax here; enabledness is checked against the
 /// independently reconstructed choices in `check_optimum_document`.
 #[ix_trace_rs::string_edge]
+#[implements("FR-201-AC-54")]
 fn reset_policy_action(text: &str) -> Result<crate::ProductAction, ProbabilityDocumentError> {
     let malformed = || ProbabilityDocumentError::MalformedMember("policy");
     let value: serde_json::Value = serde_json::from_str(text).map_err(|_| malformed())?;
@@ -4512,6 +4514,7 @@ struct OptimumCheckContext<'a, 's> {
     meter: &'a mut filament_exact::Meter,
 }
 
+#[implements("FR-201-AC-54")]
 fn check_optimum_document(
     context: OptimumCheckContext<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
