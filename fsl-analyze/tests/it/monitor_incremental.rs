@@ -2849,6 +2849,7 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
 #[test]
 #[trace("FR-194-AC-3", "FR-194-AC-9")]
 fn aggregate_cache_work_keeps_an_already_undefined_reading() {
+    let mut changed = Vec::new();
     for (profile, clock, ages, kind, binding) in [
         (
             "e",
@@ -2902,7 +2903,8 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
                     at: 0,
                     cause: spine::TemporalUndefinedCause::InsufficientData {
                         count: 0,
-                        min_count: 1
+                        min_count: 1,
+                        ..
                     }
                 })
             ),
@@ -2914,12 +2916,20 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             ..UNLIMITED
         };
         let limited = run(&open);
-        assert_eq!(
-            members(&limited.report),
-            members(&full.report),
-            "{clock}: cache work cannot replace the first undefined atom"
+        eprintln!(
+            "{clock}: total work {}, limit {}, limited {:?}",
+            work(&full.report.usage),
+            open.limits.accounting.work_units,
+            limited.report.disposition
         );
+        if members(&limited.report) != members(&full.report) {
+            changed.push(clock);
+        }
     }
+    assert!(
+        changed.is_empty(),
+        "cache work replaced the first undefined atom: {changed:?}"
+    );
 }
 
 /// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1
