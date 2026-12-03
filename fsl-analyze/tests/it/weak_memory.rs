@@ -2543,8 +2543,8 @@ fn tso_steps_carry_store_buffer_footprints() {
     }
     for bound in [0, exact - 1] {
         let denied = system.reported_with_identity(
-            step.transition.clone(),
-            &state,
+            sx.clone(),
+            &stored,
             IdentityLimits { input_bytes: bound },
         );
         let Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(

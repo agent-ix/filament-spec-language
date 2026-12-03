@@ -2496,6 +2496,49 @@ mod family_incomplete_call_wire_tests {
     }
 
     #[test]
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
+        use crate::spine::TemporalTraceRefusal;
+        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::LimitExceeded;
+        let cases = [
+            (
+                EncodingRefusal::Limit(LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    9,
+                    10,
+                )),
+                "stage_limit_exceeded",
+                "input-bytes-exceeded",
+                serde_json::json!({"kind":"input-bytes-exceeded", "bound":"9", "actual":"10", "setting":"identity.input_bytes"}),
+            ),
+            (
+                EncodingRefusal::Allocation { requested: 4096 },
+                "resource_exhausted",
+                "allocation-failed",
+                serde_json::json!({"requested":"4096"}),
+            ),
+        ];
+        for (error, code, cause, fields) in cases {
+            let bytes = write_clause_run_result(&report(ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::Encoding(error),
+            )))
+            .expect("a resource refusal writes");
+            let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
+            assert_eq!(value["refusal"]["code"], code);
+            assert_eq!(value["refusal"]["cause"], cause);
+            assert_eq!(value["refusal"]["fields"], fields);
+            assert!(
+                matches!(
+                    read_native_run_result(&bytes),
+                    Ok(NativeRunResult::Clause(_))
+                ),
+                "the strict native reader accepts the refusal record"
+            );
+        }
+    }
+
+    #[test]
     #[trace("FR-090-AC-27")]
     fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
         let cause = SemanticIncomplete {
