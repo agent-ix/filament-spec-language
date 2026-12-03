@@ -396,6 +396,67 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
         ));
     }
     assert_eq!(session.checkpoint().unwrap(), saved);
+
+    let finite_world = super::world();
+    let mut finite = finite_world
+        .open(&["Reaches"], MonitorTraceKind::Finite, None, 1)
+        .unwrap();
+    let level = super::text(2);
+    finite.step(super::sample(&level), &Cancel::new()).unwrap();
+    let valid = finite.checkpoint().unwrap();
+    let original: serde_json::Value = serde_json::from_slice(valid.as_bytes()).unwrap();
+    let open = || MonitorOpen {
+        clauses: clauses(&["Reaches"]),
+        kind: MonitorTraceKind::Finite,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        packages: &finite_world.packages,
+        sources: &finite_world.sources,
+        temporal_selections: &finite_world.selections,
+    };
+    let restored = MonitorSession::resume(
+        finite_world.unit.package(),
+        &valid,
+        open(),
+        &limits(1),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(
+        restored.finish(&Cancel::new()).unwrap().records[0].verdict,
+        MonitorVerdict::Tested
+    );
+    for altered in [
+        {
+            let mut v = original.clone();
+            v["clauses"][0]["reading"]["horizon"] = serde_json::json!("0");
+            v
+        },
+        {
+            let mut v = original.clone();
+            v["clauses"][0]["reading"]["through"] = serde_json::Value::Null;
+            v
+        },
+        {
+            let mut v = original.clone();
+            v["clauses"][0]["reading"]["through"] = serde_json::json!("1/3");
+            v
+        },
+    ] {
+        let invalid = MonitorState::from_bytes(serde_json::to_vec(&altered).unwrap());
+        assert!(matches!(
+            MonitorSession::resume(
+                finite_world.unit.package(),
+                &invalid,
+                open(),
+                &limits(1),
+                &Cancel::new()
+            ),
+            Err(StageFailure::Refused(MonitorRefusal::State { .. }))
+        ));
+    }
 }
 
 #[test]

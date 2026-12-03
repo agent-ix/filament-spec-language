@@ -380,14 +380,23 @@ fn reading_json(reading: &DecidingReading) -> Json {
 }
 
 #[implements("FR-643-AC-4")]
-fn reading_from(value: &Json) -> Result<DecidingReading, Failure> {
+fn reading_from(value: &Json, kind: MonitorTraceKind) -> Result<DecidingReading, Failure> {
     let basis = serde_json::from_value(value["basis"].clone()).map_err(|_| state_mismatch())?;
+    let horizon = match kind {
+        MonitorTraceKind::Timed => {
+            MonitorStamp::timed(value["horizon"].as_str().ok_or_else(state_mismatch)?)
+                .map_err(|_| state_mismatch())?
+        }
+        MonitorTraceKind::Finite | MonitorTraceKind::Progressed | MonitorTraceKind::Timestamped => {
+            if value.get("through").is_some() {
+                return Err(state_mismatch());
+            }
+            MonitorStamp::Tick(value["horizon"].as_u64().ok_or_else(state_mismatch)?)
+        }
+    };
     Ok(DecidingReading {
         basis,
-        horizon: match &value["horizon"] {
-            Json::String(text) => MonitorStamp::timed(text).map_err(|_| state_mismatch())?,
-            value => MonitorStamp::Tick(value.as_u64().ok_or_else(state_mismatch)?),
-        },
+        horizon,
         position: match &value["position"] {
             Json::Null => None,
             position => Some(position.as_u64().ok_or_else(state_mismatch)?),
@@ -1782,7 +1791,7 @@ impl<'a> MonitorSession<'a> {
                 Some("decided") => {
                     let bytes = saved["decided_state"].as_str().ok_or_else(state_mismatch)?;
                     let decided = restore(bytes)?;
-                    let reading = reading_from(&saved["reading"])?;
+                    let reading = reading_from(&saved["reading"], session.request.kind)?;
                     if timed {
                         let (last, through) = decided.timed_bounds().ok_or_else(state_mismatch)?;
                         let horizon = reading.through.or(last).ok_or_else(state_mismatch)?;
