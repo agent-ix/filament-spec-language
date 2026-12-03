@@ -1405,6 +1405,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     /// integer still owns a native allocation. Keep that copy at the actual
     /// Attribute read so its reservation and failure retain the read's source
     /// location. `None` and non-integer projections retain shared behavior.
+    #[implements("FR-262-AC-14")]
     fn project_with_native_integer_copy(
         &mut self,
         slot: &FieldValue,
@@ -3198,6 +3199,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     #[implements("FR-1040-AC-10")]
     #[implements("FR-755-AC-2")]
     #[implements("FR-107-AC-21", "FR-107-AC-23")]
+    #[implements("FR-262-AC-14")]
     fn eval(&mut self, node: N) -> Result<(), Halt> {
         if matches!(node.kind(), NodeKind::Case { .. }) {
             if let Some(observation) = self.consequent_observer() {
