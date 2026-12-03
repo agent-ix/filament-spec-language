@@ -28,7 +28,7 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
          unit s : Time = rational(1, 1);
          unit ms : Time = rational(1, 1000) * s;
          time C dense unit ms;
-         function huge using m(c: C::Call): Integer pure { c.heap }",
+         function huge using m(c: Reference<C::Call>): Integer pure { deref(c).heap }",
     )
     .unwrap_or_else(|refusals| {
         panic!(
