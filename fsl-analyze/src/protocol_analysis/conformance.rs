@@ -2028,6 +2028,8 @@ fn obligation_outputs(
         .map(|mut obligation| {
             if obligation.obligation.kind == "causal-edge" {
                 obligation.obligation.kind = "causal-order".to_owned();
+            } else if obligation.obligation.kind == "join" {
+                obligation.obligation.kind = "control".to_owned();
             }
             fsl_replay::ConformanceObligationOutput {
                 obligation: serde_json::to_value(obligation.obligation)
