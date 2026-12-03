@@ -29,7 +29,7 @@ fn event_unit(body: &str) -> String {
 fn request_with_body(body: &str, chain: &[(&str, Option<&str>)]) -> ClauseRunRequest {
     let (mut request, _) = no_cycle_request(chain);
     // Assign the source rather than destructure it: `ClauseRunSource` is
-    // `#[non_exhaustive]` and gains a variant under `quire-extraction`, so a
+    // `#[non_exhaustive]` and gains a variant under `filament-extraction`, so a
     // pattern is irrefutable in one build and refutable in the other.
     let text = event_unit(body);
     request.source = ClauseRunSource::Program {

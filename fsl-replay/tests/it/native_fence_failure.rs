@@ -3,7 +3,7 @@
 //! and `OutcomeDocument::from_native_fence_failure` projects each arm of it as
 //! one `check` document that carries no items.
 
-#![cfg(feature = "quire-extraction")]
+#![cfg(feature = "filament-extraction")]
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::{Category, InternalFault};

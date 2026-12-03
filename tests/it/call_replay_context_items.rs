@@ -29,9 +29,10 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// at the member's index and that item's real proof bounds, is an application
 /// item: it builds, replays the application claim and settles
 /// `inconclusive` with `replay-parity` (`x + 1` completes at `x = 9`).
-#[trace("TC-1173", "FR-404-AC-2")]
+#[trace("TC-1173", "FR-404-AC-2", "FR-071-AC-33")]
 #[test]
 fn a_members_item_bounds_build_a_request_that_replays() {
+    let invocation = invocation_ref("q-call");
     let call = Call {
         clocks: Default::default(),
         wire_arguments: Vec::new(),
@@ -55,8 +56,8 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
-        invocation_ref("source"),
-        invocation_ref("product"),
+        invocation.clone(),
+        invocation.clone(),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -118,16 +119,21 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         wire.replay_target.occurrence_key.as_ref(),
         Some(member.occurrence())
     );
+    assert_eq!(wire.invocation.as_ref(), Some(&invocation));
+    assert_eq!(wire.source_invocation.as_ref(), Some(&invocation));
     let replayed = replay(wire, ReplayLimits::default());
     let record = TerminalRecord::from_plugin_counterexample(
         member.request_index(),
         plugin.clone(),
         &replayed,
     );
-    assert!(matches!(
-        record.value(),
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-    ));
+    assert!(
+        matches!(
+            record.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+        ),
+        "member replay settles its actual outcome: {record:?}; replay: {replayed:?}"
+    );
     assert_eq!(record.backend(), Some(&plugin));
 }
 

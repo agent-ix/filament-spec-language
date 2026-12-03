@@ -64,7 +64,6 @@ pub(crate) use document::instances::{
 };
 pub(crate) use document::ModelKeyScope;
 pub use document::*;
-pub(crate) use document::{clock_constraints, is_model_state_key};
 pub use source::*;
 #[cfg(feature = "test-support")]
 pub use subject::PhaseProbe;

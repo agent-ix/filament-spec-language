@@ -241,6 +241,12 @@ evaluates it; it is not discarded and it is not shape-checked only.
 
 ## Acceptance Criteria
 
+For AC-12, equal checked facts do not imply equal authored byte ranges. Source
+regions in `source_map`, declaration regions and the `region` member of each
+`checked_term_data.use_locations` row SHALL select the actual expression in
+each input. All other checked-term members, including each consuming-use
+root, slot, application, visit and relative location, remain equal.
+
 | ID | Criteria | Verification |
 |----|----------|--------------|
 | FR-103-AC-1 | The ConfigVersion domain package (TC-458 fixture: object type `ConfigVersion` with `versionNumber: VersionNumber` bound to `Int[0, 1000]` and optional `parent: ConfigVersion`, population `config_history` over `ConfigVersion` with extent `closed`, and operation `attemptUpdate` with no parameters, result `Boolean` and frame `modifies [ConfigVersion/versionNumber]`) admits. The assembled `Config::ConfigVersion` has fields `versionNumber: Int[0, 1000]` and `parent: Option<Reference<Config::ConfigVersion>>`, and operation `attemptUpdate` with no parameters, result `Boolean` and an effect whose `modifies` is exactly the `versionNumber` field key. FR-056's `value-type/v1` scalar reader is verified end to end through `admit_unit`/`PackageDeclarations::assemble` by a dedicated bound-scalar fixture (`fsl-semantics/tests/it/model_operations.rs::bound_integer_value_type_admits_and_assembles`), and the shared `ConfigVersion` fixture this row's own tests use declares `versionNumber` as that same bound `VersionNumber` scalar. | Test |

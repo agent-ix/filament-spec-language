@@ -38,8 +38,11 @@ units, and the edited envelopes FR-170-AC-3 and AC-4 name.
 7. Over a timed subject, from source and from package bytes, replay an
    envelope with no timed reading, and one with a zone reading and no zone
    certificate.
-8. Replay from source with a `digital-clocks` reading of a timed subject with a
-   strict guard, and from package bytes with a `digital-clocks` reading.
+8. On both source and package routes, replay with a `digital-clocks`
+   reading over a closed timed subject: an empty witness for a predicate
+   that is always true and an empty trap for a predicate that is always
+   false. Repeat over subjects with strict `<` and `>` guard constraints, using witness,
+   trap, undefined and path-pair evidence forms.
 9. Write two state-graph envelopes with equal evidence over a universe and
    its reverse; replay one over the proved subject, and, from source and from
    package bytes, over the reversed universe, over no initial state and with
@@ -63,4 +66,7 @@ Tag the tests `#[trace("TC-595", "FR-170-AC-n")]`.
   first target node.
 - Step 9: the subject parts differ; the proved subject replays; every other
   replay refuses naming `obligation_identity`.
-- Steps 7 and 8: each refuses `stale_dependency`/`content-mismatch`.
+- Step 7: each refuses `stale_dependency`/`content-mismatch`.
+- Step 8: the closed subject's witness and trap reproduce on both routes;
+  every strict-subject case refuses `stale_dependency`/`content-mismatch`
+  before reading the evidence form and settles no result.

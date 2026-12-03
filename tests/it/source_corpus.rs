@@ -46,6 +46,7 @@ struct Actual {
     code: Option<String>,
     cause: Option<String>,
     result: Option<Value>,
+    analyze_document: Option<Value>,
 }
 
 /// An area without a corpus directory is skipped until its ticket adds it.
@@ -65,6 +66,13 @@ fn corpus_root() -> PathBuf {
 }
 
 pub(super) fn run_directory(directory: &Path) -> Result<String, String> {
+    run_directory_observing(directory, |_, _| {})
+}
+
+fn run_directory_observing(
+    directory: &Path,
+    mut observe: impl FnMut(&str, &Actual),
+) -> Result<String, String> {
     let entries = std::fs::read_dir(directory)
         .map_err(|error| format!("{}: cannot read corpus area: {error}", directory.display()))?;
     let mut programs = BTreeSet::new();
@@ -166,6 +174,7 @@ pub(super) fn run_directory(directory: &Path) -> Result<String, String> {
                 continue;
             }
         };
+        observe(&stem, &actual);
         let mismatch = mismatch(&program_path, &expected, &actual);
         if let Some(mismatch) = mismatch {
             failures.push(mismatch);
@@ -392,6 +401,7 @@ fn execute_request(
                             })
                             .or_else(|| outcome.filter(|outcome| outcome.get("kind").is_some()))
                             .cloned(),
+                        analyze_document: (format == "native-analyze/1").then_some(value),
                     })
                 }
                 Err(error) => {
@@ -424,6 +434,7 @@ fn execute_request(
                         code: None,
                         cause: None,
                         result: None,
+                        analyze_document: None,
                     })
                 }
                 Err(error) => {
@@ -577,6 +588,7 @@ fn execute_compile(program: &Path, expected: &Expectation) -> Result<Actual, Str
                 code: None,
                 cause: None,
                 result: None,
+                analyze_document: None,
             })
         }
         Err(error) => {
@@ -612,6 +624,7 @@ fn actual_error(
             .and_then(string_member)
             .map(str::to_owned),
         result: None,
+        analyze_document: None,
     })
 }
 
@@ -1659,8 +1672,30 @@ fn corpus_temporal() {
 }
 
 #[test]
+#[trace("FR-620-AC-17")]
 fn corpus_protocol() {
-    run_area("protocol");
+    let mut checked_deadlock = false;
+    let report = run_directory_observing(&corpus_root().join("protocol"), |stem, actual| {
+        if stem == "staged-saga-deadlock-free" {
+            checked_deadlock = true;
+            let document = actual
+                .analyze_document
+                .as_ref()
+                .expect("the admitted protocol request returns its analyze document");
+            let item = document["items"]
+                .as_array()
+                .and_then(|items| items.first())
+                .expect("the selected protocol deadlock item is retained");
+            assert_eq!(item["claim_name"], "PartFlow", "{document}");
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "unbounded-extent",
+                "{document}"
+            );
+        }
+    })
+    .unwrap_or_else(|error| panic!("{error}"));
+    assert!(checked_deadlock, "the deadlock corpus case was executed");
+    println!("{report}");
     families::assert_families("protocol", families::PROTOCOL_FAMILIES);
     families::assert_flips("protocol", families::PROTOCOL_FLIPS);
 }
@@ -2064,6 +2099,7 @@ fn corpus_runner_detects_missing_lifecycle_fields() {
         code: None,
         cause: None,
         result: None,
+        analyze_document: None,
     };
     let mismatch =
         mismatch_of(&expected, &actual).expect("members the outcome does not carry are a mismatch");

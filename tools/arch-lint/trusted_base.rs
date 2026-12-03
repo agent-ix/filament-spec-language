@@ -18,8 +18,24 @@ use ix_trace_rs::implements;
 
 pub(crate) mod data;
 mod index;
+mod route_rules;
 mod scan;
 mod subject;
+
+/// One semantic rule owner and the split entry points that must call it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RouteRule {
+    /// Stable semantic rule or rule-set identity.
+    pub(crate) id: &'static str,
+    /// The one canonical function that owns the rule.
+    pub(crate) owner: &'static str,
+    /// Source entries, including separately callable checked-source entries.
+    pub(crate) source: &'static [&'static str],
+    /// Package entries for the same rule.
+    pub(crate) package: &'static [&'static str],
+    /// Producers applying that same admission, when any exist.
+    pub(crate) producer: &'static [&'static str],
+}
 
 #[cfg(test)]
 mod spec;
@@ -167,6 +183,8 @@ pub(crate) struct Policy {
     pub(crate) subjects: &'static [Subject],
     /// Rules over the functions a row records.
     pub(crate) named_from: &'static [NamedFrom],
+    /// Canonical owners of rules served through split source/package entries.
+    pub(crate) route_rules: &'static [RouteRule],
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -746,12 +764,16 @@ impl Check<'_> {
         "FR-1051-AC-10",
         "FR-1051-AC-23"
     )]
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn run(&self) -> Outcome {
         let mut outcome = Outcome {
             errors: self.class_errors(),
             ..Outcome::default()
         };
         outcome.errors.extend(self.data_errors());
+        let (rule_findings, rule_errors) = self.route_rule_results();
+        outcome.findings.extend(rule_findings);
+        outcome.errors.extend(rule_errors);
         let (guards, subject_errors) = self.subject_results();
         outcome.findings.extend(guards);
         outcome.errors.extend(subject_errors);

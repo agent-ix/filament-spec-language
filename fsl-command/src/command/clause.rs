@@ -52,7 +52,7 @@ pub(super) fn read(
     )
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 pub(super) fn read_extracted(
     intake: &mut Intake<'_>,
     request: &wire::Request,

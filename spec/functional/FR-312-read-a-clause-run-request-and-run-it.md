@@ -141,7 +141,7 @@ package and dependency inputs.
 - If a `1-draft` request carries more than one of `call`, `clause` and
   `items` (FR-651), or none, then the reader SHALL refuse `invalid-request`
   at stage `request`.
-- When `fsl-replay` is built with `quire-extraction` and the request's
+- When `fsl-replay` is built with `filament-extraction` and the request's
   `program` carries `extraction`, the reader SHALL decode `extraction` and
   `clauses`, check the request's mode, build and validate the clause-only
   Quire context, extract the body through FR-030 and put the extracted
@@ -247,7 +247,7 @@ not replace the existing trace tags.
 | FR-312-AC-12 | The reader accepts FR-652's `context` selection. `value_invariants` and FR-651 population-selection requests are admitted through the supported `items` form; either selection placed in a `clause` request refuses `invalid-request` at stage `request`, naming the member. | Test (TC-891) |
 | FR-312-AC-13 | In a `clause` request, an unknown member, duplicate member, or positional record array refuses `invalid-request` at stage `request`, naming the offending member or position; no `ClauseRunRequest` is returned. | Test (TC-891) |
 | FR-312-AC-14 | A request carrying more than one of `call`, `clause` and `items`, or carrying none of them, refuses `invalid-request` at stage `request` before any run; a request carrying exactly one supported form proceeds to that form's reader. | Test (TC-891) |
-| FR-312-AC-15 | With `quire-extraction` enabled, the reader decodes a valid program `extraction` and its clauses, checks the mode and context, and puts the extracted source in `ClauseRunRequest.unit`; with the feature disabled, the same `extraction` member is refused as unknown. | Test (TC-891) |
+| FR-312-AC-15 | With `filament-extraction` enabled, the reader decodes a valid program `extraction` and its clauses, checks the mode and context, and puts the extracted source in `ClauseRunRequest.unit`; with the feature disabled, the same `extraction` member is refused as unknown. | Test (TC-891) |
 | FR-312-AC-16 | A selection with no variant, multiple variants, or a variant whose member set is not the allowed closed set refuses `invalid-request` at stage `request`, naming the variant or member; a selection naming an observation key absent from `observations` refuses at the same stage, naming that key. | Test (TC-891) |
 | FR-312-AC-17 | For a clause selection, a post snapshot, an unrecognized document format or observation role, a missing required member, or a role-forbidden member refuses `invalid-request` at stage `request` before `run_clause`; the refusal names `observation` for an unsupported document or role and the offending member for a member defect. | Test (TC-891) |
 | FR-312-AC-18 | For a temporal selection, a trace key naming an invocation or non-current observation, a trace kind outside FR-641's kinds, or a kind missing a required member refuses `invalid-request` at stage `request`, naming `trace` or the missing member. Each trace key must name a current snapshot document. | Test (TC-1160) |

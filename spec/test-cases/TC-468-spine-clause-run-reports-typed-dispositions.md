@@ -35,8 +35,8 @@ Build `ClauseRunRequest`s from FR-108's fixtures, in memory.
    and through FR-100's, and compare; FR-100's internal failures (the kernel
    `CheckedInvariant` and a `CallFailure::Fault`) among them.
 6. In `fsl-replay`'s tests, built with
-   `cargo test -p fsl-replay --features quire-extraction` (the root crate has
-   no `quire-extraction` feature): extract a Markdown document whose one
+   `cargo test -p fsl-replay --features filament-extraction` (the root crate has
+   no `filament-extraction` feature): extract a Markdown document whose one
    selected fence holds the step 1 unit through `fsl_source::extract`, and
    run healthy-parent, violating-parent and missing-model with that
    extracted source as the unit; then healthy-parent with the same unit

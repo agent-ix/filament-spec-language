@@ -1946,6 +1946,25 @@ pub fn expression_locus(
 /// input (a package read, the command line, a wire document) must check the
 /// bounds at its own admission before it calls.
 pub trait CheckedPackageEvaluation: family::sealed::Sealed {
+    /// Evaluate one exact aggregate consuming component in the original frame.
+    /// An absent optional filter is `None`.
+    ///
+    /// # Errors
+    /// The original expression call, exact-use or native allowance refusal.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, TemporalUseFailure>;
     /// Call the named function: `function.call`, then its body. Refused
     /// `InputRefusal::UnknownFunction` for a name `function` finds
     /// but whose `callable_by_name` is `false` -- the same refusal an
@@ -3267,6 +3286,80 @@ pub(super) fn evaluate_source_clause_with_observation_using_allocation(
 }
 
 impl CheckedPackageEvaluation for CheckedPackage {
+    #[implements("FR-531-AC-76")]
+    fn evaluate_aggregate_component(
+        &self,
+        key: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, TemporalUseFailure> {
+        let clause = match context {
+            Some((claim, _)) => source_clause_for_use(self.graph(), key, claim)?,
+            None => source_clause(self.graph(), key)?,
+        };
+        use fsl_package::CheckedUseLocationSlot as Slot;
+        let ordinal = match slot {
+            Slot::AggregateThreshold { formula_ordinal }
+            | Slot::AggregateValue { formula_ordinal }
+            | Slot::AggregateFilter { formula_ordinal }
+            | Slot::AggregatePredicate { formula_ordinal } => *formula_ordinal,
+            _ => {
+                return Err(CallFailure::Fault(InternalFault::new(
+                    "FR-940",
+                    "aggregate-component-selected",
+                ))
+                .into())
+            }
+        };
+        let position = usize::try_from(ordinal).map_err(|_| {
+            CallFailure::Fault(InternalFault::new("FR-940", "aggregate-position-fits"))
+        })?;
+        let expressions = clause
+            .aggregate_conditions(fsl_semantics::source::FormulaNodeId::from_arena_index(
+                position,
+            ))
+            .ok_or_else(|| {
+                CallFailure::Fault(InternalFault::new(
+                    "FR-940",
+                    "aggregate-conditions-retained",
+                ))
+            })?;
+        let expression = match slot {
+            Slot::AggregateThreshold { .. } => Some(expressions.threshold),
+            Slot::AggregateValue { .. } => expressions.value,
+            Slot::AggregateFilter { .. } => expressions.filter,
+            Slot::AggregatePredicate { .. } => expressions.predicate,
+            _ => None,
+        };
+        let Some(expression) = expression else {
+            if matches!(slot, Slot::AggregateFilter { .. }) {
+                return Ok(None);
+            }
+            return Err(CallFailure::Fault(InternalFault::new(
+                "FR-940",
+                "aggregate-expression-present",
+            ))
+            .into());
+        };
+        evaluate_checked_state_predicate(
+            self,
+            Some(expression.0),
+            expression.1,
+            objects,
+            holds_bindings(clause, over, captures),
+            None,
+            meter,
+        )
+        .map(Some)
+        .map_err(|fault| CallFailure::Fault(fault).into())
+    }
     fn call(
         &self,
         function: &QualifiedName,

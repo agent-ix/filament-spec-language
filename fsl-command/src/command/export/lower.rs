@@ -15,7 +15,8 @@ mod temporal;
 mod tree;
 
 use self::temporal::{ClauseLow, ClauseRead, Extra, FairLow, FairRead};
-use self::tree::{render, ExprId, Exprs, Piece, E};
+pub(super) use self::tree::{render, Piece};
+use self::tree::{ExprId, Exprs, E};
 use super::map::PopulationBound;
 use super::map::{mangle, Graph};
 use super::request::Target;
@@ -1219,7 +1220,7 @@ fn node_id_text(graph: &Graph<'_>, position: usize) -> Lower<String> {
         .map_err(|_| refusal("checked package", "a node id does not spell"))
 }
 
-fn source_region(graph: &Graph<'_>, position: usize) -> Option<(String, u64, u64)> {
+pub(super) fn source_region(graph: &Graph<'_>, position: usize) -> Option<(String, u64, u64)> {
     let id = &graph.node(position).node_id;
     graph
         .package
@@ -1236,7 +1237,8 @@ fn source_region(graph: &Graph<'_>, position: usize) -> Option<(String, u64, u64
         })
 }
 
-fn comment(graph: &Graph<'_>, position: usize, target: Target) -> Lower<String> {
+#[implements("FSpec-FR-814-AC-6")]
+pub(super) fn comment(graph: &Graph<'_>, position: usize, target: Target) -> Lower<String> {
     let marker = if target == Target::Tla { "\\*" } else { "--" };
     let region = source_region(graph, position).map_or_else(
         || "none".to_owned(),
@@ -2176,6 +2178,7 @@ fn tla(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<Extra> {
 
 // ---- Lean 4 --------------------------------------------------------------
 
+#[implements("FSpec-FR-812-AC-6")]
 fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
     let target = Target::Lean;
     let objects = input.objects;
@@ -2438,7 +2441,7 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
         format!("structure State where\n{}", state_fields.join("\n")),
         None,
     ));
-    let well_typed: Vec<String> = objects
+    let mut well_typed: Vec<String> = objects
         .iter()
         .flat_map(|object| {
             let v = object.variable();
@@ -2448,6 +2451,26 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
             ]
         })
         .collect();
+    for object in objects {
+        for bound in input
+            .population_bounds
+            .iter()
+            .filter(|bound| bound.population == object.population)
+        {
+            let name = mangle("b_", &bound.label);
+            out.push(define_at_region(
+                object.node,
+                name.clone(),
+                format!(
+                    "def {name} (s : State) : Prop :=\n  s.{}.length <= {}",
+                    object.variable(),
+                    bound.maximum
+                ),
+                bound.source_region.clone(),
+            ));
+            well_typed.push(format!("{name} s"));
+        }
+    }
     out.push(define(
         input.first,
         None,

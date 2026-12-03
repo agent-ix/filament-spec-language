@@ -1177,6 +1177,65 @@ const SOURCE_CHECKED_FORM: &str = "needs-source-checked-form";
 const OPERATION_TABLE: &str = "needs-operation-table";
 
 impl CheckedPackageEvaluation for BarePackage<'_> {
+    #[implements("FR-531-AC-76")]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, super::TemporalUseFailure> {
+        let world = self.world().map_err(|failure| refusal(self, failure))?;
+        let term = match context {
+            Some((claim, budget)) => {
+                if claim.node() != clause {
+                    return Err(CallFailure::Fault(InternalFault::new(
+                        "FR-940",
+                        "consuming-claim-matches-clause",
+                    ))
+                    .into());
+                }
+                self.project_aggregate_component_for_use(claim, slot, budget)
+                    .map_err(|failure| match failure {
+                        fsl_package::BareUseProjectionRefusal::Selection(failure) => {
+                            super::TemporalUseFailure::Call(refusal(self, failure))
+                        }
+                        fsl_package::BareUseProjectionRefusal::Use(failure) => {
+                            super::TemporalUseFailure::Use(failure)
+                        }
+                    })?
+            }
+            None => self
+                .project_aggregate_component(clause, slot)
+                .map_err(|failure| refusal(self, failure))?,
+        };
+        let Some(term) = term else {
+            return Ok(None);
+        };
+        let arguments = clause_arguments(&term, &over, captures)?;
+        let reads = std::collections::BTreeMap::new();
+        Machine::with_world(
+            World::Bytes(&world),
+            objects,
+            None,
+            Some(&reads),
+            meter,
+            &[],
+        )
+        .run(
+            ReaderNode::root(term.projection()),
+            term.projection().frame_slots(),
+            arguments,
+        )
+        .map(Some)
+        .map_err(|fault| super::TemporalUseFailure::Call(CallFailure::Fault(fault)))
+    }
     fn call(
         &self,
         function: &QualifiedName,

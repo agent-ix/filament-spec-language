@@ -46,8 +46,8 @@ all under `ParentOrder` with self `child`.
    `package_id` set to the `package_id` spine `compile` emits for the unit,
    and compare.
 5. In `fsl-replay`'s integration tests, built with
-   `cargo test -p fsl-replay --features quire-extraction` (the root crate has
-   no `quire-extraction` feature), take each of the 18 cases' units from the
+   `cargo test -p fsl-replay --features filament-extraction` (the root crate has
+   no `filament-extraction` feature), take each of the 18 cases' units from the
    same case catalog, embed each in a `rules.md` fence, extract it through `fsl-source`, and run the extracted
    source. Independently compile the extracted body's bytes under its body
    identity with a direct `spine::compile` call.

@@ -130,12 +130,7 @@ fn compile(declarations: &str) -> CheckedUnit {
 fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     let packages =
         fsl_semantics::model::intake::package_input([document.as_slice()]).expect("model intake");
-    let source_text = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         model Config = {PACKAGE:?};\n\
-         {declarations}\n"
-    );
+    let source_text = source_text(declarations);
     let source = SourceIdentity::new("test", "dispatch");
     let cancel = Cancel::new();
     let limits = SpineLimits::default();
@@ -167,6 +162,15 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     .map_err(failure)
     .expect("source checks")
     .into_value()
+}
+
+fn source_text(declarations: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model Config = {PACKAGE:?};\n\
+         {declarations}\n"
+    )
 }
 
 fn optional_parameter_model() -> Vec<u8> {
@@ -543,9 +547,37 @@ fn an_omitted_optional_parameter_matches_an_explicit_absent_call() {
         omitted_wire["semantic_graph"]["nodes"], explicit_wire["semantic_graph"]["nodes"],
         "both calls lower to the same semantic graph"
     );
+    let mut checked_data = Vec::new();
+    for (wire, argument) in [(&omitted_wire, ""), (&explicit_wire, "absent")] {
+        let text = source_text(&optional_note_source(argument));
+        let mut data = wire["checked_term_data"].clone();
+        let rows = data["use_locations"]
+            .as_array_mut()
+            .expect("the equality and call retain their consuming-use rows");
+        assert_eq!(rows.len(), 2, "the equality and call each retain one row");
+        for (row, expression) in rows.iter_mut().zip([
+            format!("self.note({argument}) = 1"),
+            format!("self.note({argument})"),
+        ]) {
+            let start = text
+                .find(&expression)
+                .expect("original authored expression");
+            assert_eq!(
+                row["region"],
+                json!({"source": {"authority": "test", "identity": "dispatch"},
+                    "start": start, "end": start + expression.len()}),
+                "the consuming use selects its own original authored expression"
+            );
+            row.as_object_mut()
+                .expect("consuming-use row")
+                .remove("region")
+                .expect("the separately checked authored region");
+        }
+        checked_data.push(data);
+    }
     assert_eq!(
-        omitted_wire["checked_term_data"], explicit_wire["checked_term_data"],
-        "both calls produce the same checked term data"
+        checked_data[0], checked_data[1],
+        "every checked fact agrees; only separately verified authored regions differ"
     );
     let dispatch_calls: Vec<_> = omitted_wire["semantic_graph"]["nodes"]
         .as_array()

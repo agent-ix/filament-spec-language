@@ -3347,10 +3347,10 @@ impl From<&CallIncomplete> for ResultLimit {
 /// payload. `artifacts` is always written as an empty array.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OutcomeDocument {
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     native_fences: Option<crate::spine::NativeFenceReport>,
-    #[cfg(feature = "quire-extraction")]
-    quire_fences: Option<crate::spine::FenceReport>,
+    #[cfg(feature = "filament-extraction")]
+    filament_fences: Option<crate::spine::FenceReport>,
     format: &'static str,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
@@ -3571,15 +3571,15 @@ impl Serialize for OutcomeDocument {
         if let Some(requirements) = &self.requirements {
             document.serialize_field("items", &requirements.entries)?;
         } else {
-            #[cfg(feature = "quire-extraction")]
-            if let Some(report) = &self.quire_fences {
+            #[cfg(feature = "filament-extraction")]
+            if let Some(report) = &self.filament_fences {
                 document.serialize_field("items", &report.fences)?;
             } else if let Some(report) = &self.native_fences {
                 document.serialize_field("items", &report.fences)?;
             } else {
                 document.serialize_field("items", &self.items)?;
             }
-            #[cfg(not(feature = "quire-extraction"))]
+            #[cfg(not(feature = "filament-extraction"))]
             document.serialize_field("items", &self.items)?;
         }
         document.serialize_field("diagnostics", &self.diagnostics)?;
@@ -3612,7 +3612,7 @@ impl OutcomeDocument {
     }
 
     /// One check document carrying an independent result for every native fence.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     pub fn from_native_fences(report: &crate::spine::NativeFenceReport) -> Self {
         let category =
             Category::most_severe(report.fences.iter().map(|fence| fence.category.exit_code()))
@@ -3628,8 +3628,8 @@ impl OutcomeDocument {
         document
     }
 
-    /// One Check-stage document carrying every Quire fence result (FR-355).
-    #[cfg(feature = "quire-extraction")]
+    /// One Check-stage document carrying every Filament fence result (FR-355).
+    #[cfg(feature = "filament-extraction")]
     #[implements(
         "FR-355-AC-1",
         "FR-355-AC-2",
@@ -3639,7 +3639,7 @@ impl OutcomeDocument {
         "FR-355-AC-6",
         "FR-355-AC-8"
     )]
-    pub fn from_quire_fences(report: &crate::spine::FenceReport) -> Self {
+    pub fn from_filament_fences(report: &crate::spine::FenceReport) -> Self {
         let category =
             Category::most_severe(report.fences.iter().map(|fence| fence.category.exit_code()))
                 .and_then(|worst| {
@@ -3650,15 +3650,15 @@ impl OutcomeDocument {
                 })
                 .map_or(Category::Success, |fence| fence.category);
         let mut document = Self::new(Operation::CheckFences, Some(OutcomeStage::S3), category);
-        document.quire_fences = Some(report.clone());
+        document.filament_fences = Some(report.clone());
         document
     }
 
-    /// A whole-inventory Quire fence operation stopped before its report.
-    #[cfg(feature = "quire-extraction")]
+    /// A whole-inventory Filament fence operation stopped before its report.
+    #[cfg(feature = "filament-extraction")]
     #[implements("FR-355-AC-7")]
-    pub fn from_quire_fence_failure(
-        failure: &StageFailure<crate::spine::QuireFenceCheckCause>,
+    pub fn from_filament_fence_failure(
+        failure: &StageFailure<crate::spine::FilamentFenceCheckCause>,
     ) -> Self {
         match failure {
             StageFailure::Refused(cause) => Self::new(
@@ -3698,7 +3698,7 @@ impl OutcomeDocument {
     /// The document of a native-fence check that failed as a whole, before or
     /// instead of reporting any fence: extraction refusal, a limit, cancellation
     /// or an internal fault. It carries no items.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     pub fn from_native_fence_failure(
         failure: &StageFailure<crate::spine::FenceCheckCause>,
     ) -> Self {
@@ -3753,10 +3753,10 @@ impl OutcomeDocument {
     /// outcome's `category`, and no items, diagnostics or artifacts.
     pub fn new(operation: Operation, last_stage: Option<OutcomeStage>, category: Category) -> Self {
         Self {
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             native_fences: None,
-            #[cfg(feature = "quire-extraction")]
-            quire_fences: None,
+            #[cfg(feature = "filament-extraction")]
+            filament_fences: None,
             format: OUTCOME_FORMAT,
             operation,
             last_stage,
@@ -3812,10 +3812,10 @@ impl OutcomeDocument {
     /// This document with one entry per requested item, in request order.
     #[must_use]
     pub fn with_items(mut self, items: Vec<OutcomeItem>) -> Self {
-        #[cfg(feature = "quire-extraction")]
+        #[cfg(feature = "filament-extraction")]
         {
             self.native_fences = None;
-            self.quire_fences = None;
+            self.filament_fences = None;
         }
         self.items = items;
         self
@@ -3908,7 +3908,7 @@ impl OutcomeDocument {
     }
 
     /// Native fence check items, when this is a Markdown check document.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     pub fn native_fences(&self) -> Option<&crate::spine::NativeFenceReport> {
         self.native_fences.as_ref()
     }

@@ -54,13 +54,13 @@ test asserts what its criterion states, the exact `message` string and
    directory, adding one member at a time.
 10. Make each call of FR-1047-AC-14 in an empty directory, changing the
     program request one way at a time.
-11. In a build with `quire-extraction`, make each call of FR-1047-AC-15.
+11. In a build with `filament-extraction`, make each call of FR-1047-AC-15.
 12. Make each call of FR-1047-AC-16, the `native-rule-model/1` model cases
     among them, and those over AC-15's request in a build with
-    `quire-extraction`.
+    `filament-extraction`.
 13. In an empty directory, make each export call of FR-1047-AC-17, adding one
     run member at a time under each export selection, then the library
-    `integer_division`, `check_mode` and (in a `quire-extraction` build)
+    `integer_division`, `check_mode` and (in a `filament-extraction` build)
     `program.clauses` requests, a `check_mode` of the wrong value, the
     unknown-member requests beside `check_mode`, `output`, `call` and
     `sources` under each selection, and the present-`export` request.
