@@ -82,8 +82,14 @@ fn complete_source_locks(
     candidate: &mut CandidateBudget<'_>,
     cancel: &Cancel,
 ) -> Result<(), Failure> {
-    candidate.reserve(source.product.states.len())?;
-    let mut observed = vec![false; source.product.states.len()];
+    let count = source.product.states.len();
+    let mut observed = Vec::new();
+    {
+        let mut admission = candidate.admission();
+        kernel::reserve_source_capacity(&mut admission, &mut observed, count)?;
+        kernel::source_collection_work(&mut admission, Some(count))?;
+    }
+    observed.resize(count, false);
     for component in accepting {
         for state in component {
             crate::exact_probabilistic::charge_refinement_work(&mut candidate.meter, cancel)?;

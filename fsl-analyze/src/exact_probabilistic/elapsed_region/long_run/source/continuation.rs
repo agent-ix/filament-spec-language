@@ -639,9 +639,9 @@ mod tests {
                 reserve_capacity(&mut admission, &mut locks, old_capacity - 1).unwrap();
                 assert!(matches!(
                     reserve_capacity(&mut admission, &mut locks, old_capacity),
-                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                    Err(ProbabilityDocumentError::Limit {
                         limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
-                    })) if bound == paid && actual == paid + u64::try_from(
+                    }) if bound == paid && actual == paid + u64::try_from(
                         old_capacity.saturating_mul(2).max(old_capacity + 1)
                             * std::mem::size_of::<ProbStateId>()
                     ).unwrap()

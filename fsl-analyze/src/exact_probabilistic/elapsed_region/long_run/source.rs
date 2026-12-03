@@ -126,34 +126,34 @@ fn capacity_request(
 }
 
 #[implements("FR-204-AC-45")]
-fn reserve_capacity<T>(
+pub(crate) fn reserve_capacity<T>(
     admission: &mut ProbabilityKeyAdmission<'_>,
     values: &mut Vec<T>,
     additional: usize,
-) -> Result<(), Error> {
+) -> Result<(), ProbabilityDocumentError> {
     admission
         .work(1)
-        .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
     let mut reserve = |bytes| capacity_request(admission, bytes);
     let result = DigitalBuilder::reserve_source_capacity_with(
         values,
         additional,
         &mut Some((&mut reserve, &mut |error| error)),
     );
-    result.map_err(|error| Error::Document(admission.refusal(error)))
+    result.map_err(|error| admission.refusal(error))
 }
 
 #[implements("FR-204-AC-45")]
-fn collection_work(
+pub(crate) fn collection_work(
     admission: &mut ProbabilityKeyAdmission<'_>,
     units: Option<usize>,
-) -> Result<(), Error> {
+) -> Result<(), ProbabilityDocumentError> {
     let units = units
         .and_then(|units| u64::try_from(units).ok())
-        .ok_or_else(|| Error::Document(admission.refusal(ModelKeyError::SizeOverflow)))?;
+        .ok_or_else(|| admission.refusal(ModelKeyError::SizeOverflow))?;
     admission
         .work(units)
-        .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
+        .map_err(|_| admission.refusal(ModelKeyError::Denied))
 }
 
 /// Original timed subject and its already-derived source grid.
@@ -569,7 +569,7 @@ where
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), Error> {
-        reserve_capacity(admission, values, additional)
+        reserve_capacity(admission, values, additional).map_err(Error::Document)
     }
 
     #[implements("FR-204-AC-45")]
@@ -595,7 +595,7 @@ where
         admission: &mut ProbabilityKeyAdmission<'_>,
         units: Option<usize>,
     ) -> Result<(), Error> {
-        collection_work(admission, units)
+        collection_work(admission, units).map_err(Error::Document)
     }
 
     #[implements("FR-204-AC-45")]

@@ -432,12 +432,19 @@ fn prepare(
             }
             source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
             {
-                candidate.reserve(source.product.states.len())?;
-                let active = source
-                    .product
-                    .ids()
-                    .map(|state| source.active(state))
-                    .collect();
+                let mut active = Vec::new();
+                {
+                    let mut admission = candidate.admission();
+                    kernel::reserve_source_capacity(
+                        &mut admission,
+                        &mut active,
+                        source.product.states.len(),
+                    )?;
+                    for state in source.product.ids() {
+                        kernel::source_collection_work(&mut admission, Some(1))?;
+                        active.push(source.active(state));
+                    }
+                }
                 let can_activate = kernel::support_predecessors(
                     &source.product,
                     active,
