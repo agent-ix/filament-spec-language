@@ -4689,12 +4689,13 @@ impl Emitter<'_, '_, '_> {
                         return_data.ok_or_else(|| fault("jit-return-data-present"))?;
                     if same_group_tail {
                         let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
+                        let result = self.builder.ins().iconst(types::I64, 0);
                         self.builder.ins().return_call(
                             function_ref,
                             &[self.context, address, return_function, return_data],
                         );
                         self.terminated = true;
-                        return Ok((self.builder.ins().iconst(types::I64, 0), result_ty));
+                        return Ok((result, result_ty));
                     }
                     let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                     let call = self.builder.ins().call(
@@ -4715,11 +4716,12 @@ impl Emitter<'_, '_, '_> {
                 }
                 if tail_position && self.is_recursive_call(*function) {
                     let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
+                    let result = self.builder.ins().iconst(types::I64, 0);
                     self.builder
                         .ins()
                         .return_call(function_ref, &[self.context, address]);
                     self.terminated = true;
-                    return Ok((self.builder.ins().iconst(types::I64, 0), result_ty));
+                    return Ok((result, result_ty));
                 }
                 let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
                 let call = self

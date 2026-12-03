@@ -18,16 +18,16 @@ fn recursive_count_matches_interpreter() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let package = package_of(
-                "function count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else count(n - 1) + 1\
+                "function recursive_count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else recursive_count(n - 1) + 1\
                  }",
             );
-            let prepared = prepare(&package, &["count"]);
+            let prepared = prepare(&package, &["recursive_count"]);
             assert!(unsupported_names(&prepared).is_empty());
             for depth in [10, 10_000, 1_000_000] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "count", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "count", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
@@ -104,8 +104,9 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let package = package_of(
-                "function sum using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else sum(n - 1) + n\
+                "type Total = Integer;\
+                 function recursive_total using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+                 if n = 0 then 0 else recursive_total(n - 1) + n\
                  }\
                  function nested using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
                  if n = 0 then 0 else nested(n - 1) + n + 1\
@@ -123,16 +124,16 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                  if n = 0 then 0 else let values: Sequence<Integer>[1, 1] = sequence[collected(n - 1)] in size(values)\
                  }\
                  function queried using v(n: Int[0, 4]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else sum<Integer>(x in sequence[n]: queried(n - 1) + x)\
+                 if n = 0 then 0 else sum<Total>(x in sequence[n]: queried(n - 1) + x)\
                  }\
                  function folded using v(n: Int[0, 4]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else fold<Integer>(acc, x in sequence[n]: acc + folded(n - 1), identity: 0)\
+                 if n = 0 then 0 else fold<Total>(acc, x in sequence[n]: acc + folded(n - 1), identity: 0)\
                  }",
             );
             let prepared = prepare(
                 &package,
                 &[
-                    "sum",
+                    "recursive_total",
                     "nested",
                     "twice",
                     "negated",
@@ -145,8 +146,8 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
             assert!(unsupported_names(&prepared).is_empty());
             for depth in [10, 10_000, 1_000_000] {
                 let arguments = [int(depth)];
-                let expected = interpreted(&package, "sum", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "sum", &arguments, UNLIMITED);
+                let expected = interpreted(&package, "recursive_total", &arguments, UNLIMITED);
+                let actual = jitted(&prepared, "recursive_total", &arguments, UNLIMITED);
                 assert_eq!(actual.result, expected.result);
                 assert_eq!(actual.charges, expected.charges);
             }
@@ -195,18 +196,18 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
 #[test]
 fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     let package = package_of(
-        "function sum using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
-         if n = 0 then 0 else sum(n - 1) + n\
+        "function recursive_total using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+         if n = 0 then 0 else recursive_total(n - 1) + n\
          }",
     );
-    let prepared = prepare(&package, &["sum"]);
+    let prepared = prepare(&package, &["recursive_total"]);
     let arguments = [int(32)];
-    let work = interpreted_work_units(&package, "sum", &arguments);
+    let work = interpreted_work_units(&package, "recursive_total", &arguments);
     for budget in [work, work - 1] {
         let mut limits = UNLIMITED;
         limits.work_units = budget;
-        let expected = interpreted(&package, "sum", &arguments, limits);
-        let actual = jitted(&prepared, "sum", &arguments, limits);
+        let expected = interpreted(&package, "recursive_total", &arguments, limits);
+        let actual = jitted(&prepared, "recursive_total", &arguments, limits);
         assert_eq!(actual.result, expected.result);
         assert_eq!(actual.charges, expected.charges);
     }
@@ -216,7 +217,7 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     let mut pre_cancel_run =
         SuppliedRun::new(SuppliedLimits::default(), pre_cancel.clone()).expect("a run");
     let stopped_before_growth = prepared.call(
-        &crate::common::name("sum"),
+        &crate::common::name("recursive_total"),
         &[int(32)],
         &Default::default(),
         &CallLimits {
@@ -256,7 +257,7 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
     });
     let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
     let stopped = prepared.call(
-        &crate::common::name("sum"),
+        &crate::common::name("recursive_total"),
         &[int(1_000_000)],
         &Default::default(),
         &CallLimits {
@@ -274,7 +275,7 @@ fn recursive_sum_preserves_work_boundary_and_cleans_up_after_cancellation() {
         stopped,
         Err(CallFailure::Cancelled(CancelCause::Requested))
     ));
-    assert!(jitted(&prepared, "sum", &[int(4)], UNLIMITED)
+    assert!(jitted(&prepared, "recursive_total", &[int(4)], UNLIMITED)
         .result
         .contains("Ok"));
 }
