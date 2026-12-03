@@ -2687,12 +2687,21 @@ impl TerminalRecord {
         backend: BackendId,
         requested: usize,
     ) -> Self {
+        Self::allocation_failed_with_location(request_index, backend, requested, None)
+    }
+
+    /// Preserve a physical allocation failure's actual native point, when owned.
+    pub fn allocation_failed_with_location(
+        request_index: RequestIndex,
+        backend: BackendId,
+        requested: usize,
+        location: Option<&filament_semantic_value::location::ExpressionLocation>,
+    ) -> Self {
         Self::incomplete(request_index, backend, IncompleteCause::ResourceExhausted)
             .with_diagnostic(Some(fsl_foundation::diagnostic::ALLOCATION_FAILED))
-            .with_diagnostic_detail(serde_json::Map::from_iter([(
-                "requested".to_owned(),
-                serde_json::Value::String(requested.to_string()),
-            )]))
+            .with_diagnostic_detail(crate::outcome::native_allocation_details(
+                requested, location,
+            ))
     }
 
     /// Build a failed record with the producing backend identity.
@@ -3402,7 +3411,7 @@ mod tests {
             None
         );
     }
- /// V-8, cause only: an item the request writer disposed
+    /// V-8, cause only: an item the request writer disposed
     /// `PunctualInterval` maps to the `punctual-interval` cause with basis
     /// `unavailable` and category `unsupported`. No settlement path exists
     /// yet, so this backs no acceptance criterion.

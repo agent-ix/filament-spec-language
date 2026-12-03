@@ -629,7 +629,7 @@ fn apply_argument(
                     walk.visit(super::NativeCandidateEvent::Undetermined {
                         transition: &transition,
                         clause: &clause,
-                        outcome: &evaluation,
+                        outcome: evaluation,
                     })?;
                     continue;
                 }
@@ -2790,7 +2790,7 @@ impl Run<'_, '_, '_> {
                             self.walk.visit(super::NativeCandidateEvent::Undetermined {
                                 transition: self.transition,
                                 clause: &clause,
-                                outcome: &evaluation,
+                                outcome: evaluation,
                             })?;
                             continue;
                         }

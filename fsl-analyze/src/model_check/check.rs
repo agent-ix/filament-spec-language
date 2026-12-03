@@ -107,8 +107,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     check_package_protocol_bounds, check_protocol_bounds, live_instance_bound,
     visible as protocol_visible, AnchorName, Capacities, ClaimReads, DataRace, MemoryModel,
-    PackageProtocolProgram, ProtocolFairnessError, ProtocolRefusal, ProtocolState, ProtocolSystem,
-    ProtocolTransition, Sc, SubjectMemory, UnboundCapacity, WeakAccessShape,
+    PackageProtocolProgram, ProtocolFairnessError, ProtocolFootprintError, ProtocolRefusal,
+    ProtocolState, ProtocolSystem, ProtocolTransition, Sc, SubjectMemory, UnboundCapacity,
+    WeakAccessShape,
 };
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
@@ -2850,12 +2851,19 @@ where
             .map(|transition| {
                 self.system
                     .por_footprint(transition)
-                    .map_err(|_| ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
+                    .map_err(|original| match original {
+                        ProtocolFootprintError::Expansion(stop) => stop,
+                        ProtocolFootprintError::Model(_)
+                        | ProtocolFootprintError::PackageExpression(_)
+                        | ProtocolFootprintError::Refused(_)
+                        | ProtocolFootprintError::UnknownStep => ExpansionStop {
+                            allocation_requested: None,
+                            cause: CatalogCode::new(
+                                "runtime_invariant",
+                                "established-invariant-broken",
+                            ),
+                            limit: None,
+                        },
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;

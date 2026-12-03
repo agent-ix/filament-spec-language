@@ -213,7 +213,7 @@ impl<'a> PackageHyperSubject<'a> {
             cancel,
         ) {
             Ok(outcome) => outcome,
-            Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+            Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
         };
         let settled = fsl_replay::settle_package_hyper_check(
             &outcome,
@@ -328,7 +328,7 @@ impl<'a> PackageHyperSubject<'a> {
             cancel,
         ) {
             Ok(run) => run,
-            Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+            Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
         };
         let subjects = [ModelSubject {
             simulation,

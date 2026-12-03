@@ -4458,7 +4458,8 @@ pub(super) fn model_initial_state(
     system: &ModelSystem<'_>,
     product: &ProbProduct,
     start: crate::exact_probabilistic::ProbStateId,
-) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionStop> {
+) -> Result<Option<fsl_eval::simulation::model::ModelSimState>, fsl_eval::simulation::ExpansionStop>
+{
     let Some((index, _, _)) = product
         .initial
         .iter()
@@ -4741,7 +4742,10 @@ fn document_failure(error: ProbabilityDocumentError, subject: SubjectLimits<'_>)
         ),
         ProbabilityDocumentError::KeyEncoding(
             fsl_eval::simulation::EncodingRefusal::Allocation { requested },
-        ) => EngineReport::Refused(Refusal::Allocation(requested)),
+        ) => EngineReport::Refused(Refusal::Allocation {
+            requested,
+            location: None,
+        }),
         ProbabilityDocumentError::KeySizeOverflow => {
             EngineReport::Exact(Box::new(ExactReport::ResourceExhausted))
         }

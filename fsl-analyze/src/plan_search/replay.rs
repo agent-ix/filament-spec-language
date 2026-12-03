@@ -488,12 +488,12 @@ fn selected_outcome(
                     Control::Stop
                 }
                 original @ ClauseOutcome::Allocation { .. } => {
-                    failure = Some(PlanSearchError::NativeEvaluation(original.clone()));
+                    failure = Some(PlanSearchError::NativeEvaluation(original));
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(cause) => {
                     failure = Some(PlanSearchError::RuleStopped(
-                        super::RuleStop::FamilyIncomplete(cause.clone()),
+                        super::RuleStop::FamilyIncomplete(cause),
                     ));
                     Control::Stop
                 }

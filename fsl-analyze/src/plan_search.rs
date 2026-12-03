@@ -1651,7 +1651,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match &outcome {
+                    } => match outcome {
                         fsl_eval::simulation::model::ClauseOutcome::KernelUndefined(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyUndefined(_) => {
                             // A contract with no value is no disabled
@@ -1672,15 +1672,13 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }))
                         }
                         fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
-                            Err(Stop::Cause(family_incomplete_stop(outcome).expect(
+                            Err(Stop::Cause(family_incomplete_stop(&outcome).expect(
                                 "family-incomplete outcome maps to a semantic stop",
                             )))
                         }
                         original @ fsl_eval::simulation::model::ClauseOutcome::Allocation {
                             ..
-                        } => Err(Stop::Error(PlanSearchError::NativeEvaluation(
-                            original.clone(),
-                        ))),
+                        } => Err(Stop::Error(PlanSearchError::NativeEvaluation(original))),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::NotBoolean
@@ -1856,7 +1854,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                     Event::Disabled(_) => Ok(()),
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match &outcome {
+                    } => match outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             if self.undefined.is_none() {
                                 self.state_key(state).map(|key| {
@@ -1874,12 +1872,12 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }))
                         }
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
-                            family_incomplete_stop(outcome)
+                            family_incomplete_stop(&outcome)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
-                        original @ ClauseOutcome::Allocation { .. } => Err(Stop::Error(
-                            PlanSearchError::NativeEvaluation(original.clone()),
-                        )),
+                        original @ ClauseOutcome::Allocation { .. } => {
+                            Err(Stop::Error(PlanSearchError::NativeEvaluation(original)))
+                        }
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean

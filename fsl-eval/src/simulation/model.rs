@@ -1007,7 +1007,6 @@ struct Clauses {
 
 /// One boundary of the native relation's ordered, gated invocation walk.
 /// No expression meter is borrowed while the visitor is called.
-#[derive(Clone, Copy)]
 pub enum NativeCandidateEvent<'a> {
     /// Gate one logical operation/receiver/argument invocation before its
     /// preconditions or runtime post-state relation are evaluated.
@@ -1033,8 +1032,8 @@ pub enum NativeCandidateEvent<'a> {
         transition: &'a ModelTransition,
         /// The name of the contract clause that was not decided.
         clause: &'a str,
-        /// The closed native outcome classification.
-        outcome: &'a ClauseOutcome,
+        /// The original native outcome, transferred to the visitor.
+        outcome: ClauseOutcome,
     },
 }
 

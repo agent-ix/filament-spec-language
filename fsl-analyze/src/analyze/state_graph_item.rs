@@ -239,7 +239,7 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let settled = match check_and_settle_state_graph(request, cancel, replay) {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-            return EngineReport::Refused(model_refusal(&refusal));
+            return EngineReport::Refused(model_refusal(refusal));
         }
         Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
             return EngineReport::Refused(Refusal::Declined(

@@ -641,6 +641,7 @@ fn canonical<S: TransitionSystem>(
     match system.canonical_with_identity(&state, group, identity) {
         Some(result) => result,
         None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
+            allocation_requested: None,
             cause: NOT_OFFERED,
             limit: None,
         })),

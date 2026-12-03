@@ -158,7 +158,7 @@ pub(crate) fn actions_at(
                 transition,
                 clause,
                 outcome,
-            } => match &outcome {
+            } => match outcome {
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                     let state_key = system.state_key(
                         state,
@@ -180,7 +180,7 @@ pub(crate) fn actions_at(
                     Control::Stop
                 }
                 original @ ClauseOutcome::Allocation { .. } => {
-                    native_failure = Some(original.clone());
+                    native_failure = Some(original);
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {

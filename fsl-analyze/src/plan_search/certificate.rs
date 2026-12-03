@@ -533,7 +533,7 @@ pub(crate) fn check<R: PlanRules>(
                     },
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match &outcome {
+                    } => match outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             // No disabled invocation (ADR-018 UE-6).
                             denied = Some(PlanStopCause::ContractUndefined {
@@ -552,6 +552,12 @@ pub(crate) fn check<R: PlanRules>(
                         }
                         ClauseOutcome::FamilyIncomplete(_) => {
                             denied = super::family_incomplete_stop(&outcome);
+                            Control::Stop
+                        }
+                        original @ ClauseOutcome::Allocation { .. } => {
+                            denied = Some(PlanStopCause::NativeFailure(
+                                super::PlanSearchError::NativeEvaluation(original),
+                            ));
                             Control::Stop
                         }
                         ClauseOutcome::KernelRefused(_)

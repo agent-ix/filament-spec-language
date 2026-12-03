@@ -236,7 +236,10 @@ fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
 pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
     if let TimedSubjectRefusal::NotSimulated(refusal) = refusal {
         if let Some(requested) = refusal.allocation_requested() {
-            return Refusal::Allocation(requested);
+            return Refusal::Allocation {
+                requested,
+                location: None,
+            };
         }
     }
     match refusal {

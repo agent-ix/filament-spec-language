@@ -291,7 +291,7 @@ fn settle_model_item_inner(
             };
             EngineReport::Clause(Box::new(record), over, None, output)
         }
-        Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
+        Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
     }
 }
 
@@ -435,7 +435,7 @@ pub(super) fn settle_protocol_item(
                 });
             EngineReport::Protocol(Box::new(record), subject)
         }
-        Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
+        Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
     }
 }
 
@@ -467,7 +467,10 @@ pub fn statistical_item<'a>(
                     Ok(record) => EngineReport::Statistical(Box::new(record), transition),
                     Err(fsl_replay::statistical::UnsettledRefusal::NativeConstruction(stop)) => {
                         EngineReport::Refused(match stop.allocation_requested {
-                            Some(requested) => Refusal::Allocation(requested),
+                            Some(requested) => Refusal::Allocation {
+                                requested,
+                                location: None,
+                            },
                             None => Refusal::Failed(stop.cause),
                         })
                     }
@@ -1227,7 +1230,10 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
 pub(super) fn zone_refusal(refusal: &ZoneCheckRefusal) -> Refusal {
     match refusal {
         ZoneCheckRefusal::NativeConstruction(stop) => match stop.allocation_requested {
-            Some(requested) => Refusal::Allocation(requested),
+            Some(requested) => Refusal::Allocation {
+                requested,
+                location: None,
+            },
             None => Refusal::Failed(stop.cause),
         },
         ZoneCheckRefusal::RequiresBound(_) => Refusal::RequiresBound,
@@ -1405,7 +1411,16 @@ fn symmetry() -> Refusal {
 /// for a refusal whose own FR-272 code is `unsupported_construct` or
 /// `unsupported_projection`, `failed` for every other one.
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
-pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
+pub(super) fn model_refusal(refusal: ModelCheckRefusal) -> Refusal {
+    match refusal {
+        ModelCheckRefusal::AtomRefused(outcome @ ClauseOutcome::Allocation { .. }) => {
+            native_evaluation(outcome)
+        }
+        original => model_refusal_borrowed(&original),
+    }
+}
+
+fn model_refusal_borrowed(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::Protocol(ProtocolRefusal::InitialStop(stop)) => {
             native_construction(*stop)
@@ -1413,7 +1428,10 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
         ModelCheckRefusal::StateUnobservable(fsl_eval::simulation::ExpansionStop {
             allocation_requested: Some(requested),
             ..
-        }) => Refusal::Allocation(*requested),
+        }) => Refusal::Allocation {
+            requested: *requested,
+            location: None,
+        },
         ModelCheckRefusal::KeyConstruction(
             fsl_eval::simulation::model::ModelKeyError::Encoding(error),
         )
@@ -1470,9 +1488,6 @@ pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
                 (Some(code), Some(cause)) => Refusal::Failed(CatalogCode::new(code, cause)),
                 _ => Refusal::Failed(BROKEN),
             }
-        }
-        ModelCheckRefusal::AtomRefused(ClauseOutcome::Allocation { requested, .. }) => {
-            Refusal::Allocation(*requested)
         }
         ModelCheckRefusal::AtomRefused(ClauseOutcome::FamilyRefused(code)) => {
             Refusal::Failed(*code)
@@ -1606,7 +1621,10 @@ pub(super) fn statistical_refusal(
     use fsl_replay::statistical::StatisticalRefusal as R;
     EngineReport::Refused(match refusal {
         R::NativeConstruction(stop) => match stop.allocation_requested {
-            Some(requested) => Refusal::Allocation(requested),
+            Some(requested) => Refusal::Allocation {
+                requested,
+                location: None,
+            },
             None => Refusal::Failed(stop.cause),
         },
         R::Admission(failure) => admission(failure),
@@ -1669,7 +1687,7 @@ mod tests {
             1_000,
             1_001,
         );
-        let refusal = model_refusal(&ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(
+        let refusal = model_refusal(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(
             ClauseRootRefusal::Limit(limit),
         )));
         let Refusal::FailedWithDetail(code, detail) = refusal else {
@@ -1700,7 +1718,7 @@ mod tests {
             | Refusal::UnsupportedConstruct(_)
             | Refusal::Incomplete(_)
             | Refusal::SpillStorage(_)
-            | Refusal::Allocation(_)
+            | Refusal::Allocation { .. }
             | Refusal::Identity(_) => None,
         }
     }
@@ -1778,7 +1796,7 @@ mod tests {
     fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_code() {
         use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Refusal as Kernel};
 
-        let failed = |refusal: ModelCheckRefusal| match model_refusal(&refusal) {
+        let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
             Refusal::Failed(code) => code,
             _ => panic!("expected failed"),
         };
@@ -1834,11 +1852,11 @@ mod tests {
     #[trace("TC-763", "FR-281-AC-11")]
     #[test]
     fn model_refusals_are_unsupported_only_for_unsupported_codes() {
-        let unsupported = |refusal: ModelCheckRefusal| match model_refusal(&refusal) {
+        let unsupported = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
             Refusal::Unsupported(code) => Some(code.to_string()),
             _ => None,
         };
-        let failed = |refusal: ModelCheckRefusal| match model_refusal(&refusal) {
+        let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
             Refusal::Failed(code) => Some(code.to_string()),
             _ => None,
         };
@@ -1933,7 +1951,7 @@ mod tests {
             Some("invalid_runtime_input/invalid-value".to_owned())
         );
         assert!(matches!(
-            model_refusal(&ModelCheckRefusal::Admission(Box::new(
+            model_refusal(ModelCheckRefusal::Admission(Box::new(
                 AdmissionFailure::Refused(Box::new(record(
                     Code::InvalidRuntimeInput,
                     "wrong-role-mapping",
@@ -2024,7 +2042,7 @@ mod tests {
                     KeyRefusal::Canonical(error.clone()),
                 ))),
             ] {
-                let Refusal::Identity(actual) = model_refusal(&refusal) else {
+                let Refusal::Identity(actual) = model_refusal(refusal) else {
                     panic!("typed identity resource refusal")
                 };
                 assert_eq!(actual, error);
@@ -2037,7 +2055,10 @@ mod tests {
 #[implements("FR-262-AC-14")]
 pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> Refusal {
     match stop.allocation_requested {
-        Some(requested) => Refusal::Allocation(requested),
+        Some(requested) => Refusal::Allocation {
+            requested,
+            location: None,
+        },
         None => Refusal::Failed(stop.cause),
     }
 }
@@ -2045,9 +2066,13 @@ pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> 
 /// Preserve the original physical native clause failure at an engine boundary.
 pub(super) fn native_evaluation(outcome: fsl_eval::simulation::model::ClauseOutcome) -> Refusal {
     match outcome {
-        fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. } => {
-            Refusal::Allocation(requested)
-        }
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        } => Refusal::Allocation {
+            requested,
+            location,
+        },
         _ => Refusal::Failed(BROKEN),
     }
 }

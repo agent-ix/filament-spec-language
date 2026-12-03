@@ -165,7 +165,7 @@ pub(super) fn hyper_item<'a>(
                     cancel,
                 ) {
                     Ok(outcome) => outcome,
-                    Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+                    Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
                 };
                 // The certificate is checked over each alias's own model, as the
                 // engine built it.
@@ -301,7 +301,7 @@ fn single(
         cancel,
     ) {
         Ok(run) => run,
-        Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+        Err(refusal) => return EngineReport::Refused(model_refusal(refusal)),
     };
     let subjects = [ModelSubject {
         simulation: simulation.clone(),
@@ -593,7 +593,7 @@ fn run_relation(
     ) {
         Ok(outcome) => outcome,
         Err(ModelRelationRefusal::Model(refusal)) => {
-            return EngineReport::Refused(model_refusal(&refusal));
+            return EngineReport::Refused(model_refusal(refusal));
         }
         Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
     };

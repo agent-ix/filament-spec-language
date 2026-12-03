@@ -2598,13 +2598,8 @@ fn run_configured(
     };
     let prepared = prepare_run_with_overrides(path, limits, overrides)?;
     let sources = prepared.admitted_sources();
-    execute_prepared(
-        prepared,
-        &settle,
-        execution_backend,
-        execution_backends,
-    )
-    .map_err(|cause| Box::new(RunError { cause, sources }))
+    execute_prepared(prepared, &settle, execution_backend, execution_backends)
+        .map_err(|cause| Box::new(RunError { cause, sources }))
 }
 
 #[cfg(feature = "quire-extraction")]
@@ -6554,7 +6549,7 @@ mod tests {
         ));
     }
 
- /// FR-869: a raised `s1.input_bytes` raises check's source read
+    /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
     #[trace("TC-2457")]
@@ -6785,25 +6780,45 @@ mod host_allocation_tests {
     #[trace("FSpec-FR-330-AC-17", "FR-096-AC-24")]
     #[test]
     fn inspect_preserves_an_injected_package_reader_host_allocation_failure() {
-        let failure = CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::Envelope,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-                form: "package_bytes",
-            },
-            requested: 32,
-            consumed: 64,
-        };
-        let error =
-            checked_handoff::admit(CheckedPackageDispatchResult::HostAllocationFailed(failure))
-                .expect_err("injected reader failure must be surfaced");
-        let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
+        // Supplied native payloads: transport controls, not allocator injection.
+        for (stage, ordinal, form, requested, consumed, stage_name) in [
+            (
+                filament_contract_model::PackageReadStage::Envelope,
+                0,
+                "package_bytes",
+                32,
+                64,
+                "Envelope",
+            ),
+            (
+                filament_contract_model::PackageReadStage::Graph,
+                7,
+                "model_correspondence_node_ref_order",
+                128,
+                512,
+                "Graph",
+            ),
+        ] {
+            let failure = CheckedPackageHostAllocationFailed {
+                stage: stage,
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::PackageRead(stage, ordinal),
+                    form,
+                },
+                requested,
+                consumed,
+            };
+            let error =
+                checked_handoff::admit(CheckedPackageDispatchResult::HostAllocationFailed(failure))
+                    .expect_err("injected reader failure must be surfaced");
+            let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
 
-        assert_eq!(outcome.category(), Category::InternalFailure);
-        let diagnostic = &outcome.diagnostics()[0];
-        assert_eq!(diagnostic.code(), "runtime_invariant");
-        assert!(diagnostic.message().contains("Envelope"));
-        assert!(diagnostic.message().contains("32 bytes"));
+            assert_eq!(outcome.category(), Category::InternalFailure);
+            let diagnostic = &outcome.diagnostics()[0];
+            assert_eq!(diagnostic.code(), "runtime_invariant");
+            assert!(diagnostic.message().contains(stage_name));
+            assert!(diagnostic.message().contains(&format!("{requested} bytes")));
+        }
     }
 }
 

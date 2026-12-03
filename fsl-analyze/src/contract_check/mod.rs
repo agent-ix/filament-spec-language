@@ -584,7 +584,10 @@ pub fn contract_item<'a>(
                 )),
                 Err(ContractRefusal::Expansion(stop)) => {
                     EngineReport::Refused(match stop.allocation_requested {
-                        Some(requested) => Refusal::Allocation(requested),
+                        Some(requested) => Refusal::Allocation {
+                            requested,
+                            location: None,
+                        },
                         None => Refusal::Failed(stop.cause),
                     })
                 }
@@ -693,7 +696,10 @@ pub(crate) fn package_simulation_item<'a>(
                 )),
                 Err(ContractRefusal::Expansion(stop)) => {
                     EngineReport::Refused(match stop.allocation_requested {
-                        Some(requested) => Refusal::Allocation(requested),
+                        Some(requested) => Refusal::Allocation {
+                            requested,
+                            location: None,
+                        },
                         None => Refusal::Failed(stop.cause),
                     })
                 }
