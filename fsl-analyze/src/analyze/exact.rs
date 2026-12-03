@@ -56,7 +56,9 @@ use fsl_replay::{
     TimedProbabilityObjective, TimedProbabilityRoute,
 };
 use fsl_replay::{CertificateLocus, CertificateRule};
-use fsl_replay::{InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule};
+use fsl_replay::{
+    IncompleteCause, InconclusiveCause, ProbabilityCertificateLocus, ProbabilityCertificateRule,
+};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityWitnessError, ProbabilityWitnessPath,
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
@@ -1817,6 +1819,7 @@ fn run_timed(
 /// admitted model, the root's timed state, and its instance binding; this
 /// helper does not re-admit the source or choose activation mass.
 #[implements("FR-204-AC-57")]
+#[implements("FR-204-AC-59")]
 #[allow(
     clippy::too_many_arguments,
     reason = "each parameter is a distinct input of this one call; a bundling struct would only rename them"
@@ -1832,9 +1835,13 @@ pub(super) fn on_each_window_document(
     start: fsl_eval::simulation::model::TimedState,
     binding: (fsl_eval::model_subject::ModelInstance, ObjectReference),
 ) -> Result<(Vec<u8>, ProbabilityProductKey, Rational), ProbabilityDocumentError> {
+    let build_failure = |refusal: ProductRefusal| match refusal {
+        ProductRefusal::Document(error) => *error,
+        _ => ProbabilityDocumentError::Unsupported,
+    };
     let unit = timed.source().unit_node.clone();
     let scale = crate::exact_probabilistic::timed_certificate_scale(system, &timed, claim, false)
-        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+        .map_err(build_failure)?;
     let built = crate::exact_probabilistic::build_digital_from_timed_roots(
         system,
         timed,
@@ -1847,7 +1854,7 @@ pub(super) fn on_each_window_document(
             binding,
         },
     )
-    .map_err(|_| ProbabilityDocumentError::Unsupported)?;
+    .map_err(build_failure)?;
     let ProbBuild::Built(product) = built else {
         return Err(ProbabilityDocumentError::Unsupported);
     };
@@ -2845,7 +2852,7 @@ fn run_timed_mean(
     "FR-877-AC-6",
     "FR-940-AC-39"
 )]
-#[implements("FR-204-AC-45")]
+#[implements("FR-204-AC-45", "FR-204-AC-60")]
 fn region_not_built(
     request: &ProductRequest<'_>,
     cancel: &Cancel,
@@ -2878,6 +2885,32 @@ fn region_not_built(
     };
     let issue = match timed_route(&system, &timed, request.claim, &request.limits, cancel) {
         None => return Ok(None),
+        Some(TimedRoute::Product { region: true })
+            if (matches!(
+                &request.claim.form,
+                ProbForm::Reach {
+                    target: ReachTarget::Eventually(_),
+                    ..
+                }
+            ) || matches!(
+                &request.claim.form,
+                ProbForm::Probability {
+                    event: Event::Formula { formula, timed_horizon: None, .. },
+                    ..
+                } if is_unbounded_eventually_formula(formula)
+            )) && !crate::exact_probabilistic::every_delay_given(&system, request.claim)
+                && !crate::exact_probabilistic::every_delay_free(&system, request.claim) =>
+        {
+            // The bounded mixed construction does not build this unbounded
+            // objective. It must not enter the untimed candidate builder.
+            if let Some(cause) = cancel.tripped() {
+                ExactProbBuildIssue::Cancelled(cause)
+            } else {
+                ExactProbBuildIssue::RegionNotBuilt(
+                    fsl_eval::simulation::model::RegionCause::MixedDelays,
+                )
+            }
+        }
         Some(TimedRoute::Product { region }) => return Ok(Some(region)),
         Some(TimedRoute::RegionNotBuilt(cause)) => ExactProbBuildIssue::RegionNotBuilt(cause),
         Some(TimedRoute::Stopped(stop)) => stop_issue(stop),
@@ -2953,6 +2986,7 @@ fn instancing_stop(request: &ProductRequest<'_>, cancel: &Cancel) -> Option<Engi
 )]
 #[implements("FR-204-AC-41", "FR-204-AC-45")]
 #[implements("FR-1042-AC-11", "FR-201-AC-81")]
+#[implements("FR-201-AC-44", "FSpec-FR-412-AC-45")]
 #[implements("FR-1041-AC-1", "FR-1041-AC-3", "FR-1041-AC-8", "FR-1041-AC-9")]
 fn run(
     mut request: ProductRequest<'_>,
@@ -4345,9 +4379,6 @@ fn run(
         Vec::new()
     };
     let checked = (|| {
-        if expected_reward && !positive_infinity_values.is_empty() {
-            return Err(ProbabilityDocumentError::MixedInfiniteCoverage);
-        }
         let claims = source_probabilistic.claims();
         let document = match qualified.as_ref() {
             Some(monitor) => proof_document::bounded_proof_document(
@@ -4362,11 +4393,12 @@ fn run(
                 cancel,
                 Some(&work),
             )?,
-            None => proof_document::probability_proof_document(
+            None => proof_document::probability_proof_document_with_infinite_values(
                 &system,
                 claim,
                 &item,
                 &certificate,
+                &positive_infinity_values,
                 document_limits,
                 cancel,
                 Some(&work),
@@ -5233,12 +5265,25 @@ fn bounded_monitor_key(
     Ok(key)
 }
 
+#[implements("FR-204-AC-59")]
 fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineReport {
     match settle_product_refusal(refusal, subject) {
         Ok(record) => EngineReport::Exact(Box::new(ExactReport::Settled(record))),
         Err(ProductRefusal::ReferenceOutput(cause)) => {
             EngineReport::Refused(Refusal::ReferenceOutput(cause))
         }
+        Err(ProductRefusal::Document(error)) => match *error {
+            ProbabilityDocumentError::Limit {
+                limit,
+                bound,
+                actual,
+            } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: limit.model_limit(),
+                value: bound,
+                required: Some(actual.into()),
+            })),
+            other => document_failure(other, subject),
+        },
         Err(ProductRefusal::Admission(failure)) => EngineReport::Refused(admission(&failure)),
         Err(ProductRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::RequiresBound(_))) => {
             EngineReport::Refused(Refusal::RequiresBound)
@@ -7226,6 +7271,59 @@ mod threshold_tests {
     use super::*;
     use fsl_replay::{ProbabilityCertificateRejection, TerminalValue};
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-59")]
+    #[test]
+    fn delay_key_document_failures_preserve_original_denial_cancel_and_allocator() {
+        let meter = fsl_replay::AccountingLimits::default().0;
+        let subject = SubjectLimits {
+            expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
+            meter: &meter,
+        };
+        let denied = build_refusal(
+            ProductRefusal::Document(Box::new(ProbabilityDocumentError::Limit {
+                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                bound: 37,
+                actual: 41,
+            })),
+            subject,
+        );
+        assert!(matches!(
+            denied,
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::CertificateMaxWorkingBytes,
+                value: 37,
+                required: Some(ref required),
+            })) if required == &filament_exact::Integer::from(41_u64)
+        ));
+        let cancelled = build_refusal(
+            ProductRefusal::Document(Box::new(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline,
+            ))),
+            subject,
+        );
+        let EngineReport::Exact(cancelled) = cancelled else {
+            panic!("a settled cancel");
+        };
+        let ExactReport::Settled(cancelled) = *cancelled else {
+            panic!("a settled cancel");
+        };
+        assert_eq!(
+            cancelled.value(),
+            &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Deadline,
+            })
+        );
+        let allocation = build_refusal(
+            ProductRefusal::Document(Box::new(ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested: 19 },
+            ))),
+            subject,
+        );
+        assert!(
+            matches!(allocation, EngineReport::Exact(report) if matches!(*report, ExactReport::ResourceExhausted))
+        );
+    }
 
     /// New timed metadata members retain their native malformed-member locus
     /// through engine settlement, with no exact value or refutation token.

@@ -26,9 +26,8 @@ fn timed(
     }
 }
 
-/// FR-322 "Formula intervals": the integer form is `steps:<lo>..<hi>`, with
+/// "Formula intervals": the integer form is `steps:<lo>..<hi>`, with
 /// `inf` for an open upper end.
-#[trace("FR-322")]
 #[test]
 fn integer_intervals_spell_steps_with_inf_for_an_open_end() {
     let finite = TemporalInterval::new(0, TemporalUpper::Finite(2)).unwrap();
@@ -37,11 +36,10 @@ fn integer_intervals_spell_steps_with_inf_for_an_open_end() {
     assert_eq!(interval_spelling(open), "steps:0..inf");
 }
 
-/// FR-322 "Formula intervals": the timed form writes each bound as its exact
+/// "Formula intervals": the timed form writes each bound as its exact
 /// decimal when it terminates and as `numerator/denominator` otherwise, the
 /// bracket kinds from the ends, and `inf` for no upper bound; `[0, 21/2]` is
 /// `time:[0..10.5]` and `(1/3, 1]` is `time:(1/3..1]`.
-#[trace("FR-322")]
 #[test]
 fn timed_intervals_spell_exact_decimals_brackets_and_inf() {
     let spell = |member: TimedMember| timed_interval_spelling(&member);

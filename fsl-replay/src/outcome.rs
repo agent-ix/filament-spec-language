@@ -3336,8 +3336,8 @@ pub struct OutcomeDocument {
     diagnostics: Vec<OutcomeDiagnostic>,
     result: Option<OutcomeResult>,
     requirements: Option<Box<RequirementItems>>,
-    /// An `analyze` refusal: written with an empty `aggregate` and `registry` (FR-621).
-    empty_analyze_members: bool,
+    /// An `analyze` or `prove` document writes an `aggregate` and `registry`.
+    empty_lifecycle_members: bool,
 }
 
 /// A complete, schema-validated `filament-outcome/1` document read from wire.
@@ -3361,6 +3361,26 @@ pub struct OutcomeDocumentRead {
 }
 
 impl OutcomeDocumentRead {
+    /// Build and validate a settled `prove` document through the published
+    /// outcome schema. Source and package settlement share this constructor.
+    #[implements("FSpec-FR-833-AC-20")]
+    #[ix_trace_rs::string_edge]
+    pub fn prove(value: serde_json::Value) -> Result<Self, OutcomeReadError> {
+        if value.get("operation").and_then(serde_json::Value::as_str) != Some("prove") {
+            return Err(OutcomeReadError::Schema {
+                pointer: "/operation".to_owned(),
+                message: "the prove document builder requires operation `prove`".to_owned(),
+            });
+        }
+        let bytes = fsl_foundation::canonical_json::encode(&value)?;
+        read_outcome_document(&bytes)
+    }
+
+    /// The complete document as RFC 8785 JSON bytes.
+    pub fn to_bytes(&self) -> Result<Vec<u8>, fsl_foundation::canonical_json::CanonicalJsonError> {
+        fsl_foundation::canonical_json::encode(&self.as_json())
+    }
+
     /// The wire format identifier.
     pub fn format(&self) -> &str {
         &self.format
@@ -3423,6 +3443,9 @@ pub enum OutcomeReadError {
     /// The canonical JSON reader refused the input.
     #[error("invalid outcome JSON: {0}")]
     Canonical(#[from] quire_canonical::ReadError),
+    /// The document could not be encoded as RFC 8785 JSON.
+    #[error("invalid outcome JSON: {0}")]
+    Encoding(#[from] fsl_foundation::canonical_json::CanonicalJsonError),
     /// The JSON value does not satisfy the published outcome schema.
     #[error("outcome schema violation at {pointer}: {message}")]
     Schema {
@@ -3512,7 +3535,7 @@ impl Serialize for OutcomeDocument {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let fields = if self.requirements.is_some() {
             9
-        } else if self.empty_analyze_members {
+        } else if self.empty_lifecycle_members {
             10
         } else {
             8
@@ -3541,7 +3564,7 @@ impl Serialize for OutcomeDocument {
         document.serialize_field("result", &self.result)?;
         if let Some(requirements) = &self.requirements {
             document.serialize_field("registry", &requirements.registry)?;
-        } else if self.empty_analyze_members {
+        } else if self.empty_lifecycle_members {
             document.serialize_field("registry", &[(); 0])?;
             document.serialize_field(
                 "aggregate",
@@ -3699,7 +3722,7 @@ impl OutcomeDocument {
             diagnostics: Vec::new(),
             result: None,
             requirements: None,
-            empty_analyze_members: false,
+            empty_lifecycle_members: false,
         }
     }
 
@@ -3795,12 +3818,21 @@ impl OutcomeDocument {
         self
     }
 
-    /// This `analyze` document of a whole-request refusal, written with the
-    /// empty `aggregate` (no gaps) and empty `registry` FR-621 requires of
-    /// every `analyze` document, so it validates against the published schema.
+    /// This `analyze` or `prove` document of a whole-request refusal, with the
+    /// empty `aggregate` and `registry` required by FR-621 and FSpec FR-833.
+    #[implements("FSpec-FR-833-AC-20")]
+    #[must_use]
+    pub fn with_empty_lifecycle_members(mut self) -> Self {
+        self.empty_lifecycle_members =
+            matches!(self.operation, Operation::Analyze | Operation::Prove);
+        self
+    }
+
+    /// This `analyze` document with the empty lifecycle members FR-621
+    /// requires. Kept for existing analyze callers.
     #[must_use]
     pub fn with_empty_analyze_members(mut self) -> Self {
-        self.empty_analyze_members = self.operation == Operation::Analyze;
+        self.empty_lifecycle_members = self.operation == Operation::Analyze;
         self
     }
 
@@ -4334,6 +4366,19 @@ impl OutcomeDocument {
                     )],
                 )
             }
+            RunRefusal::PopulationIncomplete { incomplete, .. } => {
+                let mut document =
+                    Self::new(operation, Some(OutcomeStage::S6a), refusal.category());
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteLimit {
+                    limit: incomplete.limit_kind.setting().name(),
+                }));
+                document.with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("insufficient-next-charge"),
+                    refusal.code().as_str(),
+                    None,
+                    refusal.to_string(),
+                )])
+            }
             RunRefusal::Unsupported(entry) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -4618,7 +4663,7 @@ mod tests {
 
     /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
     /// the provider cause's complete, path-free payload.
-    #[trace("TC-3245", "FR-331-AC-77")]
+    #[trace("TC-3245", "FSpec-FR-331-AC-77")]
     #[test]
     fn spill_storage_failure_serializes_the_provider_cause() {
         let record = TerminalRecord::spill_storage_failed(
@@ -5304,7 +5349,7 @@ mod tests {
             }),
             "the imported declaration cannot be analyzed",
         )]);
-        expected.empty_analyze_members = true;
+        expected.empty_lifecycle_members = true;
         let bytes = expected.to_bytes().expect("the outcome writes");
         let wire: Value = serde_json::from_slice(&bytes).expect("the outcome is JSON");
         let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");

@@ -22,10 +22,9 @@ relationships:
 
 The qualified core is the check path (S0 to S4), the prove path (E5 to S8,
 with replay through S6a) and the certificate checkers through which
-`analyze` enters it (ADR-029 CB-2, FR-282). Its FSL crates are
-`fsl-foundation`, `fsl-cst`,
-`fsl-source`, `fsl-forms`, `fsl-semantics`, `fsl-package`, `fsl-eval`,
-`fsl-route` and `fsl-replay`. Outside FSL it also holds the driver library
+`analyze` enters it (ADR-029 CB-2, FR-282). Its FSL membership is the
+`core = true` packages in [the layering policy](../architecture/layering.toml),
+read by the direction and ambient-input checks. Outside FSL it also holds the driver library
 `filament-driver`, the exact-value kernel `filament-exact` and the semantic-value
 leaf `filament-semantic-value` (each its own repository, `agent-ix/filament-exact`
 and `agent-ix/filament-semantic-value`, which `fsl-foundation`, `fsl-semantics`

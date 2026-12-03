@@ -1051,7 +1051,7 @@ fn run_clause_refuses_an_unresolved_reference_argument() {
     assert_eq!(report.disposition.stage(), ClauseRunStage::Admit);
     match report.disposition {
         ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(
-            record,
+            ref record,
         )) => {
             assert_eq!(
                 record.catalog.code(),
@@ -1396,7 +1396,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
     let report = run_clause(request).expect("a well-formed request always reports");
     match report.disposition {
         ClauseDisposition::SnapshotAdmission {
-            failure: super::AdmissionFailure::Refused(record),
+            failure: super::AdmissionFailure::Refused(ref record),
             ..
         } => {
             assert_eq!(record.catalog.cause(), "unknown-member");
@@ -5389,7 +5389,7 @@ fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
         "{within:?}"
     );
     let beyond = evaluate("4");
-    let ClauseDisposition::ArgumentRefusal(refusal) = beyond else {
+    let ClauseDisposition::ArgumentRefusal(ref refusal) = beyond else {
         panic!("4 ms refuses before the call: {beyond:?}");
     };
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);

@@ -10,7 +10,6 @@ use fsl_eval::value::{
 use fsl_semantics::check::TerminalDeclaration;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
 
-#[trace("FR-406", "FR-107")]
 #[test]
 fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
     let mut world = world(
@@ -155,7 +154,6 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
     }
 }
 
-#[trace("FR-406")]
 #[test]
 fn rewards_run_the_checked_arithmetic_and_charge_the_kernel_operations() {
     let world = world(

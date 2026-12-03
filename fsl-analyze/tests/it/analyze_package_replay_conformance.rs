@@ -757,9 +757,9 @@ fn recording_document(protocol: &str) -> Value {
     })
 }
 
-/// FR-895 Admission: an admitted recording of another declared protocol
+/// Admission: an admitted recording of another declared protocol
 /// cannot settle the selected claim, even when its own closed execution holds.
-#[trace("FR-895", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
     let flow = order_protocol(true);
@@ -860,7 +860,7 @@ fn refused_routes(name: &str, item: Value, file: &str, document: &Value) -> (Run
 }
 
 /// An authentic transition identity does not authenticate a forged post-state.
-#[trace("FR-941", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_package_finite_replay_rejects_a_foreign_post_state_as_the_source_route() {
     let steps = order_steps(&[StepKind::Send, StepKind::Receive, StepKind::Finish]);
@@ -878,7 +878,7 @@ fn a_package_finite_replay_rejects_a_foreign_post_state_as_the_source_route() {
 }
 
 /// Recording identity never substitutes for membership in the admitted package.
-#[trace("FR-895", "FR-850-AC-2", "FR-940-AC-6")]
+#[trace("FR-850-AC-2", "FR-940-AC-6")]
 #[test]
 fn a_package_recording_rejects_a_foreign_protocol_as_the_source_route() {
     let recording = json!({"format": "filament.protocol-recording/1", "protocol": "Foreign",

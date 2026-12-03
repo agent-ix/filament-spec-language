@@ -1013,10 +1013,10 @@ fn two_domains() -> [Package; 2] {
 #[trace(
     "TC-483",
     "FR-091-AC-55",
-    "FR-091-AC-72",
     "FSpec-TC-187",
     "FSpec-FR-142-AC-18"
 )]
+
 #[test]
 fn a_local_unit_targeting_a_package_unit_checks_with_model_owned_nodes() {
     let units = unit_nodes(
@@ -1047,7 +1047,7 @@ fn a_local_unit_targeting_a_package_unit_checks_with_model_owned_nodes() {
 /// and `tock` over `tick` check with the package's `Rate` and `us` as
 /// model-owned nodes, and `convert<Quantity<M::us>>(d)` in a function body
 /// over `Quantity<tick>` checks.
-#[trace("TC-483", "FR-091-AC-72", "FSpec-TC-187", "FSpec-FR-142-AC-18")]
+#[trace("TC-483", "FSpec-TC-187", "FSpec-FR-142-AC-18")]
 #[test]
 fn a_function_converting_a_package_typed_unit_to_a_package_unit_checks() {
     use filament_semantic_value::checking::CheckingLimits;
@@ -1166,10 +1166,10 @@ fn a_source_unit_over_an_affine_package_unit_carries_its_offset_into_step_five()
 #[trace(
     "TC-483",
     "FR-091-AC-55",
-    "FR-091-AC-72",
     "FSpec-TC-187",
     "FSpec-FR-142-AC-18"
 )]
+
 #[test]
 fn a_package_node_refusal_is_located_at_its_model_selection() {
     let packages = two_domains();

@@ -7,6 +7,7 @@ mod dependency_manifest;
 mod export;
 mod flow;
 mod handoff;
+mod hybrid_plan_synthesis;
 mod items;
 pub mod limits;
 mod model_based_test;
@@ -16,6 +17,7 @@ mod output_file;
 mod overrides;
 mod package_run;
 pub mod plan;
+mod prove;
 mod relationships;
 mod request_shape;
 mod runtime_sources;
@@ -45,6 +47,10 @@ pub use monitor::{
     MonitorSummary, TargetPreparer,
 };
 pub use output::NativeResult;
+pub use prove::{
+    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
+    prove_with_providers_and_limits_and_certification, ProveResult,
+};
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
 pub use tl::{record as tl_record, AtomMapping, TlRecord};
@@ -1594,7 +1600,7 @@ impl RunError {
         operation: fsl_replay::Operation,
     ) -> fsl_replay::OutcomeDocument {
         self.refusal_document(operation)
-            .with_empty_analyze_members()
+            .with_empty_lifecycle_members()
     }
 
     #[ix_trace_rs::string_edge]
@@ -1635,7 +1641,7 @@ impl RunError {
             )
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
-            RunCause::AnalyzeRefused(refusal) => refusal.document(),
+            RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
             RunCause::MonitorRefused(refusal) => refusal.document(),
             RunCause::Replay(failure) => failure.outcome.clone(),
             RunCause::ReplayOutput { outcome, .. } => outcome.as_ref().clone(),
@@ -2475,8 +2481,9 @@ fn run_configured(
                     bytes,
                     limits,
                     overrides,
-                    &settle.engines,
+                    settle.engines,
                     settle.cancel,
+                    &settle,
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {
@@ -5026,6 +5033,17 @@ impl RequestOverrides<'_> {
         named.then_some(limits)
     }
 
+    /// The caller's population-binding limits for a call snapshot.
+    fn population_admission_limits(
+        &self,
+    ) -> fsl_semantics::model::population::PopulationAdmissionLimits {
+        let mut limits = fsl_semantics::model::population::PopulationAdmissionLimits::default();
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
+        }
+        limits
+    }
+
     /// `request`'s accounting limits with each counter the caller names
     /// replaced.
     fn accounting_over(
@@ -5074,9 +5092,13 @@ fn request_with_overrides<T: wire::ClocksRequest>(
 }
 
 fn request<T: wire::RequestKind>(bytes: &[u8]) -> Result<T> {
+    request_with_format(bytes, T::FORMAT)
+}
+
+fn request_with_format<T: wire::RequestKind>(bytes: &[u8], format: WireFormat) -> Result<T> {
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
-    if envelope.format != T::FORMAT.as_str() {
-        return Err(request_shape::not_read(T::FORMAT, &envelope.format));
+    if envelope.format != format.as_str() {
+        return Err(request_shape::not_read(format, &envelope.format));
     }
     let Object(request): Object<T> = serde_json::from_str(envelope.request.get())?;
     request.validate()?;
@@ -5817,6 +5839,7 @@ fn prepare_complete_run(
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
+            admission_limits: overrides.population_admission_limits(),
             relationship_selection: call.relationships.clone(),
             relationship_extents,
             relationship_navigation,
@@ -6414,10 +6437,10 @@ mod tests {
         ));
     }
 
-    /// FR-866 / FR-869: a raised `s1.input_bytes` raises check's source read
+ /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
-    #[trace("FR-866", "TC-2457")]
+    #[trace("TC-2457")]
     fn check_source_read_ceiling_never_undercuts_the_s1_limit() {
         assert_eq!(check_source_read_ceiling(0), TOTAL_BYTES);
         assert_eq!(check_source_read_ceiling(TOTAL_BYTES), TOTAL_BYTES);

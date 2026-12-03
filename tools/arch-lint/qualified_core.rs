@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-284 (ADR-029 CB-2, CB-3): the qualified core stays separable by crate.
 //!
-//! Two checks over the FSL core crates, [`CORE_CRATES`]:
+//! Two checks over the FSL core crates, the layering policy:
 //!
 //! **The direction check** (CB-3 item 1) walks each core crate's resolved
 //! dependency closure from `cargo metadata` and fails naming each offending
@@ -55,6 +55,7 @@
 //! A path method (`.exists()`, `.metadata()`) is matched by name, so a
 //! same-named method on another type matches too; it is renamed.
 
+use arch_lint::layering::Policy;
 use ix_trace_rs::implements;
 
 use std::{
@@ -74,20 +75,6 @@ use crate::api_surface::{
 use crate::error::{Code, Error, Result};
 use crate::graph::{classify, Repo};
 use arch_lint::walk::UseLeafKind;
-
-/// The FSL crates of the qualified core (ADR-029 CB-2), by package name.
-/// Each crate's source root is `<name>/src` under the FSL root.
-pub(crate) const CORE_CRATES: [&str; 9] = [
-    "fsl-foundation",
-    "fsl-cst",
-    "fsl-source",
-    "fsl-forms",
-    "fsl-semantics",
-    "fsl-package",
-    "fsl-eval",
-    "fsl-route",
-    "fsl-replay",
-];
 
 /// FSL crates above the core (ADR-029 CB-3 item 3), refused under a core
 /// crate even when they are not members of the scanned workspace.
@@ -334,9 +321,10 @@ fn backend_or_driver(package: &Package) -> Option<Offence> {
 }
 
 /// The full rule under a core crate (FR-284).
-fn core_offence(package: &Package) -> Option<Offence> {
+#[implements("FR-284-AC-1")]
+fn core_offence(package: &Package, policy: &Policy) -> Option<Offence> {
     let name = package.name.as_str();
-    if CORE_CRATES.contains(&name) && package.workspace_member {
+    if policy.core_crates().any(|core| core == name) && package.workspace_member {
         return None;
     }
     if let Some(offence) = backend_or_driver(package) {
@@ -398,10 +386,11 @@ fn chain(
 /// refuses and recording it, with the chain it was reached through. With
 /// `fcd`, [`FCD_LIFT_CLAP`]'s edges are applied before any package is
 /// marked seen, so they hold whatever order the walk finds them in.
+#[implements("FR-284-AC-1")]
 fn walk(
     graph: &DepGraph,
     start: usize,
-    rule: fn(&Package) -> Option<Offence>,
+    rule: impl Fn(&Package) -> Option<Offence>,
     fcd: bool,
     findings: &mut BTreeSet<DirectionFinding>,
 ) {
@@ -443,19 +432,26 @@ fn walk(
 /// crate, and the CG, RT and driver rule under every other workspace
 /// member (FR-280-AC-3). A core crate absent from the graph is a usage
 /// error: the check never passes over a tree it did not see.
-pub(crate) fn check_direction(graph: &DepGraph) -> Result<Vec<DirectionFinding>> {
+#[implements("FR-284-AC-1")]
+pub(crate) fn check_direction(graph: &DepGraph, policy: &Policy) -> Result<Vec<DirectionFinding>> {
     let mut findings = BTreeSet::new();
-    for core in CORE_CRATES {
+    for core in policy.core_crates() {
         let start = graph.index_of(core).ok_or_else(|| {
             Error::new(
                 Code::Usage,
                 format!("core crate {core} is not a member of the --fsl workspace"),
             )
         })?;
-        walk(graph, start, core_offence, true, &mut findings);
+        walk(
+            graph,
+            start,
+            |package| core_offence(package, policy),
+            true,
+            &mut findings,
+        );
     }
     for (start, package) in graph.packages.iter().enumerate() {
-        if package.workspace_member && !CORE_CRATES.contains(&package.name.as_str()) {
+        if package.workspace_member && !policy.core_crates().any(|core| core == package.name) {
             walk(graph, start, backend_or_driver, false, &mut findings);
         }
     }
@@ -934,7 +930,7 @@ fn scan_file(
 /// FR-284's ambient-input scan over the shipped source of every core crate
 /// under `fsl_root`.
 #[implements("FR-284-AC-4")]
-pub(crate) fn scan_ambient(fsl_root: &Path) -> Result<Vec<AmbientFinding>> {
+pub(crate) fn scan_ambient(fsl_root: &Path, policy: &Policy) -> Result<Vec<AmbientFinding>> {
     let compiled: Vec<(Ambient, Vec<CallPattern>)> = AMBIENT
         .iter()
         .map(|(ambient, spellings)| {
@@ -950,7 +946,7 @@ pub(crate) fn scan_ambient(fsl_root: &Path) -> Result<Vec<AmbientFinding>> {
         })
         .collect();
     let mut findings = Vec::new();
-    for core in CORE_CRATES {
+    for core in policy.core_crates() {
         let src_root = fsl_root.join(core).join("src");
         if !src_root.is_dir() {
             return Err(Error::new(
@@ -1055,6 +1051,10 @@ mod tests {
     /// violation: every core crate, the root crate and `fsl-analyze` above
     /// them, an IR crate and third-party leaves, and the `ix-trace-rs` proc
     /// macro under `fsl-foundation`.
+    fn policy() -> Policy {
+        Policy::parse(include_str!("../../spec/architecture/layering.toml")).unwrap()
+    }
+
     struct Fixture {
         graph: DepGraph,
     }
@@ -1064,7 +1064,7 @@ mod tests {
             let mut fixture = Self {
                 graph: DepGraph::default(),
             };
-            for core in CORE_CRATES {
+            for core in policy().core_crates() {
                 fixture.add(core, None, true, false);
             }
             // The walker toolkit, the exact-value kernel and the semantic-value
@@ -1150,7 +1150,7 @@ mod tests {
         }
 
         fn pairs(&self) -> Vec<(String, String)> {
-            check_direction(&self.graph)
+            check_direction(&self.graph, &policy())
                 .unwrap()
                 .into_iter()
                 .map(|finding| (finding.core, finding.dependency))
@@ -1185,7 +1185,7 @@ mod tests {
                 pair("fsl-replay", "fsl-analyze")
             ]
         );
-        let replay = check_direction(&fixture.graph)
+        let replay = check_direction(&fixture.graph, &policy())
             .unwrap()
             .into_iter()
             .find(|finding| finding.core == "fsl-replay")
@@ -1215,7 +1215,7 @@ mod tests {
         fixture.add("some-frontend", None, false, false);
         fixture.edge("some-frontend", "clap");
         fixture.edge("fsl-replay", "some-frontend");
-        let findings = check_direction(&fixture.graph).unwrap();
+        let findings = check_direction(&fixture.graph, &policy()).unwrap();
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert_eq!(findings[0].dependency, "clap");
         assert_eq!(findings[0].via, ["some-frontend"]);
@@ -1243,7 +1243,7 @@ mod tests {
             [pair("fsl-route", "filament-contract-codegen")]
         );
         assert_eq!(
-            check_direction(&fixture.graph).unwrap()[0].offence,
+            check_direction(&fixture.graph, &policy()).unwrap()[0].offence,
             Offence::Backend(Repo::Cg)
         );
 
@@ -1277,7 +1277,7 @@ mod tests {
                 pair("fsl-analyze", "filament-contract-codegen"),
             ]
         );
-        let root = check_direction(&fixture.graph)
+        let root = check_direction(&fixture.graph, &policy())
             .unwrap()
             .into_iter()
             .find(|finding| finding.core == "filament-spec-language")
@@ -1358,7 +1358,7 @@ mod tests {
         other.edge("some-frontend", "clap");
         other.edge("fsl-semantics", "some-frontend");
         assert_eq!(other.pairs(), every_core_above_semantics);
-        let semantics = check_direction(&other.graph)
+        let semantics = check_direction(&other.graph, &policy())
             .unwrap()
             .into_iter()
             .find(|finding| finding.core == "fsl-semantics")
@@ -1372,7 +1372,7 @@ mod tests {
             eval.pairs(),
             [pair("fsl-eval", frontend), pair("fsl-replay", frontend)]
         );
-        let findings = check_direction(&eval.graph).unwrap();
+        let findings = check_direction(&eval.graph, &policy()).unwrap();
         assert!(findings
             .iter()
             .all(|finding| finding.offence == Offence::FcdFrontend));
@@ -1388,7 +1388,7 @@ mod tests {
             .map(|core| pair(core, frontend))
             .collect();
         assert_eq!(second.pairs(), every_core_reaching_the_frontend);
-        let semantics = check_direction(&second.graph)
+        let semantics = check_direction(&second.graph, &policy())
             .unwrap()
             .into_iter()
             .find(|finding| finding.core == "fsl-semantics")
@@ -1403,7 +1403,7 @@ mod tests {
     fn tc_767_missing_core_crate_is_an_error() {
         let mut fixture = Fixture::clean();
         fixture.graph.packages[0].workspace_member = false;
-        let error = check_direction(&fixture.graph).unwrap_err();
+        let error = check_direction(&fixture.graph, &policy()).unwrap_err();
         assert_eq!(error.code, Code::Usage);
     }
 
@@ -1445,7 +1445,7 @@ mod tests {
 
     fn core_tree(files: &[(&str, &str)]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
-        for core in CORE_CRATES {
+        for core in policy().core_crates() {
             fs::create_dir_all(dir.path().join(core).join("src")).unwrap();
         }
         for (relative, contents) in files {
@@ -1457,7 +1457,7 @@ mod tests {
     }
 
     fn found(dir: &tempfile::TempDir) -> Vec<(String, usize, Ambient)> {
-        scan_ambient(dir.path())
+        scan_ambient(dir.path(), &policy())
             .unwrap()
             .into_iter()
             .map(|finding| {

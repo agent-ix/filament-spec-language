@@ -150,9 +150,9 @@ fn plan_in(
 #[trace(
     "FSpec-FR-800-AC-1",
     "FSpec-FR-804-AC-3",
-    "FSpec-FR-804-AC-4",
-    "FR-1012"
+    "FSpec-FR-804-AC-4"
 )]
+
 fn finite_arguments_render_typed_reference_and_enum_values_deterministically() {
     let directory = tempfile::tempdir().unwrap();
     let model = r#"language "ix:native" edition "1-draft";
@@ -1523,6 +1523,7 @@ fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
 const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile p = \"filament.temporal.infinite-trace/v1\";\n\
      hybrid Tank using p {\n\
+       initial { mode Fill when { h = 0 }; }\n\
        mode Fill invariant { h <= 10 } flow { h' = 1; }\n\
          transition to Drain when { h >= 8 } reset { h = h };\n\
        mode Drain invariant { h >= 0 } flow { h' = -2; }\n\
@@ -1531,11 +1532,10 @@ const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// The reference hybrid provider (FR-1019) to register beside
 /// `Engines::fsl()` through `run_with_providers` (FR-1021: the engine set is
-/// a library parameter, never a request member). Until FR-1019's
-/// `Engine::hybrid` reference descriptor exists this registers none, so the
-/// provider-backed assertions below fail as they should.
+/// a library parameter, never a request member).
 fn reference_hybrid_providers() -> Vec<fsl_analyze::analyze::Engine> {
-    Vec::new()
+    vec![fsl_analyze::analyze::Engine::hybrid_reference()
+        .expect("the reference hybrid provider is registered")]
 }
 
 /// Runs `unit` with the `synthesis` member through `run_with_providers`
@@ -1593,7 +1593,6 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1603,6 +1602,11 @@ fn a_hybrid_model_plans_through_its_provider() {
     );
     assert_eq!(value["synthesis"]["status"], "feasible", "{value}");
     assert!(value["synthesis"]["bound"].is_null(), "{value}");
+    assert_eq!(
+        value["synthesis"]["plan"]["states"],
+        json!([{"mode": "Fill"}, {"mode": "Drain"}]),
+        "the plan includes its actual initial and terminal hybrid modes: {value}"
+    );
     let (_, value) = run_with_providers(
         &tank_unit("Reach.final.h >= 12"),
         tank_member(grid()),
@@ -1628,6 +1632,88 @@ fn a_hybrid_model_plans_through_its_provider() {
     names(&value, "/synthesis/dwell_grid");
 }
 
+/// FR-1011-AC-1 and FR-1021-AC-1: hybrid search charges generated path
+/// states and candidate evaluations to the request's named limits.
+#[test]
+#[trace("FR-1011-AC-1", "FR-1021-AC-1")]
+fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
+    let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
+
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["limits"] = json!({"max_states": 1});
+    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["limit"], "max_states",
+        "{value}"
+    );
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "plan_search.max_states",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
+    assert_eq!(
+        value["synthesis"]["explored"]["work"], 2,
+        "path extension is metered: {value}"
+    );
+
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["limits"] = json!({"max_work": 1});
+    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "plan_search.max_work",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
+}
+
+/// FR-1021-AC-1: finite grid exhaustion has its own stop cause when neither
+/// candidate validation nor the independent infeasibility proof succeeds.
+#[test]
+#[trace("FR-1021-AC-1")]
+fn hybrid_plan_reports_grid_exhaustion_after_unproved_candidates() {
+    let member = tank_member(Some(rational("11", "1")));
+    let (_, value) = run_with_providers(
+        &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
+        member,
+        reference_hybrid_providers(),
+    );
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({
+            "type": "grid-exhausted",
+            "dwell_grid": rational("11", "1")
+        }),
+        "{value}"
+    );
+}
+
+/// FR-1010-AC-3: a deadline of zero is shared by search and provider work
+/// and is reported as a deadline cancellation before any state is explored.
+#[test]
+#[trace("FR-1010-AC-3")]
+fn hybrid_plan_observes_the_request_deadline_before_search() {
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["deadline_ms"] = json!(0);
+    let (_, value) = run_with_providers(
+        &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
+        member,
+        reference_hybrid_providers(),
+    );
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({"type": "cancelled", "source": "deadline"}),
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 0, "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 0, "{value}");
+}
+
 /// FR-1021-AC-2, FSpec FR-805-AC-8 and AC-6: `dwell_grid` is an exact
 /// rational in the run value form, `engines` is not a member, and the
 /// `unsupported` outcome carries every member with its no-plan members null.
@@ -1635,7 +1721,6 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2794: waiting for the hybrid provider route in #4680"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [
@@ -3355,7 +3440,7 @@ fn policy_accounting_exhaustion_is_an_incomplete_run() {
 /// A typed numeric family awaiting its planning ordering/certificate
 /// implementation refuses before a low search budget can produce a verdict.
 #[test]
-#[trace("FR-1013", "FR-1036-AC-2")]
+#[trace("FR-1036-AC-2")]
 fn unsupported_numeric_objectives_refuse_before_plan_search() {
     for (family, declarations, expression) in [
         (
@@ -3409,7 +3494,6 @@ fn unsupported_numeric_objectives_refuse_before_plan_search() {
 /// Supported objective families keep their exact typed outcome values and
 /// produce a natively replayed, certified result.
 #[test]
-#[trace("FR-1010")]
 fn supported_numeric_objectives_keep_their_exact_typed_values() {
     for (result_type, body, expected) in [
         ("Integer", "7", json!({"type": "integer", "value": "7"})),
@@ -3536,7 +3620,6 @@ fn a_genuine_spine_zero_step_policy_is_evaluated() {
 /// The positive-length adapter boundary precedes exploration and gives no
 /// planning verdict or certificate for an unavailable canonical monitor.
 #[test]
-#[trace("FR-1012")]
 fn positive_length_policy_planning_refuses_before_search() {
     let (exit, value) = plan(
         &plan_unit("Int[0, 1]", "", "true"),
@@ -3552,7 +3635,7 @@ fn positive_length_policy_planning_refuses_before_search() {
 /// One step exposes its exact argument values and adjacent states to the
 /// checked goal, then reports the same invocation and states after replay.
 #[test]
-#[trace("FSpec-FR-800", "FR-1010")]
+#[trace("FSpec-FR-800")]
 fn a_plan_goal_reads_finite_arguments_and_step_before_and_after() {
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "example/config-version";
@@ -3625,7 +3708,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 
 /// Strict member defects win over unreadable source, before the compiler runs.
 #[test]
-#[trace("FR-1010", "FSpec-FR-823-AC-4")]
+#[trace("FSpec-FR-823-AC-4")]
 fn malformed_plan_members_refuse_before_source_compilation() {
     for (member, pointer, cause) in [
         (
@@ -3655,7 +3738,6 @@ fn malformed_plan_members_refuse_before_source_compilation() {
 /// The selected model-object grammar requires its initial snapshot regardless
 /// of whether other plan-only members are present.
 #[test]
-#[trace("FR-1010", "FR-1013")]
 fn a_plan_without_initial_refuses_its_missing_snapshot() {
     let unit = plan_unit("Int[0,0]", "", "true");
     for synthesis in [
@@ -4173,7 +4255,7 @@ fn model_operations_and_invariants_share_the_request_accounting_meter() {
 /// An ambiguous multi-object inline projection is a capability refusal,
 /// never a certified no-goal verdict caused by a fabricated undefined value.
 #[test]
-#[trace("FSpec-FR-800", "FR-1013")]
+#[trace("FSpec-FR-800")]
 fn ambiguous_multi_object_plan_projections_refuse_before_search() {
     for (objective, goal) in [
         ("", "Reach.final.versionNumber = 3"),
@@ -4194,7 +4276,7 @@ fn ambiguous_multi_object_plan_projections_refuse_before_search() {
 /// Unbounded domains retain their projection refusal and authored domain
 /// locus; a negative finite domain remains a typing refusal.
 #[test]
-#[trace("FR-1013", "FSpec-FR-806-AC-1")]
+#[trace("FSpec-FR-806-AC-1")]
 fn an_unbounded_plan_domain_names_its_unbounded_extent() {
     let unit = plan_unit("Integer", "", "true");
     let (exit, value) = plan(&unit, json!({}));
@@ -4305,7 +4387,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 /// Native result-domain capability is checked before a search budget can
 /// produce an incomplete or infeasible verdict for a non-enumerable family.
 #[test]
-#[trace("FR-1013")]
 fn unsupported_native_result_domains_refuse_before_plan_search() {
     // This is an authored SemanticIR source fixture, built from the real
     // spine document. Native model-unit aliases currently cannot declare
@@ -4378,7 +4459,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 /// The real host request enables a canonical bounded policy at positive
 /// lengths, reports actual replayed states and repeats its result bytes.
 #[test]
-#[trace("FR-1010", "FR-1012", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn positive_bounded_source_policy_runs_through_the_host_request() {
     let unit = plan_unit("Int[1,1]", "", "Reach.length = 1").replace(
         "eventually holds(c.versionNumber = 3)",

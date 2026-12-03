@@ -50,7 +50,10 @@ backend (ADR-029 EB-1):
   contract of `CheckedPackageEvaluation::evaluate_clause` (FR-107) over
   `input`, metered by `accounting`, returning that `ClauseEvaluation`'s
   `evaluation` member.
-- Both return `Result<Evaluation<Value>, CallFailure>`. Calling an entry the
+- `PreparedEntries::evaluate_clause` takes the same inputs as `evaluate`
+  and returns the complete existing `ClauseEvaluation`, including FR-265's
+  reports, trail and receiver path; `evaluate` is its Evaluation projection.
+- `call` and `evaluate` return `Result<Evaluation<Value>, CallFailure>`. Calling an entry the
   backend recorded unsupported returns `CallFailure::Unsupported` with that
   entry's `UnsupportedEntry`.
 

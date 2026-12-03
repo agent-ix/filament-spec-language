@@ -598,7 +598,6 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
 
 /// Review FND-002: valid deep results exceed both former JSON and codec caps.
 #[test]
-#[trace("FR-650")]
 fn review_fix_deep_completed_values_use_actual_depth_policy() {
     fn deep_result(path: &std::path::Path) -> Value {
         let result = fsl_command::command::run_with_limits_and_overrides(
@@ -828,10 +827,10 @@ fn canonical_run_acceptance_plans_retain_dispositions_and_severity() {
     }
 }
 
-/// FR-100, FR-286-AC-5: a completed call writes one `execute` outcome with
+/// FR-286-AC-5: a completed call writes one `execute` outcome with
 /// `result` `completed` and its value, exit 0.
 #[test]
-#[trace("FR-100", "FR-286-AC-5", "FR-285-AC-1")]
+#[trace("FR-286-AC-5", "FR-285-AC-1")]
 fn a_completed_call_writes_its_value() {
     let (_case, path) = remaining();
     let outcome = plain(&path);
@@ -1090,11 +1089,11 @@ fn invalid_utf8_and_nul_sources_refuse() {
     }
 }
 
-/// FR-001 file errors and malformed requests: a missing, a directory and an
+/// file errors and malformed requests: a missing, a directory and an
 /// empty request operand, a missing source, malformed JSON and an unknown
 /// member each refuse, exit 20, with one diagnostic.
 #[test]
-#[trace("FR-001", "FR-286")]
+#[trace("FR-286")]
 fn odd_operands_and_malformed_requests_refuse() {
     let case = Case::new();
     case.write("packing.fsl", SOURCE.as_bytes());

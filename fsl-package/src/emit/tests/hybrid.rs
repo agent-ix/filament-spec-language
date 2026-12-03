@@ -1159,7 +1159,7 @@ fn the_i2_read_refuses_each_fr_481_defect_at_its_locus() {
 /// FR-322-AC-344, FR-322-AC-346: a hybrid claim's node carries one name row at
 /// its `claim` occurrence's ordinal with the declared name, and the claim has
 /// no clock binding because its profile selects no clock.
-#[trace("TC-233", "FR-322-AC-344", "FR-322-AC-346")]
+#[trace("TC-233", "FSpec-FR-322-AC-344", "FSpec-FR-322-AC-346")]
 #[test]
 fn a_hybrid_claim_has_one_name_row_and_no_binding() {
     let (emission, wire, checked) =
@@ -1223,6 +1223,106 @@ fn equal_hybrid_claim_bodies_keep_both_occurrence_names() {
     }
     assert!(wire.get("temporal_bindings").is_none());
     admitted(&emission);
+}
+
+/// Hybrid claims keep actual selected records before equal formula/application
+/// nodes share their key. The existing hybrid source owner maps these terms to
+/// the claim name; no more precise child/source location is fabricated.
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn hybrid_consuming_uses_keep_repeated_formula_guard_and_capture_records() {
+    let declarations = BRAKING2.replace("= q.v;", "= q.v + 0;").replace(
+        "eventually [0 s, 10500 ms] holds(h.v < v0 and h.v <= 10)",
+        "holds(h.v < v0) and holds(h.v < v0)",
+    );
+    let (emission, wire, checked) = compile_checked(&declarations);
+    let site = checked
+        .sites
+        .iter()
+        .find(|site| site.name == "Slows")
+        .expect("the real hybrid claim");
+    let name = wire["temporal_clause_names"]
+        .as_array()
+        .expect("names")
+        .iter()
+        .find(|row| row["name"] == "Slows")
+        .expect("Slows name");
+    assert_eq!(name["occurrence"].as_u64(), Some(site.claim.ordinal()));
+    let rows = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("the complete use carrier");
+    let selected: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["root"]["declaration"] == name["declaration"]
+                && row["root"]["occurrence"] == name["occurrence"]
+        })
+        .collect();
+    assert_eq!(selected.len(), 7, "formula3, holds2, guard1, capture1");
+    let kind = |kind: &str| -> Vec<&Value> {
+        selected
+            .iter()
+            .copied()
+            .filter(|row| row["root"]["slot"]["kind"] == kind)
+            .collect()
+    };
+    let formula = kind("formula");
+    assert_eq!(
+        formula
+            .iter()
+            .map(|row| row["visit"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert_eq!(formula[1]["application"], formula[2]["application"]);
+    assert_eq!(formula[1]["occurrence"]["ordinal"], 0);
+    assert_eq!(formula[2]["occurrence"]["ordinal"], 1);
+    let holds = kind("holds");
+    assert_eq!(
+        holds
+            .iter()
+            .map(|row| { row["root"]["slot"]["formula_ordinal"].as_u64().unwrap() })
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(holds[0]["application"], holds[1]["application"]);
+    assert_eq!(holds[0]["occurrence"]["ordinal"], 0);
+    assert_eq!(holds[1]["occurrence"]["ordinal"], 1);
+    assert!(holds
+        .iter()
+        .all(|row| row["visit"] == 0 && row["term_ordinal"] == 0));
+    assert_eq!(kind("activation_guard").len(), 1);
+    let capture = kind("capture");
+    assert_eq!(capture.len(), 1);
+    assert_eq!(capture[0]["root"]["slot"]["index"], 0);
+    let source = format!("{HEADER}{declarations}");
+    let start = source.find("temporal Slows").expect("authored name") + "temporal ".len();
+    for row in selected {
+        assert_eq!(row["occurrence"]["role"], "expression");
+        assert_eq!(row["region"]["start"], start);
+        assert_eq!(row["region"]["end"], start + "Slows".len());
+        assert_eq!(row["location"], json!({"up":0,"down":[]}));
+    }
+    admitted(&emission);
+    let mut missing = wire.clone();
+    let missing_rows = missing["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("rows");
+    let remove = missing_rows
+        .iter()
+        .position(|row| {
+            row["root"]["declaration"] == name["declaration"]
+                && row["root"]["slot"]["kind"] == "holds"
+        })
+        .expect("a covered real use");
+    missing_rows.remove(remove);
+    let (refusal, path) = refused(&emission, &wire, &missing);
+    assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
+    assert_eq!(
+        refusal.cause,
+        Some(CheckedPackageRefusalCause::InvalidValue)
+    );
+    assert_eq!(path, "/checked_term_data/use_locations");
 }
 
 // ------------------------------------------------- one type reading (F7)

@@ -2226,8 +2226,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
-    PendingPackageFamily,
+    settle_package_call, settle_package_run, settle_prove_package_run, PackageRun, PackageRunError,
+    PendingFamily, PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -2365,6 +2365,7 @@ fn resolve_one(
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+#[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2592,12 +2593,19 @@ fn resolve_one_at_occurrence(
         None
     };
     if applies {
+        let published_options = backend_options
+            .iter()
+            .filter(|(key, _)| {
+                !protocol_analysis_kind || !matches!(key.as_str(), "role_knowledge" | "environment")
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             registry,
             named.as_ref(),
-            &backend_options,
+            &published_options,
         ) {
             return refused;
         }
@@ -3175,6 +3183,7 @@ fn resolve_schedule_claim(
 
 /// A request member the item cannot read: the item settles `declined`
 /// `invalid-input` `invalid_runtime_input`/`invalid-value` naming `member`.
+#[implements("FR-636-AC-9")]
 fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem {
     let mut detail = Map::new();
     detail.insert("member".to_owned(), json!(member));
@@ -3194,6 +3203,9 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
 
 /// A required protocol-analysis request member was absent.
 /// The protocol-analysis members admitted identically by both intake routes.
+#[implements("FR-636-AC-8")]
+#[implements("FR-636-AC-9")]
+#[implements("FR-636-AC-10")]
 fn protocol_analysis_selection(
     index: RequestIndex,
     name: &str,
@@ -3256,6 +3268,43 @@ fn protocol_analysis_selection(
     if kind == Capability::LocalProjection && role.is_none() {
         return Err(invalid_member(index, name, "options.role"));
     }
+    let mut facts = [None, None];
+    for (at, key) in ["role_knowledge", "environment"].into_iter().enumerate() {
+        let member = format!("options.{key}");
+        let encoded = selection
+            .options
+            .as_ref()
+            .and_then(|options| options.get(key));
+        if kind == Capability::LocalProjection {
+            if encoded.is_some() {
+                return Err(invalid_member_cause(index, name, &member, "unknown-member"));
+            }
+            continue;
+        }
+        let encoded = encoded.ok_or_else(|| invalid_member(index, name, &member))?;
+        let decoded: Option<Vec<String>> = serde_json::from_str(encoded)
+            .map_err(|_| invalid_member_cause(index, name, &member, "invalid-value"))?;
+        facts[at] = Some(match decoded {
+            None => None,
+            Some(values) => {
+                let count = values.len();
+                let unique: std::collections::BTreeSet<_> = values.into_iter().collect();
+                if unique.len() != count {
+                    return Err(invalid_member_cause(index, name, &member, "invalid-value"));
+                }
+                Some(unique)
+            }
+        });
+    }
+    for (key, facts) in ["role_knowledge", "environment"].into_iter().zip(&facts) {
+        if facts
+            .as_ref()
+            .and_then(Option::as_ref)
+            .is_some_and(|set| !set.is_empty())
+        {
+            return Err(invalid_value(index, name, &format!("options.{key}")));
+        }
+    }
     Ok(ProtocolAnalysisSelection {
         profile,
         max_depth,
@@ -3264,7 +3313,8 @@ fn protocol_analysis_selection(
         assessed_root: selection.assessed_root.clone(),
         assessed_root_draft,
         protocol: None,
-        premises: selection.premises.clone(),
+        role_knowledge: facts[0].take(),
+        environment: facts[1].take(),
     })
 }
 
@@ -3272,6 +3322,7 @@ fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem
     invalid_member_cause(index, name, member, "missing-member")
 }
 
+#[implements("FR-636-AC-9", "FR-636-AC-10")]
 fn invalid_member_cause(
     index: RequestIndex,
     name: &str,
@@ -4649,7 +4700,18 @@ pub fn settle_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, &[])
+    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Analyze)
+}
+
+/// [`settle_run`] with the `prove` operation identity and its shared
+/// `aggregate`/`registry` outcome members.
+#[implements("FSpec-FR-833-AC-1")]
+pub fn settle_prove_run(
+    run: AnalyzeRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Prove)
 }
 
 /// [`settle_run`] with cvc5 temporal SMT outcomes supplied by request index.
@@ -4669,6 +4731,22 @@ pub fn settle_run_with_temporal_smt_outcomes(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
     evidence: &[TemporalSmtOutcomeEvidence],
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        evidence,
+        fsl_replay::Operation::Analyze,
+    )
+}
+
+fn settle_run_for_operation(
+    run: AnalyzeRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    evidence: &[TemporalSmtOutcomeEvidence],
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let AnalyzeRun {
         package,
@@ -5130,6 +5208,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         &routes,
         &simulated,
         engines,
+        operation,
     )
 }
 
@@ -5533,6 +5612,7 @@ struct SettledParts {
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
+#[implements("FSpec-FR-833-AC-1")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5541,6 +5621,7 @@ fn write_run(
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
     simulated: &[(Value, Category)],
     engines: &Engines,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
@@ -5559,6 +5640,8 @@ fn write_run(
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    document["operation"] =
+        serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
     let mut unavailable = BTreeSet::new();
@@ -5690,6 +5773,9 @@ fn write_run(
     }
     records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    if operation == fsl_replay::Operation::Prove {
+        project_prove_results(&mut items)?;
+    }
     let counterexamples: Vec<_> = outcome
         .counterexamples
         .into_iter()
@@ -5704,6 +5790,8 @@ fn write_run(
         let base = super::analyze_document_routed(&records, &counterexamples, &routes)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+        document["operation"] =
+            serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
         if document["category"] != "internal-failure" {
             document["last_stage"] =
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -5738,6 +5826,11 @@ fn write_run(
             ),
     )
     .unwrap_or(0);
+    if operation == fsl_replay::Operation::Prove {
+        document = fsl_replay::OutcomeDocumentRead::prove(document)
+            .map_err(|_| AnalyzeDocumentError::Fault)?
+            .as_json();
+    }
     Ok(SettledRun {
         records,
         counterexamples,
@@ -5746,6 +5839,33 @@ fn write_run(
         document,
         exit_code,
     })
+}
+
+/// FR-833's prove result item exposes a result-settled terminal label at the
+/// item level while keeping its complete FR-331 accounting record nested.
+/// A disposition has no terminal result and therefore receives no such label.
+#[implements("FSpec-FR-833-AC-1")]
+fn project_prove_results(items: &mut [Value]) -> Result<(), AnalyzeDocumentError> {
+    for item in items {
+        let Some(record) = item.get("record").and_then(Value::as_object) else {
+            return Err(AnalyzeDocumentError::Fault);
+        };
+        match record.get("settled_by").and_then(Value::as_str) {
+            Some("result") => {
+                let Some(result) = record.get("result") else {
+                    return Err(AnalyzeDocumentError::Fault);
+                };
+                item["result"] = result.clone();
+            }
+            Some("disposition") => {
+                item.as_object_mut()
+                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .remove("result");
+            }
+            _ => return Err(AnalyzeDocumentError::Fault),
+        }
+    }
+    Ok(())
 }
 
 /// Keep the emitter's typed stop on the item whose ids need its graph.

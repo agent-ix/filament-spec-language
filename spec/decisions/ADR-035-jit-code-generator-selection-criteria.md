@@ -126,6 +126,22 @@ numbers are recorded and the decision stands. If condition 3 holds, the
 reopened decision includes not building the JIT: EB-8's `jit` choice then
 keeps refusing as not supplied (FR-296).
 
+### CG-3a Recursive groups and translator structure
+
+The accepted phase-2 design uses heap activations and guaranteed tail calls,
+not a trampoline (FR-1056). Recursive groups use Cranelift return_call with
+CallConv::Tail on both supported Linux targets. Saved continuations handle
+source calls that are not in tail position. Acyclic calls remain native,
+with a prepare-time worst-case depth and sufficient stack allocation.
+Translator traversal is iterative, and the translator is generic over
+cranelift_module::Module (FR-1058). These are future implementation
+obligations, not claims that the current translator already meets them.
+
+FR-1057 permits inline add-and-compare charging only through the exact
+owner's stable meter-cell interface; operation shims remain one per kernel
+operation under FR-561. NFR-143 extends qualification evidence without
+reopening CG-1 or claiming the CG-2 measurements were performed.
+
 ### CG-4 Unsafe code in `fsl-jit` (ruled: one confined module)
 
 Entering generated machine code requires `unsafe`. Every other FSL crate
@@ -149,10 +165,13 @@ module list, which holds that one entry (FR-568).
    built;
 4. release the code memory when the prepared value is dropped.
 
-It allocates no other memory, makes no system call of its own and touches no
-global state.
+The unsafe operations allocate no other memory, make no system call of
+their own and touch no global state. Safe EntryFrame construction and
+activation growth remain call-owned; moving a growable buffer cannot
+invalidate handles retained by generated code, and the stable meter-cell
+borrow lasts only for that call.
 
-The `extern "C"` trampolines and shims that generated code calls are defined
+The `extern "C"` entry wrappers and shims that generated code calls are defined
 inside `exec`, and the frame is the typed `EntryFrame`, not an opaque handle.
 No unsafe item exists outside `exec`.
 

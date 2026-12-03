@@ -171,7 +171,7 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
     }
 }
 
-#[trace("TC-704", "FR-419-AC-6")]
+#[trace("TC-704", "FSpec-FR-419-AC-6")]
 #[test]
 fn fixed_work_requires_bcet_to_equal_the_applicable_budget() {
     let graph = checked(
@@ -348,41 +348,147 @@ fn each_defect_refuses_with_its_code_naming_its_task() {
 /// FR-246's unit rule (FR-246-AC-3's unit halves): the task set's unit is the
 /// unit of the first time quantity of the first task in canonical task-name
 /// order, every value and the `response` bound converted exactly into it.
-#[trace("TC-701")]
+#[trace("TC-701", "FR-246-AC-3")]
 #[test]
 fn the_unit_is_the_first_task_s_and_every_value_converts_into_it() {
+    let default = checked(&format!(
+        "{}schedulable CtlFp on Ctl under fixed_priority;\nresponse R on Ctl.c <= 12 ms under fixed_priority;\n",
+        ctl(5)
+    ));
+    assert_eq!(
+        default.task_sets().task_sets()[0]
+            .unit
+            .as_ref()
+            .map(|unit| unit.name.as_str()),
+        Some("ms")
+    );
+
     let graph = checked(&format!(
-        "{}response R on Ctl.c <= 12 ms under fixed_priority;\n",
+        "{}schedulable CtlFp on Ctl under fixed_priority;\nresponse R on Ctl.c <= 12 ms under fixed_priority;\n",
         ctl(5).replace("task a periodic 4 ms", "task a periodic 4000 us")
     ));
     let sets = graph.task_sets();
     let set = &sets.task_sets()[0];
     assert_eq!(set.unit.as_ref().map(|unit| unit.name.as_str()), Some("us"));
-    assert_eq!(set.tasks[0].deadline, int(4000));
-    assert_eq!(set.tasks[2].deadline, int(12_000));
-    assert_eq!(set.tasks[2].wcet, Wcet::Single(int(5000)));
     assert_eq!(
-        sets.claims()[0].claim,
+        set.tasks[0].arrival,
+        fsl_semantics::check::Arrival::Periodic { period: int(4000) }
+    );
+    assert_eq!(set.tasks[0].deadline, int(4000));
+    assert_eq!(set.tasks[0].bcet, int(0));
+    assert_eq!(set.tasks[0].wcet, Wcet::Single(int(1000)));
+    assert_eq!(set.tasks[0].priority, Some(1));
+    assert_eq!(
+        set.tasks[0].criticality,
+        fsl_semantics::check::Criticality::Lo
+    );
+    assert_eq!(set.tasks[0].jitter, int(0));
+    assert_eq!(set.tasks[0].blocking, int(0));
+    assert_eq!(
+        set.tasks[1].arrival,
+        fsl_semantics::check::Arrival::Periodic { period: int(6000) }
+    );
+    assert_eq!(set.tasks[1].deadline, int(6000));
+    assert_eq!(set.tasks[1].bcet, int(0));
+    assert_eq!(set.tasks[1].wcet, Wcet::Single(int(2000)));
+    assert_eq!(set.tasks[1].priority, Some(2));
+    assert_eq!(
+        set.tasks[1].criticality,
+        fsl_semantics::check::Criticality::Lo
+    );
+    assert_eq!(set.tasks[1].jitter, int(0));
+    assert_eq!(set.tasks[1].blocking, int(0));
+    assert_eq!(
+        set.tasks[2].arrival,
+        fsl_semantics::check::Arrival::Periodic {
+            period: int(12_000)
+        }
+    );
+    assert_eq!(set.tasks[2].deadline, int(12_000));
+    assert_eq!(set.tasks[2].bcet, int(0));
+    assert_eq!(set.tasks[2].wcet, Wcet::Single(int(5000)));
+    assert_eq!(set.tasks[2].priority, Some(3));
+    assert_eq!(
+        set.tasks[2].criticality,
+        fsl_semantics::check::Criticality::Lo
+    );
+    assert_eq!(set.tasks[2].jitter, int(0));
+    assert_eq!(set.tasks[2].blocking, int(0));
+    let response = sets
+        .claims()
+        .iter()
+        .find(|claim| claim.name == "R")
+        .expect("the response claim");
+    assert_eq!(
+        response.claim,
         ScheduleClaim::Response {
             task: "c".to_owned(),
             bound: int(12_000)
         }
     );
+    let schedulability = sets
+        .claims()
+        .iter()
+        .find(|claim| claim.name == "CtlFp")
+        .expect("the fixed-priority claim");
     // Listing the tasks in another order leaves the unit and every value
     // unchanged (FSpec FR-482).
     let reordered = checked(
         "taskset Ctl {\n\
          task c periodic 12 ms deadline 12 ms wcet 5 ms priority 3 lo;\n\
+         task b periodic 6 ms deadline 6 ms wcet 2 ms priority 2 lo;\n\
          task a periodic 4000 us deadline 4 ms wcet 1 ms priority 1 lo;\n\
-         }\n",
+         }\n\
+         schedulable CtlFp on Ctl under fixed_priority;\n\
+         response R on Ctl.c <= 12 ms under fixed_priority;\n",
     );
-    let set = &reordered.task_sets().task_sets()[0];
-    assert_eq!(set.unit.as_ref().map(|unit| unit.name.as_str()), Some("us"));
-    assert_eq!(set.tasks[0].deadline, int(12_000));
+    let reordered_sets = reordered.task_sets();
+    let reordered_set = &reordered_sets.task_sets()[0];
+    assert_eq!(
+        reordered_set.unit.as_ref().map(|unit| unit.name.as_str()),
+        Some("us")
+    );
+    for name in ["a", "b", "c"] {
+        let task = set
+            .tasks
+            .iter()
+            .find(|task| task.name == name)
+            .expect("the original task exists");
+        let reordered_task = reordered_set
+            .tasks
+            .iter()
+            .find(|task| task.name == name)
+            .expect("the reordered task exists");
+        assert_eq!(reordered_task, task, "all checked values for task {name}");
+    }
+    assert_eq!(
+        reordered_set.unit, set.unit,
+        "the complete unit value is unchanged"
+    );
+    let reordered_response = reordered_sets
+        .claims()
+        .iter()
+        .find(|claim| claim.name == "R")
+        .expect("the reordered response claim");
+    let reordered_schedulability = reordered_sets
+        .claims()
+        .iter()
+        .find(|claim| claim.name == "CtlFp")
+        .expect("the reordered fixed-priority claim");
+    assert_eq!(
+        response.occurrence(),
+        reordered_response.occurrence(),
+        "the response claim occurrence is unchanged by task order"
+    );
+    assert_eq!(
+        schedulability.occurrence(),
+        reordered_schedulability.occurrence(),
+        "the schedulability claim occurrence is unchanged by task order"
+    );
 }
 
 /// FR-246's several-defect order (FR-246-AC-3's refusal halves).
-#[trace("TC-701")]
+#[trace("TC-701", "FR-246-AC-3")]
 #[test]
 fn every_defect_is_reported_in_the_stated_order() {
     let tasks = "taskset Ctl {\n\

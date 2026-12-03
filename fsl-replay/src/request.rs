@@ -2130,6 +2130,8 @@ mod tests {
         };
         let mut wire = wire(1);
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
+        wire.invocation = None;
+        wire.source_invocation = None;
         let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.over(), Some(&binding));
 
@@ -2197,6 +2199,10 @@ mod tests {
         ];
         for target in targets {
             let mut wire = wire(1);
+            if target.member() != TargetMember::Function {
+                wire.invocation = None;
+                wire.source_invocation = None;
+            }
             wire.replay_target = target.clone().into();
             let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
             assert_eq!(request.replay_target(), Some(&target));
@@ -2250,6 +2256,8 @@ mod tests {
         let mut request_wire = wire(1);
         request_wire.replay_target = RequestTargetWire::default();
         request_wire.source = model_graph_source();
+        request_wire.invocation = None;
+        request_wire.source_invocation = None;
         let request = ReplayRequest::decode(request_wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), None);
         assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
@@ -2265,6 +2273,8 @@ mod tests {
 
         let mut ordinary_without_target = wire(1);
         ordinary_without_target.replay_target = RequestTargetWire::default();
+        ordinary_without_target.invocation = None;
+        ordinary_without_target.source_invocation = None;
         assert_eq!(
             ReplayRequest::decode(ordinary_without_target, crate::ReplayLimits::default())
                 .unwrap_err(),

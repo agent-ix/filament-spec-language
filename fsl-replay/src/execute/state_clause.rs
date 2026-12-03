@@ -219,19 +219,20 @@ pub fn replay_state_clause(
         .and_then(|observed| observed.post.as_ref())
         .map(|post| post.out_of_range.clone())
         .unwrap_or_default();
-    let (replayed, mut value) = match report.disposition {
+    let mut report = report;
+    let (replayed, mut value) = match &mut report.disposition {
         // The violation stands even when the clause's own evaluation broke
         // on the exact value: only the clause's outcome is lost.
         ClauseDisposition::EvaluateFault(_) if !range_violations.is_empty() => {
             (Category::Inconclusive, None)
         }
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(holds))) => (
-            if holds {
+            if *holds {
                 Category::Success
             } else {
                 Category::Violation
             },
-            Some(EvaluatedValue::Boolean(holds)),
+            Some(EvaluatedValue::Boolean(*holds)),
         ),
         // FR-104: a state clause's body is Boolean.
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Integer(_))) => {
@@ -251,11 +252,22 @@ pub fn replay_state_clause(
         ClauseDisposition::Evaluate(CallOutcome::Undefined { .. }) => {
             (Category::Inconclusive, None)
         }
-        ClauseDisposition::Admit(failure) => return Err(ReplayRefusal::Admission(failure)),
-        ClauseDisposition::SnapshotAdmission { failure, .. } => {
-            return Err(ReplayRefusal::Admission(failure));
+        ClauseDisposition::Admit(_) | ClauseDisposition::SnapshotAdmission { .. } => {
+            return Err(ReplayRefusal::Admission(
+                report
+                    .disposition
+                    .take_admission()
+                    .expect("matched admission disposition"),
+            ));
         }
-        ClauseDisposition::EvaluateFault(fault) => return Err(ReplayRefusal::Fault(fault)),
+        ClauseDisposition::EvaluateFault(_) => {
+            return Err(ReplayRefusal::Fault(
+                report
+                    .disposition
+                    .take_fault()
+                    .expect("matched fault disposition"),
+            ))
+        }
         // FR-107's `UnknownClause`: the clause was resolved by name above,
         // so a clause the evaluation cannot name is a broken invariant.
         ClauseDisposition::MissingName { .. } => return fault("state-clause-resolved-by-name"),

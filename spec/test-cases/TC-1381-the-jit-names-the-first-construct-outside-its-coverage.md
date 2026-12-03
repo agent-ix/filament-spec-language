@@ -13,7 +13,7 @@ relationships:
 Verify the `Untranslatable` cause the JIT gives for each kind of construct
 outside its coverage, and that covered entries beside them are prepared.
 
-Scope: FR-560-AC-3, FR-560-AC-4, FR-560-AC-7 and FR-560-AC-8.
+Scope: FR-560-AC-3, FR-560-AC-4, FR-560-AC-5, FR-560-AC-7 and FR-560-AC-8.
 
 ## Test Procedure
 
@@ -27,9 +27,13 @@ Scope: FR-560-AC-3, FR-560-AC-4, FR-560-AC-7 and FR-560-AC-8.
 3. Over a property-generated set of entries built only from listed forms and
    types, prepare the JIT; then replace one construct of each entry with the
    unlisted form and prepare again.
-4. Prepare a clause entry with no `self` and all constructs listed, and call
-   `evaluate`.
-5. Prepare an entry with a union-typed parameter and no `case`; read
+4. Prepare FR-265's self/quantifier and authored-comparison clause fixtures
+   and compare evaluate_clause, evaluate and the witness derivation with the
+   interpreter. Also prepare one entry per extended floor form, covering
+   empty domains, early stops, absent references, cyclic reaches and case
+   branches.
+5. Prepare entries with a floor-union parameter, with and without case,
+   and one union with an unlisted member type; read
    `coverage()`'s forms and value types.
 
 Tag the tests `#[trace("TC-1381", "<AC id>")]`.
@@ -42,7 +46,10 @@ Tag the tests `#[trace("TC-1381", "<AC id>")]`.
   cause; `e4` is prepared and its call returns the interpreter's result.
 - Step 3: no generated entry is listed unsupported in the first run; each is
   listed with the form's `ExpressionForm` cause in the second.
-- Step 4: the clause is translated, `evaluate` equals the interpreter's
-  `Evaluation`, and `unsupported()` is empty.
-- Step 5: the entry is listed `ValueType(<union type>)` at the parameter's
-  `Location`; `coverage()` lists `name` and no union type.
+- Step 4: all floor entries are translated, unsupported is empty and
+  Evaluation, quantifier stop/comparison reports, trail, receiver path and
+  FR-265 witness equal the interpreter. The detail path evaluates once;
+  altered details fail parity rather than being ignored.
+- Step 5: floor-union entries are translated and coverage lists the union
+  and name; the unlisted member type produces ValueType at the first
+  offending construct's Location under FR-560's precedence.

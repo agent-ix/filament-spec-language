@@ -1653,7 +1653,7 @@ fn a_weak_memory_model_needs_a_row_for_each_internal_step() {
 /// code, cause and locus of FR-432-AC-3's missing `flush` row; a second
 /// drain row refuses `invalid_model_binding`/`conflicting-binding` naming
 /// both. A protocol with no `parallel` has no drain class and needs no row.
-#[trace("TC-541", "FR-432-AC-22", "FR-432-AC-3", "FR-136-AC-6")]
+#[trace("TC-541", "FSpec-FR-432-AC-22", "FSpec-FR-432-AC-3", "FR-136-AC-6")]
 #[test]
 fn a_parallel_needs_one_memory_drain_row_under_every_source_default_model() {
     let drain = "step memory drain -> stutter;";

@@ -13,6 +13,8 @@ use std::io::BufRead;
 
 use super::{monitor, monitor_under, monitor_under_limits, Case, INVALID_UTF8};
 
+mod timed;
+
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile t = \"filament.temporal.infinite-trace/v1\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -168,13 +170,12 @@ fn malformed_and_truncated_records_are_refusal_events() {
     );
 }
 
-/// QSL-2671, FR-644 Behavior (a malformed record is refused; AC-2 states only the
+/// QSL-2671 Behavior (a malformed record is refused; AC-2 states only the
 /// unknown-member case, so it is not tagged): a stream whose first line is blank is one explicit
 /// malformed record. It gives a `refusal` event at physical record 0, the
 /// following observation is still accepted as the first position, and the
 /// summary counts the refused record.
 #[test]
-#[trace("FR-644")]
 fn a_leading_blank_line_is_one_refused_record() {
     let (_case, path) = load();
     let mut input = b"\n".to_vec();
@@ -207,11 +208,10 @@ fn a_leading_blank_line_is_one_refused_record() {
     assert_eq!(summary["refused"], 1, "{summary}");
 }
 
-/// QSL-2671, FR-644 Behavior: a blank or whitespace-only line between records is
+/// QSL-2671 Behavior: a blank or whitespace-only line between records is
 /// refused too, and leaves the session as the stream without it. An empty
 /// stdin stream (not an absent source) stays a legitimate empty trace.
 #[test]
-#[trace("FR-644")]
 fn blank_and_whitespace_lines_are_refused_and_absence_is_not() {
     let (_case, path) = load();
     let mut input = records(&[2], false);
@@ -257,7 +257,7 @@ fn blank_and_whitespace_lines_are_refused_and_absence_is_not() {
 /// both as the same byte stream, so this checks the run is a function of
 /// the records alone.
 #[test]
-#[trace("FR-644", "FR-286-AC-26")]
+#[trace("FR-286-AC-26")]
 fn the_same_records_give_the_same_bytes() {
     let (_case, path) = load();
     let input = records(&[2, 4, 9, 3], true);
@@ -606,10 +606,9 @@ fn timed_target_reaches_driver_preparer_before_timed_trace_refusal() {
     assert_eq!(pulled.get(), 0, "the refusal precedes record reads");
 }
 
-/// FR-624 (SIGINT/SIGTERM end the stream as a cancelled run): a handle
+/// (SIGINT/SIGTERM end the stream as a cancelled run): a handle
 /// cancelled before the call gives exit 22.
 #[test]
-#[trace("FR-624")]
 fn a_cancelled_stream_exits_22() {
     let (_case, path) = load();
     let cancel = Cancel::new();
@@ -620,10 +619,10 @@ fn a_cancelled_stream_exits_22() {
     assert_eq!(summary["cancelled"], "requested", "{summary}");
 }
 
-/// FR-001: invalid UTF-8 in the program, and a missing, a directory and an
+/// invalid UTF-8 in the program, and a missing, a directory and an
 /// empty request operand, each refuse before the stream, exit 20.
 #[test]
-#[trace("FR-001-AC-3", "FR-001")]
+#[trace("FR-001-AC-3")]
 fn odd_input_refuses_before_the_stream() {
     let (case, path) = case_with(INVALID_UTF8, &request());
     monitor(&path, &records(&[2], true))
@@ -669,13 +668,12 @@ fn batch(file: &[u8]) -> (Vec<Value>, Value) {
     )
 }
 
-/// QSL-2671, FR-644 Inputs ("a file of records gives the events a live stream
+/// QSL-2671 Inputs ("a file of records gives the events a live stream
 /// of the same records gives"): a records file that ends in a newline and has
 /// no `end` record gives no spurious refusal for the terminator, and one with
 /// a trailing blank line refuses that line as one blank record, each exactly
 /// as the same bytes run as a stream.
 #[test]
-#[trace("FR-644")]
 fn a_records_file_gives_the_events_of_the_same_stream() {
     let (_case, path) = load();
     let terminated = records(&[2, 4], false);

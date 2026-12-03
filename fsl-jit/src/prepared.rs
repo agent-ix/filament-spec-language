@@ -760,9 +760,9 @@ fn registers(
         .zip(arguments)
         .map(|(kind, argument)| match (kind, argument) {
             (Some(RegisterKind::Boolean), Value::Boolean(value)) => Ok(i64::from(*value)),
-            (Some(RegisterKind::Integer), value @ Value::Integer(_)) => frame
-                .store_value(value.clone())
-                .map_err(|invariant| CallFailure::Fault(InternalFault::new("FR-560", invariant))),
+            (Some(RegisterKind::Integer), Value::Integer(value)) => {
+                crate::translate::integer_to_i64(value).ok_or_else(broken)
+            }
             (Some(RegisterKind::ExactValue), value) => frame
                 .store_value(value.clone())
                 .map_err(|invariant| CallFailure::Fault(InternalFault::new("FR-560", invariant))),
@@ -779,9 +779,9 @@ fn result_value(compiled: &Compiled, frame: &EntryFrame<'_>) -> Option<Value> {
     if compiled.result_is_boolean {
         Some(Value::Boolean(frame.result() != 0))
     } else if compiled.result_is_integer {
-        frame
-            .result_value()
-            .filter(|value| matches!(value, Value::Integer(_)))
+        Some(Value::Integer(filament_exact::Integer::from(
+            frame.result(),
+        )))
     } else {
         frame.result_value()
     }

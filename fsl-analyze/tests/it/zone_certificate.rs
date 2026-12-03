@@ -133,7 +133,7 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
 /// `Rpc` with `T = 4 ms`, is accepted, and so is the deadlock-freedom
 /// item's over the same subject. FR-244-AC-2's and AC-3's are accepted in
 /// `crate::zone_live_certificate`.
-#[trace("TC-700")]
+#[trace("TC-700", "FR-244-AC-1")]
 #[test]
 fn the_search_certificates_are_accepted() {
     let (world, certificate) = no_late_reply();
@@ -1200,7 +1200,7 @@ fn the_certificate_members_are_the_reconciled_schema_set() {
 /// a Zeno loop. The `go`/`tock` cycle, whose `tock` needs `x >= 1 ms`, is
 /// the real divergence. Naming the `ping` loop as the witness is rejected
 /// `witness-fails`; the engine's own certificate is accepted.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_strict_guard_at_the_reset_value_is_not_an_advancing_cycle() {
     let world = quiet(

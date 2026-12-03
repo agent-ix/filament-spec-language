@@ -141,7 +141,7 @@ pub mod imports;
 pub(crate) mod imports;
 pub(crate) mod ir;
 mod key_order;
-pub use key_order::node_keys_within;
+pub use key_order::{node_keys_within, source_use_text_order, SourceUseKeyOrder};
 mod layer;
 pub(crate) mod lowering;
 pub(crate) use assemble::variant_type_declarations;
@@ -150,6 +150,7 @@ pub use lowering::{protocol_site, ProtocolSite, RelatedSide};
 mod extension;
 mod hybrid;
 mod hybrid_locus;
+mod hybrid_synthesis;
 mod hyper_clause;
 mod node_key;
 pub mod node_path;
@@ -209,6 +210,7 @@ mod state_model;
 mod step_simulation;
 mod sum_case;
 mod synthesis;
+pub use hybrid_synthesis::{CheckedHybridSynthesis, HybridPlanGoal};
 pub use synthesis::{
     CheckedPlan, CheckedSynthesis, CheckedSynthesisClaim, PlanOperation, PlanPopulation, PlanShape,
 };
@@ -656,11 +658,11 @@ pub use protocol_slots::{
     CheckedSlots, CheckedTerminalMember,
 };
 pub use refusal::{
-    AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd, CheckCause,
-    CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole, DispatchLinkCause,
-    DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal, Hollow, IdentityForm,
-    IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault, KeyFault,
-    MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
+    imported_source_location, AliasKind, AmbiguousMember, AmbiguousQualified, ArmFault, ChannelEnd,
+    CheckCause, CheckingLimitKind, CheckingStage, ClockSelectionFault, DispatchFunctionRole,
+    DispatchLinkCause, DispatchSubtypeFailure, Edge, ExcludedClauseForm, ExecutionPointRefusal,
+    Hollow, IdentityForm, IdentityNode, IdentityObserving, InvalidDispatchDeclaration, JoinFault,
+    KeyFault, MeasureObligation, MemberCandidate, NavigationBound, Obligation, ObservationReason,
     OperandText, PlanParameterOrigin, PredicateRole, ProtocolAnchorCause, ProtocolCheckRefusal,
     ProtocolConstruct, ProtocolReferenceCause, ProvedInterval, QualifiedCandidate,
     RefusedProtocolDependency, RelatedEnd, ReservedSlotName, SemanticCheckRefusal,
@@ -1017,7 +1019,7 @@ pub struct FslCheckedGraph {
     sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     /// Per-declaration source references for a multi-unit checked package.
     source_owners: BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
-    function_sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
+    function_sources: BTreeMap<usize, Option<fsl_foundation::source::provenance::RawSourceRef>>,
     /// The package manifest's top-level name, the `package` of every
     /// structural node id the graph's nodes carry.
     package_name: String,
@@ -1115,7 +1117,13 @@ pub struct FslCheckedGraph {
     synthesized_spans: BTreeMap<usize, fsl_foundation::Span>,
     /// FR-569: the span each source clause function's `declaration`
     /// occurrence is at, by function index.
-    clause_declaration_spans: BTreeMap<usize, fsl_foundation::Span>,
+    clause_declaration_spans: BTreeMap<
+        usize,
+        (
+            fsl_foundation::Span,
+            Option<fsl_foundation::source::provenance::RawSourceRef>,
+        ),
+    >,
     /// FR-096-AC-1: the embedding map the spans resolve through, if any.
     embedding: Option<std::sync::Arc<fsl_foundation::source_map::SourceMap>>,
     /// ADR-011 §2.4 `model_selections`: each admitted domain package's
@@ -1272,6 +1280,9 @@ pub struct FslCheckedGraph {
     synthesis_claims: Vec<CheckedSynthesisClaim>,
     /// FR-754: checked synthesis expressions retained for the bounded runner.
     syntheses: Vec<CheckedSynthesis>,
+    /// FSpec FR-819: checked hybrid plan declarations, kept outside the
+    /// finite-value synthesis request contract.
+    hybrid_syntheses: Vec<CheckedHybridSynthesis>,
     /// FR-447: every checked hybrid model, in declaration order.
     hybrid_models: Vec<CheckedHybridModel>,
     /// FR-447: every checked hybrid claim, in declaration order.
@@ -1445,6 +1456,7 @@ impl DebugWith for FslCheckedGraph {
             state_graph_claims,
             synthesis_claims,
             syntheses,
+            hybrid_syntheses,
             hybrid_models,
             hybrid_claims,
             hybrid_claim_sites,
@@ -1602,6 +1614,7 @@ impl DebugWith for FslCheckedGraph {
             .field("state_graph_claims", &state_graph_claims)
             .field("synthesis_claims", &synthesis_claims)
             .field("syntheses", &syntheses)
+            .field("hybrid_syntheses", &hybrid_syntheses)
             .field("hybrid_models", &hybrid_models)
             .field("hybrid_claims", &hybrid_claims)
             .field("hybrid_claim_sites", &hybrid_claim_sites)
@@ -2683,7 +2696,8 @@ impl PackageDeclarations {
         "FR-503-AC-6",
         "FR-531-AC-65",
         "FR-1048-AC-1",
-        "FR-1048-AC-8"
+        "FR-1048-AC-8",
+        "FR-096-AC-1"
     )]
     fn check_retaining_protocols(
         mut self,
@@ -3542,6 +3556,11 @@ impl PackageDeclarations {
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
                 models: &self.models,
+                hybrid_models: &self
+                    .hybrids
+                    .iter()
+                    .map(|declaration| declaration.form.name.name.clone())
+                    .collect(),
                 probabilistic: &self.probabilistic,
                 time_sources: &self.time_sources,
                 hybrids: &self.hybrids,
@@ -4046,7 +4065,11 @@ impl PackageDeclarations {
                     .copied()
                     .unwrap_or(false)
                     .then(|| {
-                        check::NamedScope::of(&models, &scope, self.function_sources.get(index))
+                        check::NamedScope::of(
+                            &models,
+                            &scope,
+                            self.function_sources.get(&index).and_then(Option::as_ref),
+                        )
                     }),
                 // A model operation in the body selects the model family's
                 // typing for that body, whether the function's declared
@@ -4055,7 +4078,7 @@ impl PackageDeclarations {
                 location: &location,
                 measure_location: &measure_location,
                 nodes_used,
-                source_owner: self.function_sources.get(index).cloned(),
+                source_owner: self.function_sources.get(&index).cloned().flatten(),
                 regions: Some(&regions),
                 cancel: Some(cancel),
             };
@@ -5867,6 +5890,16 @@ impl PackageDeclarations {
         if hybrid_exhausted {
             return Err(refusals);
         }
+        let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
+            &self.synthesis_forms,
+            &self.hybrids,
+            &checked_hybrid.models,
+            &checked_hybrid.index,
+            &scope,
+            &self.source_owners,
+            &mut nodes_used,
+            limits.nodes(),
+        )?;
         let checked_hybrid_models = checked_hybrid.models;
         let checked_hybrid_claim_list = checked_hybrid_claims.claims;
         // FR-172: each `hyper` clause and `relation`, checked through the
@@ -7206,7 +7239,8 @@ impl PackageDeclarations {
             }
         }
         let mut lowered_syntheses = Vec::with_capacity(checked_syntheses.len());
-        for (index, checked) in checked_syntheses.iter().enumerate() {
+        for checked in &checked_syntheses {
+            let index = checked.source_index();
             let location = lowering::synthesis_location(index, &checked.form.name.name);
             let Origin::TypeDeclaration { name } = &location.origin else {
                 continue;
@@ -9158,6 +9192,7 @@ impl PackageDeclarations {
                 })
                 .collect(),
             syntheses: checked_syntheses.clone(),
+            hybrid_syntheses: checked_hybrid_syntheses,
             hybrid_models: checked_hybrid_models,
             hybrid_claims: checked_hybrid_claim_list,
             hybrid_claim_sites,
@@ -10798,6 +10833,12 @@ impl FslCheckedGraph {
     /// FR-754: the checked expressions and domain for each synthesis claim.
     pub fn syntheses(&self) -> &[CheckedSynthesis] {
         &self.syntheses
+    }
+
+    /// FSpec FR-819: the checked hybrid plan declarations, whose real-valued
+    /// goals do not use the finite-value synthesis request projection.
+    pub fn hybrid_syntheses(&self) -> &[CheckedHybridSynthesis] {
+        &self.hybrid_syntheses
     }
 
     /// FR-447: every checked hybrid model, in declaration order.

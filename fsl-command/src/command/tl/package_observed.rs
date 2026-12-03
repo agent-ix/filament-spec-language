@@ -22,6 +22,7 @@ use fsl_replay::BehaviourValuations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::DocumentProvision;
+use ix_trace_rs::implements;
 
 use super::{CrossEvaluate, TlLowering};
 use crate::command::{wire, Result, RunCause};
@@ -258,6 +259,7 @@ fn trace(
 
 /// The valuation of every behaviour of 1 to `max_steps` steps of the model
 /// subject the one `initial` snapshot builds.
+#[implements("FR-356-AC-14")]
 fn behaviours(
     model: &PackageModelInput<'_>,
     (clause, key): (
@@ -286,18 +288,98 @@ fn behaviours(
             positions: None,
             behaviours: Some(valuations),
         })),
-        // FR-931: a snapshot the subject builder refuses refuses the request.
-        Err(disposition) => match *disposition {
-            ClauseDisposition::Admit(
-                fsl_semantics::model::observation::AdmissionFailure::Refused(record),
-            ) => Err(RunCause::TlSubject(record)),
-            other => Ok(Observation::Reported(Box::new(Reported {
-                report: fsl_replay::spine::disposition_report(
-                    other,
-                    fsl_replay::spine::ClauseRunUsage::default(),
-                ),
-                selection,
-            }))),
-        },
+        Err(disposition) => behaviour_failure(*disposition, selection),
+    }
+}
+
+#[implements("FR-356-AC-14")]
+fn behaviour_failure(
+    disposition: ClauseDisposition,
+    selection: ClauseRunSelection,
+) -> Result<Observation> {
+    match disposition.into_admission_refusal() {
+        Ok(record) => Err(RunCause::TlSubject(record)),
+        Err(other) => Ok(Observation::Reported(Box::new(Reported {
+            report: fsl_replay::spine::disposition_report(
+                other,
+                fsl_replay::spine::ClauseRunUsage::default(),
+            ),
+            selection,
+        }))),
+    }
+}
+
+#[cfg(test)]
+mod owned_failure_tests {
+    use super::*;
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord, DocumentRef};
+    use ix_trace_rs::trace;
+
+    fn selection() -> ClauseRunSelection {
+        ClauseRunSelection::Function {
+            name: "retained-selection".into(),
+            arguments: vec![],
+            snapshot: DocumentRef {
+                authority: "test".into(),
+                identity: "initial".into(),
+            },
+            snapshot_path: Some("original.snapshot".into()),
+        }
+    }
+
+    fn record() -> Box<AdmissionRecord> {
+        Box::new(AdmissionRecord {
+            catalog: CatalogCode::new("invalid_runtime_input", "invalid-value"),
+            fields: BTreeMap::from([("original", "retained".into())]),
+            path: vec![],
+            kernel: None,
+        })
+    }
+
+    #[test]
+    #[trace("FR-356-AC-14")]
+    fn direct_subject_refusal_moves_its_original_record_allocation() {
+        let record = record();
+        let address = record.as_ref() as *const AdmissionRecord;
+        let outcome = behaviour_failure(
+            ClauseDisposition::Admit(AdmissionFailure::Refused(record)),
+            selection(),
+        );
+        let Err(RunCause::TlSubject(record)) = outcome else {
+            panic!("direct refusal remains the request's TL subject refusal");
+        };
+        assert_eq!(record.as_ref() as *const AdmissionRecord, address);
+        assert_eq!(record.fields["original"], "retained");
+        assert_eq!(
+            record.catalog,
+            CatalogCode::new("invalid_runtime_input", "invalid-value")
+        );
+    }
+
+    #[test]
+    #[trace("FR-356-AC-14")]
+    fn other_admission_outcomes_keep_the_report_and_selection() {
+        let record = record();
+        let address = record.as_ref() as *const AdmissionRecord;
+        let outcome = behaviour_failure(
+            ClauseDisposition::Admit(AdmissionFailure::Incomplete(record)),
+            selection(),
+        );
+        let Ok(Observation::Reported(reported)) = outcome else {
+            panic!("incomplete admission remains a reported disposition");
+        };
+        assert_eq!(reported.selection.clause_name(), "retained-selection");
+        let ClauseRunSelection::Function { snapshot_path, .. } = &reported.selection else {
+            panic!("selection kind retained");
+        };
+        assert_eq!(snapshot_path.as_deref(), Some("original.snapshot"));
+        let ClauseDisposition::Admit(AdmissionFailure::Incomplete(record)) =
+            &reported.report.disposition
+        else {
+            panic!("original admission variant retained");
+        };
+        assert_eq!(record.as_ref() as *const AdmissionRecord, address);
+        assert_eq!(record.fields["original"], "retained");
     }
 }

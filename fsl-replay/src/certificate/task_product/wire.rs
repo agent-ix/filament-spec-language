@@ -1176,7 +1176,7 @@ mod tests {
     }
 
     /// The published members read and write back to the published bytes.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn the_published_members_round_trip_byte_for_byte() {
         for id in ["ZC-19", "ZC-23", "ZC-26", "ZC-30"] {
@@ -1194,7 +1194,7 @@ mod tests {
     }
 
     /// The template is the closed finite shape.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn a_template_round_trips_and_carries_an_optional_priority() {
         let mut value = member_of("ZC-19")["subtractions"][0]["transition"].clone();
@@ -1211,7 +1211,7 @@ mod tests {
 
     /// ZC-20 and ZC-21 as published: an exact identity or an occurrence is
     /// not a template.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn the_published_exact_task_identity_vectors_are_not_templates() {
         for (id, reason) in [
@@ -1227,7 +1227,7 @@ mod tests {
     }
 
     /// ZC-22, ZC-27 and ZC-29 as published.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn the_published_malformed_members_are_refused_at_task_product() {
         for (id, pointer) in [
@@ -1250,7 +1250,7 @@ mod tests {
     }
 
     /// Occurrence, generation and exact quantities on a template.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn an_occurrence_or_generation_added_to_a_template_is_refused() {
         let base = member_of("ZC-19");
@@ -1267,7 +1267,7 @@ mod tests {
     }
 
     /// Unknown method, foreign closure label, and a policy member.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn an_unknown_method_a_foreign_closure_label_or_a_policy_is_refused() {
         let base = member_of("ZC-19");
@@ -1310,7 +1310,7 @@ mod tests {
 
     /// AC-14 shape: a positive cap, scheduler clocks, diagonals or
     /// subtractions under the no-release method.
-    #[trace("TC-371", "FR-418-AC-14")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-14")]
     #[test]
     fn the_no_release_method_refuses_a_cap_and_scheduler_metadata() {
         let base = member_of("ZC-26");
@@ -1340,7 +1340,7 @@ mod tests {
 
     /// Counts and integer strings: the 2^53 bound, floats, `-0`, `+1`,
     /// leading zeros, and zero or negative denominators.
-    #[trace("TC-371", "FR-418-AC-7")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-7")]
     #[test]
     fn counts_and_integer_strings_follow_the_number_encoding() {
         let base = member_of("ZC-19");
@@ -1406,7 +1406,7 @@ mod tests {
     }
 
     /// Ceilings and subtraction constants carry any size.
-    #[trace("TC-371", "FR-418-AC-7")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-7")]
     #[test]
     fn ceilings_and_constants_of_any_size_round_trip() {
         let huge = "340282366920938463463374607431768211456123";
@@ -1520,7 +1520,7 @@ mod tests {
     }
 
     /// Receivers and arguments are `TypedValue`s.
-    #[trace("TC-371", "FR-418-AC-11")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
     #[test]
     fn a_receiver_or_argument_must_be_a_typed_value() {
         let identity = |receiver: Value, arguments: Value| {
@@ -1567,7 +1567,7 @@ mod tests {
     /// A checked transition's declaration identity is spelled on the wire as
     /// one string and read back as the same identity; comparison is by that
     /// spelling.
-    #[trace("TC-371", "FR-418-AC-11", "FR-120-AC-40")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-11", "FR-120-AC-40")]
     #[test]
     fn source_transitions_compare_by_their_wire_spelling() {
         let node = transition(r#"{"node":"n1","package":"p"}"#);

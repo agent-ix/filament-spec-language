@@ -361,6 +361,7 @@ pub(super) fn protocol_clause_item<'a>(
                             temporal_clock_selections: &[],
                             subject: run_subject,
                             item: item(),
+                            constraint: form.reductions.constraint.as_deref(),
                             max_depth: if node.is_some() { form.max_depth } else { None },
                             max_store_buffer: form.max_store_buffer,
                             max_messages: form.max_messages,
@@ -372,7 +373,6 @@ pub(super) fn protocol_clause_item<'a>(
                         engines: limits.engines,
                         replay: Box::new(replay),
                     },
-                    form.reductions.constraint.as_deref(),
                     &form.reductions,
                     cancel,
                 )

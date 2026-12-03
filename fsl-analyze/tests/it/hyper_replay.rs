@@ -277,6 +277,60 @@ fn an_undefined_match_counterexample_replays_to_its_value() {
     ));
 }
 
+/// FR-183-AC-9: on a symmetric HP-2 product, an undefined `μ_U` on the step
+/// into position 1 precedes an undefined body letter at that position. The
+/// same witness with the letter as its locus must not replay as the match.
+#[trace("TC-608", "FR-183-AC-9")]
+#[test]
+fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
+    let matched = "match { a.step.op = b.step.op and \
+         a.step.Vault::step.i = b.step.Vault::step.i and \
+         (if present(a.step.Vault::step.i) then q(value(a.step.Vault::step.i)) else 0) = \
+         (if present(b.step.Vault::step.i) then q(value(b.step.Vault::step.i)) else 0) }";
+    let body = "always holds(q(1 - v.l @ a) = q(1 - v.l @ b))";
+    let clause = format!(
+        "hyper NonInterference using inf over behaviours (v: V::Vault) \
+         forall trace a of V forall trace b of V {matched} {{ {body} }}"
+    );
+    let world = World::new_with_kernel_function(
+        Vault::Leaky,
+        false,
+        &STARTS,
+        &clause,
+        KERNEL_MOD_FUNCTION,
+    );
+    assert!(
+        !world.clause.copy_group().classes.is_empty(),
+        "the clause admits copy-swap"
+    );
+
+    let counterexample = refuted(&world);
+    let HyperCounterexampleKind::Undefined(undefined) = &counterexample.kind else {
+        panic!("expected an undefined-evaluation counterexample, got {:?}", counterexample.kind);
+    };
+    assert_eq!(counterexample.trace_position, 1);
+    assert_eq!(undefined.position, 1);
+    assert_eq!(undefined.locus, HyperLocus::Match { conjunct: 2 });
+    assert_eq!(undefined.cause, UndefinedCause::Kernel(Undefined::DivisionByZero));
+    assert_eq!(
+        world.replay(&counterexample).expect("the replay settles"),
+        ModelTraceSettlement::Reproduced {
+            value: ModelTraceValue::HyperUndefined(undefined.clone()),
+            trace_position: Some(1),
+        }
+    );
+
+    let mut letter_first = counterexample;
+    let HyperCounterexampleKind::Undefined(undefined) = &mut letter_first.kind else {
+        panic!("expected an undefined-evaluation counterexample");
+    };
+    undefined.locus = HyperLocus::Atom(fsl_semantics::check::FormulaNodeId::from_arena_index(0));
+    assert!(matches!(
+        world.replay(&letter_first),
+        Ok(ModelTraceSettlement::Inconclusive(_))
+    ));
+}
+
 /// FR-176-AC-5 (TC-601): on ADR-023 §8's secure vault, an undefined body at
 /// the first canonical tuple is a body atom at `(0, 0), (1, 0)`, not the
 /// undefined precondition `G`, and replays as a reproduced refutation. When

@@ -157,7 +157,7 @@ pub(crate) fn checked_clause_on(
     (CheckedPackage::link(graph), atom_count)
 }
 
-#[trace("TC-706", "FR-251")]
+#[trace("TC-706")]
 #[test]
 fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     let (package, atom_count) = checked_clause(
@@ -199,7 +199,7 @@ fn producer_keeps_checked_formula_atoms_and_converts_intervals_to_ticks() {
     ));
 }
 
-#[trace("TC-706", "FR-251")]
+#[trace("TC-706")]
 #[test]
 fn producer_sizes_the_ten_millisecond_past_window_as_twenty_one_events() {
     let (package, _) = checked_clause("once[0 ms, 10 ms] holds(c.versionNumber = 2)");
@@ -225,7 +225,7 @@ fn producer_sizes_the_ten_millisecond_past_window_as_twenty_one_events() {
     assert_eq!(plan.buffers()[0].1, 23);
 }
 
-#[trace("TC-706", "FR-251")]
+#[trace("TC-706")]
 #[test]
 fn producer_converts_the_default_one_per_microsecond_rate_to_target_units() {
     let (package, _) = checked_clause("once[0 ms, 1 ms] holds(c.versionNumber = 2)");
@@ -251,7 +251,7 @@ fn producer_converts_the_default_one_per_microsecond_rate_to_target_units() {
     assert_eq!(plan.buffers()[0].1, 2_001);
 }
 
-#[trace("TC-706", "FR-251")]
+#[trace("TC-706")]
 #[test]
 fn producer_refuses_a_gap_at_least_one_full_counter_wrap() {
     let (package, _) = checked_clause("always holds(c.versionNumber = 2)");
@@ -695,10 +695,10 @@ fn admission_refuses_each_component_replaced_alone() {
     }
 }
 
-/// FR-251 "Fault boundary": production and admission both refuse a clause
+/// "Fault boundary": production and admission both refuse a clause
 /// whose program cannot be generated, so no plan is derived or admitted for
 /// it.
-#[trace("TC-706", "FR-251")]
+#[trace("TC-706")]
 #[test]
 fn production_and_admission_refuse_a_clause_with_no_complete_program() {
     use fsl_analyze::monitor_plan::{admit, PlanAdmissionRefusal};

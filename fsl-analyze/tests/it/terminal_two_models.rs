@@ -1752,7 +1752,7 @@ fn another_identitys_terminal_any_does_not_opt_the_read_identity_out() {
 /// FSpec FR-368-AC-22: a subject that reads both identities has no anchor for
 /// a derived item, so the item the request names settles `unsupported` and
 /// FR-620's default items write no derived deadlock item.
-#[trace("TC-431", "FR-368-AC-22")]
+#[trace("FSpec-FR-368-AC-22")]
 #[test]
 fn a_subject_reading_both_identities_has_no_derived_item() {
     let world = two_models("");

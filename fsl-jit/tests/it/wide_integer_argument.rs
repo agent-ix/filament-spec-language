@@ -62,6 +62,76 @@ fn unbounded_addition_calls_the_exact_kernel_with_full_operands() {
     }
 }
 
+/// Bounded integer literals use native arithmetic with the interpreter's meter schedule.
+#[trace("FR-562-AC-1")]
+#[test]
+fn bounded_integer_addition_uses_native_registers_and_matches_charges() {
+    let package =
+        package_of("function add using v(a: Int[0, 4], b: Int[0, 5]): Integer pure { a + b }\n");
+    let prepared = prepare(&package, &["add"]);
+    let arguments = [
+        Value::Integer(Integer::from(4_i64)),
+        Value::Integer(Integer::from(5_i64)),
+    ];
+
+    let reference = interpreted(&package, "add", &arguments, UNLIMITED);
+    fsl_jit::take_integer_arithmetic_calls_for_test();
+    let actual = jitted(&prepared, "add", &arguments, UNLIMITED);
+
+    assert_eq!(actual.result, reference.result);
+    assert_eq!(actual.charges, reference.charges);
+    assert!(fsl_jit::take_integer_arithmetic_calls_for_test().is_empty());
+}
+
+/// A conditional with an exact literal boxes its bounded register arm before merging.
+#[trace("FR-560-AC-2")]
+#[test]
+fn mixed_integer_conditional_materializes_register_result() {
+    let package = package_of(
+        "function choose using v(x: Int[-9, 9]): Int[-30, 30] pure { if x <= 0 then 2 else x }\n",
+    );
+    let prepared = prepare(&package, &["choose"]);
+
+    for argument in [-9_i64, 9_i64] {
+        let arguments = [Value::Integer(Integer::from(argument))];
+        let reference = interpreted(&package, "choose", &arguments, UNLIMITED);
+        let actual = jitted(&prepared, "choose", &arguments, UNLIMITED);
+
+        assert_eq!(actual.result, reference.result);
+        assert_eq!(actual.charges, reference.charges);
+    }
+}
+
+/// Euclidean modulo uses its full interval image before an enclosing multiply is selected.
+#[trace("FR-562-AC-8")]
+#[test]
+fn modulo_fast_path_keeps_the_full_interval_for_multiplication() {
+    let package = package_of(
+        "profile law = \"filament.value.integer-division.euclidean/v1\";\n\
+         function rm using v(a: Int[0, 10], b: Int[0, 4000000000000000000]): Integer pure { (a mod 5) * b }\n",
+    );
+    let prepared = prepare(&package, &["rm"]);
+    let arguments = [
+        Value::Integer(Integer::from(9_i64)),
+        Value::Integer(Integer::from(4_000_000_000_000_000_000_i64)),
+    ];
+
+    let reference = interpreted(&package, "rm", &arguments, UNLIMITED);
+    fsl_jit::take_integer_arithmetic_calls_for_test();
+    let actual = jitted(&prepared, "rm", &arguments, UNLIMITED);
+
+    assert_eq!(actual.result, reference.result);
+    assert!(actual.result.contains("16000000000000000000"));
+    assert_eq!(actual.charges, reference.charges);
+    assert_eq!(
+        fsl_jit::take_integer_arithmetic_calls_for_test()
+            .iter()
+            .map(|(operator, _, _)| *operator)
+            .collect::<Vec<_>>(),
+        vec![filament_checked::node::Arithmetic::Multiply]
+    );
+}
+
 #[trace("FR-295-AC-1", "FR-560-AC-2")]
 #[test]
 fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {

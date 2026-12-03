@@ -478,7 +478,18 @@ pub fn settle_package_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, None, negotiate, cancel)
+    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Analyze)
+}
+
+/// [`settle_package_run`] with the `prove` operation identity and its shared
+/// `aggregate`/`registry` outcome members.
+#[implements("FSpec-FR-833-AC-2")]
+pub fn settle_prove_package_run(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<SettledRun, PackageRunError> {
+    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Prove)
 }
 
 /// Settle the value-validity records owned by a package call (FR-961).
@@ -490,7 +501,13 @@ pub fn settle_package_call(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, Some((function, call_items)), negotiate, cancel)
+    settle_package_run_inner(
+        run,
+        Some((function, call_items)),
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+    )
 }
 
 #[ix_trace_rs::string_edge]
@@ -506,6 +523,7 @@ fn settle_package_run_inner(
     call: Option<(&str, &[super::CallItem])>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, PackageRunError> {
     let PackageRun {
         package,
@@ -1196,6 +1214,7 @@ fn settle_package_run_inner(
         &item_routes,
         &simulated,
         engines,
+        operation,
     )?)
 }
 
@@ -2735,6 +2754,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
 
     /// A native projection or realizability item over an admitted protocol declaration.
     #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    #[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
     fn protocol_analysis(
         &self,
         index: RequestIndex,
@@ -2759,12 +2779,17 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let role = (kind == Capability::LocalProjection)
             .then(|| backend_options.remove("role"))
             .flatten();
+        let published_options = backend_options
+            .iter()
+            .filter(|(key, _)| !matches!(key.as_str(), "role_knowledge" | "environment"))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            &published_options,
         ) {
             return Ok(Resolution::Settled(refused));
         }

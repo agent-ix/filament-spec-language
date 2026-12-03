@@ -1632,7 +1632,7 @@ fn bound_integer_value_type_admits_and_assembles() {
 /// admitted interface remains an original-only model declaration, so its
 /// storage metadata and operation signatures must not make assembly reject a
 /// package that does not select an interface operation in native source.
-#[trace("FR-322-AC-25", "TC-235")]
+#[trace("FSpec-FR-322-AC-25", "TC-235")]
 #[test]
 fn persistence_interface_model_members_do_not_block_assembly() {
     let order = format!("ix://{PACKAGE_IDENTITY}/Order");
@@ -1709,7 +1709,7 @@ fn persistence_interface_model_members_do_not_block_assembly() {
 /// runs use the object-type surface, so assembly must keep its fields,
 /// supertypes and operation signatures while its ordered steps remain domain
 /// package data.
-#[trace("FR-322-AC-25", "TC-235")]
+#[trace("FSpec-FR-322-AC-25", "TC-235")]
 #[test]
 fn process_model_members_assemble_as_an_identified_run_type() {
     let workflow = format!("ix://{PACKAGE_IDENTITY}/Workflow");
@@ -1867,7 +1867,7 @@ fn process_model_members_assemble_as_an_identified_run_type() {
 
 /// FR-322 model-owned fields project from a state-machine owner through the
 /// same checked object surface used for its operations.
-#[trace("FR-322-AC-30", "TC-235")]
+#[trace("FSpec-FR-322-AC-30", "TC-235")]
 #[test]
 fn state_machine_fields_assemble_on_the_state_owner() {
     let machine = format!("ix://{PACKAGE_IDENTITY}/OrderLifecycle");
@@ -1974,7 +1974,7 @@ fn state_machine_fields_assemble_on_the_state_owner() {
 
 /// Native UUID identity fields project on ordinary object owners as well as
 /// process-owned run types.
-#[trace("FR-322-AC-31", "TC-235")]
+#[trace("FSpec-FR-322-AC-31", "TC-235")]
 #[test]
 fn object_uuid_field_projects_as_uuid() {
     let order = format!("ix://{PACKAGE_IDENTITY}/Order");
@@ -2665,7 +2665,7 @@ fn admission_is_deterministic_regardless_of_document_order() {
 
 /// SR-766 FND-001: `PackageDeclarations::alias_names`'s model-alias half
 /// (assembled from `selections.models` -- the `.chain(selections.models
-/// ...)` line -- not just `selections.profiles`), which FR-113's binder
+/// ...)` line -- not just `selections.profiles`), which the requirement's binder
 /// no-shadowing rule reads to refuse a binder naming a model
 /// alias the same way it refuses one naming a profile alias. Every other
 /// shadowing test in `fsl-semantics::check::protocol_clause` only ever
@@ -2673,7 +2673,6 @@ fn admission_is_deterministic_regardless_of_document_order() {
 /// module's own `assemble` test helper admits no real domain package;
 /// deleting the model-alias half of `alias_names`'s assembly would leave
 /// every one of those green while this one goes red.
-#[trace("FR-113")]
 #[test]
 fn a_models_own_alias_is_recorded_in_the_packages_alias_names() {
     let document = config_version_document(

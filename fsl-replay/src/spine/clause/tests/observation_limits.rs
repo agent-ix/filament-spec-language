@@ -23,7 +23,7 @@ fn limited_item(limits: ObservationLimits) -> Value {
 }
 
 /// Trace: FR-255-AC-1..4, request and caller settings produce the same item.
-#[trace("TC-106", "FR-255-AC-1", "FR-255-AC-2", "FR-255-AC-3", "FR-255-AC-4")]
+#[trace("FR-255-AC-1", "FR-255-AC-2", "FR-255-AC-3", "FR-255-AC-4")]
 #[test]
 fn input_byte_limit_has_one_name_and_item_result_shape() {
     let wire: crate::spine::ObservationLimitsWire = serde_json::from_value(json!({
@@ -57,7 +57,7 @@ fn input_byte_limit_has_one_name_and_item_result_shape() {
 }
 
 /// Trace: FR-255-AC-3, the setting name remains input_bytes while the request uses document_bytes.
-#[trace("TC-106", "FR-255-AC-3")]
+#[trace("FR-255-AC-3")]
 #[test]
 fn the_request_field_maps_to_the_input_bytes_setting_name() {
     let refusal = serde_json::from_value::<crate::spine::ObservationLimitsWire>(json!({

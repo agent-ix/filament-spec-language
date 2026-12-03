@@ -84,9 +84,9 @@ fn hidden_choice_source_refutes_with_a_counterexample() {
     "FR-286-AC-34",
     "FR-286-AC-35",
     "FR-286-AC-37",
-    "FR-621",
     "FR-850"
 )]
+
 #[test]
 fn protocol_counterexample_intake_parity_and_schema() {
     use crate::analyze_cli_support::package_selection_named;

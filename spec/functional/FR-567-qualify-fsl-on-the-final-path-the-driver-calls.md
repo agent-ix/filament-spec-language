@@ -60,10 +60,35 @@ build's own: `env!("CARGO_PKG_VERSION")` of the `filament-spec-language`
 package the gate ran against, never a version written into the gate's
 source.
 
-The gate's library entry is `xtask::qualify::run(inputs: &QualifyInputs)`,
-which `cargo run --package xtask -- qualify` calls with the defaults:
-FR-565's `lifecycle_matrix()` and the non-interpreter backends the workspace
-links. Under xtask's `test-support` feature, `QualifyInputs` also accepts a
+Driver SHALL host the official qualification frontend above FSL and CG.
+That frontend SHALL invoke the FSL qualification library's `corpus`,
+`lifecycle-matrix` and `parity` parts together, using FR-565's
+`lifecycle_matrix()` and the non-interpreter backends linked into that build.
+The Driver SHALL supply native analysis through its sole public analysis
+operation, the same operation its user-facing analysis path calls.
+`AnalyzeNegotiation`, `run_engines`, `profile_of`, the manifest and item
+conversions, disposition readback, diagnostic conversions and their table
+tests SHALL have one implementation home in Driver.
+
+The FSL qualification library SHALL accept a production execution port for
+that operation using the existing public FSL request path, `RunLimits`,
+`CommandLimits`, cancellation, `RunResult` and `RunError` types. It SHALL
+preserve the complete typed analysis outcome, including root refusal and
+nested item diagnostics. The port SHALL preserve the caller's limits,
+cancellation and source identities. It SHALL introduce no mirrored request
+or result type, new wire format, or FSL compile dependency on Driver or CG.
+FSL SHALL NOT supply a second negotiation implementation or invoke a
+subprocess when the port is absent. A run requiring the operation without
+its host SHALL produce the typed preflight qualification refusal of
+[FR-353](FR-353-settle-the-complete-v1-qualification-verdict.md), before any
+part runs.
+
+The FSL library entry `xtask::qualify::run(inputs: &QualifyInputs)` and the
+legacy `cargo run --package xtask -- qualify` entry SHALL remain available;
+neither entry SHALL silently replace a required Driver host with local
+negotiation. The production execution port SHALL be available independently
+of `test-support` and SHALL NOT replace a parity reference or backend.
+Under xtask's `test-support` feature, `QualifyInputs` also accepts a
 replacement matrix cell set, replacement backends, a substituted parity
 reference and a replacement parity generated-unit count, so a test can make
 each part fail without running the default generated units; the command line
@@ -82,7 +107,8 @@ leaves the run `not-qualified`.
 ## Inputs
 
 FR-353's inputs; the FR-565 cases; the non-interpreter backends the
-workspace links.
+workspace links; the Driver-supplied production analysis operation where the
+selected run requires native analysis.
 
 ## Outputs
 
@@ -121,6 +147,10 @@ The FR-352 report with the three parts and the verdict; the exit code.
 | FR-567-AC-5 | The AC-1 report's FSL version is the filament-spec-language crate version (the root package's version, not the `xtask` crate's) and equals `env!("CARGO_PKG_VERSION")` evaluated in the `filament-spec-language` crate of the same build; built from a scratch copy whose `filament-spec-language` package version is changed to `9.9.9`, the report names `9.9.9`. | Test (TC-1396) |
 | FR-567-AC-7 | Through `xtask::qualify::run` under `test-support`, the AC-1 run with a replacement generated-unit count of 3 and a delegating backend that counts its `prepare` calls passes, with one call for each corpus parity case and three more; `cargo xtask qualify` given `--count 3` refuses it as a malformed argument, exit 2; with no replacement the `parity` part takes FR-295's default seed, count 10,000 and `ParityLimits::default()`. | Test (TC-1396) and Inspection |
 | FR-567-AC-8 | The AC-1 run over a corpus that passes the preflight and also holds a `runtime`/`run` vector that expects a value and names an absent source file does not refuse: it executes the other vectors, reports `not-qualified`, naming `parity/jit` with an `unbuildable-case` finding carrying that vector id, and exits 1; the AC-1 run over a corpus with two vectors of one id, and the AC-1 run over a corpus with a parent-traversing input path, each refuse under FR-353's preflight before any part runs, calling no backend's `prepare`, give no verdict and exit 2. | Test (TC-1396) |
+| FR-567-AC-9 | Through the official Driver host, a passing corpus containing native analysis runs all three parts and reports their results together. The analysis vector traverses the same public Driver operation as user-facing analysis and retains the independently expected complete outcome, including an envelope with root refusal and nested item diagnostics. A matrix mismatch and a parity finding each make this hosted run `not-qualified` even when the corpus passes. | Test |
+| FR-567-AC-10 | The library and legacy entry remain callable. A run requiring native analysis without the production host refuses before any vector, matrix case or parity preparation executes, emits no verdict or coverage report and exits 2 under FR-353. Neither entry falls back to local negotiation or a subprocess. | Test |
+| FR-567-AC-11 | The production port uses existing FSL path, limits, cancellation and result/error types; it is present without `test-support`, introduces no FSL-to-Driver or FSL-to-CG compile edge, and does not select a replacement parity oracle or backend. Driver owns the only negotiation, engine construction and conversion implementation and its table tests. | Inspection |
+| FR-567-AC-12 | A hosted analysis call receives the selected request path, caller limits and cancellation token without substitution; its full typed result retains source identities and diagnostics. The hosted AC-1 report satisfies AC-5, including its same-build equality assertion and scratch-package version `9.9.9` control. | Test |
 
 ## Dependencies
 
@@ -132,8 +162,10 @@ The FR-352 report with the three parts and the verdict; the exit code.
 
 ## Overlap
 
-The driver repository qualifies its own half of the path: its CLI half of
-the matrix (FR-565). FSL qualifies the parity of `fsl-aot`'s build-and-run harness (FR-563), and the driver repository runs the real-generator AOT parity run.
+Driver hosts the complete qualification assembly and also qualifies its CLI
+half of the matrix (FR-565). FSL retains ownership of the corpus, matrix and
+parity library machinery, including the parity of `fsl-aot`'s build-and-run
+harness (FR-563). Driver also runs the real-generator AOT parity run.
 
 ## References
 

@@ -70,6 +70,7 @@ pub(super) fn run_directory(directory: &Path) -> Result<String, String> {
     let mut programs = BTreeSet::new();
     let mut expectations = BTreeSet::new();
     let mut requests = BTreeSet::new();
+    let mut compile_requests = BTreeSet::new();
     for entry in entries {
         let entry = entry.map_err(|error| {
             format!("{}: cannot read corpus entry: {error}", directory.display())
@@ -85,6 +86,8 @@ pub(super) fn run_directory(directory: &Path) -> Result<String, String> {
             programs.insert(stem.to_owned());
         } else if let Some(stem) = name.strip_suffix(".expected.json") {
             expectations.insert(stem.to_owned());
+        } else if let Some(stem) = name.strip_suffix(".compile.request.json") {
+            compile_requests.insert(stem.to_owned());
         } else if let Some(stem) = name.strip_suffix(".request.json") {
             requests.insert(stem.to_owned());
         }
@@ -106,6 +109,22 @@ pub(super) fn run_directory(directory: &Path) -> Result<String, String> {
         return Err(format!(
             "{}: request has no paired program",
             directory.join(format!("{orphan}.request.json")).display()
+        ));
+    }
+    if let Some(orphan) = compile_requests.difference(&programs).next() {
+        return Err(format!(
+            "{}: compile request has no paired program",
+            directory
+                .join(format!("{orphan}.compile.request.json"))
+                .display()
+        ));
+    }
+    if let Some(orphan) = compile_requests.difference(&requests).next() {
+        return Err(format!(
+            "{}: compile request has no paired run request",
+            directory
+                .join(format!("{orphan}.compile.request.json"))
+                .display()
         ));
     }
     if programs.is_empty() {
@@ -176,22 +195,133 @@ pub(super) fn run_directory(directory: &Path) -> Result<String, String> {
 fn execute(program: &Path, expected: &Expectation) -> Result<Actual, String> {
     let request = program.with_extension("request.json");
     if request.exists() {
-        execute_request(&request, program, expected)
+        let compile_request = program.with_extension("compile.request.json");
+        if compile_request.exists() {
+            execute_compiled_request(&compile_request, &request, program, expected)
+        } else {
+            execute_request(&request, program, expected, None)
+        }
     } else {
         execute_compile(program, expected)
     }
+}
+
+/// Compile a source with its declared check mode, then run the emitted package.
+/// This covers behavior whose runtime outcome depends on a compile-time mode.
+fn execute_compiled_request(
+    compile_request: &Path,
+    run_request: &Path,
+    paired_program: &Path,
+    expected: &Expectation,
+) -> Result<Actual, String> {
+    let scratch =
+        tempfile::tempdir().map_err(|error| format!("cannot stage compile/run: {error}"))?;
+    let staged_program = scratch.path().join("program.native");
+    std::fs::copy(paired_program, &staged_program)
+        .map_err(|error| format!("{}: cannot stage source: {error}", paired_program.display()))?;
+
+    let mut compile: Value = serde_json::from_slice(
+        &std::fs::read(compile_request)
+            .map_err(|error| format!("{}: {error}", compile_request.display()))?,
+    )
+    .map_err(|error| {
+        format!(
+            "{}: invalid compile request: {error}",
+            compile_request.display()
+        )
+    })?;
+    require_paired_program(compile_request, paired_program, &compile, None)?;
+    let compile_members = compile
+        .get_mut("request")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("{}: request must be an object", compile_request.display()))?;
+    let program = compile_members
+        .get_mut("program")
+        .ok_or_else(|| format!("{}: request has no program", compile_request.display()))?;
+    let source = program
+        .get_mut("source")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| {
+            format!(
+                "{}: compile program must select one source",
+                compile_request.display()
+            )
+        })?;
+    source.insert(
+        "file".to_owned(),
+        Value::String("program.native".to_owned()),
+    );
+    let output = compile_members
+        .get_mut("output")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| {
+            format!(
+                "{}: compile request needs output.package",
+                compile_request.display()
+            )
+        })?;
+    output.insert(
+        "package".to_owned(),
+        Value::String("checked-package.json".to_owned()),
+    );
+    let staged_compile = scratch.path().join("compile.request.json");
+    std::fs::write(
+        &staged_compile,
+        serde_json::to_vec(&compile).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| {
+        format!(
+            "{}: cannot stage compile request: {error}",
+            staged_compile.display()
+        )
+    })?;
+    fsl_command::command::compile_outcome(&staged_compile)
+        .map_err(|error| format!("{}: compile failed: {error}", compile_request.display()))?;
+
+    let mut run: Value = serde_json::from_slice(
+        &std::fs::read(run_request)
+            .map_err(|error| format!("{}: {error}", run_request.display()))?,
+    )
+    .map_err(|error| format!("{}: invalid run request: {error}", run_request.display()))?;
+    let run_members = run
+        .get_mut("request")
+        .and_then(Value::as_object_mut)
+        .ok_or_else(|| format!("{}: request must be an object", run_request.display()))?;
+    run_members.insert(
+        "package".to_owned(),
+        json!({"file": "checked-package.json"}),
+    );
+    run_members.remove("program");
+    let staged_run = scratch.path().join("run.request.json");
+    std::fs::write(
+        &staged_run,
+        serde_json::to_vec(&run).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| {
+        format!(
+            "{}: cannot stage run request: {error}",
+            staged_run.display()
+        )
+    })?;
+    execute_request(
+        &staged_run,
+        &staged_program,
+        expected,
+        Some(&scratch.path().join("checked-package.json")),
+    )
 }
 
 fn execute_request(
     request: &Path,
     paired_program: &Path,
     expected: &Expectation,
+    expected_package: Option<&Path>,
 ) -> Result<Actual, String> {
     let request_json: Value = serde_json::from_slice(
         &std::fs::read(request).map_err(|error| format!("{}: {error}", request.display()))?,
     )
     .map_err(|error| format!("{}: invalid request: {error}", request.display()))?;
-    require_paired_program(request, paired_program, &request_json)?;
+    require_paired_program(request, paired_program, &request_json, expected_package)?;
     match request_json.get("format").and_then(Value::as_str) {
         Some(format @ ("native-run/1" | "native-monitor/1" | "native-analyze/1")) => {
             let (verb, operation) = match format {
@@ -248,6 +378,19 @@ fn execute_request(
                         result: outcome
                             .and_then(|outcome| outcome.get("value"))
                             .or_else(|| value.pointer("/disposition/outcome/value"))
+                            .or_else(|| {
+                                (value.get("format").and_then(Value::as_str)
+                                    == Some("filament-outcome/1"))
+                                .then(|| value.get("result"))
+                                .flatten()
+                            })
+                            .or_else(|| {
+                                (value.get("format").and_then(Value::as_str)
+                                    == Some("native-run-result/2"))
+                                .then(|| value.get("outcome"))
+                                .flatten()
+                            })
+                            .or_else(|| outcome.filter(|outcome| outcome.get("kind").is_some()))
                             .cloned(),
                     })
                 }
@@ -264,7 +407,7 @@ fn execute_request(
             }
         }
         Some("native-compile/1") => {
-            if expected.verb != "compile" {
+            if !matches!(expected.verb.as_str(), "check" | "compile") {
                 return Err(format!(
                     "{}: expected verb {:?} does not match native-compile/1 request",
                     request.display(),
@@ -306,11 +449,44 @@ fn require_paired_program(
     request: &Path,
     paired_program: &Path,
     document: &Value,
+    expected_package: Option<&Path>,
 ) -> Result<(), String> {
     let program = document
         .get("request")
-        .and_then(|request| request.get("program"))
-        .ok_or_else(|| format!("{}: request has no program selection", request.display()))?;
+        .and_then(|request| request.get("program"));
+    if program.is_none() {
+        if let Some(expected_package) = expected_package {
+            let selected = document
+                .pointer("/request/package/file")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    format!("{}: request has no package selection", request.display())
+                })?;
+            let request_directory = request
+                .parent()
+                .ok_or_else(|| format!("{}: request has no parent directory", request.display()))?;
+            if request_directory
+                .join(selected)
+                .canonicalize()
+                .ok()
+                .as_deref()
+                == expected_package.canonicalize().ok().as_deref()
+            {
+                return Ok(());
+            }
+            return Err(format!(
+                "{}: selected package {:?} does not match the package compiled from {}",
+                request.display(),
+                selected,
+                paired_program.display()
+            ));
+        }
+        return Err(format!(
+            "{}: request has no program selection",
+            request.display()
+        ));
+    }
+    let program = program.expect("checked above");
     let sources = if let Some(source) = program.get("source") {
         vec![source]
     } else if let Some(sources) = program.as_array() {
@@ -1254,7 +1430,7 @@ fn corpus_collection_call_values() {
     println!("{report}");
 }
 
-#[trace("FR-106", "FR-107", "FR-312-AC-1")]
+#[trace("FR-312-AC-1")]
 #[test]
 fn corpus_operations() {
     let directory = corpus_root().join("operations");
@@ -1343,7 +1519,6 @@ fn stage_parameter_models(directory: &Path, fixtures: &Path) -> Result<(), Strin
     Ok(())
 }
 
-#[trace("FR-104", "FR-106", "FR-107")]
 #[test]
 fn corpus_operation_parameters() {
     let fixtures = corpus_root().join("operations/parameters");

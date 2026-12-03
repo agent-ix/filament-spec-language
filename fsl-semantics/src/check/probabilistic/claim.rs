@@ -80,6 +80,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 /// A slot no local carries: a predicate has no `self`.
 const NO_SLOT: usize = usize::MAX;
 
+mod owned_operations;
 #[cfg(test)]
 mod package_formula_tests;
 
@@ -167,7 +168,6 @@ impl Bound {
 
 /// A Boolean state predicate of a claim, typed over the claim's `over`
 /// parameter as an invariant body is (FR-104).
-#[derive(Debug)]
 pub struct CheckedPredicate {
     body: PredicateBody,
     slots: usize,
@@ -188,7 +188,6 @@ pub struct CheckedPredicate {
 /// constraints over the `over` object's clocks. The predicate holds at a
 /// timed state where some part's data holds and its constraints hold at the
 /// state's clocks.
-#[derive(Debug)]
 pub struct ClaimClockPart {
     data: Option<Box<CheckedPredicate>>,
     clocks: Vec<super::super::timed_model::ClockConstraint>,

@@ -809,12 +809,12 @@ fn two_positions(resets: bool) -> Refining {
     .unwrap_or_else(|refusals| panic!("{refusals:?}"))
 }
 
-/// FR-245 "Refinement form": the checker judges each node at its own
+/// "Refinement form": the checker judges each node at its own
 /// refinement position. The second position's mapped `enter` resets the
 /// abstract clock, which the first position's `send` does not, so a checker
 /// that read every node at position 0 would compute a larger successor zone
 /// for the `enter` edge and reject the engine's own certificate.
-#[trace("TC-700", "FR-245")]
+#[trace("TC-700")]
 #[test]
 fn the_checker_reads_each_refinement_node_at_its_own_position() {
     let world = two_positions_world();
@@ -840,7 +840,7 @@ fn the_checker_reads_each_refinement_node_at_its_own_position() {
 /// valid only for a checker that reads the second position's `enter` at the
 /// first position, which has no such step. The checker judges each node at
 /// its own position and rejects it.
-#[trace("TC-700", "FR-245")]
+#[trace("TC-700")]
 #[test]
 fn a_certificate_valid_only_at_position_zero_is_rejected() {
     let world = two_positions(true);
