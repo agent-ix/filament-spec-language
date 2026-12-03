@@ -1806,6 +1806,7 @@ fn observation_subject(
     protocol.order_keys.subject(node)
 }
 
+#[implements("FR-990-AC-13", "FR-990-AC-14")]
 pub(super) fn edge_publication_key(
     protocol: &CheckedProtocol<'_>,
     edge: &fsl_semantics::check::CausalEdge,
@@ -1825,6 +1826,7 @@ pub(super) fn edge_publication_key(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-895-AC-42")]
+#[implements("FR-990-AC-12", "FR-990-AC-13", "FR-990-AC-14")]
 fn assess_obligations(
     package: &CheckedPackage,
     protocol: &CheckedProtocol,
@@ -3165,6 +3167,7 @@ fn assess_obligations(
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-990-AC-14")]
 fn add_fanout_control_obligations(
     protocol: &CheckedProtocol,
     document: &RecordingDocument,
