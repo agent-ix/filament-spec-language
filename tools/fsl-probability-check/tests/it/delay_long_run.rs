@@ -2,7 +2,8 @@
 //! Independently derived elapsed ratios checked from source in a fresh process.
 
 use super::bounded::{
-    check_request_document, compile_source_with, document, mutate, request_with, run, run_with,
+    check_request_document_with_accounting, compile_source_with, document, mutate,
+    request_with_accounting, run, run_with,
 };
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
@@ -77,17 +78,38 @@ fn requests() -> &'static [Value; 2] {
     REQUESTS.get_or_init(|| {
         [">=", "<="].map(|comparison| {
             let source = source(comparison);
-            let (request, settlement) =
-                request_with(&source, &snapshot(), ExactProbLimits::default(), &domain());
+            let accounting = accounting();
+            let (request, settlement) = request_with_accounting(
+                &source,
+                &snapshot(),
+                ExactProbLimits::default(),
+                &domain(),
+                accounting,
+                false,
+            );
             let mut request = request.unwrap_or_else(|| {
                 panic!("the fixed nonreset cycle certifies one half: {settlement:?}")
             });
             request["limits"]["states"] = json!(4096);
             request["limits"]["edges"] = json!(65_536);
             request["limits"]["storage_bytes"] = json!(512_000_000);
+            request["limits"]["stages"]["accounting.work_units"] = json!(accounting.work_units);
             request
         })
     })
+}
+
+fn accounting() -> filament_exact::ScalarLimits {
+    let mut limits = fsl_replay::AccountingLimits::default().0;
+    limits.work_units = 1 << 30;
+    limits
+}
+
+fn check(
+    request: &Value,
+    cancel: &Cancel,
+) -> Result<fsl_replay::ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_request_document_with_accounting(request, None, accounting(), cancel)
 }
 
 fn assert_accepted(request: &Value) {
@@ -180,7 +202,7 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
         proof["objective"]["timed"]["unit"] = proof["identity"]["node_id"].clone();
     });
     assert!(matches!(
-        check_request_document(&changed, None, &Cancel::new()),
+        check(&changed, &Cancel::new()),
         Err(ProbabilityDocumentError::ObjectiveMismatch)
     ));
     let changed = mutate(request, |proof| {
@@ -188,14 +210,14 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
         proof["objective"]["timed"]["reading"] = json!("limsup");
     });
     assert!(matches!(
-        check_request_document(&changed, None, &Cancel::new()),
+        check(&changed, &Cancel::new()),
         Err(ProbabilityDocumentError::OptimizationMismatch)
     ));
     let changed = mutate(request, |proof| {
         proof["identity"]["ordinal"] = json!(1);
     });
     assert!(matches!(
-        check_request_document(&changed, None, &Cancel::new()),
+        check(&changed, &Cancel::new()),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
     let mut changed_profile = request.clone();
@@ -205,7 +227,7 @@ fn timed_delay_long_run_rederives_identity_direction_and_unit() {
             "filament.temporal.infinite-trace/v1"
         ));
     assert!(matches!(
-        check_request_document(&changed_profile, None, &Cancel::new()),
+        check(&changed_profile, &Cancel::new()),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
     let changed = mutate(request, |proof| {
@@ -229,7 +251,7 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let result = check_request_document(original, None, &cancel);
+        let result = check(original, &cancel);
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Cancelled(found)) if found == cause),
             "{result:?}"
@@ -243,7 +265,7 @@ fn timed_delay_long_run_retains_caller_stops_without_a_truth_value() {
     ] {
         let mut request = original.clone();
         request["limits"][setting] = json!(0);
-        let result = check_request_document(&request, None, &Cancel::new());
+        let result = check(&request, &Cancel::new());
         assert!(
             matches!(result, Err(ProbabilityDocumentError::Limit { limit, bound: 0, .. }) if limit == expected),
             "{setting}: {result:?}"
