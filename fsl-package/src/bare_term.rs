@@ -1526,6 +1526,7 @@ impl<'p> BarePackage<'p> {
     /// [`BareClauseRefusal::Selection`] for a clause the package does not
     /// select; [`BareClauseRefusal::Pending`] for a fact the form does not
     /// read yet: a non-operation fairness target, an unconvertible interval or an aggregate atom.
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1627,6 +1628,7 @@ impl<'p> BarePackage<'p> {
 
     /// Read a clause form using the original caller allowance and exact claim.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1637,6 +1639,7 @@ impl<'p> BarePackage<'p> {
 
     /// Read intervals and exact atom spans of one actual claim.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_run_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1675,6 +1678,7 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     ///
     /// As [`Self::temporal_clause_form`].
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_run_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,

@@ -468,6 +468,7 @@ impl Lowering<'_> {
     /// The claim's `form`, `over`, `activation` and `confidence` bindings as
     /// a statement, lowering the predicates, formula and trigger it reads.
     #[implements("FR-531-AC-65")]
+    #[implements("FR-531-AC-73")]
     fn claim_statement(
         &mut self,
         claim: &CheckedProbabilisticClaim,

@@ -29,6 +29,7 @@ struct Reader<'a, 'p> {
 
 impl BarePackage<'_> {
     #[implements("FR-940-AC-39")]
+    #[implements("FR-531-AC-73")]
     pub(super) fn additional_probability_form(
         &self,
         claim: &OccurrenceKey,
@@ -213,6 +214,7 @@ impl Reader<'_, '_> {
     }
 
     #[implements("FR-940-AC-39")]
+    #[implements("FR-531-AC-75")]
     fn profile(&self, allowed: &[TemporalProfile]) -> Result<DefinitionRef, BareClauseRefusal> {
         let mut profiles = self
             .package

@@ -932,6 +932,7 @@ pub(crate) fn evaluate_state_graph_predicate(
     clippy::too_many_arguments,
     reason = "the shared predicate evaluator retains the original owner, bindings and meter"
 )]
+#[implements("FR-531-AC-73")]
 pub(crate) fn evaluate_probability_predicate(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,

@@ -210,6 +210,7 @@ impl ModelSystem<'_> {
     }
 
     #[implements("FR-940-AC-39")]
+    #[implements("FR-531-AC-73")]
     fn state_predicates_with_impl<P: StatePredicate>(
         &self,
         state: &ModelSimState,

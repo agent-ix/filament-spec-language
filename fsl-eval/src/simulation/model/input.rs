@@ -3163,6 +3163,7 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
 
 impl ModelEvaluator for BarePackage<'_> {
     #[implements("FR-940-AC-39")]
+    #[implements("FR-531-AC-73")]
     fn evaluate_probability_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -3604,6 +3605,7 @@ impl ModelEvaluator for BarePackage<'_> {
     }
 
     #[implements("FR-940-AC-39")]
+    #[implements("FR-531-AC-73")]
     fn evaluate_state_predicate(
         &self,
         predicate: &dyn StatePredicate,

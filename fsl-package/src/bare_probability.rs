@@ -131,6 +131,7 @@ impl BarePackage<'_> {
 
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
     #[string_edge]
+    #[implements("FR-531-AC-74")]
     fn bounded_probability_profile(
         &self,
         node: &CheckedNodeId,
@@ -207,6 +208,7 @@ impl BarePackage<'_> {
     /// A selection fault for inconsistent admitted facts, or a pending fact
     /// for a probability form outside this package projection.
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-531-AC-73")]
     pub fn probability_claim_form(
         &self,
         claim: &OccurrenceKey,
@@ -386,6 +388,7 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-531-AC-73")]
     fn complete_probability_form(
         &self,
         claim: &OccurrenceKey,
@@ -511,6 +514,7 @@ impl BarePackage<'_> {
         })
     }
 
+    #[implements("FR-531-AC-73")]
     fn probability_activation(
         &self,
         claim: &OccurrenceKey,
@@ -691,6 +695,7 @@ impl BarePackage<'_> {
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-531-AC-73")]
     fn project_probability_predicate_at(
         &self,
         claim: &OccurrenceKey,

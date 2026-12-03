@@ -808,6 +808,7 @@ pub enum ClaimActivation {
 impl ClaimActivation {
     /// Retain a per-instance activation read from admitted package parameters
     /// and its package-owned guard, without constructing a source body.
+    #[implements("FR-531-AC-73")]
     pub fn from_package_each(
         binder: String,
         value_type: ValueType,
@@ -831,6 +832,7 @@ impl ClaimActivation {
 
     /// The checked `when` guard of an `on each` activation as a state
     /// predicate, absent for `on origin` and for an unguarded `on each`.
+    #[implements("FR-531-AC-73")]
     pub fn guard(&self) -> Option<ActivationGuard<'_>> {
         match self {
             Self::Each {
@@ -850,18 +852,22 @@ pub struct ActivationGuard<'a> {
 }
 
 impl StatePredicate for ActivationGuard<'_> {
+    #[implements("FR-531-AC-73")]
     fn body(&self) -> Option<CheckedNode<'_>> {
         self.predicate.body()
     }
 
+    #[implements("FR-531-AC-73")]
     fn package_claim(&self) -> Option<&OccurrenceKey> {
         self.predicate.package_claim()
     }
 
+    #[implements("FR-531-AC-73")]
     fn package_predicate_node(&self) -> Option<&NodeKey> {
         self.predicate.package_node()
     }
 
+    #[implements("FR-531-AC-73")]
     fn slots(&self) -> usize {
         self.predicate.slots()
     }
@@ -965,6 +971,7 @@ impl CheckedProbabilisticClaim {
     /// checked graph. The caller supplies facts from the strict package
     /// reader and retains this claim in its owning probabilistic model.
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
+    #[implements("FR-531-AC-73")]
     pub fn of_package_claim(form: PackageProbabilityClaimForm) -> Self {
         let PackageProbabilityClaimForm {
             occurrence,
@@ -1709,6 +1716,7 @@ impl Pass<'_, '_> {
     }
 
     /// Resolve and type an `on each` trigger and its optional Boolean guard.
+    #[implements("FR-531-AC-73")]
     fn activation(
         &mut self,
         claim: &ClaimCx<'_>,
@@ -3148,6 +3156,7 @@ impl Pass<'_, '_> {
     }
 
     /// The claim's normal form: what its S4 claim node will be keyed over.
+    #[implements("FR-531-AC-73")]
     fn normal_form(
         &self,
         claim: &ClaimCx<'_>,
