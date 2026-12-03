@@ -937,6 +937,7 @@ pub fn check_zone_certificate<O: Clone + Eq + ZoneObligation>(
 ///
 /// # Errors
 /// Preserves the ordinary check entry's original-input and reconstruction refusals.
+#[implements("FR-245-AC-1", "FR-249-AC-1")]
 pub fn check_zone_certificate_accounted<O: Clone + Eq + ZoneObligation>(
     request: ZoneCertificateRequest<'_>,
     item: &O,

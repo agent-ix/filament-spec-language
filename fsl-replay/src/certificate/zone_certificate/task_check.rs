@@ -1011,6 +1011,7 @@ fn compare_subtractions<O>(
 
 /// FSpec FR-418: checks a fixed-work task-product certificate over
 /// `automaton`, the checker's own lowering of the claim `identity` named.
+#[implements("FR-249-AC-1")]
 fn check<O: Clone + Eq>(
     automaton: &TaskKernel<'_, '_, '_>,
     certificate: &ZoneCertificate<O>,
@@ -1634,6 +1635,7 @@ fn quotient_graph<O>(
 
 /// FSpec FR-418: the verdict for the schedulability claim `claim`, whose
 /// task product is lowered over `timed` by the checker itself.
+#[implements("FR-249-AC-1")]
 pub(super) fn schedulability<'s, 'a, O: Clone + Eq>(
     timed: TimedSystem<'s, 'a>,
     claim: &CheckedScheduleClaim,
