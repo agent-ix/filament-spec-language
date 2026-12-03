@@ -1418,6 +1418,7 @@ impl Emitter<'_, '_, '_> {
             .module
             .declare_func_in_func(callback, self.builder.func);
         let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        let result = self.builder.ins().iconst(types::I64, 0);
         self.builder.ins().return_call(
             function_ref,
             &[
@@ -1428,7 +1429,7 @@ impl Emitter<'_, '_, '_> {
             ],
         );
         self.terminated = true;
-        Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
+        Ok((result, Ty::Opaque))
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
@@ -2669,6 +2670,7 @@ impl Emitter<'_, '_, '_> {
             .module
             .declare_func_in_func(left_callback, self.builder.func);
         let callback_pointer = self.builder.ins().func_addr(pointer, callback_ref);
+        let result = self.builder.ins().iconst(types::I64, 0);
         self.builder.ins().return_call(
             function_ref,
             &[
@@ -2679,7 +2681,7 @@ impl Emitter<'_, '_, '_> {
             ],
         );
         self.terminated = true;
-        Ok((self.builder.ins().iconst(types::I64, 0), Ty::Opaque))
+        Ok((result, Ty::Opaque))
     }
 
     #[implements("FR-1056-AC-1", "FR-1056-AC-2", "FR-1056-AC-3")]
