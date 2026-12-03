@@ -192,6 +192,8 @@ fn request_proved_over(
         &world.unit,
     );
     wire.replay_target = fsl_replay::RequestTargetWire::default();
+    wire.invocation = None;
+    wire.source_invocation = None;
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
     wire.accounting_limits = simulation.meter;
