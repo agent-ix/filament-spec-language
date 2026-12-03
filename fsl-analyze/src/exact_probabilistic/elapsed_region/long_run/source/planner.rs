@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole current native race inventory and full-proposal completion.
 
+use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::ScheduledIdentity;
 use fsl_replay::{
     GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission,
     ProbabilityProductKey, Schedule,
 };
+use fsl_semantics::check::ProbScheduler;
 use ix_trace_rs::implements;
 
 use super::super::Geometry;
-use super::{admitted_urgent, law_cell, Builder, Error, Position};
+use super::{admitted_urgent, law_cell, Builder, Error, Law, Position};
 use crate::exact_probabilistic::region::Region;
 
 /// Legal proposal regions of one original full Schedule. Each region was
