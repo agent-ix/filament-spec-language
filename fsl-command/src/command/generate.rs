@@ -211,7 +211,10 @@ impl GenerateSourceInputs {
     /// Consume the original admitted parse or its owned typed failure once.
     /// This lets preparation retain non-Clone failures without reparsing.
     #[implements("FR-280-AC-12")]
-    pub fn take_parsed_program(&mut self) -> Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>> {
+    pub fn take_parsed_program(
+        &mut self,
+    ) -> Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>>
+    {
         self.parsed_program.take()
     }
     /// The selected domain model sources in request order.
@@ -4217,27 +4220,53 @@ mod tests {
         assert_eq!(details["setting"], "generate.output_bytes");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
-    struct LimitedPreparation {diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>}
+    struct LimitedPreparation {
+        diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>,
+    }
     impl GenerateExecutor for LimitedPreparation {
         type Prepared = FakePrepared;
-        fn prepare(&mut self, _inputs: &mut GenerateAdmittedInputs, _items: &[GenerateRequestItem], cancel: &Cancel)
-            -> GeneratePreparation<Self::Prepared> {
+        fn prepare(
+            &mut self,
+            _inputs: &mut GenerateAdmittedInputs,
+            _items: &[GenerateRequestItem],
+            cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
             let identity = fsl_foundation::SourceIdentity::new("agent-ix", "limited-preparation");
             let mut limits = fsl_replay::spine::SpineLimits::default().source;
             limits.tokens = 1;
             let failure = match fsl_replay::spine::parse_with_context(
-                &fsl_replay::spine::ParseRequest {source:&identity, path:"limited.native", bytes:UNIT.as_bytes()},
-                limits, cancel, &fsl_cst::ParserContext::new()) {
+                &fsl_replay::spine::ParseRequest {
+                    source: &identity,
+                    path: "limited.native",
+                    bytes: UNIT.as_bytes(),
+                },
+                limits,
+                cancel,
+                &fsl_cst::ParserContext::new(),
+            ) {
                 Ok(_) => panic!("the real parser must exhaust its one-token budget"),
                 Err(failure) => failure,
             };
             let failed = Err(failure);
-            self.diagnostics = fsl_replay::outcome::OutcomeDocument::from_check(&failed).diagnostics().to_vec();
-            let Err(failure) = failed else { unreachable!("the parser failed") };
-            Err(GenerateSettlement::from_front_end_failure(fsl_replay::Operation::Check, failure).unwrap())
+            self.diagnostics = fsl_replay::outcome::OutcomeDocument::from_check(&failed)
+                .diagnostics()
+                .to_vec();
+            let Err(failure) = failed else {
+                unreachable!("the parser failed")
+            };
+            Err(
+                GenerateSettlement::from_front_end_failure(fsl_replay::Operation::Check, failure)
+                    .unwrap(),
+            )
         }
-        fn generate_item(&mut self, _prepared: &mut Self::Prepared, _index: usize, _item: &GenerateRequestItem,
-            _backend: &str, _claim: &GenerateClaimContext) -> GenerateExecution {
+        fn generate_item(
+            &mut self,
+            _prepared: &mut Self::Prepared,
+            _index: usize,
+            _item: &GenerateRequestItem,
+            _backend: &str,
+            _claim: &GenerateClaimContext,
+        ) -> GenerateExecution {
             panic!("a preparation stop must not dispatch generation")
         }
     }
@@ -4247,13 +4276,28 @@ mod tests {
     fn public_preparation_stop_retains_the_real_parsers_shared_limit_payload() {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
-        let mut executor = LimitedPreparation {diagnostics:Vec::new()};
-        let result = generate_from_path(&request, None, &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new())
-            .expect("the real parser stop remains a strict typed generate outcome");
+        let mut executor = LimitedPreparation {
+            diagnostics: Vec::new(),
+        };
+        let result = generate_from_path(
+            &request,
+            None,
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the real parser stop remains a strict typed generate outcome");
         assert_eq!(result.exit_code, 22);
-        assert_eq!(result.outcome.items()[0]["diagnostics"], serde_json::to_value(executor.diagnostics).unwrap());
-        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert_eq!(
+            result.outcome.items()[0]["diagnostics"],
+            serde_json::to_value(executor.diagnostics).unwrap()
+        );
+        assert!(result
+            .outcome
+            .items()
+            .iter()
+            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
     }
 
     #[test]
@@ -4261,23 +4305,53 @@ mod tests {
     fn public_dependent_file_budget_stop_dispatches_no_generator() {
         let directory = tempfile::tempdir().unwrap();
         let request = package_request(directory.path());
-        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
-        let result = generate_from_path(&request, None, &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits {dependent_bytes:1, ..RunLimits::default()}, &Cancel::new()).unwrap();
+        let mut executor = FakeExecutor {
+            cancel_in_callback: None,
+            calls: 0,
+        };
+        let result = generate_from_path(
+            &request,
+            None,
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits {
+                dependent_bytes: 1,
+                ..RunLimits::default()
+            },
+            &Cancel::new(),
+        )
+        .unwrap();
         assert_eq!(result.exit_code, 22);
         assert_eq!(executor.calls, 0);
-        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert!(result
+            .outcome
+            .items()
+            .iter()
+            .all(|item| item["artifacts"].as_array().unwrap().is_empty()));
     }
 
     struct RecordedStop(Vec<fsl_replay::outcome::OutcomeDiagnostic>);
     impl GenerateExecutor for RecordedStop {
         type Prepared = FakePrepared;
-        fn prepare(&mut self, _inputs: &mut GenerateAdmittedInputs, _items: &[GenerateRequestItem], _cancel: &Cancel)
-            -> GeneratePreparation<Self::Prepared> {
-            Err(GenerateSettlement::from_diagnostics(GenerateTerminal::Incomplete, self.0.clone()).unwrap())
+        fn prepare(
+            &mut self,
+            _inputs: &mut GenerateAdmittedInputs,
+            _items: &[GenerateRequestItem],
+            _cancel: &Cancel,
+        ) -> GeneratePreparation<Self::Prepared> {
+            Err(
+                GenerateSettlement::from_diagnostics(GenerateTerminal::Incomplete, self.0.clone())
+                    .unwrap(),
+            )
         }
-        fn generate_item(&mut self, _prepared: &mut Self::Prepared, _index: usize, _item: &GenerateRequestItem,
-            _backend: &str, _claim: &GenerateClaimContext) -> GenerateExecution {
+        fn generate_item(
+            &mut self,
+            _prepared: &mut Self::Prepared,
+            _index: usize,
+            _item: &GenerateRequestItem,
+            _backend: &str,
+            _claim: &GenerateClaimContext,
+        ) -> GenerateExecution {
             panic!("a recorded preparation stop must not dispatch generation")
         }
     }
@@ -4289,17 +4363,26 @@ mod tests {
         let request = package_request(directory.path());
         // This is a codec conservation fixture, not an allocator acceptance
         // test: the existing owner supplies the typed native-stop record.
-        let original = fsl_replay::outcome::OutcomeDocument::native_allocation(fsl_replay::Operation::Generate, 64, None);
+        let original = fsl_replay::outcome::OutcomeDocument::native_allocation(
+            fsl_replay::Operation::Generate,
+            64,
+            None,
+        );
         let expected = serde_json::to_value(original.diagnostics()).unwrap();
         let mut executor = RecordedStop(original.diagnostics().to_vec());
-        let result = generate_from_path(&request, None, &mut executor,
-            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new())
-            .expect("the common typed native-stop payload remains a strict generate outcome");
+        let result = generate_from_path(
+            &request,
+            None,
+            &mut executor,
+            &super::super::limits::CommandLimits::generate(),
+            RunLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the common typed native-stop payload remains a strict generate outcome");
         assert_eq!(result.exit_code, 22);
         for item in result.outcome.items() {
             assert_eq!(item["diagnostics"], expected);
             assert!(item["artifacts"].as_array().unwrap().is_empty());
         }
     }
-
 }
