@@ -32,7 +32,10 @@ use fsl_semantics::model::intake::package_input;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 
+mod native_request;
+
 use crate::call_input::CallSchemas;
+use ix_trace_rs::implements;
 
 /// FR-295's default seed, the ASCII bytes `FSL-JIT1` read as a big-endian
 /// integer.
@@ -1337,6 +1340,7 @@ struct CorpusUnits {
 /// vector builds into a case.
 #[derive(Default)]
 struct CaseInputs {
+    native_request: bool,
     sources: Vec<(String, Vec<u8>)>,
     entry: String,
 }
@@ -1370,6 +1374,7 @@ struct BuiltCase {
 /// The parity cases of the corpus at `path`. Only the corpus document itself
 /// refuses the run, its vector ids included: a selected vector that cannot be
 /// built is listed.
+#[implements("FR-563-AC-12", "FR-563-AC-18")]
 fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefusal> {
     let corpus_path = path.join("complete-v1.json");
     let corpus_bytes = std::fs::read(&corpus_path)
@@ -1432,10 +1437,7 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
             Err(cause) => {
                 // A build the caller cancelled says nothing about the vector.
                 check_cancel(cancel)?;
-                let expected_refusal = vector
-                    .pointer("/expected/disposition")
-                    .and_then(serde_json::Value::as_str)
-                    == Some("refusal");
+                let expected_refusal = expects_refusal(vector, &inputs);
                 unbuildable.push((
                     UnbuildableCase {
                         id,
@@ -1455,8 +1457,31 @@ fn corpus_units(path: &Path, cancel: &Cancel) -> Result<CorpusUnits, ParityRefus
     })
 }
 
+#[implements("FR-563-AC-18")]
+#[ix_trace_rs::string_edge]
+fn expects_refusal(vector: &serde_json::Value, inputs: &CaseInputs) -> bool {
+    match vector
+        .pointer("/expected/disposition")
+        .and_then(serde_json::Value::as_str)
+    {
+        Some("refusal") => true,
+        Some("value") if inputs.native_request => {
+            vector
+                .pointer("/expected/value/format")
+                .and_then(serde_json::Value::as_str)
+                == Some(fsl_foundation::wire_format::WireFormat::Outcome.as_str())
+                && vector
+                    .pointer("/expected/value/category")
+                    .and_then(serde_json::Value::as_str)
+                    == Some("refusal")
+        }
+        _ => false,
+    }
+}
+
 /// The bytes of the file a vector names `relative` to the corpus at `root`.
 /// An absolute or parent-traversing path is refused unread.
+#[implements("FR-563-AC-11", "FR-563-AC-17")]
 fn named_file(root: &Path, relative: &str) -> Result<Vec<u8>, UnbuildableCause> {
     let relative_path = Path::new(relative);
     if relative_path
@@ -1465,8 +1490,14 @@ fn named_file(root: &Path, relative: &str) -> Result<Vec<u8>, UnbuildableCause> 
     {
         return Err(UnbuildableCause::UnsafePath(relative.to_owned()));
     }
-    std::fs::read(root.join(relative_path))
-        .map_err(|_| UnbuildableCause::UnreadableFile(relative.to_owned()))
+    let root = std::fs::canonicalize(root)
+        .map_err(|_| UnbuildableCause::UnreadableFile(relative.to_owned()))?;
+    let resolved = std::fs::canonicalize(root.join(relative_path))
+        .map_err(|_| UnbuildableCause::UnreadableFile(relative.to_owned()))?;
+    if !resolved.starts_with(&root) {
+        return Err(UnbuildableCause::UnsafePath(relative.to_owned()));
+    }
+    std::fs::read(resolved).map_err(|_| UnbuildableCause::UnreadableFile(relative.to_owned()))
 }
 
 /// Whether the vector's call file can be read and names a clause. Such a
@@ -1491,6 +1522,7 @@ fn names_a_clause(root: &Path, files: &[serde_json::Value]) -> bool {
 /// Build one selected vector's call, or `None` for a clause call. A vector
 /// with several defects has the cause of the first met here.
 #[ix_trace_rs::string_edge]
+#[implements("FR-563-AC-9", "FR-563-AC-11", "FR-563-AC-17")]
 fn build_corpus_case(
     root: &Path,
     schemas: Option<&CallSchemas>,
@@ -1503,6 +1535,11 @@ fn build_corpus_case(
         .pointer("/input/files")
         .and_then(serde_json::Value::as_array)
         .ok_or(MissingMember("/input/files"))?;
+    match native_request::build(root, files, schemas, inputs, cancel)? {
+        native_request::NativeCase::Absent => {}
+        native_request::NativeCase::Clause => return Ok(None),
+        native_request::NativeCase::Function(case) => return Ok(Some(*case)),
+    }
     if names_a_clause(root, files) {
         return Ok(None);
     }
@@ -1524,6 +1561,10 @@ fn build_corpus_case(
             "model" => models.push(bytes),
             "object-context" | "population" => observations.push(bytes),
             "call" => calls.push((relative, bytes)),
+            "input" => {
+                crate::deep_json::DeepJson::read(&bytes)
+                    .map_err(|_| UnbuildableCause::InvalidCall(relative.to_owned()))?;
+            }
             _ => {}
         }
     }
@@ -1548,6 +1589,7 @@ fn build_corpus_case(
 
 /// Read the call document, compile the sources, admit the observations and
 /// adapt each argument, in that order.
+#[implements("FR-563-AC-9", "FR-563-AC-11", "FR-563-AC-12", "FR-563-AC-15")]
 fn build_call(
     schemas: Option<&CallSchemas>,
     (call_path, call_bytes): (&str, Vec<u8>),
@@ -1598,8 +1640,24 @@ fn build_call(
             CompileStop::Fault => UnbuildableCause::Fault,
         },
     )?;
+    finish_call(compiled, function, &argument_values, observations)
+}
+
+#[implements(
+    "FR-563-AC-9",
+    "FR-563-AC-11",
+    "FR-563-AC-12",
+    "FR-563-AC-15",
+    "FR-563-AC-17"
+)]
+fn finish_call(
+    compiled: CompiledSources,
+    function: &str,
+    argument_values: &[&serde_json::Value],
+    observations: &[Vec<u8>],
+) -> Result<BuiltCase, UnbuildableCause> {
     let mut environment =
-        admit_corpus_object_environment(&compiled, observations, &argument_values)?;
+        admit_corpus_object_environment(&compiled, observations, argument_values)?;
     let signature = compiled
         .checked
         .package()

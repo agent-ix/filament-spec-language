@@ -49,7 +49,7 @@ of the vectors that decided it.
 - Otherwise its outcome SHALL be the first of these that holds:
   1. `failed`, when any of its vectors is `failed`;
   2. `tool-failure`, when any is `tool-failure`;
-  3. `unsupported`, when any is `unsupported`;
+  3. `unsupported`, when any is `unsupported` or a Required coverage gap below remains;
   4. `incomplete`, when any is `incomplete`;
   5. `passed`, when every one is `passed`.
 - A non-`passed` capability SHALL hold the ids of every vector with that
@@ -67,6 +67,44 @@ of the vectors that decided it.
   `unknown_required_feature`/`unknown-feature`, naming the id, before it
   executes any vector.
 
+### Required coverage gaps
+
+For a capability identified as Required by the pinned standard, the runner
+SHALL retain the qualification gaps determined under
+[FSpec FR-336](ix://agent-ix/filament-specification/FR-336) and
+[FR-350](FR-350-run-the-conformance-corpus-against-fsl.md), separately from an
+exact per-vector oracle match. A matched unsupported oracle is not proof that
+the Required product behavior is served. A required-exception remains a
+ticketed gap. An intentional negative establishes only its adverse behavior;
+it cannot by itself establish positive Required coverage.
+If such permission is the only matched coverage and no non-adverse positive
+vector establishes served product behavior, then the runner SHALL retain an
+adverse-only gap. Relabeling the same unsupported oracle as a positive vector
+does not establish that evidence.
+
+Every known unserved native item SHALL remain a Required gap regardless of
+root category, item order, null result or either policy arm. A mixed native
+outcome receives no whole-vector exemption. Unknown actual classification is
+a per-vector tool failure, retaining all known Required gaps. Unknown expected
+classification for a policy-bound vector refuses preflight under FR-350;
+assessment of known expected facts makes no claim that execution occurred.
+
+The runner SHALL preserve failed and tool-failure precedence. A capability
+with a Required gap that has neither of those outcomes SHALL settle unsupported,
+holding its gapped vector IDs, even when their oracle settlements are passed.
+It SHALL retain those oracle settlements for FR-352 class counts and retain
+the corresponding full expected/actual vector details. Neither recorded
+results nor a permission-bearing adverse test can replace missing execution
+or positive product coverage.
+
+The authoritative inventory's class SHALL NOT expand this requirement's
+declared/profile scope. Missing primary rows or invalid applicability remain
+visible in the independent full-inventory assessment of
+[FR-352](FR-352-report-capability-coverage.md) and
+[FSpec FR-311](ix://agent-ix/filament-specification/FR-311); neither is assumed out-of-scope
+or assigned invented FSL applicability. Explicit selection of an ID absent
+from the corpus retains the existing unknown-feature refusal.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -75,6 +113,8 @@ of the vectors that decided it.
 | FR-351-AC-2 | A capability that FSpec FR-336 marks applicable to the `language` consumer and a catalog-held profile, with no vector, is `uncovered`. A capability applicable only to the `monitor` consumer, and a language capability applicable only to a profile absent from FSL's catalog, are outside the default scope and appear in no outcome. | Test |
 | FR-351-AC-3 | A corpus that records `passed` for a vector FSL fails does not change the result: FSL settles that capability as `failed` from the vector executed in this run. | Test |
 | FR-351-AC-4 | A run scoped to two capability ids settles exactly those two and executes no vector from another capability. Repeating one selected id gives the same vector executions and capability outcomes as naming it once. Explicitly selecting a monitor-only capability settles it `uncovered` without running its vectors. A run scoped to an id the corpus does not declare refuses `unknown_required_feature`/`unknown-feature` naming the id and executes no vector. | Test |
+| FR-351-AC-5 | An exactly matched unsupported Required vector without applicable whole-vector permission remains a gap; a required-exception retains its ticket and gap. An intentional negative alone cannot qualify positive Required behavior; relabeling its unsupported oracle as positive does not remove the adverse-only gap. A known unsupported native item remains a gap with either arm, under a refusal root, or in a non-first position. Failed and tool-failure precedence remain unchanged; otherwise the gapped capability settles unsupported and names its gapped vectors, while class counts retain their oracle settlements. | Test |
+| FR-351-AC-6 | Adding an authoritative inventory ID without a primary row adds a full-inventory metadata gap but changes neither resolved FSL scope nor vector executions. Declared monitor-only and out-of-catalog-profile rows retain AC-2/AC-4 behavior; explicit selection of an absent primary ID retains its existing preflight refusal. No Required class supplies missing consumer/profile applicability. | Test |
 
 ## Dependencies
 
