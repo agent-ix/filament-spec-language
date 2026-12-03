@@ -24,6 +24,7 @@ use ix_trace_rs::implements;
     "FR-203-AC-32"
 )]
 #[implements("FR-940-AC-39")]
+#[implements("FR-920-AC-13")]
 pub(super) fn run(
     request: ProductRequest<'_>,
     cancel: &Cancel,
@@ -141,6 +142,7 @@ pub(super) fn run(
             }
             (product, Some(lower_product))
         }
+        Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
         Ok((ProbBuild::Undefined(path), monitor)) => {
             return undefined::run(
                 simulation,
@@ -165,10 +167,9 @@ pub(super) fn run(
         Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
         None => return broken(),
     };
-    let Some((_, _, initial)) = product.initial.first() else {
-        return broken();
+    let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
     };
-    let initial = *initial;
     if matches!(claim.form, ProbForm::Quantile { .. })
         && !product.states.iter().any(|state| {
             matches!(
@@ -200,7 +201,7 @@ pub(super) fn run(
                 &work,
             )
         })();
-        return checked_report(checked, empty, binding, None, subject);
+        return checked_report_in(checked, empty, binding, None, subject, &system, cancel);
     }
     let terminal = match product
         .states
@@ -344,6 +345,11 @@ pub(super) fn run(
         let Some(sums) = state.accumulator.as_ref() else {
             return broken();
         };
+        // A timed product's state already carries its FR-920 key, written by
+        // the one digital key type; no untimed measure key is written around it.
+        if state.certificate_state.is_some() {
+            continue;
+        }
         let pending = state
             .pending
             .as_ref()
@@ -490,7 +496,15 @@ pub(super) fn run(
             return max_states_limit(&limits, subject);
         }
         let ExactProbabilityCertificateCheck::Accepted(accepted) = &check else {
-            return checked_report(Ok(check), certificate, binding, None, subject);
+            return checked_report_in(
+                Ok(check),
+                certificate,
+                binding,
+                None,
+                subject,
+                &system,
+                cancel,
+            );
         };
         let upper = if kind == MeasurePayoffKind::Shifted {
             let ProbForm::Quantile { q, .. } = &claim.form else {
@@ -515,18 +529,23 @@ pub(super) fn run(
             ProbabilityObjective::Minimum => Some(Extremum::Min),
             _ => None,
         };
-        return EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
-            claim: check,
-            upper,
-            // The values are exact; FSpec's method still states the
-            // run's positive starting precision.
-            method: fsl_replay::BoundsMethod::BackwardInduction {
-                precision_bits: limits.precision_bits,
-            },
-            extremum,
-            binding,
-            evidence,
-        }));
+        return proof_output(
+            EngineReport::Exact(Box::new(ExactReport::ProvedPartialBounds {
+                backend_basis: None,
+                claim: check,
+                upper,
+                // The values are exact; FSpec's method still states the
+                // run's positive starting precision.
+                method: fsl_replay::BoundsMethod::BackwardInduction {
+                    precision_bits: limits.precision_bits,
+                },
+                extremum,
+                binding,
+                evidence,
+            })),
+            &system,
+            cancel,
+        );
     }
     let checked = (|| {
         let numerator = measure_document(
@@ -652,7 +671,15 @@ pub(super) fn run(
         | ProbabilityObjective::WorkloadMinimum
         | ProbabilityObjective::WorkloadMaximum => None,
     };
-    checked_report(checked, certificate, binding, extremum, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        extremum,
+        subject,
+        &system,
+        cancel,
+    )
 }
 /// FR-1042 "Pairing, side and results": the direction in which the documents
 /// of `form`'s base meet the claim. A quantile compares its shifted payoff the
@@ -794,6 +821,8 @@ fn finish_measure_interval(
             method: fsl_replay::BoundsMethod::BackwardInduction { precision_bits },
         },
         subject,
+        system,
+        cancel,
     )
     .unwrap_or_else(|rejected| *rejected)
 }
@@ -1085,7 +1114,12 @@ fn refute_mean(
         }
     }
     scheduler.sort_by(|a, b| a.0.cmp(&b.0));
-    let initials = system.initial();
+    let initials = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let [first] = initials.as_slice() else {
         return not_yet();
     };
@@ -1173,7 +1207,7 @@ fn refute_mean(
                 },
                 &spelled,
             );
-            EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(wire))))
+            super::refuted_output(token, wire, system, cancel)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))

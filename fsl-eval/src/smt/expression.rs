@@ -16,9 +16,16 @@ use filament_checked::node::{
 use filament_exact::{Integer, OrderingOperator, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Flow, Fold, Kids,
+};
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::source::CheckedNode;
+use fsl_semantics::source::NodeId;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
+use std::fmt;
+use std::marker::PhantomData;
 use std::ops::Not;
 
 use crate::simulation::model::SymbolicSubject;
@@ -27,12 +34,10 @@ use crate::smt::refusal::ExpressionLocus;
 use crate::smt::script::{Comparison, Term};
 use crate::smt::{Refusal, SmtEncodingRefusal};
 
-/// The deepest expression nesting the encoding reads; a deeper body refuses
-/// rather than recursing.
-const MAX_DEPTH: usize = 256;
-
 /// What a sub-expression denotes.
-#[derive(Clone, Debug)]
+///
+/// An option nests its payload, so `Drop`, `Clone` and `Debug` walk the
+/// chain of options in a loop (ADR-030 D-1.2).
 pub enum Sym {
     /// A Boolean term.
     Bool(Term),
@@ -47,6 +52,67 @@ pub enum Sym {
     },
     /// A universe object, by its index in the layout.
     Object(usize),
+}
+
+impl Sym {
+    /// Move this value out, leaving the object `0` in its place.
+    pub(crate) fn take(&mut self) -> Self {
+        std::mem::replace(self, Self::Object(0))
+    }
+}
+
+impl Drop for Sym {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |sym, out| {
+            if let Self::Option { value, .. } = sym {
+                out.push(value.take());
+            }
+        });
+    }
+}
+
+impl Clone for Sym {
+    fn clone(&self) -> Self {
+        let mut presents = Vec::new();
+        let mut at = self;
+        let mut copy = loop {
+            match at {
+                Self::Option { present, value } => {
+                    presents.push(present);
+                    at = value;
+                }
+                Self::Bool(term) => break Self::Bool(term.clone()),
+                Self::Int(term) => break Self::Int(term.clone()),
+                Self::Object(index) => break Self::Object(*index),
+            }
+        };
+        for present in presents.into_iter().rev() {
+            copy = Self::Option {
+                present: present.clone(),
+                value: Box::new(copy),
+            };
+        }
+        copy
+    }
+}
+
+/// The derived `Debug` form, written from the outermost option inwards.
+impl fmt::Debug for Sym {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, self, |sym| match sym {
+            Self::Option { present, value } => DebugNode::record(
+                "Option",
+                [
+                    ("present", DebugField::Value(present)),
+                    ("value", DebugField::Node(&**value)),
+                ],
+            ),
+            Self::Bool(term) => DebugNode::tuple("Bool", [DebugField::Value(term)]),
+            Self::Int(term) => DebugNode::tuple("Int", [DebugField::Value(term)]),
+            Self::Object(index) => DebugNode::tuple("Object", [DebugField::Value(index)]),
+        })
+    }
 }
 
 /// An expression's value and the condition under which it is defined.
@@ -183,9 +249,9 @@ impl<'r, 'a> Reader<'r, 'a> {
     /// [`SmtEncodingRefusal::Expression`] naming the first construct outside
     /// the fragment.
     pub fn boolean(&mut self, node: CheckedNode<'_>) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let encoded = self.encode(node, 0)?;
-        match encoded.sym {
-            Sym::Bool(term) => Ok((term, encoded.defined)),
+        let mut encoded = self.encode(node)?;
+        match &mut encoded.sym {
+            Sym::Bool(term) => Ok((term.take(), encoded.defined)),
             _ => Err(self.refuse(node, "non-Boolean clause")),
         }
     }
@@ -197,7 +263,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     /// [`SmtEncodingRefusal::Refused`] naming the first construct outside
     /// the fragment.
     pub fn value(&mut self, node: CheckedNode<'_>) -> Result<Encoded, SmtEncodingRefusal> {
-        self.encode(node, 0)
+        self.encode(node)
     }
 
     fn refuse(&self, node: CheckedNode<'_>, form: &'static str) -> SmtEncodingRefusal {
@@ -223,253 +289,24 @@ impl<'r, 'a> Reader<'r, 'a> {
             .map_or(self.default, |(_, observation)| *observation)
     }
 
-    fn operand(
-        &mut self,
-        parent: CheckedNode<'_>,
-        id: fsl_semantics::source::NodeId,
-        depth: usize,
-    ) -> Result<Encoded, SmtEncodingRefusal> {
-        self.encode(parent.at(id), depth + 1)
-    }
-
-    fn integer(
-        &mut self,
-        parent: CheckedNode<'_>,
-        id: fsl_semantics::source::NodeId,
-        depth: usize,
-    ) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let encoded = self.operand(parent, id, depth)?;
-        match encoded.sym {
-            Sym::Int(term) => Ok((term, encoded.defined)),
-            _ => Err(self.refuse(parent.at(id), "non-integer operand")),
+    /// What `node` denotes, read on the fold's heap stack: an expression of
+    /// any depth encodes on a small fixed native stack, and the first
+    /// refusal ends the reading at the point the construct is met.
+    fn encode(&mut self, node: CheckedNode<'_>) -> Result<Encoded, SmtEncodingRefusal> {
+        let mut encoding = Encoding {
+            reader: self,
+            bound: Vec::new(),
+            nodes: PhantomData,
+        };
+        let encoded = fold(&mut encoding, node);
+        if encoded.is_err() {
+            // A refusal inside a `let` body leaves no binding behind: each
+            // open `let` restores the slot it shadowed, innermost first.
+            while let Some((slot, previous)) = encoding.bound.pop() {
+                encoding.reader.slots[slot] = previous;
+            }
         }
-    }
-
-    fn boolean_operand(
-        &mut self,
-        parent: CheckedNode<'_>,
-        id: fsl_semantics::source::NodeId,
-        depth: usize,
-    ) -> Result<(Term, Term), SmtEncodingRefusal> {
-        let encoded = self.operand(parent, id, depth)?;
-        match encoded.sym {
-            Sym::Bool(term) => Ok((term, encoded.defined)),
-            _ => Err(self.refuse(parent.at(id), "non-Boolean operand")),
-        }
-    }
-
-    fn encode(
-        &mut self,
-        node: CheckedNode<'_>,
-        depth: usize,
-    ) -> Result<Encoded, SmtEncodingRefusal> {
-        if depth > MAX_DEPTH {
-            return Err(self.refuse(node, "expression nested too deeply"));
-        }
-        match node.kind() {
-            NodeKind::Literal(CheckedLiteral(value)) => self.literal(node, value),
-            NodeKind::Local(slot) => self
-                .slots
-                .get(*slot)
-                .cloned()
-                .flatten()
-                .map(Encoded::total)
-                .ok_or_else(|| self.refuse(node, "binding with no value")),
-            NodeKind::Let {
-                slot, value, body, ..
-            } => {
-                let bound = self.operand(node, *value, depth)?;
-                if self.slots.len() <= *slot {
-                    self.slots.resize(*slot + 1, None);
-                }
-                let previous = self.slots[*slot].replace(bound.sym);
-                let inner = self.operand(node, *body, depth);
-                self.slots[*slot] = previous;
-                let inner = inner?;
-                Ok(Encoded {
-                    sym: inner.sym,
-                    defined: Term::all([bound.defined, inner.defined]),
-                })
-            }
-            NodeKind::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                let (test, test_defined) = self.boolean_operand(node, *condition, depth)?;
-                let taken = self.operand(node, *then, depth)?;
-                let other = self.operand(node, *otherwise, depth)?;
-                let defined = Term::all([
-                    test_defined,
-                    test.clone().select(taken.defined, other.defined),
-                ]);
-                let sym = match (taken.sym, other.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) => Sym::Bool(test.select(left, right)),
-                    (Sym::Int(left), Sym::Int(right)) => Sym::Int(test.select(left, right)),
-                    _ => return Err(self.refuse(node, "conditional of options or objects")),
-                };
-                Ok(Encoded { sym, defined })
-            }
-            NodeKind::Coerce(operand, interval) => {
-                let (term, defined) = self.integer(node, *operand, depth)?;
-                let inside = match node.at(*operand).value_type() {
-                    ValueType::Int(source) => {
-                        interval.contains(source.lower()) && interval.contains(source.upper())
-                    }
-                    _ => false,
-                };
-                let literal_inside = term
-                    .as_literal()
-                    .is_some_and(|literal| interval.contains(literal));
-                let range = if inside || literal_inside {
-                    Term::truth(true)
-                } else {
-                    term.clone().within(interval.lower(), interval.upper())
-                };
-                Ok(Encoded {
-                    sym: Sym::Int(term),
-                    defined: Term::all([defined, range]),
-                })
-            }
-            NodeKind::Arithmetic(operator, left, right) => {
-                let (left, left_defined) = self.integer(node, *left, depth)?;
-                let (right, right_defined) = self.integer(node, *right, depth)?;
-                let term = match operator {
-                    Arithmetic::Add => left.plus(right),
-                    Arithmetic::Subtract => left.minus(right),
-                    Arithmetic::Multiply => left
-                        .times(right)
-                        .ok_or_else(|| self.refuse(node, "nonlinear multiplication"))?,
-                };
-                Ok(Encoded {
-                    sym: Sym::Int(term),
-                    defined: Term::all([left_defined, right_defined]),
-                })
-            }
-            NodeKind::Negate(operand) => {
-                let (term, defined) = self.integer(node, *operand, depth)?;
-                Ok(Encoded {
-                    sym: Sym::Int(term.negated()),
-                    defined,
-                })
-            }
-            NodeKind::IntegerDivision {
-                operator: IntegerDivisionOperator::Mod,
-                left,
-                right,
-                ..
-            } => {
-                let (dividend, dividend_defined) = self.integer(node, *left, depth)?;
-                let (divisor, divisor_defined) = self.integer(node, *right, depth)?;
-                let Some(divisor) = divisor.as_literal().cloned() else {
-                    return Err(self.refuse(node, "modulus by a non-literal"));
-                };
-                let nonzero = !divisor.is_zero();
-                let term = if nonzero {
-                    dividend.modulo(divisor)
-                } else {
-                    Term::int(0)
-                };
-                Ok(Encoded {
-                    sym: Sym::Int(term),
-                    defined: Term::all([dividend_defined, divisor_defined, Term::truth(nonzero)]),
-                })
-            }
-            NodeKind::Order(operator, kind, left, right) => {
-                if !matches!(kind, OrderedKind::Integers | OrderedKind::Enums) {
-                    return Err(self.refuse(node, "ordering of non-integers"));
-                }
-                let (left, left_defined) = self.integer(node, *left, depth)?;
-                let (right, right_defined) = self.integer(node, *right, depth)?;
-                let comparison = match operator {
-                    OrderingOperator::Less => Comparison::Less,
-                    OrderingOperator::LessOrEqual => Comparison::LessOrEqual,
-                    OrderingOperator::Greater => Comparison::Greater,
-                    OrderingOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
-                };
-                Ok(Encoded {
-                    sym: Sym::Bool(left.compare(comparison, right)),
-                    defined: Term::all([left_defined, right_defined]),
-                })
-            }
-            NodeKind::Equality(operator, _, left, right) => {
-                let left = self.operand(node, *left, depth)?;
-                let right = self.operand(node, *right, depth)?;
-                let same = match (left.sym, right.sym) {
-                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
-                        left.equal(right)
-                    }
-                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
-                    _ => return Err(self.refuse(node, "equality of options or mixed sorts")),
-                };
-                let value = match operator {
-                    EqualityOperator::Equal => same,
-                    EqualityOperator::NotEqual => same.not(),
-                };
-                Ok(Encoded {
-                    sym: Sym::Bool(value),
-                    defined: Term::all([left.defined, right.defined]),
-                })
-            }
-            NodeKind::IeeeNumericEquality(_, _) => Err(self.refuse(
-                node,
-                "IEEE numeric equality is not in the scalar SMT subset",
-            )),
-            NodeKind::IeeeTotalOrder(..) | NodeKind::IeeeBitIdentical(..) => Err(self.refuse(
-                node,
-                "IEEE total order and bit identity are not in the scalar SMT subset",
-            )),
-            NodeKind::Connective(connective, _, left, right) => {
-                let (left, left_defined) = self.boolean_operand(node, *left, depth)?;
-                let (right, right_defined) = self.boolean_operand(node, *right, depth)?;
-                // The right operand is skipped, so it need only be defined
-                // where the left operand does not decide the connective.
-                let (value, reached) = match connective {
-                    Connective::And => (Term::all([left.clone(), right]), left.clone()),
-                    Connective::Or => (Term::any([left.clone(), right]), left.clone().not()),
-                    Connective::Implies => (Term::any([left.clone().not(), right]), left.clone()),
-                };
-                Ok(Encoded {
-                    sym: Sym::Bool(value),
-                    defined: Term::all([left_defined, reached.implies(right_defined)]),
-                })
-            }
-            NodeKind::Not(operand) => {
-                let (term, defined) = self.boolean_operand(node, *operand, depth)?;
-                Ok(Encoded {
-                    sym: Sym::Bool(term.not()),
-                    defined,
-                })
-            }
-            NodeKind::Present(operand) => {
-                let encoded = self.operand(node, *operand, depth)?;
-                match encoded.sym {
-                    Sym::Option { present, .. } => Ok(Encoded {
-                        sym: Sym::Bool(present),
-                        defined: encoded.defined,
-                    }),
-                    _ => Err(self.refuse(node, "presence of a non-option")),
-                }
-            }
-            NodeKind::Value(operand) => {
-                let encoded = self.operand(node, *operand, depth)?;
-                match encoded.sym {
-                    Sym::Option { present, value } => Ok(Encoded {
-                        sym: *value,
-                        defined: Term::all([encoded.defined, present]),
-                    }),
-                    _ => Err(self.refuse(node, "value of a non-option")),
-                }
-            }
-            NodeKind::Pre(operand) => self.operand(node, *operand, depth),
-            NodeKind::Attribute {
-                reference,
-                field,
-                optional,
-                ..
-            } => self.attribute(node, *reference, &field.name, *optional, depth),
-            other => Err(self.refuse(node, form_name(other))),
-        }
+        encoded
     }
 
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
@@ -511,15 +348,14 @@ impl<'r, 'a> Reader<'r, 'a> {
         Ok(Encoded::total(sym))
     }
 
+    /// The field `name` of the object `holder` denotes, read at `node`.
     fn attribute(
-        &mut self,
+        &self,
         node: CheckedNode<'_>,
-        reference: fsl_semantics::source::NodeId,
         name: &str,
         optional: bool,
-        depth: usize,
+        holder: Encoded,
     ) -> Result<Encoded, SmtEncodingRefusal> {
-        let holder = self.operand(node, reference, depth)?;
         let Sym::Object(object) = holder.sym else {
             return Err(self.refuse(node, "attribute of a computed reference"));
         };
@@ -572,6 +408,371 @@ impl<'r, 'a> Reader<'r, 'a> {
     }
 }
 
+/// The sort an operand must denote, checked as soon as it is read.
+#[derive(Clone, Copy)]
+enum Wanted {
+    Any,
+    Int,
+    Bool,
+}
+
+/// An expression node whose operands are being read.
+struct Open<'n> {
+    node: CheckedNode<'n>,
+    /// The operands entry named, in reading order, with the sort each must
+    /// denote.
+    operands: [Option<(NodeId, Wanted)>; 3],
+    /// How many operands have been read.
+    read: usize,
+}
+
+/// [`Reader::encode`] as a fold. Entry refuses a construct outside the
+/// fragment before its operands are read; each operand's sort is checked as
+/// soon as it is read, before the next is entered; a `let` binds its slot
+/// between its value and its body; exit combines the operands.
+struct Encoding<'s, 'r, 'a, 'n> {
+    reader: &'s mut Reader<'r, 'a>,
+    /// Each open `let` body's slot and the binding it shadowed.
+    bound: Vec<(usize, Option<Sym>)>,
+    nodes: PhantomData<CheckedNode<'n>>,
+}
+
+impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
+    type Node = CheckedNode<'n>;
+    type Frame = Open<'n>;
+    type Out = Encoded;
+    type Err = SmtEncodingRefusal;
+
+    fn enter(
+        &mut self,
+        node: CheckedNode<'n>,
+        kids: &mut Kids<'_, '_, CheckedNode<'n>>,
+    ) -> Result<Entered<Open<'n>, Encoded>, SmtEncodingRefusal> {
+        let reader = &mut *self.reader;
+        let operands: [Option<(NodeId, Wanted)>; 3] = match node.kind() {
+            NodeKind::Literal(CheckedLiteral(value)) => {
+                return reader.literal(node, value).map(Entered::Done)
+            }
+            NodeKind::Local(slot) => {
+                return reader
+                    .slots
+                    .get(*slot)
+                    .cloned()
+                    .flatten()
+                    .map(|sym| Entered::Done(Encoded::total(sym)))
+                    .ok_or_else(|| reader.refuse(node, "binding with no value"))
+            }
+            NodeKind::Let { value, body, .. } => [
+                Some((*value, Wanted::Any)),
+                Some((*body, Wanted::Any)),
+                None,
+            ],
+            NodeKind::If {
+                condition,
+                then,
+                otherwise,
+            } => [
+                Some((*condition, Wanted::Bool)),
+                Some((*then, Wanted::Any)),
+                Some((*otherwise, Wanted::Any)),
+            ],
+            NodeKind::Coerce(operand, _) | NodeKind::Negate(operand) => {
+                [Some((*operand, Wanted::Int)), None, None]
+            }
+            NodeKind::Arithmetic(_, left, right)
+            | NodeKind::IntegerDivision {
+                operator: IntegerDivisionOperator::Mod,
+                left,
+                right,
+                ..
+            } => [
+                Some((*left, Wanted::Int)),
+                Some((*right, Wanted::Int)),
+                None,
+            ],
+            NodeKind::Order(_, kind, left, right) => {
+                if !matches!(kind, OrderedKind::Integers | OrderedKind::Enums) {
+                    return Err(reader.refuse(node, "ordering of non-integers"));
+                }
+                [
+                    Some((*left, Wanted::Int)),
+                    Some((*right, Wanted::Int)),
+                    None,
+                ]
+            }
+            NodeKind::Equality(_, _, left, right) => [
+                Some((*left, Wanted::Any)),
+                Some((*right, Wanted::Any)),
+                None,
+            ],
+            NodeKind::IeeeNumericEquality(_, _) => {
+                return Err(reader.refuse(
+                    node,
+                    "IEEE numeric equality is not in the scalar SMT subset",
+                ))
+            }
+            NodeKind::IeeeTotalOrder(..) | NodeKind::IeeeBitIdentical(..) => {
+                return Err(reader.refuse(
+                    node,
+                    "IEEE total order and bit identity are not in the scalar SMT subset",
+                ))
+            }
+            NodeKind::Connective(_, _, left, right) => [
+                Some((*left, Wanted::Bool)),
+                Some((*right, Wanted::Bool)),
+                None,
+            ],
+            NodeKind::Not(operand) => [Some((*operand, Wanted::Bool)), None, None],
+            NodeKind::Present(operand) | NodeKind::Value(operand) | NodeKind::Pre(operand) => {
+                [Some((*operand, Wanted::Any)), None, None]
+            }
+            NodeKind::Attribute { reference, .. } => [Some((*reference, Wanted::Any)), None, None],
+            other => return Err(reader.refuse(node, form_name(other))),
+        };
+        kids.extend(operands.iter().flatten().map(|(id, _)| node.at(*id)));
+        Ok(Entered::Open(Open {
+            node,
+            operands,
+            read: 0,
+        }))
+    }
+
+    fn after_child(
+        &mut self,
+        open: &mut Open<'n>,
+        operand: &Encoded,
+    ) -> Result<Flow, SmtEncodingRefusal> {
+        let at = open.read;
+        open.read += 1;
+        let Some(Some((id, wanted))) = open.operands.get(at).copied() else {
+            return Err(SmtEncodingRefusal::fault(
+                "an operand read was named on entry",
+            ));
+        };
+        match (wanted, &operand.sym) {
+            (Wanted::Any, _) | (Wanted::Int, Sym::Int(_)) | (Wanted::Bool, Sym::Bool(_)) => {}
+            (Wanted::Int, _) => {
+                return Err(self.reader.refuse(open.node.at(id), "non-integer operand"))
+            }
+            (Wanted::Bool, _) => {
+                return Err(self.reader.refuse(open.node.at(id), "non-Boolean operand"))
+            }
+        }
+        if let (0, NodeKind::Let { slot, .. }) = (at, open.node.kind()) {
+            let slots = &mut self.reader.slots;
+            if slots.len() <= *slot {
+                slots.resize(*slot + 1, None);
+            }
+            let previous = slots[*slot].replace(operand.sym.clone());
+            self.bound.push((*slot, previous));
+        }
+        Ok(Flow::Continue)
+    }
+
+    fn exit(
+        &mut self,
+        open: Open<'n>,
+        operands: &mut [Encoded],
+    ) -> Result<Encoded, SmtEncodingRefusal> {
+        let node = open.node;
+        let reader = &mut *self.reader;
+        let mut operands = operands
+            .iter_mut()
+            .map(|operand| std::mem::replace(operand, Encoded::total(Sym::Object(0))));
+        let mut next = || {
+            operands
+                .next()
+                .ok_or_else(|| SmtEncodingRefusal::fault("each operand named on entry was read"))
+        };
+        match node.kind() {
+            NodeKind::Let { .. } => {
+                let bound = next()?;
+                let inner = next()?;
+                let (slot, previous) = self.bound.pop().ok_or_else(|| {
+                    SmtEncodingRefusal::fault("a let body restores the binding it shadowed")
+                })?;
+                reader.slots[slot] = previous;
+                Ok(Encoded {
+                    sym: inner.sym,
+                    defined: Term::all([bound.defined, inner.defined]),
+                })
+            }
+            NodeKind::If { .. } => {
+                let (test, test_defined) = sorted(next()?)?;
+                let mut taken = next()?;
+                let mut other = next()?;
+                let defined = Term::all([
+                    test_defined,
+                    test.clone().select(taken.defined, other.defined),
+                ]);
+                let sym = match (&mut taken.sym, &mut other.sym) {
+                    (Sym::Bool(left), Sym::Bool(right)) => {
+                        Sym::Bool(test.select(left.take(), right.take()))
+                    }
+                    (Sym::Int(left), Sym::Int(right)) => {
+                        Sym::Int(test.select(left.take(), right.take()))
+                    }
+                    _ => return Err(reader.refuse(node, "conditional of options or objects")),
+                };
+                Ok(Encoded { sym, defined })
+            }
+            NodeKind::Coerce(operand, interval) => {
+                let (term, defined) = sorted(next()?)?;
+                let inside = match node.at(*operand).value_type() {
+                    ValueType::Int(source) => {
+                        interval.contains(source.lower()) && interval.contains(source.upper())
+                    }
+                    _ => false,
+                };
+                let literal_inside = term
+                    .as_literal()
+                    .is_some_and(|literal| interval.contains(literal));
+                let range = if inside || literal_inside {
+                    Term::truth(true)
+                } else {
+                    term.clone().within(interval.lower(), interval.upper())
+                };
+                Ok(Encoded {
+                    sym: Sym::Int(term),
+                    defined: Term::all([defined, range]),
+                })
+            }
+            NodeKind::Arithmetic(operator, _, _) => {
+                let (left, left_defined) = sorted(next()?)?;
+                let (right, right_defined) = sorted(next()?)?;
+                let term = match operator {
+                    Arithmetic::Add => left.plus(right),
+                    Arithmetic::Subtract => left.minus(right),
+                    Arithmetic::Multiply => left
+                        .times(right)
+                        .ok_or_else(|| reader.refuse(node, "nonlinear multiplication"))?,
+                };
+                Ok(Encoded {
+                    sym: Sym::Int(term),
+                    defined: Term::all([left_defined, right_defined]),
+                })
+            }
+            NodeKind::Negate(_) => {
+                let (term, defined) = sorted(next()?)?;
+                Ok(Encoded {
+                    sym: Sym::Int(term.negated()),
+                    defined,
+                })
+            }
+            NodeKind::IntegerDivision { .. } => {
+                let (dividend, dividend_defined) = sorted(next()?)?;
+                let (divisor, divisor_defined) = sorted(next()?)?;
+                let Some(divisor) = divisor.as_literal().cloned() else {
+                    return Err(reader.refuse(node, "modulus by a non-literal"));
+                };
+                let nonzero = !divisor.is_zero();
+                let term = if nonzero {
+                    dividend.modulo(divisor)
+                } else {
+                    Term::int(0)
+                };
+                Ok(Encoded {
+                    sym: Sym::Int(term),
+                    defined: Term::all([dividend_defined, divisor_defined, Term::truth(nonzero)]),
+                })
+            }
+            NodeKind::Order(operator, ..) => {
+                let (left, left_defined) = sorted(next()?)?;
+                let (right, right_defined) = sorted(next()?)?;
+                let comparison = match operator {
+                    OrderingOperator::Less => Comparison::Less,
+                    OrderingOperator::LessOrEqual => Comparison::LessOrEqual,
+                    OrderingOperator::Greater => Comparison::Greater,
+                    OrderingOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
+                };
+                Ok(Encoded {
+                    sym: Sym::Bool(left.compare(comparison, right)),
+                    defined: Term::all([left_defined, right_defined]),
+                })
+            }
+            NodeKind::Equality(operator, ..) => {
+                let mut left = next()?;
+                let mut right = next()?;
+                let same = match (&mut left.sym, &mut right.sym) {
+                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
+                        left.take().equal(right.take())
+                    }
+                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
+                    _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
+                };
+                let value = match operator {
+                    EqualityOperator::Equal => same,
+                    EqualityOperator::NotEqual => same.not(),
+                };
+                Ok(Encoded {
+                    sym: Sym::Bool(value),
+                    defined: Term::all([left.defined, right.defined]),
+                })
+            }
+            NodeKind::Connective(connective, ..) => {
+                let (left, left_defined) = sorted(next()?)?;
+                let (right, right_defined) = sorted(next()?)?;
+                // The right operand is skipped, so it need only be defined
+                // where the left operand does not decide the connective.
+                let (value, reached) = match connective {
+                    Connective::And => (Term::all([left.clone(), right]), left.clone()),
+                    Connective::Or => (Term::any([left.clone(), right]), left.clone().not()),
+                    Connective::Implies => (Term::any([left.clone().not(), right]), left.clone()),
+                };
+                Ok(Encoded {
+                    sym: Sym::Bool(value),
+                    defined: Term::all([left_defined, reached.implies(right_defined)]),
+                })
+            }
+            NodeKind::Not(_) => {
+                let (term, defined) = sorted(next()?)?;
+                Ok(Encoded {
+                    sym: Sym::Bool(term.not()),
+                    defined,
+                })
+            }
+            NodeKind::Present(_) => {
+                let mut encoded = next()?;
+                match &mut encoded.sym {
+                    Sym::Option { present, .. } => Ok(Encoded {
+                        sym: Sym::Bool(present.take()),
+                        defined: encoded.defined,
+                    }),
+                    _ => Err(reader.refuse(node, "presence of a non-option")),
+                }
+            }
+            NodeKind::Value(_) => {
+                let mut encoded = next()?;
+                match &mut encoded.sym {
+                    Sym::Option { present, value } => Ok(Encoded {
+                        sym: value.take(),
+                        defined: Term::all([encoded.defined, present.take()]),
+                    }),
+                    _ => Err(reader.refuse(node, "value of a non-option")),
+                }
+            }
+            NodeKind::Pre(_) => next(),
+            NodeKind::Attribute {
+                field, optional, ..
+            } => reader.attribute(node, &field.name, *optional, next()?),
+            _ => Err(SmtEncodingRefusal::fault(
+                "only a construct entry opened is exited",
+            )),
+        }
+    }
+}
+
+/// The term of an operand whose sort was checked when it was read, and its
+/// definedness.
+fn sorted(mut encoded: Encoded) -> Result<(Term, Term), SmtEncodingRefusal> {
+    match &mut encoded.sym {
+        Sym::Bool(term) | Sym::Int(term) => Ok((term.take(), encoded.defined)),
+        Sym::Option { .. } | Sym::Object(_) => Err(SmtEncodingRefusal::fault(
+            "an operand's sort is checked when it is read",
+        )),
+    }
+}
+
 /// The name a refusal gives the construct `kind`.
 fn form_name(kind: &NodeKind<fsl_semantics::source::NodeId>) -> &'static str {
     match kind {
@@ -607,5 +808,763 @@ fn form_name(kind: &NodeKind<fsl_semantics::source::NodeId>) -> &'static str {
         NodeKind::ProtocolReference { .. } => "protocol reference",
         NodeKind::History { .. } => "history field",
         _ => "expression",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Encoded, Reader, Sym, Views};
+    use crate::simulation::model::SymbolicSubject;
+    use crate::smt::layout::{StateCopy, StateLayout, StateRef};
+    use crate::smt::script::{Comparison, Term};
+    use crate::smt::SmtEncodingRefusal;
+    use filament_checked::node::{
+        Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
+    };
+    use filament_exact::{Integer, IntegerInterval, OrderingOperator, ValueType};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use filament_semantic_value::declaration::EqualityOperator;
+    use fsl_forms::{BinaryOperator, Expression};
+    use fsl_package::CheckedPackage;
+    use fsl_semantics::check::PackageDeclarations;
+    use fsl_semantics::model::clause_observation::Observation;
+    use fsl_semantics::source::{CheckedNode, NodeId};
+    use ix_trace_rs::trace;
+    use std::ops::Not;
+
+    const DEPTH: usize = 100_000;
+    const SMALL_STACK: usize = 512 * 1024;
+
+    /// The recursive reading this module's fold replaced, kept as the
+    /// oracle: the same arms in the same order, without the old nesting cap.
+    fn recursive(
+        reader: &mut Reader<'_, '_>,
+        node: CheckedNode<'_>,
+    ) -> Result<Encoded, SmtEncodingRefusal> {
+        match node.kind() {
+            NodeKind::Literal(CheckedLiteral(value)) => reader.literal(node, value),
+            NodeKind::Local(slot) => reader
+                .slots
+                .get(*slot)
+                .cloned()
+                .flatten()
+                .map(Encoded::total)
+                .ok_or_else(|| reader.refuse(node, "binding with no value")),
+            NodeKind::Let {
+                slot, value, body, ..
+            } => {
+                let bound = recursive(reader, node.at(*value))?;
+                if reader.slots.len() <= *slot {
+                    reader.slots.resize(*slot + 1, None);
+                }
+                let previous = reader.slots[*slot].replace(bound.sym.clone());
+                let inner = recursive(reader, node.at(*body));
+                reader.slots[*slot] = previous;
+                let inner = inner?;
+                Ok(Encoded {
+                    sym: inner.sym,
+                    defined: Term::all([bound.defined, inner.defined]),
+                })
+            }
+            NodeKind::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let (test, test_defined) = boolean(reader, node, *condition)?;
+                let mut taken = recursive(reader, node.at(*then))?;
+                let mut other = recursive(reader, node.at(*otherwise))?;
+                let defined = Term::all([
+                    test_defined,
+                    test.clone().select(taken.defined, other.defined),
+                ]);
+                let sym = match (&mut taken.sym, &mut other.sym) {
+                    (Sym::Bool(left), Sym::Bool(right)) => {
+                        Sym::Bool(test.select(left.take(), right.take()))
+                    }
+                    (Sym::Int(left), Sym::Int(right)) => {
+                        Sym::Int(test.select(left.take(), right.take()))
+                    }
+                    _ => return Err(reader.refuse(node, "conditional of options or objects")),
+                };
+                Ok(Encoded { sym, defined })
+            }
+            NodeKind::Coerce(operand, interval) => {
+                let (term, defined) = integer(reader, node, *operand)?;
+                let inside = match node.at(*operand).value_type() {
+                    ValueType::Int(source) => {
+                        interval.contains(source.lower()) && interval.contains(source.upper())
+                    }
+                    _ => false,
+                };
+                let literal_inside = term
+                    .as_literal()
+                    .is_some_and(|literal| interval.contains(literal));
+                let range = if inside || literal_inside {
+                    Term::truth(true)
+                } else {
+                    term.clone().within(interval.lower(), interval.upper())
+                };
+                Ok(Encoded {
+                    sym: Sym::Int(term),
+                    defined: Term::all([defined, range]),
+                })
+            }
+            NodeKind::Arithmetic(operator, left, right) => {
+                let (left, left_defined) = integer(reader, node, *left)?;
+                let (right, right_defined) = integer(reader, node, *right)?;
+                let term = match operator {
+                    Arithmetic::Add => left.plus(right),
+                    Arithmetic::Subtract => left.minus(right),
+                    Arithmetic::Multiply => left
+                        .times(right)
+                        .ok_or_else(|| reader.refuse(node, "nonlinear multiplication"))?,
+                };
+                Ok(Encoded {
+                    sym: Sym::Int(term),
+                    defined: Term::all([left_defined, right_defined]),
+                })
+            }
+            NodeKind::Negate(operand) => {
+                let (term, defined) = integer(reader, node, *operand)?;
+                Ok(Encoded {
+                    sym: Sym::Int(term.negated()),
+                    defined,
+                })
+            }
+            NodeKind::IntegerDivision {
+                operator: IntegerDivisionOperator::Mod,
+                left,
+                right,
+                ..
+            } => {
+                let (dividend, dividend_defined) = integer(reader, node, *left)?;
+                let (divisor, divisor_defined) = integer(reader, node, *right)?;
+                let Some(divisor) = divisor.as_literal().cloned() else {
+                    return Err(reader.refuse(node, "modulus by a non-literal"));
+                };
+                let nonzero = !divisor.is_zero();
+                let term = if nonzero {
+                    dividend.modulo(divisor)
+                } else {
+                    Term::int(0)
+                };
+                Ok(Encoded {
+                    sym: Sym::Int(term),
+                    defined: Term::all([dividend_defined, divisor_defined, Term::truth(nonzero)]),
+                })
+            }
+            NodeKind::Order(operator, kind, left, right) => {
+                if !matches!(kind, OrderedKind::Integers | OrderedKind::Enums) {
+                    return Err(reader.refuse(node, "ordering of non-integers"));
+                }
+                let (left, left_defined) = integer(reader, node, *left)?;
+                let (right, right_defined) = integer(reader, node, *right)?;
+                let comparison = match operator {
+                    OrderingOperator::Less => Comparison::Less,
+                    OrderingOperator::LessOrEqual => Comparison::LessOrEqual,
+                    OrderingOperator::Greater => Comparison::Greater,
+                    OrderingOperator::GreaterOrEqual => Comparison::GreaterOrEqual,
+                };
+                Ok(Encoded {
+                    sym: Sym::Bool(left.compare(comparison, right)),
+                    defined: Term::all([left_defined, right_defined]),
+                })
+            }
+            NodeKind::Equality(operator, _, left, right) => {
+                let mut left = recursive(reader, node.at(*left))?;
+                let mut right = recursive(reader, node.at(*right))?;
+                let same = match (&mut left.sym, &mut right.sym) {
+                    (Sym::Bool(left), Sym::Bool(right)) | (Sym::Int(left), Sym::Int(right)) => {
+                        left.take().equal(right.take())
+                    }
+                    (Sym::Object(left), Sym::Object(right)) => Term::literal(left == right),
+                    _ => return Err(reader.refuse(node, "equality of options or mixed sorts")),
+                };
+                let value = match operator {
+                    EqualityOperator::Equal => same,
+                    EqualityOperator::NotEqual => same.not(),
+                };
+                Ok(Encoded {
+                    sym: Sym::Bool(value),
+                    defined: Term::all([left.defined, right.defined]),
+                })
+            }
+            NodeKind::IeeeNumericEquality(_, _) => Err(reader.refuse(
+                node,
+                "IEEE numeric equality is not in the scalar SMT subset",
+            )),
+            NodeKind::IeeeTotalOrder(..) | NodeKind::IeeeBitIdentical(..) => Err(reader.refuse(
+                node,
+                "IEEE total order and bit identity are not in the scalar SMT subset",
+            )),
+            NodeKind::Connective(connective, _, left, right) => {
+                let (left, left_defined) = boolean(reader, node, *left)?;
+                let (right, right_defined) = boolean(reader, node, *right)?;
+                let (value, reached) = match connective {
+                    Connective::And => (Term::all([left.clone(), right]), left.clone()),
+                    Connective::Or => (Term::any([left.clone(), right]), left.clone().not()),
+                    Connective::Implies => (Term::any([left.clone().not(), right]), left.clone()),
+                };
+                Ok(Encoded {
+                    sym: Sym::Bool(value),
+                    defined: Term::all([left_defined, reached.implies(right_defined)]),
+                })
+            }
+            NodeKind::Not(operand) => {
+                let (term, defined) = boolean(reader, node, *operand)?;
+                Ok(Encoded {
+                    sym: Sym::Bool(term.not()),
+                    defined,
+                })
+            }
+            NodeKind::Present(operand) => {
+                let mut encoded = recursive(reader, node.at(*operand))?;
+                match &mut encoded.sym {
+                    Sym::Option { present, .. } => Ok(Encoded {
+                        sym: Sym::Bool(present.take()),
+                        defined: encoded.defined,
+                    }),
+                    _ => Err(reader.refuse(node, "presence of a non-option")),
+                }
+            }
+            NodeKind::Value(operand) => {
+                let mut encoded = recursive(reader, node.at(*operand))?;
+                match &mut encoded.sym {
+                    Sym::Option { present, value } => Ok(Encoded {
+                        sym: value.take(),
+                        defined: Term::all([encoded.defined, present.take()]),
+                    }),
+                    _ => Err(reader.refuse(node, "value of a non-option")),
+                }
+            }
+            NodeKind::Pre(operand) => recursive(reader, node.at(*operand)),
+            NodeKind::Attribute {
+                reference,
+                field,
+                optional,
+                ..
+            } => {
+                let holder = recursive(reader, node.at(*reference))?;
+                reader.attribute(node, &field.name, *optional, holder)
+            }
+            other => Err(reader.refuse(node, super::form_name(other))),
+        }
+    }
+
+    fn integer(
+        reader: &mut Reader<'_, '_>,
+        parent: CheckedNode<'_>,
+        id: NodeId,
+    ) -> Result<(Term, Term), SmtEncodingRefusal> {
+        let mut encoded = recursive(reader, parent.at(id))?;
+        match &mut encoded.sym {
+            Sym::Int(term) => Ok((term.take(), encoded.defined)),
+            _ => Err(reader.refuse(parent.at(id), "non-integer operand")),
+        }
+    }
+
+    fn boolean(
+        reader: &mut Reader<'_, '_>,
+        parent: CheckedNode<'_>,
+        id: NodeId,
+    ) -> Result<(Term, Term), SmtEncodingRefusal> {
+        let mut encoded = recursive(reader, parent.at(id))?;
+        match &mut encoded.sym {
+            Sym::Bool(term) => Ok((term.take(), encoded.defined)),
+            _ => Err(reader.refuse(parent.at(id), "non-Boolean operand")),
+        }
+    }
+
+    /// A checked package with no model, to check standalone expressions in.
+    fn package() -> CheckedPackage {
+        let text = "language \"ix:native\" edition \"1-draft\";\n\
+                    profile v = \"filament.value.complete/v1\";\n\
+                    function Noop using v(): Boolean pure { true }\n";
+        let parsed = fsl_cst::parse(
+            &fsl_cst::ParserContext::new(),
+            fsl_foundation::SourceIdentity::new("test", "smt-expression"),
+            "smt-expression.native",
+            text.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .expect("S1 reads the unit");
+        let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+        CheckedPackage::link(
+            PackageDeclarations::assemble(
+                parsed.source().reference().clone(),
+                "smt-expression".to_owned(),
+                unit,
+                Vec::new(),
+                Vec::new(),
+            )
+            .expect("assembly")
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &crate::value::S6aRewardEvaluator,
+            )
+            .expect("the package checks"),
+        )
+    }
+
+    fn level() -> ValueType {
+        ValueType::Int(IntegerInterval::spanning(
+            Integer::from(0_i64),
+            Integer::from(3_i64),
+        ))
+    }
+
+    /// The parameters every generated expression reads, in slot order.
+    fn parameters() -> Vec<(String, ValueType)> {
+        vec![
+            ("a".to_owned(), ValueType::Boolean),
+            ("b".to_owned(), ValueType::Boolean),
+            ("n".to_owned(), level()),
+            ("m".to_owned(), level()),
+            ("o".to_owned(), ValueType::option(level())),
+        ]
+    }
+
+    /// The parameters' symbols, in slot order.
+    fn slots() -> Vec<Option<Sym>> {
+        vec![
+            Some(Sym::Bool(Term::constant("a"))),
+            Some(Sym::Bool(Term::constant("b"))),
+            Some(Sym::Int(Term::constant("n"))),
+            Some(Sym::Int(Term::constant("m"))),
+            Some(Sym::Option {
+                present: Term::constant("o.present"),
+                value: Box::new(Sym::Int(Term::constant("o.value"))),
+            }),
+        ]
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    fn name(text: &str) -> Expression {
+        Expression::name(text.to_owned())
+    }
+
+    fn binary(operator: BinaryOperator, left: Expression, right: Expression) -> Expression {
+        Expression::binary(operator, left, right)
+    }
+
+    /// A random integer expression of at most `depth` levels over the
+    /// parameters and the integer names `bound` in scope. Some shapes are
+    /// outside the encoded fragment on purpose.
+    fn int(rng: &mut Rng, depth: usize, bound: &mut Vec<String>) -> Expression {
+        if depth == 0 || rng.below(5) == 0 {
+            return match rng.below(5) {
+                0 => name("n"),
+                1 => name("m"),
+                2 => Expression::if_then_else(
+                    Expression::present(name("o")),
+                    Expression::value(name("o")),
+                    Expression::integer(Integer::from(0_i64)),
+                ),
+                3 if !bound.is_empty() => {
+                    let at = usize::try_from(rng.below(u64::try_from(bound.len()).unwrap_or(1)))
+                        .unwrap_or(0);
+                    name(&bound[at])
+                }
+                _ => Expression::integer(Integer::from(rng.below(4))),
+            };
+        }
+        let depth = depth - 1;
+        match rng.below(10) {
+            0 => binary(
+                BinaryOperator::Add,
+                int(rng, depth, bound),
+                int(rng, depth, bound),
+            ),
+            1 => binary(
+                BinaryOperator::Subtract,
+                int(rng, depth, bound),
+                int(rng, depth, bound),
+            ),
+            2 => {
+                let left = int(rng, depth, bound);
+                binary(BinaryOperator::Multiply, left, int(rng, depth, bound))
+            }
+            3 => Expression::negate(int(rng, depth, bound)),
+            4 => {
+                let left = int(rng, depth, bound);
+                let right = if rng.below(2) == 0 {
+                    Expression::integer(Integer::from(1 + rng.below(3)))
+                } else {
+                    int(rng, depth, bound)
+                };
+                binary(BinaryOperator::IntegerMod, left, right)
+            }
+            5 => {
+                let condition = boolean_expression(rng, depth, bound);
+                let then = int(rng, depth, bound);
+                Expression::if_then_else(condition, then, int(rng, depth, bound))
+            }
+            6 => {
+                let value = int(rng, depth, bound);
+                let binder = format!("i{}", bound.len());
+                bound.push(binder.clone());
+                let body = int(rng, depth, bound);
+                bound.pop();
+                Expression::let_in(binder, value, body)
+            }
+            7 => binary(
+                BinaryOperator::IntegerDiv,
+                int(rng, depth, bound),
+                Expression::integer(Integer::from(2_i64)),
+            ),
+            _ => binary(
+                BinaryOperator::Add,
+                int(rng, depth, bound),
+                Expression::integer(Integer::from(1_i64)),
+            ),
+        }
+    }
+
+    /// A random Boolean expression, as [`int`].
+    fn boolean_expression(rng: &mut Rng, depth: usize, bound: &mut Vec<String>) -> Expression {
+        if depth == 0 || rng.below(5) == 0 {
+            return match rng.below(4) {
+                0 => name("a"),
+                1 => name("b"),
+                2 => Expression::present(name("o")),
+                _ => Expression::boolean(rng.below(2) == 0),
+            };
+        }
+        let depth = depth - 1;
+        let pick = rng.below(12);
+        match pick {
+            0..=2 => {
+                let operator = [
+                    BinaryOperator::And,
+                    BinaryOperator::Or,
+                    BinaryOperator::Implies,
+                ][usize::try_from(pick).unwrap_or(0)];
+                let left = boolean_expression(rng, depth, bound);
+                binary(operator, left, boolean_expression(rng, depth, bound))
+            }
+            3 => Expression::logical_not(boolean_expression(rng, depth, bound)),
+            4 | 5 => {
+                let operator = [
+                    BinaryOperator::Less,
+                    BinaryOperator::LessOrEqual,
+                    BinaryOperator::Greater,
+                    BinaryOperator::GreaterOrEqual,
+                    BinaryOperator::Equal,
+                    BinaryOperator::NotEqual,
+                ][usize::try_from(rng.below(6)).unwrap_or(0)];
+                let left = int(rng, depth, bound);
+                binary(operator, left, int(rng, depth, bound))
+            }
+            6 => {
+                let left = boolean_expression(rng, depth, bound);
+                binary(
+                    BinaryOperator::Equal,
+                    left,
+                    boolean_expression(rng, depth, bound),
+                )
+            }
+            7 => binary(BinaryOperator::Equal, name("o"), name("o")),
+            8 => {
+                let condition = boolean_expression(rng, depth, bound);
+                let then = boolean_expression(rng, depth, bound);
+                Expression::if_then_else(condition, then, boolean_expression(rng, depth, bound))
+            }
+            9 => {
+                let value = int(rng, depth, bound);
+                let binder = format!("i{}", bound.len());
+                bound.push(binder.clone());
+                let body = boolean_expression(rng, depth, bound);
+                bound.pop();
+                Expression::let_in(binder, value, body)
+            }
+            10 => Expression::present(Expression::if_then_else(
+                boolean_expression(rng, depth, bound),
+                name("o"),
+                name("o"),
+            )),
+            _ => binary(
+                BinaryOperator::Less,
+                Expression::decimal(Integer::from(rng.below(9)), 1),
+                Expression::decimal(Integer::from(rng.below(9)), 1),
+            ),
+        }
+    }
+
+    /// Read `root` with a fresh reader through `read`, and give back the
+    /// result and the reader's slots afterwards, both as `Debug` text.
+    fn read_with(
+        package: &CheckedPackage,
+        root: CheckedNode<'_>,
+        slots: Vec<Option<Sym>>,
+        read: impl FnOnce(&mut Reader<'_, '_>, CheckedNode<'_>) -> Result<Encoded, SmtEncodingRefusal>,
+    ) -> (String, String) {
+        let subject = SymbolicSubject {
+            objects: Vec::new(),
+            initial: Vec::new(),
+            types: package.graph().evaluator_scope().types(),
+            package,
+        };
+        let layout = StateLayout::of(&subject).expect("an empty universe has a layout");
+        let views = Views::of(StateRef::Copy(StateCopy::at(0)));
+        let mut reader = Reader::new(
+            &layout,
+            &subject,
+            "C",
+            Observation::Current,
+            Vec::new(),
+            &views,
+            slots,
+        );
+        let result = read(&mut reader, root);
+        (format!("{result:?}"), format!("{:?}", reader.slots))
+    }
+
+    /// FR-315 / ADR-030 D-1.1: on 4,000 random expressions of up to 7 levels
+    /// (lets, conditionals, arithmetic, comparisons, options, and constructs
+    /// outside the fragment), the fold reads exactly what the recursive
+    /// reading did: the same terms, the same first refusal at the same node,
+    /// and the same slots afterwards, refusal or not.
+    #[trace("FR-315-AC-1", "TC-902")]
+    #[test]
+    fn the_fold_reads_as_the_recursive_reading_did() {
+        let package = package();
+        let graph = package.graph();
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let (mut compared, mut refused, mut unbound, mut restored) = (0, 0, 0, 0);
+        for round in 0..4000 {
+            let depth = 1 + round % 7;
+            let expression = if rng.below(2) == 0 {
+                boolean_expression(&mut rng, depth, &mut Vec::new())
+            } else {
+                int(&mut rng, depth, &mut Vec::new())
+            };
+            let Ok(checked) = graph.check_expression(
+                parameters(),
+                &expression,
+                None,
+                CheckMode::Linked,
+                CheckingLimits::default(),
+            ) else {
+                continue;
+            };
+            // A third of the rounds read `m` with no value, so a local
+            // that reads it is refused; a third start with values in the
+            // slots past the parameters, so each `let` there restores the
+            // value it shadowed.
+            let mut held = slots();
+            match round % 3 {
+                1 => held[3] = None,
+                2 => held.extend((0..4).map(|at| Some(Sym::Int(Term::constant(format!("h{at}")))))),
+                _ => {}
+            }
+            let expected = read_with(&package, checked.root(), held.clone(), recursive);
+            let actual = read_with(&package, checked.root(), held, |reader, root| {
+                reader.value(root)
+            });
+            assert_eq!(actual, expected, "{expression:?}");
+            compared += 1;
+            unbound += usize::from(round % 3 == 1 && expected.0.contains("binding with no value"));
+            // A `let` binds slot 5 first, which held `h0`; reading it again
+            // afterwards shows the restore.
+            restored += usize::from(
+                round % 3 == 2
+                    && format!("{expression:?}").contains("Let")
+                    && expected.1.contains("h0"),
+            );
+            refused += usize::from(expected.0.starts_with("Err"));
+        }
+        assert!(
+            compared > 1000,
+            "the checker admits most generated expressions: {compared}"
+        );
+        assert!(refused > 100, "the generator reaches refusals: {refused}");
+        assert!(
+            compared - refused > 500,
+            "the generator reaches readings: {compared}"
+        );
+        assert!(unbound > 50, "locals read with no value: {unbound}");
+        assert!(restored > 100, "shadowed slots restored: {restored}");
+    }
+
+    /// `n` under `levels` nested `-( … )` and `+ 1`, alternately.
+    fn chain(levels: usize) -> Expression {
+        let mut body = name("n");
+        for level in 0..levels {
+            body = if level % 2 == 0 {
+                Expression::negate(body)
+            } else {
+                binary(
+                    BinaryOperator::Add,
+                    body,
+                    Expression::integer(Integer::from(1_i64)),
+                )
+            };
+        }
+        binary(
+            BinaryOperator::LessOrEqual,
+            body,
+            Expression::integer(Integer::from(1_i64)),
+        )
+    }
+
+    /// The old reading refused any expression nested past 256 levels; a
+    /// 300-level chain now reads as the recursive reading reads it without
+    /// that cap (on a stack large enough for the recursion).
+    #[trace("FR-315-AC-1", "TC-902")]
+    #[test]
+    fn a_chain_past_the_old_cap_reads_as_the_uncapped_recursion() {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(|| {
+                let package = package();
+                let checked = package
+                    .graph()
+                    .check_expression(
+                        parameters(),
+                        &chain(300),
+                        None,
+                        CheckMode::Linked,
+                        CheckingLimits::default(),
+                    )
+                    .expect("the chain checks");
+                let expected = read_with(&package, checked.root(), slots(), recursive);
+                assert!(expected.0.starts_with("Ok"), "{}", expected.0);
+                assert_eq!(
+                    read_with(&package, checked.root(), slots(), |reader, root| reader
+                        .value(root)),
+                    expected
+                );
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the readings complete");
+    }
+
+    /// ADR-030 D-1.1: a 100,000-level chain reads on a 512 KiB stack, with
+    /// no nesting refusal, into a term that prints, clones, compares and
+    /// drops there too.
+    #[trace("FR-315-AC-1", "TC-902")]
+    #[test]
+    fn a_deep_chain_reads_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| {
+                let package = package();
+                let limits = CheckingLimits::default()
+                    .with_nodes(u64::try_from(8 * DEPTH).unwrap_or(u64::MAX))
+                    .with_work_budget(u64::MAX >> 8);
+                let checked = package
+                    .graph()
+                    .check_expression(parameters(), &chain(DEPTH), None, CheckMode::Linked, limits)
+                    .expect("the chain checks");
+                let (text, _) = read_with(&package, checked.root(), slots(), |reader, root| {
+                    let encoded = reader.value(root)?;
+                    let Sym::Bool(term) = &encoded.sym else {
+                        panic!("a comparison reads as a Boolean");
+                    };
+                    let printed = term.text();
+                    assert!(printed.len() > DEPTH, "the printing holds every level");
+                    let copy = term.clone();
+                    assert_eq!(&copy, term);
+                    assert_eq!(copy.text(), printed);
+                    Ok(encoded)
+                });
+                assert!(text.starts_with("Ok"), "the chain reads");
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
+    }
+
+    /// An option chain `levels` deep over the integer `x`, built in a loop.
+    fn options(levels: usize) -> Sym {
+        let mut sym = Sym::Int(Term::constant("x"));
+        for level in 0..levels {
+            sym = Sym::Option {
+                present: Term::constant(format!("p{level}")),
+                value: Box::new(sym),
+            };
+        }
+        sym
+    }
+
+    /// FR-356-AC-8: a 1,000,000-deep option chain drops on a 512 KiB stack.
+    #[trace("FR-356-AC-8", "TC-902")]
+    #[test]
+    fn a_deep_option_chain_drops_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| drop(options(1_000_000)))
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
+    }
+
+    /// A 100,000-deep option chain clones and formats on a 512 KiB stack,
+    /// and both write what a derived `Clone` and `Debug` write.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_option_chain_clones_and_formats_on_a_small_stack() {
+        assert_eq!(
+            format!("{:?}", options(2)),
+            "Option { present: Const(\"p1\"), value: Option { present: Const(\"p0\"), \
+             value: Int(Const(\"x\")) } }"
+        );
+        #[allow(
+            dead_code,
+            reason = "the fields are read only through the derived Debug"
+        )]
+        #[derive(Debug)]
+        enum Derived {
+            Bool(Term),
+            Int(Term),
+            Option { present: Term, value: Box<Derived> },
+            Object(usize),
+        }
+        fn derived(sym: &Sym) -> Derived {
+            match sym {
+                Sym::Bool(term) => Derived::Bool(term.clone()),
+                Sym::Int(term) => Derived::Int(term.clone()),
+                Sym::Option { present, value } => Derived::Option {
+                    present: present.clone(),
+                    value: Box::new(derived(value)),
+                },
+                Sym::Object(index) => Derived::Object(*index),
+            }
+        }
+        for sym in [
+            options(0),
+            options(3),
+            Sym::Object(255),
+            Sym::Bool(Term::int(300)),
+        ] {
+            let mirror = derived(&sym);
+            assert_eq!(format!("{sym:?}"), format!("{mirror:?}"));
+            assert_eq!(format!("{sym:#?}"), format!("{mirror:#?}"));
+            assert_eq!(format!("{sym:x?}"), format!("{mirror:x?}"));
+        }
+        std::thread::Builder::new()
+            .stack_size(SMALL_STACK)
+            .spawn(|| {
+                let chain = options(DEPTH);
+                let shown = format!("{chain:?}");
+                assert_eq!(format!("{:?}", chain.clone()), shown);
+                assert_eq!(shown.matches("Option {").count(), DEPTH);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
     }
 }

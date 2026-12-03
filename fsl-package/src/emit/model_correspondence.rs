@@ -7,7 +7,7 @@ use filament_contract_model::{
     CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
     CheckedTerm, LiteralKind,
 };
-use filament_exact::{EffectiveId, PathSegment};
+use filament_exact::EffectiveId;
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::model::view_declarations::DeclarationRef;
@@ -106,16 +106,11 @@ pub(super) fn append<'a>(
                 section.push(&CheckedCompactModelCorrespondenceMember { type_ref, value })
             })
         })?;
-        let key = fsl_semantics::check::structural_node_key(
-            graph.package_name(),
-            vec![
-                PathSegment::Text("correspondence".to_owned()),
-                PathSegment::Text("model_correspondence".to_owned()),
-                PathSegment::Text(identity.to_owned()),
-            ],
-            0,
-        )
-        .map_err(encoding)?;
+        let key = fsl_semantics::check::node_path::model_correspondence_path(identity)
+            .and_then(|path| {
+                fsl_semantics::check::node_path::node_key(graph.package_name(), path, 0)
+            })
+            .map_err(encoding)?;
         let id = node_id(ids, key.clone());
         let occurrence = CheckedOccurrence {
             role: CheckedOccurrenceRole::Generated,

@@ -14,6 +14,8 @@ use fsl_analyze::analyze::{
 };
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
+use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
     CertificateRule, Certification, ExactProbabilityCertificate, ExactProbabilityCertificateCheck,
@@ -28,11 +30,13 @@ use crate::timed_world::{self, World};
 
 mod bounded_monitor_profile;
 mod elapsed_region;
+mod general_source_oracles;
 mod region_idle;
 mod region_successor;
 mod region_walks;
 mod reset_long_run;
 mod tie_elapsed;
+mod window_delay;
 mod window_witness;
 mod witness_delays;
 mod witness_run;
@@ -263,7 +267,7 @@ pub(crate) fn is_refuted(record: &AnalyzeRecord) -> bool {
 }
 
 /// The exact initial value in an independently replayed reset-ratio subsystem.
-fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
+pub(crate) fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
     let replayed = record
         .probabilistic_counterexample
         .as_ref()
@@ -322,6 +326,17 @@ fn check_over(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_over_with_accounting(world, claims, claim, document, limits().accounting)
+}
+
+/// [`check_over`] under the caller's explicit scalar accounting allowance.
+fn check_over_with_accounting(
+    world: &World,
+    claims: &[fsl_semantics::check::CheckedProbabilisticClaim],
+    claim: &str,
+    document: &Value,
+    accounting: filament_exact::ScalarLimits,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let identity = claim_identity(
         world
             .package
@@ -340,10 +355,41 @@ fn check_over(
         fsl_replay::ProbabilityDocumentLimits {
             states: 4096,
             edges: 65_536,
+            accounting,
             ..limits()
         },
         &Cancel::new(),
     )
+}
+
+/// The timed world's existing caller allowance, with all document ceilings unchanged.
+fn check_in_timed_scope(
+    world: &World,
+    claim: &str,
+    document: &Value,
+) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    check_over_with_accounting(
+        world,
+        world.package.graph().probabilistic_model().claims(),
+        claim,
+        document,
+        timed_world::METER,
+    )
+}
+
+fn assert_default_work_stop(world: &World, claim: &str, document: &Value) {
+    let checked = check(world, claim, document);
+    let Err(ProbabilityDocumentError::Accounting(incomplete)) = checked else {
+        panic!(
+            "the smaller standalone allowance stops before accepting this timed proof: {checked:?}"
+        );
+    };
+    assert_eq!(incomplete.limit_kind, filament_exact::LimitKind::WorkUnits);
+    assert_eq!(incomplete.limit, 1_000_000);
+    assert_eq!(
+        incomplete.charge_point,
+        filament_exact::ChargePoint::GraphEdge
+    );
 }
 
 pub(crate) fn accepted(world: &World, claim: &str, document: &Value) -> bool {
@@ -455,6 +501,7 @@ fn region_document_keeps_fraction_order() {
             })
         })
     }));
+    assert!(accepted(&world, "Deadline", &doc));
 }
 
 /// FR-920-AC-3: a document has no component member; adding one rejects.
@@ -625,7 +672,7 @@ fn strict_mean_time_is_certified_over_boundary_regions() {
 /// in independently checked expected-elapsed documents.
 #[trace("TC-633", "FR-198-AC-6")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
+#[ignore = "QSL-4042: a fairness set on the region route is not built"]
 fn fair_expected_elapsed_certifies_both_extrema() {
     let claims = concat!(
         "probabilistic MeanLow using inf on M over (c: M::Msg) under every scheduler fair strong Msg::send on origin { expected elapsed until holds(c.late) >= 1 ms }\n",
@@ -785,11 +832,11 @@ fn a_workload_alone_makes_a_mean_time_infinite() {
     assert_eq!(disposed.kind, DispositionKind::Unsupported);
 }
 
-/// FR-921 independently derives target nonreachability for the close-window
-/// and multiple-free-delay product shapes.
+/// The all-free infinity control remains independently checked. A digital
+/// document cannot certify the mixed close-window subject.
 #[trace("TC-2490", "FR-204-AC-24", "FR-921-AC-7")]
 #[test]
-fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
+fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
     for (send_guard, toggle_guard, delays, target) in [
         (
             "",
@@ -835,6 +882,14 @@ fn workload_infinite_mean_checker_rederives_free_delay_refusal_shapes() {
         )
         .expect("rewritten document parses");
         let checked = check(&target_world, "MeanTime", &doc);
+        if !delays.is_empty() {
+            assert!(
+                matches!(checked, Err(ProbabilityDocumentError::ObjectiveMismatch)),
+                "a digital document cannot certify a mixed subject: {checked:?}"
+            );
+            is_unbuilt_mixed_mean(&target_world);
+            continue;
+        }
         assert!(
             matches!(
                 checked,
@@ -889,6 +944,25 @@ fn is_not_yet_certifiable(world: &World) {
     is_unsupported_with(world, "not-yet-implemented");
 }
 
+fn is_unbuilt_mixed_mean(world: &World) {
+    let record = settle(world, "MeanTime");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Incomplete(
+                IncompleteCause::RouteUnavailableRegionMdp
+            ))
+        ),
+        "{record:#?}"
+    );
+    assert_eq!(
+        record.region_cause,
+        Some(fsl_eval::simulation::model::RegionCause::MixedDelays)
+    );
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+}
+
 fn is_unsupported_with(world: &World, cause: &str) {
     let record = settle(world, "MeanTime");
     assert_eq!(unsupported_cause(&record), cause);
@@ -921,17 +995,17 @@ fn a_workload_infinity_with_a_reachable_free_delay_target_is_not_certified() {
 }
 
 /// FR-204-AC-24: over a mixed subject (`send` given, `toggle` free) a
-/// reachable target keeps a finite, scheduler-dependent mean, so the
-/// workload `MeanTime` is not decided and settles no terminal verdict.
+/// reachable target keeps a finite, scheduler-dependent mean, so it needs
+/// the unbuilt priced mixed-region process and emits no numeric result.
 #[trace("TC-639", "FR-204-AC-24")]
 #[test]
-fn a_finite_workload_mean_time_over_mixed_delays_stays_unsupported() {
+fn a_finite_workload_mean_time_over_mixed_delays_stays_incomplete() {
     let world = uncertified_race(
         "",
         " and self.x >= 1 ms",
         "delay M::Call::send ~ discrete { 1 ms: 1 };\n",
     );
-    is_unsupported_with(&world, "not-yet-implemented");
+    is_unbuilt_mixed_mean(&world);
 }
 
 /// FR-204-AC-24: the checker rederives target nonreachability across both
@@ -951,18 +1025,18 @@ fn a_workload_infinity_with_racing_free_delays_and_no_target_is_certified() {
     is_certified_infinite(&world, "MeanTime");
 }
 
-/// FR-204-AC-24: the checker proves the target unreachable for every
-/// scheduler-chosen free delay before accepting infinity.
+/// An infinite value does not exempt a mixed subject from its required
+/// region process.
 #[trace("TC-639", "FR-204-AC-24")]
 #[trace("TC-2490", "FR-921-AC-7")]
 #[test]
-fn a_workload_infinity_with_a_closing_free_window_is_certified() {
+fn a_mixed_workload_infinity_with_a_closing_free_window_stays_incomplete() {
     let world = uncertified_race(
         "",
         " and self.x <= 0 ms",
         "delay M::Call::send ~ discrete { 1 ms: 1 };\n",
     );
-    is_certified_infinite(&world, "MeanTime");
+    is_unbuilt_mixed_mean(&world);
 }
 
 const NEVER: &str = "probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin { expected elapsed until holds(false) >= 3 ms }\n";
@@ -1021,6 +1095,70 @@ fn every_scheduler_infinite_mean_time_is_certified() {
         });
     });
     assert_eq!(rejected_item_rule(&tampered), CertificateRule::Malformed);
+}
+
+/// FR-204-AC-22 / FR-201-AC-81: a finite maximum-side Lower policy is
+/// replayed as the counterexample to the cap-2 no-operation oracle.
+#[trace("TC-639", "FR-201-AC-81", "FR-204-AC-22")]
+#[test]
+fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
+    let world = timed_world::world(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}probabilistic MeanTime using inf on M over (c: M::Call) under every scheduler on origin \
+             {{ expected elapsed until holds(c.x >= 1 ms) <= 3 ms }}\n",
+            timed_world::DENSE
+        ),
+    );
+    let mut request = request(&world, "MeanTime");
+    request.limits.max_clock_cap = 2;
+    let engines = Engines::fsl().expect("the linked engines are admitted");
+    let item = exact_probabilistic_item(RequestIndex::new(0), request);
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+
+    assert!(is_refuted(&record), "{record:#?}");
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Refuted)
+    ));
+    let counterexample = record
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the finite Lower document replays as witness evidence");
+    assert!(counterexample.evidence().paths.is_empty());
+    let lower = counterexample
+        .evidence()
+        .subsystem
+        .as_ref()
+        .expect("the witness carries its finite Lower subsystem")
+        .as_bytes();
+    let decoded =
+        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), &Cancel::new())
+            .expect("the witness retains its admitted Lower document");
+    assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
+    assert_eq!(
+        decoded.document.document().optimization,
+        fsl_replay::ProbabilityObjective::Maximum
+    );
+    let values: Vec<Rational> = decoded
+        .document
+        .document()
+        .values
+        .iter()
+        .map(|row| row.value.clone())
+        .collect();
+    assert_eq!(values, [ratio(5, 1), ratio(4, 1), ratio(3, 1)]);
+    assert!(record
+        .terminal()
+        .and_then(|terminal| terminal.exact_certificate_document())
+        .is_none());
 }
 
 /// FR-921-AC-6: a row in an infinite document is rejected, and a document with
@@ -1282,7 +1420,7 @@ fn a_timed_witness_with_another_binding_is_refused() {
 /// in the model's place order, never by the position of the clock in the key.
 /// The same two-clock key with its clocks listed in the opposite order names
 /// the same valuation, and each value is the one its clock holds.
-#[trace("TC-2490", "FR-921-AC-2")]
+#[trace("TC-2490", "FR-921-AC-2", "FR-196-AC-9")]
 #[test]
 fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
     let world = retx_over(
@@ -1334,11 +1472,43 @@ fn a_digital_key_valuation_does_not_depend_on_the_key_clock_order() {
         let bytes = URL_SAFE_NO_PAD.decode(encoded).expect("base64 key");
         let key: Value = serde_json::from_slice(&bytes).expect("canonical key");
         let clocks = key[4][1][4].as_array().expect("clocks").clone();
+        assert_eq!(
+            clocks.len(),
+            places.len(),
+            "every declared digital clock is retained"
+        );
+        let deadline = key[4][1][5]
+            .as_array()
+            .expect("the timed claim's deadline fact");
+        assert_eq!(deadline[0], "deadline");
+        let deadline_bound: i64 = deadline[1]
+            .as_str()
+            .expect("scaled closed deadline bound")
+            .parse()
+            .expect("canonical deadline integer");
+        let elapsed: i64 = deadline[2]
+            .as_str()
+            .expect("elapsed deadline clock")
+            .parse()
+            .expect("canonical elapsed integer");
+        assert_eq!(
+            deadline_bound, 4,
+            "the claim's 4 ms deadline is retained at scale 1"
+        );
+        assert!(
+            (0..=5).contains(&elapsed),
+            "deadline clock is capped at D + 1"
+        );
+        assert!(matches!(
+            key[4][1][6].as_str(),
+            Some("running" | "idle-ready" | "idle-delayed")
+        ));
         let scale: i64 = key[4][1][3]
             .as_str()
             .expect("scale")
             .parse()
             .expect("number");
+        assert_eq!(scale, 1, "the least common denominator is retained");
         let whole = |name: &str| -> i64 {
             clocks
                 .iter()
@@ -1432,7 +1602,6 @@ fn a_forged_decided_target_is_neither_counted_nor_reported() {
 /// reach the bound, whatever claim it is replayed against.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_non_failing_choice_is_not_refuted() {
     let claim = |name: &str, comparison: &str| {
         format!(
@@ -1493,7 +1662,6 @@ fn distribution_free_values_are_rejected() {
 /// scheduler's choice, so the maximum is 1 and a bound of `<= 0.6` is refuted.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn every_scheduler_tie_is_the_schedulers_choice() {
     // `send` is drawn at 2 ms; `tick` is free but can only fire at x = 2 ms.
     let claim = |name: &str, scheduler: &str| {
@@ -1524,7 +1692,6 @@ fn every_scheduler_tie_is_the_schedulers_choice() {
 /// weights and gives `21/40`.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_resolves_a_timed_tie_by_its_weights() {
     let claim = |name: &str, scheduler: &str| {
         format!(
@@ -1585,7 +1752,6 @@ fn weighted_tie(bound: &str) -> World {
 /// checker's own exact mass of the forbidden outcome.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
     let world = weighted_tie("<= 0.5");
     let record = settle(&world, "Weighted");
@@ -1603,7 +1769,6 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
 /// FR-923-AC-3: a workload value altered in the certificate is rejected.
 #[trace("TC-2492", "FR-923-AC-3")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_tampered_workload_certificate_is_rejected() {
     let world = weighted_tie("<= 0.6");
     let record = settle_tampered(&world, "Weighted", |certificate| {
@@ -1707,7 +1872,6 @@ fn free_tick_world(delays: &str, claims: &[(&str, &str)]) -> World {
 /// `7876923/10240000`.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let world = free_tick_world(
         "{ 1 ms: 1, 2 ms: 1 }",
@@ -1719,21 +1883,34 @@ fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(8641, 32000));
     assert_eq!(spelling(&least), "workload-minimum");
-    assert!(accepted(&world, "AtLeastMin", &document(&least)));
+    assert_default_work_stop(&world, "AtLeastMin", &document(&least));
+    let checked = check_in_timed_scope(&world, "AtLeastMin", &document(&least));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(7_876_923, 10_240_000));
     assert_eq!(spelling(&most), "workload-maximum");
-    assert!(accepted(&world, "AtMostMax", &document(&most)));
+    let checked = check_in_timed_scope(&world, "AtMostMax", &document(&most));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     for other in ["workload", "workload-maximum"] {
+        let checked =
+            check_in_timed_scope(&world, "AtLeastMin", &relabelled(&document(&least), other));
         assert!(
-            objective_mismatch(&world, "AtLeastMin", &relabelled(&document(&least), other)),
-            "{other}"
+            matches!(checked, Err(ProbabilityDocumentError::OptimizationMismatch)),
+            "{other}: {checked:?}"
         );
     }
     for other in ["workload", "workload-minimum"] {
+        let checked =
+            check_in_timed_scope(&world, "AtMostMax", &relabelled(&document(&most), other));
         assert!(
-            objective_mismatch(&world, "AtMostMax", &relabelled(&document(&most), other)),
-            "{other}"
+            matches!(checked, Err(ProbabilityDocumentError::OptimizationMismatch)),
+            "{other}: {checked:?}"
         );
     }
 }
@@ -1753,7 +1930,6 @@ fn between_world() -> World {
 /// maximum 1 fails with 1.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     let world = between_world();
     let below = settle(&world, "AtLeastBetween");
@@ -1771,7 +1947,6 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
 /// cannot refute the bound the maximum fails.
 #[trace("TC-2489", "FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn a_witness_of_the_other_extremum_settles_parity() {
     let world = between_world();
     let low = settle(&world, "AtLeastBetween")
@@ -1839,13 +2014,47 @@ fn unsupported_cause(record: &AnalyzeRecord) -> String {
         .to_owned()
 }
 
+/// The free-delay refusal names the actual digital state and complete draw identity.
+fn assert_not_stochastic(
+    world: &World,
+    record: &AnalyzeRecord,
+    operation: &str,
+    arguments: &[&str],
+    clock: &str,
+) {
+    let terminal = record.terminal().expect("unsupported is terminal");
+    let TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::NotStochastic {
+        state: fsl_replay::NotStochasticState::Product(state),
+        identity,
+    }) = terminal.value()
+    else {
+        panic!("the free-delay refusal names its product state and transition: {record:#?}");
+    };
+    let key: Value = serde_json::from_slice(state.as_bytes()).expect("a canonical product key");
+    assert_eq!(key[0], "filament.probability-product-key/v1");
+    assert_eq!(key[4][1][0], "digital");
+    assert_eq!(key[4][1][4][0][1], clock);
+    let actual_operation: Value =
+        serde_json::from_str(identity.operation()).expect("a canonical operation identity");
+    assert_eq!(
+        actual_operation,
+        json!({"node": format!("ix://test/timed/Call/{operation}"), "package": "test/timed"})
+    );
+    let receiver = fsl_eval::simulation::model::reference_canonical_text(&world.reference("c"))
+        .expect("the actual receiver has a canonical identity");
+    assert_eq!(identity.receiver(), Some(receiver.as_str()));
+    assert_eq!(identity.arguments(), arguments);
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+}
+
 /// FR-204 remaining scope: free `send` and `tick` are both enabled now and
 /// `tick` disables `send`. FR-204 read literally (a unit delay and one
 /// weighted resolution) proves `<= 0.6` with maximum 1/2; ADR-026 SD-3 (the
 /// scheduler picks each free delay) refutes it with maximum 1. The engine
 /// refuses, naming the cause, and the checker does the same on a document it
 /// is given.
-#[trace("TC-2492")]
+#[trace("TC-2492", "FR-203-AC-17")]
 #[test]
 fn several_free_identities_enabled_now_are_refused_not_decided() {
     let world = |scheduler: &str| {
@@ -1862,9 +2071,15 @@ fn several_free_identities_enabled_now_are_refused_not_decided() {
             ),
         )
     };
-    let record = settle(&world("under Both"), "W");
-    assert_eq!(unsupported_cause(&record), "workload-free-delays-race");
-    assert!(record.terminal().is_none());
+    let workload_world = world("under Both");
+    let record = settle(&workload_world, "W");
+    assert_not_stochastic(
+        &workload_world,
+        &record,
+        "send",
+        &[r#"{"type":"boolean","value":false}"#],
+        "1",
+    );
     // The checker, given a document of the same claim under the workload.
     let mut doc = document(&settle(&world("under every scheduler"), "W"));
     doc["objective"]["optimization"] = json!("workload-maximum");
@@ -1888,7 +2103,7 @@ fn several_free_identities_enabled_now_are_refused_not_decided() {
 
 /// FR-204 remaining scope: the one free identity enabled now is disabled by
 /// the unit delay, which FR-204's resolution and ADR-026 SD-3 read differently.
-#[trace("TC-2492")]
+#[trace("TC-2492", "FR-203-AC-17")]
 #[test]
 fn a_free_identity_the_unit_delay_disables_is_refused_not_decided() {
     let world = retx_with(
@@ -1902,10 +2117,7 @@ fn a_free_identity_the_unit_delay_disables_is_refused_not_decided() {
          { probability <= 0.6 [ eventually[0 ms, 4 ms] holds(c.retried) ] }\n",
     );
     let record = settle(&world, "W");
-    assert_eq!(
-        unsupported_cause(&record),
-        "workload-free-delay-window-closes"
-    );
+    assert_not_stochastic(&world, &record, "tick", &[], "0");
 }
 
 /// FR-204: one free identity that stays enabled through the unit delay is
@@ -2169,6 +2381,67 @@ fn elapsed_quantile_at_most_is_certified() {
     assert!(accepted(&world, "AtMostTwo", &doc));
 }
 
+/// FR-203-AC-27: an elapsed quantile keeps one checked value for every
+/// admitted model initial state, and replay accepts the complete document.
+#[trace("FR-203-AC-27")]
+#[test]
+fn elapsed_quantile_checks_every_initial_product_root() {
+    let world =
+        quantiles().with_initial_states(&[(0, false, false, false), (1, false, false, false)]);
+    let record = settle(&world, "AtMostTwo");
+    assert!(matches!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Proved { .. })
+    ));
+    let doc = document(&record);
+    assert!(accepted(&world, "AtMostTwo", &doc));
+
+    let system = ModelSystem::new(world.request()).expect("the timed subject admits");
+    let initial_semantics = system
+        .try_initial()
+        .expect("the initial states construct")
+        .into_iter()
+        .map(|state| {
+            let bytes = system
+                .state_key(&state, Default::default())
+                .expect("the initial model state has a key")
+                .0;
+            let value: Value = serde_json::from_slice(&bytes).expect("model key JSON");
+            value["semantic"].clone()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(initial_semantics.len(), 2);
+    assert_ne!(initial_semantics[0], initial_semantics[1]);
+
+    fn contains_json(root: &Value, wanted: &Value) -> bool {
+        root == wanted
+            || match root {
+                Value::Array(values) => values.iter().any(|value| contains_json(value, wanted)),
+                Value::Object(values) => values.values().any(|value| contains_json(value, wanted)),
+                _ => false,
+            }
+    }
+
+    let value_rows = doc["values"].as_array().expect("document value rows");
+    let represented_model_keys = value_rows
+        .iter()
+        .map(|row| {
+            let encoded = row["state"].as_str().expect("product key text");
+            let bytes = URL_SAFE_NO_PAD.decode(encoded).expect("product key base64");
+            let key: Value = serde_json::from_slice(&bytes).expect("product key JSON");
+            key
+        })
+        .collect::<Vec<_>>();
+    for initial in initial_semantics {
+        assert!(
+            represented_model_keys
+                .iter()
+                .any(|key| contains_json(key, &initial)),
+            "elapsed document omitted initial semantic state: {initial}"
+        );
+    }
+}
+
 /// FR-877-AC-2 (certificate half): AC-1's item with its initial value set to
 /// `1/2` is rejected `InequalityFails` by the checker's own enumeration.
 #[trace("TC-2494", "FR-877-AC-2")]
@@ -2218,7 +2491,7 @@ fn elapsed_quantile_at_least_is_certified_over_regions() {
 /// FR-877-AC-3 (certificate half): an `upper` document whose values are
 /// lowered below the checker's own enumeration is rejected `InequalityFails`,
 /// and one raised to a non-negative initial value misses the strict threshold.
-#[trace("TC-2494", "FR-201")]
+#[trace("TC-2494")]
 #[trace("FR-877-AC-3")]
 #[test]
 fn elapsed_quantile_altered_upper_value_is_rejected() {
@@ -2306,7 +2579,7 @@ fn altered_elapsed_quantile_witness_is_not_refuted() {
 }
 
 /// FR-921-AC-2: a key whose cap of `x` is changed is malformed.
-#[trace("TC-2490", "FR-921-AC-2")]
+#[trace("TC-2490", "FR-921-AC-2", "FR-196-AC-9")]
 #[test]
 fn a_wrong_clock_cap_is_malformed() {
     let world = retx(GUARD, true, "", &every_deadlines());
@@ -2335,6 +2608,107 @@ fn a_wrong_clock_cap_is_malformed() {
             assert_eq!(rejection.at, ProbabilityCertificateLocus::Member("values"));
         }
         other => panic!("expected Malformed at values, got {other:?}"),
+    }
+}
+
+/// FR-196-AC-9: independently admitted digital keys retain the checked unit
+/// and clock identity domains; changing either field refuses the row set.
+#[trace("TC-2490", "FR-196-AC-9")]
+#[test]
+fn wrong_timed_unit_and_clock_node_domains_refuse_before_membership() {
+    let world = retx_over(
+        &["x", "a"],
+        &[("send", &["late", "x", "a"])],
+        " and self.x >= 1 ms and self.a >= 0 ms",
+        true,
+        TWO_DELAYS,
+        &every_deadlines(),
+    );
+    let original = document(&settle(&world, "Deadline"));
+    for name in [
+        "unit domain",
+        "clock node domain",
+        "deadline node domain",
+        "reordered clock vector",
+    ] {
+        let mut changed = original.clone();
+        let mut touched = 0;
+        for row in changed["values"].as_array_mut().expect("values") {
+            let encoded = row["state"].as_str().expect("encoded ProductKey");
+            let bytes = URL_SAFE_NO_PAD.decode(encoded).expect("base64 ProductKey");
+            let mut key: Value = serde_json::from_slice(&bytes).expect("canonical ProductKey");
+            let digital = key[4][1].as_array_mut().expect("digital model key");
+            if name == "unit domain" {
+                let unit = digital[2].as_array_mut().expect("unit identity");
+                unit[0] = json!("foreign-unit-domain");
+            } else if name == "clock node domain" {
+                let clocks = digital[4].as_array_mut().expect("digital clocks");
+                let Some(clock) = clocks.first_mut() else {
+                    continue;
+                };
+                let identity = clock[0].as_array_mut().expect("clock identity");
+                identity[0] = json!("foreign-clock-node-domain");
+            } else if name == "deadline node domain" {
+                let deadline = digital[5].as_array_mut().expect("deadline identity");
+                deadline[0] = json!("foreign-deadline-domain");
+            } else {
+                let clocks = digital[4].as_array_mut().expect("digital clocks");
+                assert!(clocks.len() >= 2, "the claim has two digital clocks");
+                clocks.reverse();
+            }
+            row["state"] = json!(
+                URL_SAFE_NO_PAD.encode(serde_json::to_vec(&key).expect("canonical ProductKey"))
+            );
+            touched += 1;
+        }
+        assert!(touched > 0, "the timed document retains {name}");
+        let rows = changed["values"].as_array_mut().expect("values");
+        rows.sort_by(|left, right| {
+            URL_SAFE_NO_PAD
+                .decode(left["state"].as_str().expect("left key"))
+                .unwrap()
+                .cmp(
+                    &URL_SAFE_NO_PAD
+                        .decode(right["state"].as_str().expect("right key"))
+                        .unwrap(),
+                )
+        });
+        fsl_replay::reset_product_key_membership_checks();
+        let result = check(&world, "Deadline", &changed);
+        if [
+            "unit domain",
+            "clock node domain",
+            "deadline node domain",
+            "reordered clock vector",
+        ]
+        .contains(&name)
+        {
+            assert!(
+                matches!(result, Err(ProbabilityDocumentError::Malformed)),
+                "the strict digital-key reader refuses the foreign {name}: {result:?}"
+            );
+        } else {
+            match result {
+                Ok(ExactProbabilityCertificateCheck::Rejected(rejection)) => {
+                    assert_eq!(
+                        rejection.rule,
+                        ProbabilityCertificateRule::Malformed,
+                        "{name}"
+                    );
+                    assert_eq!(
+                        rejection.at,
+                        ProbabilityCertificateLocus::Member("values"),
+                        "{name}"
+                    );
+                }
+                other => panic!("{name} must be refused at key admission: {other:?}"),
+            }
+        }
+        assert_eq!(
+            fsl_replay::product_key_membership_checks(),
+            0,
+            "{name} refuses before certificate membership"
+        );
     }
 }
 
@@ -2438,7 +2812,6 @@ fn a_chain_search_over_an_endless_grid_stops_at_the_iteration_limit() {
 /// rather than check one without `tick`.
 #[trace("TC-2492")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn the_checker_refuses_a_workload_that_weighs_an_enabled_operation_at_zero() {
     let world = |scheduler: &str| {
         retx_with(
@@ -2865,8 +3238,8 @@ fn a_certificate_of_other_tie_weights_is_refused() {
 /// 3, 2, a row's best and worst value of `B` firing first are `(1,1)` 3/4 and
 /// 1/2, `(1,2)` 0 and 0, `(2,1)` 1 and 3/5, `(2,2)` 3/4 and 0, so the maximum
 /// is `5/8` and the minimum `11/40`.
+#[trace("FR-920-AC-4")]
 #[test]
-#[ignore = "QSL-3496: waits on #4490"]
 fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let claims = format!(
         "{}{}",
@@ -2883,16 +3256,30 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(5, 8));
     assert_eq!(spelling(&most), "workload-maximum");
-    assert!(accepted(&world, "AtMostMax", &document(&most)));
+    assert_default_work_stop(&world, "AtMostMax", &document(&most));
+    let checked = check_in_timed_scope(&world, "AtMostMax", &document(&most));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(11, 40));
     assert_eq!(spelling(&least), "workload-minimum");
-    assert!(accepted(&world, "AtLeastMin", &document(&least)));
+    let checked = check_in_timed_scope(&world, "AtLeastMin", &document(&least));
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{checked:?}"
+    );
     let mut forged = document(&most);
     forged["values"] = document(&least)["values"].clone();
-    assert_eq!(
-        rejected_rule(&world, "AtMostMax", &forged),
-        ProbabilityCertificateRule::InequalityFails
+    let checked = check_in_timed_scope(&world, "AtMostMax", &forged);
+    assert!(
+        matches!(
+            checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(ref rejection))
+                if rejection.rule == ProbabilityCertificateRule::InequalityFails
+        ),
+        "{checked:?}"
     );
 }
 
@@ -3430,29 +3817,57 @@ fn every_order_of_a_three_way_tie_is_reached() {
 
 /// FR-204 "Ties under every scheduler" on the region route: a strict guard
 /// on `send` (`self.x > 1 ms`) puts fixture T on clock regions (Admission
-/// "Strict constraints"), whose product builds no tie decision state yet, so
-/// the tie settles `unsupported`, `not-yet-implemented`, never a value and
-/// never an internal fault.
+/// "Strict constraints"). `send` lands at 2 ms (probability 1/2) or 7 ms,
+/// past every window; at 2 ms `x = 2 > 1` holds, so the race and the tie are
+/// those of the digital product, and the values are
+/// `a_tie_is_picked_one_identity_at_a_time`'s by hand: `phase = 2` has value
+/// 1/2 on either order; `retried` has minimum 0 and maximum 1/2. The tie's
+/// delay is taken once to a tie decision state naming both identities, then
+/// one naming `reply` alone after `retry`, and the independent checker
+/// accepts each proof's document on the region route.
 #[trace("TC-639", "FR-204-AC-35")]
 #[test]
-fn a_tie_on_the_region_route_is_not_yet_decided() {
+fn a_tie_on_the_region_route_is_picked_one_identity_at_a_time() {
     let world = tie_world_guarded(
         false,
         " and self.x > 1 ms",
-        &tie_claim("Late", ">= 0.4", "c.phase = 2"),
-    );
-    let built =
-        fsl_analyze::exact_probabilistic::build_product(request(&world, "Late"), &Cancel::new());
-    assert!(
-        matches!(
-            built,
-            Err(fsl_analyze::exact_probabilistic::ProductRefusal::RegionTie { .. })
+        &format!(
+            "{}{}{}{}",
+            tie_claim("Late", ">= 0.4", "c.phase = 2"),
+            tie_claim("RetriedMin", ">= 0.4", "c.retried"),
+            tie_claim("RetriedMax", "<= 0.4", "c.retried"),
+            tie_claim("RetriedHigh", "<= 0.6", "c.retried"),
         ),
-        "the region product refuses the tie itself: {built:?}"
     );
-    let record = settle(&world, "Late");
-    assert_eq!(unsupported_cause(&record), "not-yet-implemented");
-    assert!(record.terminal().is_none());
+    built_ok(&world, "Late");
+    let late = settle(&world, "Late");
+    assert_eq!(proved_value(&late), ratio(1, 2));
+    let doc = document(&late);
+    assert_eq!(doc["objective"]["timed"]["route"], "region");
+    assert!(accepted(&world, "Late", &doc));
+    let mut sizes: Vec<usize> = document_keys(&doc)
+        .into_iter()
+        .filter(|key| key[7].is_array())
+        .map(|key| key[7][1].as_array().expect("remaining").len())
+        .collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, vec![1, 2]);
+    let high = settle(&world, "RetriedHigh");
+    assert_eq!(proved_value(&high), ratio(1, 2));
+    assert!(accepted(&world, "RetriedHigh", &document(&high)));
+    for name in ["RetriedMin", "RetriedMax"] {
+        let record = settle(&world, name);
+        assert!(is_refuted(&record), "{name}: {record:#?}");
+    }
+}
+
+fn built_ok(world: &World, claim: &str) {
+    let built =
+        fsl_analyze::exact_probabilistic::build_product(request(world, claim), &Cancel::new());
+    assert!(
+        built.is_ok(),
+        "the region product builds the tie: {built:?}"
+    );
 }
 
 /// FR-921-AC-12's forged tie keys over FR-204-AC-35's fixture T, by hand from

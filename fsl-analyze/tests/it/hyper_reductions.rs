@@ -208,7 +208,8 @@ fn a_state_constraint_reduces_and_holds_reduced() {
     let request = fsl_replay::ProductClosureRequest {
         package: &secure.package,
         clause: fsl_replay::ProductClosureClause::Hyper(&secure.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: crate::counter::UNLIMITED,
     };
     let settled = fsl_replay::settle_hyper_check(
@@ -596,7 +597,7 @@ fn a_finite_constraint_preserves_false_extension_and_terminal_replay() {
 
 /// A zero joint-move allowance prevents the first real finite product step;
 /// traversal and canonicalization own a separate graph-work meter.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
     let world = World::with_snapshots(
@@ -613,6 +614,8 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
     let evaluator_clause = world.clause.evaluator_view();
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &world.clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![world.subject()],
@@ -658,6 +661,8 @@ fn finite_with_limits(
     let evaluator_clause = world.clause.evaluator_view();
     fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &world.clause,
             evaluator_clause: &evaluator_clause,
             subjects: (0..world.clause.aliases().len())
@@ -678,7 +683,7 @@ fn finite_with_limits(
 
 /// A later sibling cannot consume the allowance before the second complete
 /// canonical tuple is judged. Neither returned trace is a partial prefix.
-#[trace("TC-3011", "FR-173-AC-6", "FR-184")]
+#[trace("TC-3011", "FR-173-AC-6")]
 #[test]
 fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
     let world = World::new(
@@ -740,7 +745,7 @@ fn a_finite_first_closed_refutation_precedes_later_sibling_budget_work() {
 
 /// The selected route streams the least actual copy-orbit member, rather
 /// than waiting for every concrete image to finish or relabeling a prefix.
-#[trace("TC-3011", "FR-174-AC-7", "FR-173-AC-6", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7", "FR-173-AC-6")]
 #[test]
 fn a_finite_selected_closed_refutation_precedes_later_orbit_budget_work() {
     let world = World::new(
@@ -817,7 +822,7 @@ fn a_finite_stream_keeps_component_cartesian_order_across_joint_depths() {
 
 /// An excluded initial state contributes a boundary, without expanding its
 /// two successors or constructing their unconstrained complete-path orbits.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_initial_cut_precedes_completion_and_expansion_budgets() {
     let mut world = World::new(SECURE_CONSTRAINED, false, &[(1, 1)], FINITE_PAIR);
@@ -849,7 +854,7 @@ fn a_finite_initial_cut_precedes_completion_and_expansion_budgets() {
 /// The real model expansion fits three candidates at l=0 but requires four
 /// at l=1. The latter state is reached by a matched step and cut by Zero;
 /// expanding that excluded descendant would incorrectly exhaust its budget.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_matched_cut_prevents_a_real_descendant_expansion_failure() {
     let mut world = World::new(
@@ -917,7 +922,7 @@ fn a_finite_matched_cut_prevents_a_real_descendant_expansion_failure() {
 /// Unconstrained paths have eight completions each. Zero leaves one real
 /// completed joint tuple and three predecessor prefixes, all within one
 /// stored complete member and three admitted joint steps.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_cut_excludes_completions_before_the_stored_state_allowance() {
     let world = World::new(
@@ -963,7 +968,7 @@ fn a_finite_cut_excludes_completions_before_the_stored_state_allowance() {
 
 /// Four actual horizon-one paths form sixteen joint moves. Group work is a
 /// separate scalar-meter pass and cannot consume extra transition units.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_reduction() {
     let world = World::with_snapshots(
@@ -1035,7 +1040,7 @@ fn a_finite_nonzero_transition_allowance_has_the_same_joint_move_units_under_red
 
 /// With no joint step to take, canonicalization still spends the genuine
 /// graph-work meter and names its existing work_units setting when it stops.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184", "NFR-009")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_canonicalization_stop_names_the_work_meter_and_not_a_product_limit() {
     let world = World::new(
@@ -1102,7 +1107,7 @@ impl fsl_eval::hyper::StepMatch for CancelAfterMatch<'_> {
 
 /// An in-flight cancellation is observed by the graph pass, retains its real
 /// owner cause, and prevents another entering match from being evaluated.
-#[trace("TC-3011", "FR-174-AC-7", "FR-184")]
+#[trace("TC-3011", "FR-174-AC-7")]
 #[test]
 fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
     let world = World::new(
@@ -1125,6 +1130,8 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
     let evaluator_clause = world.clause.evaluator_view();
     let result = fsl_analyze::model_check::check_hyper(
         fsl_analyze::model_check::HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause: &world.clause,
             evaluator_clause: &evaluator_clause,
             subjects: vec![world.subject()],

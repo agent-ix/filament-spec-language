@@ -211,7 +211,7 @@ impl Instances {
                 .collect(),
         };
         Ok(Self {
-            initials: system.initial(),
+            initials: system.try_initial()?,
             overs,
             each: references(system, value_type)?,
         })
@@ -934,6 +934,7 @@ fn path_of(
                 draw: Some(edge.draw.clone()),
                 post: post.clone(),
                 post_key: edge.to.clone(),
+                resolved: None,
                 elapsed: rational(0),
             })
         })

@@ -72,18 +72,6 @@ pub fn idle_tail_stutters(
 /// time interval and no temporal operator inside them, or `None` for any
 /// other formula.
 fn flat_interval_bounds(formula: &CheckedFormula) -> Option<Vec<Rational>> {
-    fn is_state(nodes: &[FormulaNode], id: FormulaNodeId) -> bool {
-        match nodes.get(id.index()) {
-            Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. }) => true,
-            Some(FormulaNode::Not(operand)) => is_state(nodes, *operand),
-            Some(
-                FormulaNode::And(left, right)
-                | FormulaNode::Or(left, right)
-                | FormulaNode::Implies(left, right),
-            ) => is_state(nodes, *left) && is_state(nodes, *right),
-            _ => false,
-        }
-    }
     let nodes = formula.nodes();
     let mut bounds = Vec::new();
     for found in nodes {
@@ -114,6 +102,26 @@ fn flat_interval_bounds(formula: &CheckedFormula) -> Option<Vec<Rational>> {
         bounds.push(interval.upper()?.clone());
     }
     Some(bounds)
+}
+
+/// Whether every node under `id` is a constant, an atom or a boolean
+/// connective: a conjunction over the subtree, read from a work stack, left
+/// operand first.
+fn is_state(nodes: &[FormulaNode], id: FormulaNodeId) -> bool {
+    let mut pending = vec![id];
+    while let Some(id) = pending.pop() {
+        match nodes.get(id.index()) {
+            Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. }) => {}
+            Some(FormulaNode::Not(operand)) => pending.push(*operand),
+            Some(
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right),
+            ) => pending.extend([*right, *left]),
+            _ => return false,
+        }
+    }
+    true
 }
 
 fn piece_stamps(bounds: &[Rational], from: &Rational, to: &Rational) -> Option<Vec<Rational>> {
@@ -166,5 +174,107 @@ mod tests {
         assert_eq!(read(Bound::AtLeast(rational(2, 5))), None);
         // A mean reads the value itself, which changes with `m`.
         assert_eq!(idle_tail_fraction(1, 2, false, None), None);
+    }
+
+    /// The recursive `is_state` the work stack replaced, kept as its oracle.
+    fn is_state_recursive(nodes: &[FormulaNode], id: FormulaNodeId) -> bool {
+        match nodes.get(id.index()) {
+            Some(FormulaNode::Constant(_) | FormulaNode::Holds { .. }) => true,
+            Some(FormulaNode::Not(operand)) => is_state_recursive(nodes, *operand),
+            Some(
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right),
+            ) => is_state_recursive(nodes, *left) && is_state_recursive(nodes, *right),
+            _ => false,
+        }
+    }
+
+    /// `is_state` agrees with the recursive body on every node of random
+    /// arenas over constants, connectives, a temporal operator and a node
+    /// outside the arena.
+    #[trace("FR-254-AC-7", "TC-902")]
+    #[test]
+    fn is_state_matches_the_recursive_body() {
+        let mut seed = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut below = |bound: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            usize::try_from(seed % u64::try_from(bound).expect("fits")).expect("fits")
+        };
+        let (mut states, mut others) = (0, 0);
+        for _ in 0..2000 {
+            let mut nodes = Vec::new();
+            for at in 0..1 + below(12) {
+                let choice = below(8);
+                // Operands come earlier in the arena; the first node's is
+                // outside it.
+                let mut operand =
+                    || FormulaNodeId::from_arena_index(if at == 0 { 99 } else { below(at) });
+                let node = match choice {
+                    0 | 1 => FormulaNode::Constant(true),
+                    2 => FormulaNode::Not(operand()),
+                    3 => FormulaNode::And(operand(), operand()),
+                    4 => FormulaNode::Or(operand(), operand()),
+                    5 => FormulaNode::Implies(operand(), operand()),
+                    6 => FormulaNode::Unary {
+                        operator: UnaryTemporal::Eventually,
+                        interval: None,
+                        operand: operand(),
+                    },
+                    _ => FormulaNode::Not(FormulaNodeId::from_arena_index(usize::MAX)),
+                };
+                nodes.push(node);
+            }
+            for index in 0..nodes.len() {
+                let id = FormulaNodeId::from_arena_index(index);
+                let expected = is_state_recursive(&nodes, id);
+                assert_eq!(is_state(&nodes, id), expected);
+                states += usize::from(expected);
+                others += usize::from(!expected);
+            }
+        }
+        assert!(
+            states > 500 && others > 500,
+            "{states} states, {others} others"
+        );
+    }
+
+    /// A 100,000-deep state predicate, and one with a temporal operator at
+    /// its bottom, are read on a 512 KiB stack.
+    #[trace("FR-254-AC-7", "TC-902")]
+    #[test]
+    fn is_state_reads_a_deep_predicate_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                for bottom in [
+                    FormulaNode::Constant(false),
+                    FormulaNode::Unary {
+                        operator: UnaryTemporal::Always,
+                        interval: None,
+                        operand: FormulaNodeId::from_arena_index(0),
+                    },
+                ] {
+                    let state = matches!(bottom, FormulaNode::Constant(_));
+                    let mut nodes = vec![FormulaNode::Constant(true), bottom];
+                    for level in 0..100_000 {
+                        let inner = FormulaNodeId::from_arena_index(nodes.len() - 1);
+                        let truth = FormulaNodeId::from_arena_index(0);
+                        nodes.push(match level % 4 {
+                            0 => FormulaNode::Not(inner),
+                            1 => FormulaNode::And(truth, inner),
+                            2 => FormulaNode::Or(inner, truth),
+                            _ => FormulaNode::Implies(truth, inner),
+                        });
+                    }
+                    let root = FormulaNodeId::from_arena_index(nodes.len() - 1);
+                    assert_eq!(is_state(&nodes, root), state);
+                }
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
     }
 }

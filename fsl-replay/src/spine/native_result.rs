@@ -47,12 +47,13 @@ pub use protocol::{
     UnsupportedDiagnostic,
 };
 mod temporal;
+pub(crate) use temporal::undefined_cause;
 pub(crate) use temporal::{replay_locus_wire, replay_outcome_wire};
 pub use temporal::{
     ClosureRead, CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead,
     FairnessKindRead, FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead,
-    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, TemporalRecord,
-    UndefinedLocusRead,
+    ModelBindingRead, ModelStepRead, ModelTransitionRead, ProgressValueRead, StepTag,
+    TemporalRecord, UndefinedLocusRead,
 };
 
 /// Why a clause-run report could not be written as a canonical document.
@@ -459,6 +460,7 @@ impl ClauseRunRecord {
     }
 
     /// The S6a outcome, when evaluation returned one.
+    #[implements("FR-090-AC-27")]
     pub fn outcome(&self) -> Option<NativeRunOutcome<'_>> {
         self.0
             .disposition
@@ -493,6 +495,17 @@ impl ClauseRunRecord {
                     limit,
                     value: value.as_deref(),
                     setting: setting.as_deref(),
+                },
+                Outcome::FamilyIncomplete {
+                    code,
+                    cause,
+                    fields,
+                    occurrence_index,
+                } => NativeRunOutcome::FamilyIncomplete {
+                    code,
+                    cause,
+                    fields: fields.as_ref(),
+                    occurrence_index: *occurrence_index,
                 },
             })
     }
@@ -548,6 +561,17 @@ pub enum NativeRunOutcome<'a> {
         value: Option<&'a str>,
         /// The setting that raises it, when one does.
         setting: Option<&'a str>,
+    },
+    /// Evaluation stopped on a semantic family result, retaining its cause.
+    FamilyIncomplete {
+        /// The family catalog code.
+        code: &'a str,
+        /// The catalog cause assigned to the code.
+        cause: &'a str,
+        /// Catalog-defined cause fields.
+        fields: Option<&'a BTreeMap<String, String>>,
+        /// The source occurrence index, when supplied by the cause.
+        occurrence_index: Option<usize>,
     },
 }
 
@@ -1094,7 +1118,11 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
         (Stage::Evaluate, Category::Incomplete) => {
             if !matches!(
                 value.outcome.as_ref(),
-                Some(Outcome::Incomplete { .. } | Outcome::Refused { .. })
+                Some(
+                    Outcome::Incomplete { .. }
+                        | Outcome::Refused { .. }
+                        | Outcome::FamilyIncomplete { .. }
+                )
             ) || value.internal_fault.is_some()
                 || value.refusal.is_some()
                 || value.truth.is_some()
@@ -1105,12 +1133,29 @@ fn validate_disposition(value: &Disposition) -> Result<(), NativeRunReadError> {
                 ));
             }
             if let Some(outcome) = value.outcome.as_ref() {
-                validate_refused_outcome(outcome)?;
-                if let Outcome::Refused { code, .. } = outcome {
-                    if catalog_category(code) != Some(value.category.as_str()) {
+                match outcome {
+                    Outcome::Refused { code, .. } => {
+                        validate_refused_outcome(outcome)?;
+                        if catalog_category(code) != Some(value.category.as_str()) {
+                            return Err(invalid(
+                                "disposition.category",
+                                "category disagrees with outcome catalog code",
+                            ));
+                        }
+                    }
+                    Outcome::FamilyIncomplete { code, .. } => {
+                        if catalog_category(code) != Some(value.category.as_str()) {
+                            return Err(invalid(
+                                "disposition.category",
+                                "category disagrees with outcome catalog code",
+                            ));
+                        }
+                    }
+                    Outcome::Incomplete { .. } => {}
+                    _ => {
                         return Err(invalid(
-                            "disposition.category",
-                            "category disagrees with outcome catalog code",
+                            "disposition.outcome",
+                            "incomplete needs its FR-100 outcome",
                         ));
                     }
                 }
@@ -1949,6 +1994,7 @@ struct ImportedCommandDetails {
 struct WitnessSplice<'d> {
     document: &'d Document,
     element: RefCell<Option<NodeRef<'d>>>,
+    temporal: RefCell<Option<NodeRef<'d>>>,
 }
 
 /// Keep command details in the canonical arena while serde checks the fixed
@@ -1980,6 +2026,7 @@ impl Encode for DetailSplice<'_> {
 }
 
 impl Encode for WitnessSplice<'_> {
+    #[implements("FR-356-AC-14")]
     #[ix_trace_rs::string_edge]
     fn encode_into<S: Sink + ?Sized>(
         &self,
@@ -1992,7 +2039,24 @@ impl Encode for WitnessSplice<'_> {
         writer.begin_object()?;
         for (name, member) in members {
             writer.name(name)?;
-            if name == "witness" {
+            if name == "disposition" {
+                if let Node::Object(disposition) = member.node() {
+                    writer.begin_object()?;
+                    for (name, value) in disposition {
+                        writer.name(name)?;
+                        if name == "temporal" {
+                            self.temporal.replace(Some(value));
+                            writer.begin_object()?;
+                            writer.end_object()?;
+                        } else {
+                            value.encode_into(writer)?;
+                        }
+                    }
+                    writer.end_object()?;
+                } else {
+                    member.encode_into(writer)?;
+                }
+            } else if name == "witness" {
                 if let Node::Object(witness) = member.node() {
                     writer.begin_object()?;
                     for (name, value) in witness {
@@ -2188,7 +2252,7 @@ pub fn read_outcome_diagnostics(
 /// working-byte bounds. An over-long input is refused before it is decoded;
 /// a growth past the working bound is refused before it happens, with no
 /// partial result.
-#[implements("FR-267-AC-17")]
+#[implements("FR-267-AC-17", "FR-356-AC-14")]
 #[ix_trace_rs::string_edge]
 pub fn read_native_run_result_bounded(
     bytes: &[u8],
@@ -2230,6 +2294,7 @@ pub fn read_native_run_result_bounded(
         let splice = WitnessSplice {
             document: &tree,
             element: RefCell::new(None),
+            temporal: RefCell::new(None),
         };
         let shallow = budget
             .canonical(&splice)
@@ -2269,8 +2334,8 @@ pub fn read_native_run_result_bounded(
             let bytes = serde_json::to_vec(ledger).map_err(|error| invalid(error.to_string()))?;
             super::clause::read_ledger(&bytes).map_err(|error| invalid(error.to_string()))?;
         }
-        if let Some(value) = &document.disposition.temporal {
-            let record = temporal::decode(value)?;
+        if let Some(value) = splice.temporal.into_inner() {
+            let record = temporal::decode_native(value, &mut budget)?;
             let counterexample = match &record {
                 TemporalRecord::Violated { counterexample, .. }
                 | TemporalRecord::Undefined { counterexample, .. } => Some(counterexample),
@@ -2395,8 +2460,163 @@ pub fn read_native_run_result_bounded(
     }
 }
 
+#[cfg(test)]
+mod family_incomplete_call_wire_tests {
+    use super::{
+        read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
+    };
+    use crate::proof_result::SettlementBasis;
+    use crate::spine::{
+        CallIncomplete, CallOutcome, CallRefusal, ClauseDisposition, ClauseRunReport,
+        ClauseRunUsage,
+    };
+    use filament_exact::{ChargePoint, Incomplete, LimitKind};
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+    use ix_trace_rs::trace;
+    use std::collections::BTreeMap;
+
+    fn report(disposition: ClauseDisposition) -> ClauseRunReport {
+        ClauseRunReport {
+            binding: None,
+            disposition,
+            usage: ClauseRunUsage::default(),
+            basis: SettlementBasis::Unavailable,
+            witness: None,
+            state_clause_counterexample: None,
+            frame_field_values: None,
+            consequent_source_events: Default::default(),
+            ledger: None,
+            finite_window: None,
+            counterexample: None,
+            decisive: None,
+            authenticated_temporal_selection: None,
+            refused_at: None,
+        }
+    }
+
+    #[test]
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
+        use crate::spine::TemporalTraceRefusal;
+        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::LimitExceeded;
+        let cases = [
+            (
+                EncodingRefusal::Limit(LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    9,
+                    10,
+                )),
+                "stage_limit_exceeded",
+                "input-bytes-exceeded",
+                serde_json::json!({"kind":"input-bytes-exceeded", "bound":"9", "actual":"10", "setting":"identity.input_bytes"}),
+            ),
+            (
+                EncodingRefusal::Allocation { requested: 4096 },
+                "resource_exhausted",
+                "allocation-failed",
+                serde_json::json!({"requested":"4096"}),
+            ),
+        ];
+        for (error, code, cause, fields) in cases {
+            let bytes = write_clause_run_result(&report(ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::Encoding(error),
+            )))
+            .expect("a resource refusal writes");
+            let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
+            assert_eq!(value["disposition"]["outcome"]["code"], code);
+            assert_eq!(value["disposition"]["outcome"]["cause"], cause);
+            assert_eq!(value["disposition"]["outcome"]["fields"], fields);
+            assert_eq!(value["disposition"]["outcome"]["kind"], "refused");
+            assert!(value["disposition"].get("refusal").is_none());
+            let read = read_native_run_result(&bytes)
+                .expect("the strict native reader accepts the typed resource outcome");
+            assert!(matches!(read, NativeRunResult::Clause(_)));
+        }
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(BTreeMap::from([("index".to_owned(), "2".to_owned())])),
+            occurrence_index: Some(2),
+        };
+        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(
+            CallOutcome::FamilyIncomplete(cause),
+        )))
+        .expect("the call writer emits the semantic-incomplete outcome");
+        let NativeRunResult::Clause(record) = read_native_run_result(&bytes)
+            .expect("the strict reader accepts the call writer's semantic-incomplete row")
+        else {
+            panic!("a clause result")
+        };
+        assert!(matches!(
+            record.outcome(),
+            Some(NativeRunOutcome::FamilyIncomplete {
+                code: "unavailable_observation",
+                cause: "missing-required-valuation",
+                fields: Some(fields),
+                occurrence_index: Some(2),
+            }) if fields.get("index").map(String::as_str) == Some("2")
+        ));
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
+        let incomplete = CallOutcome::Incomplete(CallIncomplete {
+            record: Incomplete {
+                limit_kind: LimitKind::WorkUnits,
+                limit: 1,
+                consumed: 1,
+                next_charge: filament_exact::Integer::from(1_u64),
+                charge_point: ChargePoint::FunctionCall,
+            },
+            location: None,
+        });
+        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
+            .expect("the meter-incomplete writer remains available");
+        let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
+            panic!("a clause result")
+        };
+        assert!(matches!(
+            record.outcome(),
+            Some(NativeRunOutcome::Incomplete {
+                limit: "work_units",
+                value: Some("1"),
+                setting: Some("accounting.work_units"),
+            })
+        ));
+
+        let refused = CallOutcome::Refused(CallRefusal::Family {
+            code: CatalogCode::new("wrong_snapshot", "wrong-anchor"),
+            location: None,
+        });
+        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(refused)))
+            .expect("the refusal writer remains available");
+        let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
+            panic!("a clause result")
+        };
+        assert!(matches!(
+            record.outcome(),
+            Some(NativeRunOutcome::Refused {
+                code: "wrong_snapshot",
+                cause: "wrong-anchor",
+                fields: None,
+                ..
+            })
+        ));
+    }
+}
+
 impl Disposition {
+    #[implements("FR-531-AC-69")]
     #[implements("FR-267-AC-14")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,
@@ -2405,7 +2625,14 @@ impl Disposition {
     ) -> Result<Self, NativeRunResultError> {
         let mut result = Self::new(value.stage(), Category::of(value.category()));
         result.truth = value.truth();
-        match value {
+        match value.semantic() {
+            ClauseDisposition::ConsumingSlot { .. } => {
+                unreachable!("semantic strips slot wrappers")
+            }
+            ClauseDisposition::UseSource { failure, .. } => {
+                let catalog = failure.catalog_code();
+                result.refusal = Some(RefusalRecord::new(catalog.code(), Some(catalog.cause())));
+            }
             ClauseDisposition::Compile(refusal) => {
                 let mut record = RefusalRecord::new(refusal.code().as_str(), refusal.cause());
                 record.locus = refusal.region().map(|region| {
@@ -2529,7 +2756,8 @@ impl Disposition {
                     super::RunRefusal::Fault(_) => None,
                     super::RunRefusal::SourceNotSupplied { .. } => Some("missing-member"),
                     super::RunRefusal::Argument { defect, .. } => Some(defect.cause),
-                    super::RunRefusal::UnsupportedParameter { .. } => Some("unsupported-feature"),
+                    super::RunRefusal::UnsupportedParameter { .. }
+                    | super::RunRefusal::PackageProjection(_) => Some("unsupported-feature"),
                     super::RunRefusal::MissingDeclaration { .. }
                     | super::RunRefusal::RunTokenExhausted
                     | super::RunRefusal::UnsupportedResult { .. }
@@ -2545,6 +2773,9 @@ impl Disposition {
                     super::RunRefusal::Unsupported(entry) => Some(entry.catalog_code().cause()),
                     super::RunRefusal::Supplied(stop) => fsl_eval::value::supplied_stop_cause(stop),
                     super::RunRefusal::ObjectEnvironment(record) => Some(record.catalog.cause()),
+                    super::RunRefusal::PopulationIncomplete { .. } => {
+                        Some("insufficient-next-charge")
+                    }
                     super::RunRefusal::Storage { failure, .. } => membership_failure_cause(failure),
                 };
                 let mut record = RefusalRecord::new(refusal.code().as_str(), cause);
@@ -2624,7 +2855,10 @@ impl Disposition {
                                     BTreeMap::new()
                                 }
                             },
-                            crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                            crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                                ..
+                            }
+                            | crate::reference_codec::ReferenceCodecError::IdentityCopy {
                                 ..
                             }
                             | crate::reference_codec::ReferenceCodecError::Universe { .. }
@@ -2635,6 +2869,12 @@ impl Disposition {
                             }
                         };
                         let mut fields = fields;
+                        if let Some((helper, tracking)) =
+                            super::run_value::reference_helper_details(error)
+                        {
+                            fields.insert("helper", helper.to_owned());
+                            fields.insert("tracking", tracking.to_owned());
+                        }
                         fields.insert(
                             "path",
                             super::run_value::reference_error_pointer(error).to_owned(),
@@ -2723,11 +2963,35 @@ impl Disposition {
                     super::RunRefusal::ObjectEnvironment(admission) => {
                         record = record.fields(admission.fields.clone());
                     }
+                    super::RunRefusal::PopulationIncomplete {
+                        position,
+                        incomplete,
+                    } => {
+                        record = record.fields(BTreeMap::from([
+                            ("position", position.to_string()),
+                            ("limit_kind", incomplete.limit_kind.as_str().to_owned()),
+                            ("limit", incomplete.limit.to_string()),
+                            ("setting", incomplete.limit_kind.setting().name().to_owned()),
+                            ("consumed", incomplete.consumed.to_string()),
+                            ("next_charge", incomplete.next_charge.to_string()),
+                            ("charge_point", incomplete.charge_point.as_str().to_owned()),
+                        ]));
+                    }
                     super::RunRefusal::SourceNotSupplied { .. } => {
                         record = record.fields(BTreeMap::from([("field", "sources".to_owned())]));
                     }
                     super::RunRefusal::RelationshipRequest { member } => {
                         record = record.fields(BTreeMap::from([("path", member.clone())]));
+                    }
+                    super::RunRefusal::PackageProjection(view) => {
+                        let mut fields = BTreeMap::from([
+                            ("package", view.package().to_owned()),
+                            ("reason", view.reason().name()),
+                        ]);
+                        if let Some(key) = view.locus().key() {
+                            fields.insert("node", key.to_string());
+                        }
+                        record = record.fields(fields);
                     }
                     super::RunRefusal::Unsupported(entry) => {
                         let payload = entry.payload();
@@ -2813,6 +3077,19 @@ impl Disposition {
                 CallOutcome::Incomplete(incomplete) => {
                     result.outcome = Some(Outcome::metered(&incomplete.record));
                 }
+                CallOutcome::FamilyIncomplete(cause) => {
+                    result.outcome = Some(Outcome::FamilyIncomplete {
+                        code: cause.code.clone(),
+                        cause: cause.cause.clone(),
+                        fields: cause.fields.as_ref().map(|fields| {
+                            fields
+                                .iter()
+                                .map(|(name, value)| ((*name).to_owned(), value.clone()))
+                                .collect()
+                        }),
+                        occurrence_index: cause.occurrence_index,
+                    });
+                }
                 CallOutcome::RelationshipIncomplete(_) => {
                     result.outcome = Some(Outcome::incomplete("relationship-correlation"));
                 }
@@ -2851,12 +3128,50 @@ impl Disposition {
                 result.temporal = Some(serde_json::to_value(wire)?);
                 result.outcome = outcome;
             }
+            ClauseDisposition::TemporalRefusal(
+                super::TemporalTraceRefusal::NativeConstruction(
+                    fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                        requested,
+                        location,
+                    },
+                ),
+            ) => {
+                let fields = BTreeMap::from([("requested", requested.to_string())]);
+                let code = fsl_foundation::diagnostic::ALLOCATION_FAILED;
+                result.outcome = Some(Outcome::Refused {
+                    code: code.code().to_owned(),
+                    cause: code.cause().to_owned(),
+                    fields: Some(wire::text_fields(&fields)),
+                    locus: None,
+                    location: location.as_ref().map(|at| Box::new(CallLocation::from(at))),
+                });
+            }
             ClauseDisposition::TemporalRefusal(refusal) => match temporal::refusal_wire(refusal) {
                 Some((wire, outcome)) => {
                     result.temporal = Some(serde_json::to_value(wire)?);
                     result.outcome = Some(outcome);
                 }
                 None => {
+                    if let super::TemporalTraceRefusal::Encoding(error) = refusal {
+                        use filament_semantic_value::catalog::CatalogCoded;
+                        let catalog = refusal.catalog_code();
+                        let fields = match error {
+                            fsl_eval::simulation::EncodingRefusal::Limit(limit) => {
+                                limit.catalog_fields().unwrap_or_default()
+                            }
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                                BTreeMap::from([("requested", requested.to_string())])
+                            }
+                            fsl_eval::simulation::EncodingRefusal::NoEncoding(reason) => {
+                                BTreeMap::from([("reason", reason.clone())])
+                            }
+                        };
+                        result.outcome = Some(Outcome::refused(
+                            catalog.code(),
+                            catalog.cause(),
+                            Some(&fields),
+                        ));
+                    }
                     if let super::TemporalTraceRefusal::Fault(fault) = refusal {
                         result.internal_fault =
                             Some(InternalFault::new(fault.stage(), fault.invariant()));
@@ -3054,6 +3369,7 @@ pub(crate) fn item_record(report: &ClauseRunReport) -> Result<ItemRecord, Native
         | TemporalVerdict::PendingNextEvent { .. }
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
+        | TemporalVerdict::FamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -3357,6 +3673,7 @@ fn verdict_basis(report: &ClauseRunReport) -> bool {
 }
 
 #[implements("FR-267-AC-1", "FR-267-AC-38", "FR-267-AC-39")]
+#[implements("FR-090-AC-27")]
 fn write_document(
     report: &ClauseRunReport,
     selection: Option<&super::ClauseRunSelection>,

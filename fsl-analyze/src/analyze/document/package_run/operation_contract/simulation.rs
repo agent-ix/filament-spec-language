@@ -13,6 +13,7 @@ use filament_exact::{EffectiveId, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use fsl_eval::simulation::model::{PackageModelInput, StateClauseEntry};
 use fsl_foundation::bound::DomainKind;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_package::{BarePackage, ReaderProtocolProjection, RefinementView};
 use fsl_replay::contract_check::ContractOperationIdentity;
 use fsl_replay::RefinementRead;
@@ -155,31 +156,78 @@ fn open_argument_types(
         .collect()
 }
 
+/// `value_type` with every reference to an abstract object type replaced by
+/// the concrete type `lifting` maps it to.
 #[implements("FR-940-AC-54")]
 fn lift(
     lifting: &BTreeMap<EffectiveId, EffectiveId>,
     value_type: &ValueType,
 ) -> Result<ValueType, &'static str> {
-    match value_type {
-        ValueType::Reference(object) => Ok(ValueType::Reference(
-            lifting.get(object).unwrap_or(object).clone(),
-        )),
-        ValueType::Option(payload) => Ok(ValueType::option(lift(lifting, payload)?)),
-        ValueType::Collection(collection) => {
-            Ok(ValueType::collection(filament_exact::CollectionType::new(
-                collection.kind(),
-                lift(lifting, collection.element())?,
-                collection.bound(),
-            )))
+    fold(&mut Lift { lifting }, value_type)
+}
+
+/// [`lift`] on an explicit heap stack, so a type nested to any depth lifts in
+/// constant native stack. An `Option`, collection or map is rebuilt from its
+/// lifted parts after them, as a recursive rebuild would.
+struct Lift<'v> {
+    lifting: &'v BTreeMap<EffectiveId, EffectiveId>,
+}
+
+impl<'v> Fold for Lift<'v> {
+    type Node = &'v ValueType;
+    /// The container being rebuilt.
+    type Frame = &'v ValueType;
+    type Out = ValueType;
+    type Err = &'static str;
+
+    fn enter(
+        &mut self,
+        value_type: &'v ValueType,
+        kids: &mut Kids<'_, '_, &'v ValueType>,
+    ) -> Result<Entered<&'v ValueType, ValueType>, &'static str> {
+        match value_type {
+            ValueType::Reference(object) => Ok(Entered::Done(ValueType::Reference(
+                self.lifting.get(object).unwrap_or(object).clone(),
+            ))),
+            ValueType::Option(payload) => {
+                kids.push(payload);
+                Ok(Entered::Open(value_type))
+            }
+            ValueType::Collection(collection) => {
+                kids.push(collection.element());
+                Ok(Entered::Open(value_type))
+            }
+            ValueType::Map(map) => {
+                kids.extend([map.key(), map.values()]);
+                Ok(Entered::Open(value_type))
+            }
+            other => Ok(Entered::Done(other.clone())),
         }
-        ValueType::Map(map) => {
-            let key = lift(lifting, map.key())?;
-            let values = lift(lifting, map.values())?;
-            let lifted = filament_exact::MapType::new(key, values, map.bound())
-                .map_err(|_| "open argument map key")?;
-            Ok(ValueType::Map(std::sync::Arc::new(lifted)))
+    }
+
+    fn exit(
+        &mut self,
+        value_type: &'v ValueType,
+        kids: &mut [ValueType],
+    ) -> Result<ValueType, &'static str> {
+        let mut parts = kids
+            .iter_mut()
+            .map(|kid| std::mem::replace(kid, ValueType::Boolean));
+        let mut part = || parts.next().ok_or("lifted type part");
+        match value_type {
+            ValueType::Option(_) => Ok(ValueType::option(part()?)),
+            ValueType::Collection(collection) => Ok(ValueType::collection(
+                filament_exact::CollectionType::new(collection.kind(), part()?, collection.bound()),
+            )),
+            ValueType::Map(map) => {
+                let key = part()?;
+                let values = part()?;
+                let lifted = filament_exact::MapType::new(key, values, map.bound())
+                    .map_err(|_| "open argument map key")?;
+                Ok(ValueType::Map(std::sync::Arc::new(lifted)))
+            }
+            other => Ok(other.clone()),
         }
-        other => Ok(other.clone()),
     }
 }
 
@@ -342,4 +390,127 @@ fn operation_type_domains(
         domains.extend(unbounded.iter().map(|(key, kind)| (key.clone(), kind)));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod lift_tests {
+    use std::collections::BTreeMap;
+
+    use filament_exact::{CollectionKind, CollectionType, EffectiveId, MapType, ValueType};
+    use ix_trace_rs::trace;
+
+    use super::lift;
+
+    /// The recursive rebuild [`lift`] replaced, kept as its oracle.
+    fn recursive(
+        lifting: &BTreeMap<EffectiveId, EffectiveId>,
+        value_type: &ValueType,
+    ) -> Result<ValueType, &'static str> {
+        match value_type {
+            ValueType::Reference(object) => Ok(ValueType::Reference(
+                lifting.get(object).unwrap_or(object).clone(),
+            )),
+            ValueType::Option(payload) => Ok(ValueType::option(recursive(lifting, payload)?)),
+            ValueType::Collection(collection) => Ok(ValueType::collection(CollectionType::new(
+                collection.kind(),
+                recursive(lifting, collection.element())?,
+                collection.bound(),
+            ))),
+            ValueType::Map(map) => {
+                let key = recursive(lifting, map.key())?;
+                let values = recursive(lifting, map.values())?;
+                let lifted =
+                    MapType::new(key, values, map.bound()).map_err(|_| "open argument map key")?;
+                Ok(ValueType::Map(std::sync::Arc::new(lifted)))
+            }
+            other => Ok(other.clone()),
+        }
+    }
+
+    fn lifting() -> BTreeMap<EffectiveId, EffectiveId> {
+        BTreeMap::from([(
+            crate::test_ids::effective_id([1]),
+            crate::test_ids::effective_id([2]),
+        )])
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// A random type of at most `depth` levels over references (one lifted,
+    /// one not), scalars, options, collections and maps.
+    fn random(rng: &mut Rng, depth: usize) -> ValueType {
+        let choice = if depth == 0 {
+            rng.below(3)
+        } else {
+            rng.below(7)
+        };
+        match choice {
+            0 => ValueType::Reference(crate::test_ids::effective_id([1])),
+            1 => ValueType::Reference(crate::test_ids::effective_id([3])),
+            2 => ValueType::Boolean,
+            3 | 4 => ValueType::option(random(rng, depth - 1)),
+            5 => ValueType::collection(CollectionType::new(
+                CollectionKind::Sequence,
+                random(rng, depth - 1),
+                None,
+            )),
+            _ => {
+                let key = if rng.below(2) == 0 {
+                    ValueType::Reference(crate::test_ids::effective_id([1]))
+                } else {
+                    ValueType::Integer
+                };
+                ValueType::Map(std::sync::Arc::new(
+                    MapType::new(key, random(rng, depth - 1), None).expect("a leaf key"),
+                ))
+            }
+        }
+    }
+
+    /// On random types, the lifted type equals the recursive rebuild's.
+    #[trace("FR-940-AC-54", "TC-902")]
+    #[test]
+    fn lift_matches_the_recursive_rebuild() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let lifting = lifting();
+        for _ in 0..2000 {
+            let depth = 1 + rng.below(8);
+            let value_type = random(&mut rng, depth);
+            assert_eq!(
+                lift(&lifting, &value_type),
+                recursive(&lifting, &value_type)
+            );
+        }
+    }
+
+    /// A 100,000-deep `Option` chain around a lifted reference lifts on a
+    /// 512 KiB stack, to the same chain around the concrete reference.
+    #[trace("FR-940-AC-54", "TC-902")]
+    #[test]
+    fn a_deep_option_type_lifts_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let lifting = lifting();
+                let mut value_type = ValueType::Reference(crate::test_ids::effective_id([1]));
+                let mut expected = ValueType::Reference(crate::test_ids::effective_id([2]));
+                for _ in 0..100_000 {
+                    value_type = ValueType::option(value_type);
+                    expected = ValueType::option(expected);
+                }
+                assert!(lift(&lifting, &value_type) == Ok(expected));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the lift does not overflow the stack");
+    }
 }

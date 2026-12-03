@@ -228,7 +228,7 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
         .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
-    let mut limits = V2ReadLimits::bounded(1 << 24);
+    let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 30);
     limits.artifact_bytes = package_bytes.len();
     limits.nodes = node_count as u64;
     let read =

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Candidate production for the independently checked DTMC long-run profile.
 
-use super::candidate::{rational_bytes, sort, values, CandidateBudget};
+use super::candidate::{rational_bytes, sort, CandidateBudget};
 use super::long_run_document::{long_run_document, weighted_long_run_document};
 use super::*;
 use crate::exact_probabilistic::{
@@ -15,7 +15,12 @@ use fsl_replay::{
 };
 use ix_trace_rs::implements;
 
+#[path = "long_run/general.rs"]
+mod general;
+pub(super) use general::run_in_scope as run_delay_general_in_scope;
+
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
+#[implements("FR-203-AC-25")]
 #[implements("FR-203-AC-18", "FR-203-AC-19", "FR-203-AC-21", "FR-203-AC-22")]
 #[implements("FR-202-AC-24", "FR-202-AC-25")]
 #[implements("FR-199-AC-3")]
@@ -34,7 +39,7 @@ pub(super) fn run(
 
 /// Preserve the item's consumed work when a source scan discovers an
 /// undefined read that needs the existing concrete-path replay owner.
-#[implements("FR-203-AC-29", "FR-203-AC-33")]
+#[implements("FR-203-AC-29", "FR-203-AC-33", "FR-203-AC-25")]
 #[implements("FR-940-AC-39")]
 pub(super) fn run_in_scope(
     mut request: ProductRequest<'_>,
@@ -126,7 +131,9 @@ pub(super) fn run_in_scope(
             Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
             // A timed walk that reaches no undefined read is refused as the
             // long-run form's shape: the form is not yet decided here.
-            Ok((ProbBuild::Built(_), _)) | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
+            Ok((ProbBuild::Built(_), _))
+            | Ok((ProbBuild::ActivationFrontier { .. }, _))
+            | Err(ProductRefusal::TimedFormShape { .. }) => not_yet(),
             Err(error) => build_refusal(error, subject),
         };
     }
@@ -144,6 +151,7 @@ pub(super) fn run_in_scope(
         ) {
             Ok((ProbBuild::Built(product), _)) => product,
             Ok((ProbBuild::Partial { .. }, _)) => return max_states_limit(&limits, subject),
+            Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
             Ok((ProbBuild::Undefined(path), monitor)) => {
                 return undefined::run(
                     simulation.clone(),
@@ -187,6 +195,7 @@ pub(super) fn run_in_scope(
                     Ok((ProbBuild::Partial { .. }, _)) => {
                         return max_states_limit(&limits, subject);
                     }
+                    Ok((ProbBuild::ActivationFrontier { .. }, _)) => return not_yet(),
                     Ok((ProbBuild::Built(_), _)) => return broken(),
                     Err(error) => return build_refusal(error, subject),
                 }
@@ -206,7 +215,6 @@ pub(super) fn run_in_scope(
         ProductKind::Dtmc
     };
     if product.kind != kind
-        || product.initial.len() != 1
         || product.states.iter().any(|state| {
             state.monitor.is_some() || state.accumulator.is_some() || state.pending.is_some()
         })
@@ -304,10 +312,37 @@ pub(super) fn run_in_scope(
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let [(_, _, initial)] = product.initial.as_slice() else {
-        return not_yet();
-    };
-    let Some(ExtRational::Finite(value)) = solution.values.get(initial.index()) else {
+    let starts = product
+        .initial
+        .iter()
+        .map(|(_, _, initial)| *initial)
+        .collect::<Vec<_>>();
+    if starts.is_empty() {
+        return EngineReport::Exact(Box::new(ExactReport::NoInitialState));
+    }
+    let selected = starts
+        .iter()
+        .filter_map(|initial| match solution.values.get(initial.index()) {
+            Some(ExtRational::Finite(value)) => Some((initial, value)),
+            _ => None,
+        })
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        });
+    let Some((initial, value)) = selected else {
         return broken();
     };
     let holds = match bound {
@@ -315,7 +350,12 @@ pub(super) fn run_in_scope(
         Bound::AtMost(threshold) => value <= threshold,
     };
     let reference = binding.as_ref().map(|b| &b.reference);
-    let mut certificate = match values(&product, reference, &solution.values, &mut candidate) {
+    let mut certificate = match super::candidate::values_for_reference(
+        &product,
+        binding.as_ref().map(|b| &b.reference),
+        &solution.values,
+        &mut candidate,
+    ) {
         Ok(certificate) => certificate,
         Err(error) => return document_failure(error, subject),
     };
@@ -372,15 +412,18 @@ pub(super) fn run_in_scope(
             Ok(subsystem) => subsystem,
             Err(error) => return document_failure(error, subject),
         };
-        let initials = system.initial();
-        let [first] = initials.as_slice() else {
-            return not_yet();
+        let initial_state = match super::model_initial_state(&system, &product, *initial) {
+            Ok(Some(initial)) => initial,
+            Ok(None) => return broken(),
+            Err(stop) => {
+                return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+            }
         };
         let mut witness = ProbabilisticCounterexample {
             item: item.clone(),
             binding: reference.cloned(),
             instance: None,
-            initial: first.clone(),
+            initial: initial_state,
             initial_key,
             scheduler: Vec::new(),
             paths: Vec::new(),
@@ -393,10 +436,13 @@ pub(super) fn run_in_scope(
             checker.replay_witness_with_work_scope(&item, &witness, &limits, cancel, Some(&work)),
             claim,
             &system,
-            &witness,
-            &[],
+            ReplayWitness {
+                witness: &witness,
+                scheduler: &[],
+            },
             &limits,
             subject,
+            cancel,
         );
     }
     if let Some(tamper) = tamper {
@@ -447,7 +493,15 @@ pub(super) fn run_in_scope(
             &work,
         )
     });
-    checked_report(checked, certificate, binding, None, subject)
+    checked_report_in(
+        checked,
+        certificate,
+        binding,
+        None,
+        subject,
+        &system,
+        cancel,
+    )
 }
 
 /// What an every-scheduler long-run solve reads (FR-411 "Long-run fractions").
@@ -568,10 +622,29 @@ fn every_scheduler(
     if let Some(cause) = cancel.tripped() {
         return settled(&ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let [(_, _, initial)] = product.initial.as_slice() else {
-        return not_yet();
+    let initial_values = product
+        .initial
+        .iter()
+        .filter_map(|(_, _, initial)| values.get(initial.index()).map(|value| (initial, value)))
+        .collect::<Vec<_>>();
+    if initial_values.len() != product.initial.len() || initial_values.is_empty() {
+        return if initial_values.is_empty() {
+            EngineReport::Exact(Box::new(ExactReport::NoInitialState))
+        } else {
+            broken()
+        };
+    }
+    let worst = match bound {
+        Bound::AtLeast(_) => initial_values
+            .iter()
+            .min_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
+        Bound::AtMost(_) => initial_values
+            .iter()
+            .max_by(|(_, a), (_, b)| super::compare_ext_rational(a, b)),
     };
-    let Some(ExtRational::Finite(value)) = values.get(initial.index()) else {
+    let Some((initial, ExtRational::Finite(value))) =
+        worst.map(|(initial, value)| (*initial, *value))
+    else {
         return broken();
     };
     let holds = match bound {
@@ -587,11 +660,15 @@ fn every_scheduler(
         let Some(policy) = solution.component_policy.clone() else {
             return broken();
         };
-        let certificate =
-            match super::candidate::values(product, binding, &solution.values, candidate) {
-                Ok(certificate) => certificate,
-                Err(error) => return document_failure(error, subject),
-            };
+        let certificate = match super::candidate::values_for_reference(
+            product,
+            binding,
+            &solution.values,
+            candidate,
+        ) {
+            Ok(certificate) => certificate,
+            Err(error) => return document_failure(error, subject),
+        };
         let components = match components(
             product,
             binding,
@@ -642,7 +719,15 @@ fn every_scheduler(
                 candidate.work_scope(),
             )
         });
-        return checked_report(checked, certificate, claim_binding, None, subject);
+        return checked_report_in(
+            checked,
+            certificate,
+            claim_binding,
+            None,
+            subject,
+            system,
+            cancel,
+        );
     }
     let Some(policy) = policy else {
         return broken();
@@ -842,15 +927,18 @@ fn every_scheduler(
         Ok(key) => key,
         Err(error) => return document_failure(error, subject),
     };
-    let initials = system.initial();
-    let [first] = initials.as_slice() else {
-        return not_yet();
+    let initial_state = match super::model_initial_state(system, product, *initial) {
+        Ok(Some(initial)) => initial,
+        Ok(None) => return broken(),
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
     };
     let mut witness = ProbabilisticCounterexample {
         item: item.clone(),
         binding: binding.cloned(),
         instance: None,
-        initial: first.clone(),
+        initial: initial_state,
         initial_key,
         scheduler,
         paths: Vec::new(),
@@ -866,7 +954,18 @@ fn every_scheduler(
         cancel,
         Some(candidate.work_scope()),
     );
-    finish_replay(replayed, claim, system, &witness, &spelled, limits, subject)
+    finish_replay(
+        replayed,
+        claim,
+        system,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
+        limits,
+        subject,
+        cancel,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -898,10 +997,11 @@ fn fair_randomized_refutation(
         Ok(solution) => solution,
         Err(error) => return unbounded_failure(error, limits, subject),
     };
-    let certificate = match super::candidate::values(&chain, binding, &solution.values, budget) {
-        Ok(certificate) => certificate,
-        Err(error) => return document_failure(error, subject),
-    };
+    let certificate =
+        match super::candidate::values_for_reference(&chain, binding, &solution.values, budget) {
+            Ok(certificate) => certificate,
+            Err(error) => return document_failure(error, subject),
+        };
     let components = match components(
         product,
         binding,
@@ -1025,7 +1125,12 @@ fn fair_randomized_refutation(
         scheduler.push((state_key, choice));
     }
     scheduler.sort_by(|left, right| left.0.cmp(&right.0));
-    let initial_model = system.initial();
+    let initial_model = match system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return EngineReport::Refused(crate::analyze::items::native_construction(stop))
+        }
+    };
     let [first] = initial_model.as_slice() else {
         return not_yet();
     };
@@ -1056,10 +1161,13 @@ fn fair_randomized_refutation(
         ),
         claim,
         system,
-        &witness,
-        &spelled,
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &spelled,
+        },
         limits,
         subject,
+        cancel,
     )
 }
 

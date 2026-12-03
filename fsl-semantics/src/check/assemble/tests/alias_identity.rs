@@ -258,9 +258,9 @@ fn each_units_timed_model_through_a_shared_alias_is_its_own_package() {
     }
 }
 
-/// FR-569 control: two units binding `N` to one package still share one
+/// control: two units binding `N` to one package still share one
 /// model, so their workloads and rewards merge on that one package.
-#[trace("FR-480-AC-23", "FR-569")]
+#[trace("FR-480-AC-23")]
 #[test]
 fn two_units_binding_one_package_still_share_one_model() {
     // One model has one reward `cost`, so the second unit names its own.
@@ -332,10 +332,9 @@ fn a_plan_synthesis_through_a_shared_alias_reads_its_own_units_package() {
     }
 }
 
-/// FR-569: the source object types of two units are one model under the
+/// the source object types of two units are one model under the
 /// source alias, so each resolves its operations, whichever unit declares it
 /// and whatever packages the units bind `N` to.
-#[trace("FR-569")]
 #[test]
 fn source_objects_of_several_units_resolve_their_operations() {
     let object = |name: &str| {

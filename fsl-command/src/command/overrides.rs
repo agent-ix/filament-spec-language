@@ -11,6 +11,7 @@ use fsl_foundation::{Setting, SettingLimits, SettingName};
 use fsl_replay::spine::{RequestClocks, SpineLimits};
 use fsl_replay::{AccountingLimits, CallerLimits};
 use fsl_semantics::model::observation::ObservationLimits;
+use fsl_semantics::model::population::PopulationAdmissionLimits;
 use ix_trace_rs::implements;
 
 use super::{CommandLimits, RequestOverrides, Result, RunCause};
@@ -115,22 +116,32 @@ enum Family {
     Progress,
     /// The `export.*` settings.
     Export,
+    /// The `export_evidence.*` settings of a target-tool run.
+    Evidence,
     /// Observation admission.
     Observation,
+    /// Population binding admission for a call's snapshot arguments.
+    Admission,
     /// `expansion.max_candidates`.
     Expansion,
 }
 
 /// The family that holds `setting`, or `None` for a setting no run route
 /// holds: every route refuses it.
+#[implements("FR-255-AC-59")]
 fn family(setting: Setting) -> Option<Family> {
     match setting {
-        Setting::EmitOutputBytes => return Some(Family::Emit),
+        Setting::EmitOutputBytes
+        | Setting::EmitUseLocationWorkUnits
+        | Setting::EmitUseLocationStorage => return Some(Family::Emit),
         Setting::ExpansionMaxCandidates => return Some(Family::Expansion),
         _ => {}
     }
     if ObservationLimits::default().set_bound(setting, 0) {
         return Some(Family::Observation);
+    }
+    if PopulationAdmissionLimits::default().set_bound(setting, 0) {
+        return Some(Family::Admission);
     }
     // Every member of the spine limits is named, so a new one is placed here.
     let SpineLimits {
@@ -143,6 +154,7 @@ fn family(setting: Setting) -> Option<Family> {
         mut progress,
         package: _,
         mut export,
+        mut evidence,
     } = SpineLimits::default();
     if model.set_bound(setting, 0) {
         Some(Family::Model)
@@ -152,6 +164,8 @@ fn family(setting: Setting) -> Option<Family> {
         Some(Family::Progress)
     } else if export.set_bound(setting, 0) {
         Some(Family::Export)
+    } else if evidence.set_bound(setting, 0) {
+        Some(Family::Evidence)
     } else {
         SpineLimits::default()
             .set_bound(setting, 0)
@@ -191,6 +205,7 @@ macro_rules! compiling {
 }
 
 impl RunRoute {
+    #[implements("FR-255-AC-59")]
     fn reads(self) -> Reads {
         let evaluates = |settings| Reads {
             accounting: true,
@@ -206,14 +221,18 @@ impl RunRoute {
             Self::ValueSynthesis => evaluates(compiling!()),
             Self::PackageSynthesis => evaluates(Some(&[Family::Imports])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
-            Self::RefinementTransfer | Self::Call | Self::TlLowering | Self::ValueInvariants => {
+            Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {
                 clocked(compiling!(Observation))
             }
+            Self::Call => clocked(compiling!(Observation, Admission)),
             Self::Clause | Self::Items => clocked(compiling!(Observation, Progress)),
             Self::VerificationPlan => clocked(compiling!(Observation, Expansion)),
-            Self::PackageCall => {
-                evaluates(Some(&[Family::Model, Family::Imports, Family::Observation]))
-            }
+            Self::PackageCall => evaluates(Some(&[
+                Family::Model,
+                Family::Imports,
+                Family::Observation,
+                Family::Admission,
+            ])),
             Self::PackageClause => evaluates(Some(&[
                 Family::Model,
                 Family::Imports,
@@ -245,7 +264,13 @@ impl RunRoute {
                 settings: Some(&[Family::Imports, Family::Export]),
                 ..NOTHING
             },
-            Self::ExportEvidence | Self::Version | Self::Check => NOTHING,
+            // FR-1022: the evidence route re-derives the export from source and
+            // runs a target tool under the `export_evidence.*` limits.
+            Self::ExportEvidence => Reads {
+                settings: compiling!(Export, Evidence),
+                ..NOTHING
+            },
+            Self::Version | Self::Check => NOTHING,
         }
     }
 }
@@ -366,7 +391,11 @@ pub(super) fn analyze_limits(
         base.observation.set_bound(*setting, *bound);
         base.normalization.set_bound(*setting, *bound);
         match setting {
-            Setting::EmitOutputBytes => base.emit = base.emit.with_output_bytes(*bound),
+            Setting::EmitOutputBytes
+            | Setting::EmitUseLocationWorkUnits
+            | Setting::EmitUseLocationStorage => {
+                base.emit.set_bound(*setting, *bound);
+            }
             Setting::ExpansionMaxCandidates => base.expansion.max_candidates = *bound,
             _ => {}
         }
@@ -504,5 +533,22 @@ mod tests {
                 "{setting}"
             );
         }
+    }
+
+    #[test]
+    fn call_routes_apply_population_admission_limits() {
+        let setting = Setting::AdmissionPopulationMembers;
+        let bounds = std::collections::BTreeMap::from([(setting, 7)]);
+        let overrides = RequestOverrides {
+            limits: Some(&bounds),
+            ..RequestOverrides::default()
+        };
+
+        admit(RunRoute::Call, &overrides).expect("source calls accept admission limits");
+        admit(RunRoute::PackageCall, &overrides).expect("package calls accept admission limits");
+        assert_eq!(
+            overrides.population_admission_limits().population_members,
+            7
+        );
     }
 }

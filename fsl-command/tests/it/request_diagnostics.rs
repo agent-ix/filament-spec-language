@@ -184,14 +184,18 @@ fn a_monitor_request_lists_the_monitor_members() {
         &json!({"missing": ["/request/records"]}),
     );
     let replay = json!({"format": "native-replay/1", "request": {}});
-    let fourteen: Vec<String> = fsl_command::replay_request::MEMBERS
+    let required_members: Vec<String> = fsl_command::replay_request::MEMBERS
         .iter()
         .map(|member| format!("/request/{member}"))
         .collect();
     let (value, exit) = refusal(Entry::Run, &replay);
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["stage"], "request", "{value}");
-    assert_eq!(value["details"], json!({"missing": fourteen}), "{value}");
+    assert_eq!(
+        value["details"],
+        json!({"missing": required_members}),
+        "{value}"
+    );
 }
 
 /// FR-1047-AC-4: missing members at depth, before any file is read.
@@ -299,7 +303,7 @@ fn a_missing_export_member_names_its_shape() {
     assert_refusal(
         Entry::Export(ExportSelection::Evidence),
         &evidence,
-        "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact",
+        "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
         &json!({"missing": ["/request/export_evidence"]}),
     );
 }
@@ -317,7 +321,7 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
         ),
         (
             ExportSelection::Evidence,
-            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact",
+            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
             json!({"missing": ["/request/export_evidence"]}),
         ),
     ];
@@ -616,6 +620,29 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         assert_eq!(document["format"], format);
 
         let directory = tempfile::tempdir().unwrap();
+        if matches!(
+            (format, selection),
+            ("native-run/1", Some(ExportSelection::Evidence))
+        ) {
+            let positions = ["\"models\":", "\"program\":", "\"export_evidence\":"].map(|member| {
+                text.find(member)
+                    .expect("evidence example member is present")
+            });
+            assert!(
+                positions[0] < positions[1] && positions[1] < positions[2],
+                "evidence member order: {text}"
+            );
+            std::fs::write(
+                directory.path().join("unit.native"),
+                include_str!("../fixtures/cli-contract/counter.native"),
+            )
+            .unwrap();
+            std::fs::write(
+                directory.path().join("counter.json"),
+                include_bytes!("../fixtures/cli-contract/counter.semantic-ir.json"),
+            )
+            .unwrap();
+        }
         let path = directory.path().join("request.json");
         std::fs::write(&path, &text).unwrap();
         match (format, selection) {

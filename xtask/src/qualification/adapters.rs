@@ -3,20 +3,25 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::ops::ControlFlow;
+use std::path::{Component, Path, PathBuf};
 
 use filament_semantic_value::catalog::Category;
 use fsl_command::unique_json::{self, Deep};
 use fsl_foundation::diagnostic::StageFailure;
+use fsl_foundation::wire_format::WireFormat;
 use fsl_foundation::{AccountingSetting, SettingLimits};
 use fsl_replay::spine;
 use fsl_replay::{Cancel, OutcomeDocument};
 use fsl_semantics::model::{intake, observation};
+use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod native_analyze;
+mod native_run;
 mod replay;
 
 pub(super) struct Schemas {
@@ -200,12 +205,206 @@ impl<'a> Inputs<'a> {
         Ok((file, bytes))
     }
 
+    fn native_compile_request(&self) -> Result<Option<(&InputFile, &[u8])>, Failure> {
+        let mut request = None;
+        for (file, bytes) in &self.files {
+            if file.kind != InputKind::Input {
+                continue;
+            }
+            let Ok(document) = unique_json::read(bytes) else {
+                continue;
+            };
+            if document.get("format").and_then(Value::as_str)
+                != Some(WireFormat::CompileRequest.as_str())
+            {
+                continue;
+            }
+            if request.is_some() {
+                return Err(Failure::decode(
+                    "/input/files",
+                    "more than one native-compile/1 request input",
+                ));
+            }
+            request = Some((*file, bytes.as_slice()));
+        }
+        Ok(request)
+    }
+
     fn models(&self) -> impl Iterator<Item = &[u8]> {
         self.files
             .iter()
             .filter(|(file, _)| file.kind == InputKind::Model)
             .map(|(_, bytes)| bytes.as_slice())
     }
+}
+
+/// Execute a corpus native-compile request through the public command route.
+#[implements("FR-660-AC-3")]
+fn compile_native_request(
+    inputs: &Inputs<'_>,
+    request_file: &InputFile,
+    request_bytes: &[u8],
+) -> Result<Execution, Failure> {
+    let directory = listed_request_directory(inputs, request_file, request_bytes, &[])?;
+    let request_path = directory.path().join(&request_file.path);
+    match fsl_command::command::compile_outcome(&request_path) {
+        Ok(outcome) => {
+            let bytes = outcome.package_bytes();
+            let actual = serde_json::from_slice(bytes)
+                .map_err(|error| Failure::decode("", error.to_string()))?;
+            Ok(Execution {
+                actual: Deep::new(actual),
+                bytes: Some(bytes.to_vec()),
+                partition: Partition::Result,
+            })
+        }
+        Err(error) => {
+            let mut actual = error
+                .value()
+                .map_err(|encode| Failure::decode("", encode.to_string()))?;
+            if let Some(locus) = actual
+                .pointer_mut("/details/locus")
+                .and_then(Value::as_object_mut)
+            {
+                let temporary_operand = request_path.to_string_lossy();
+                if locus.get("operand").and_then(Value::as_str) == Some(temporary_operand.as_ref())
+                {
+                    locus.insert(
+                        "operand".to_owned(),
+                        Value::String(request_file.path.clone()),
+                    );
+                }
+            }
+            if let Some(locus) = actual.pointer("/details/locus").cloned() {
+                if let Some(object) = actual.as_object_mut() {
+                    object.insert("locus".to_owned(), locus);
+                }
+            }
+            Ok(Execution {
+                actual: Deep::new(actual),
+                bytes: None,
+                partition: partition(error.category()),
+            })
+        }
+    }
+}
+
+/// Stage a public product request with only its explicitly listed dependencies.
+#[implements("FR-350-AC-26", "FR-350-AC-27")]
+fn listed_request_directory(
+    inputs: &Inputs<'_>,
+    request_file: &InputFile,
+    request_bytes: &[u8],
+    additional_references: &[String],
+) -> Result<tempfile::TempDir, Failure> {
+    let request_relative = safe_input_path(&request_file.path, "/input/files")?;
+    let _ = unique_json::read(request_bytes).map_err(|message| {
+        Failure::decode("/input/files", format!("invalid native request: {message}"))
+    })?;
+    let request: Value = serde_json::from_slice(request_bytes).map_err(|error| {
+        Failure::decode("/input/files", format!("invalid native request: {error}"))
+    })?;
+
+    let mut referenced_files = Vec::new();
+    collect_file_references(&request, &mut referenced_files);
+    referenced_files.extend_from_slice(additional_references);
+    let mut available_files = std::collections::BTreeSet::new();
+    for (file, _) in &inputs.files {
+        let path = safe_input_path(&file.path, "/input/files")?;
+        if !available_files.insert(path) {
+            return Err(Failure::decode(
+                "/input/files",
+                "duplicate listed input path",
+            ));
+        }
+    }
+    let request_directory = request_relative.parent().unwrap_or(Path::new(""));
+    for referenced in referenced_files {
+        let referenced = safe_input_path(&referenced, "/request")?;
+        let resolved = request_directory.join(referenced);
+        if !available_files.contains(&resolved) {
+            return Err(Failure::decode(
+                "/request",
+                format!(
+                    "native request references unlisted input {}",
+                    resolved.display()
+                ),
+            ));
+        }
+    }
+
+    let directory = tempfile::tempdir()
+        .map_err(|error| Failure::io("temporary directory", error.to_string()))?;
+    for (file, bytes) in &inputs.files {
+        let relative = safe_input_path(&file.path, "/input/files")?;
+        let path = directory.path().join(relative);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|error| Failure::io(&file.path, error.to_string()))?;
+        }
+        fs::write(path, bytes).map_err(|error| Failure::io(&file.path, error.to_string()))?;
+    }
+
+    Ok(directory)
+}
+
+#[implements("FR-350-AC-26", "FR-350-AC-27")]
+fn safe_input_path(value: &str, pointer: &str) -> Result<PathBuf, Failure> {
+    let path = Path::new(value);
+    if path.as_os_str().is_empty()
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|component| !matches!(component, Component::Normal(_)))
+    {
+        return Err(Failure::decode(
+            pointer,
+            format!("input path {value:?} is not a safe relative path"),
+        ));
+    }
+    Ok(path.to_path_buf())
+}
+
+#[implements("FR-356-AC-10", "FR-350-AC-26", "FR-350-AC-27")]
+fn collect_file_references(value: &Value, references: &mut Vec<String>) {
+    struct FileReferences<'a>(&'a mut Vec<String>);
+
+    impl<'v> filament_walk::Walk for FileReferences<'v> {
+        type Node = (Option<&'v str>, &'v Value);
+        type Frame = ();
+        type Stop = std::convert::Infallible;
+
+        #[implements("FR-356-AC-10")]
+        fn enter(
+            &mut self,
+            (name, value): Self::Node,
+            children: &mut filament_walk::Children<'_, Self::Node>,
+        ) -> ControlFlow<Self::Stop> {
+            if name == Some("file") {
+                if let Some(file) = value.as_str() {
+                    self.0.push(file.to_owned());
+                }
+            }
+            match value {
+                Value::Array(values) => children.extend(values.iter().map(|value| (None, value))),
+                Value::Object(object) => children.extend(
+                    object
+                        .iter()
+                        .map(|(name, value)| (Some(name.as_str()), value)),
+                ),
+                Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+            }
+            ControlFlow::Continue(())
+        }
+
+        #[implements("FR-356-AC-10")]
+        fn exit(&mut self, (): ()) -> ControlFlow<Self::Stop> {
+            ControlFlow::Continue(())
+        }
+    }
+
+    let ControlFlow::Continue(()) =
+        filament_walk::walk(&mut FileReferences(references), (None, value));
 }
 
 fn document(bytes: &[u8], schema: &jsonschema::JSONSchema) -> Result<Deep, Failure> {
@@ -339,6 +538,7 @@ fn compile_refusal(refusal: &fsl_replay::ReplayRefusal) -> Result<Execution, Fai
     })
 }
 
+#[implements("FR-350-AC-26", "FR-350-AC-8", "FR-350-AC-27")]
 pub(super) fn execute(
     vector: &Vector,
     root: &Path,
@@ -346,14 +546,39 @@ pub(super) fn execute(
     overrides: &[String],
     schemas: &Schemas,
     parser_context: &fsl_cst::ParserContext,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution, Failure> {
     let inputs = Inputs::read(vector, root)?;
     match (vector.subject.consumer_type, &vector.subject.operation) {
         (ConsumerType::Runtime, Operation::Replay) => {
             replay::execute(&inputs, root, limits, overrides, &schemas.replay)
         }
-        (ConsumerType::Runtime, Operation::Run) => run(&inputs, limits, overrides, &schemas.call),
+        (ConsumerType::Runtime, Operation::Run) => {
+            if let Some((file, bytes)) =
+                native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
+            {
+                native_run::execute(&inputs, file, bytes, overrides)
+            } else {
+                run(&inputs, limits, overrides, &schemas.call)
+            }
+        }
+        (ConsumerType::Runtime, Operation::Analyze) => {
+            let (file, bytes) = native_run::request(
+                &inputs,
+                fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
+            )?
+            .ok_or_else(|| {
+                Failure::decode(
+                    "/input/files",
+                    "analyze requires one native-analyze/1 request",
+                )
+            })?;
+            native_analyze::execute(&inputs, file, bytes, overrides, analysis)
+        }
         (ConsumerType::Language, Operation::Compile) => {
+            if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {
+                return compile_native_request(&inputs, request_file, request_bytes);
+            }
             let (source, bytes) = inputs.one(InputKind::Source)?;
             match fsl_replay::compile_package(
                 fsl_replay::CompileUnit {
@@ -877,5 +1102,208 @@ mod schema_tests {
             !guarded.is_valid(&value),
             "guards must not select the first matching arm"
         );
+    }
+}
+
+#[cfg(test)]
+mod native_compile_request_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-660-AC-3", "TC-1741")]
+    #[test]
+    fn native_compile_vector_uses_request_extensions_and_corpus_operand() {
+        let corpus = tempfile::tempdir().expect("corpus scratch directory");
+        let inputs_directory = corpus.path().join("inputs");
+        fs::create_dir(&inputs_directory).expect("fixture input directory");
+        fs::write(
+            inputs_directory.join("src-016-refusal.native"),
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile r = \"ext.retention\";\nfunction malformedExtension using v(): Integer pure { 1 }\n",
+        )
+        .expect("write source fixture");
+        fs::write(
+            inputs_directory.join("src-016-refusal-compile.json"),
+            br#"{"format":"native-compile/1","request":{"extensions":[{"authority":"agent-ix","capabilities":[],"depends_on":[],"file":"retention-definition-missing-member.json","identity":"ext.retention"}],"models":[],"program":{"source":{"authority":"agent-ix","document":"src-016-refusal","file":"src-016-refusal.native","formal_revision":1,"identity":"inputs/src-016-refusal.native"}}}}"#,
+        )
+        .expect("write native-compile request");
+        fs::write(
+            inputs_directory.join("retention-definition-missing-member.json"),
+            br#"{"grammar_schema":{"productions":[{"clauses":["subject","days"],"keyword":"retention"}]}}"#,
+        )
+        .expect("write missing-member extension definition");
+
+        let vector: Vector = serde_json::from_value(json!({
+            "id":"V1-SRC-016-refusal",
+            "capability_id":"V1-SRC-016",
+            "class":"refusal",
+            "subject":{"consumer_type":"language","operation":"compile"},
+            "applicability":{"consumer_types":["language"]},
+            "input":{"files":[
+                {"kind":"source","path":"inputs/src-016-refusal.native"},
+                {"kind":"input","path":"inputs/src-016-refusal-compile.json"},
+                {"kind":"input","path":"inputs/retention-definition-missing-member.json"}
+            ]},
+            "expected":{"disposition":"refusal","code":"invalid_package","cause":"missing-member","details":{"locus":{"kind":"input","operand":"inputs/src-016-refusal-compile.json","member":"retention-definition-missing-member.json","pointer":"/typed_node_schema"}}}
+        }))
+        .expect("decode SRC-016 corpus vector");
+        let inputs = Inputs::read(&vector, corpus.path())
+            .unwrap_or_else(|_| panic!("read listed corpus inputs"));
+        let (request_file, request_bytes) = inputs
+            .native_compile_request()
+            .unwrap_or_else(|_| panic!("recognize request input"))
+            .unwrap_or_else(|| panic!("native-compile request is present"));
+        let execution = compile_native_request(&inputs, request_file, request_bytes)
+            .unwrap_or_else(|_| panic!("run the public native-compile entry point"));
+        let actual = &execution.actual;
+
+        assert_eq!(actual["code"], "invalid_package", "{actual:?}");
+        assert_eq!(actual["cause"], "missing-member", "{actual:?}");
+        assert_eq!(actual["stage"], "assembly", "{actual:?}");
+        assert_eq!(
+            actual["details"]["locus"],
+            json!({
+                "kind":"input",
+                "operand":"inputs/src-016-refusal-compile.json",
+                "member":"retention-definition-missing-member.json",
+                "pointer":"/typed_node_schema"
+            }),
+            "{actual:?}"
+        );
+        assert_eq!(actual["locus"], actual["details"]["locus"], "{actual:?}");
+    }
+}
+
+#[cfg(test)]
+mod file_reference_tests {
+    use super::{collect_file_references, Deep, Value};
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    fn recursive(value: &Value, references: &mut Vec<String>) {
+        match value {
+            Value::Array(values) => {
+                for value in values {
+                    recursive(value, references);
+                }
+            }
+            Value::Object(object) => {
+                for (name, value) in object {
+                    if name == "file" {
+                        if let Some(file) = value.as_str() {
+                            references.push(file.to_owned());
+                        }
+                    }
+                    recursive(value, references);
+                }
+            }
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+        }
+    }
+
+    fn generated(seed: &mut u64, depth: usize) -> Value {
+        *seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        match *seed % if depth == 0 { 5 } else { 8 } {
+            0 => Value::Null,
+            1 => Value::Bool(*seed & 8 != 0),
+            2 => Value::from(*seed % 100),
+            3 => Value::String("not-a-file-member".to_owned()),
+            4 => json!({"file":"duplicate.native"}),
+            5 => Value::Array(vec![generated(seed, depth - 1), generated(seed, depth - 1)]),
+            6 => {
+                let child = generated(seed, depth - 1);
+                json!({"a":child, "file":"duplicate.native", "z":generated(seed, depth - 1)})
+            }
+            _ => {
+                json!({"file":generated(seed, depth - 1), "files":["not-a-file-member"], "File":"wrong-case"})
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn file_reference_walk_matches_recursive_order_on_generated_inputs() {
+        let mut seed = 0x9e3779b97f4a7c15;
+        for _ in 0..400 {
+            let value = generated(&mut seed, 7);
+            let mut actual = vec!["already-collected".to_owned()];
+            let mut expected = actual.clone();
+            collect_file_references(&value, &mut actual);
+            recursive(&value, &mut expected);
+            assert_eq!(actual, expected, "{value:?}");
+        }
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn file_reference_walk_keeps_duplicates_and_selects_only_exact_string_members() {
+        let value = json!([
+            {"file":"first.native"},
+            {"file":null},
+            {"file":false},
+            {"file":42},
+            {"file":[{"file":"duplicate.native"}, {"file":"duplicate.native"}, "ignored.native"]},
+            {"file":{"file":"nested.native"}},
+            {"File":"wrong-case.native", "files":"wrong-name.native"},
+            "ignored.native",
+            {"file":""},
+            {"file":"last.native"}
+        ]);
+        let mut actual = vec!["prefix.native".to_owned()];
+        collect_file_references(&value, &mut actual);
+        assert_eq!(
+            actual,
+            [
+                "prefix.native",
+                "first.native",
+                "duplicate.native",
+                "duplicate.native",
+                "nested.native",
+                "",
+                "last.native"
+            ]
+        );
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn file_reference_walk_handles_deep_mixed_containers_on_a_small_stack() {
+        const DEPTH: usize = 100_000;
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = json!({"file":"deepest.native"});
+                for level in 0..DEPTH {
+                    value = if level % 2 == 0 {
+                        Value::Array(vec![value, json!({"file":"array-tail.native"})])
+                    } else {
+                        let mut object = serde_json::Map::new();
+                        object.insert("a_child".to_owned(), value);
+                        object.insert(
+                            "file".to_owned(),
+                            Value::String("object-tail.native".to_owned()),
+                        );
+                        Value::Object(object)
+                    };
+                }
+                let value = Deep::new(value);
+                let mut actual = Vec::new();
+                collect_file_references(&value, &mut actual);
+                assert_eq!(actual.len(), DEPTH + 1);
+                assert_eq!(actual[0], "deepest.native");
+                for (index, file) in actual[1..].iter().enumerate() {
+                    assert_eq!(
+                        file,
+                        if index % 2 == 0 {
+                            "array-tail.native"
+                        } else {
+                            "object-tail.native"
+                        }
+                    );
+                }
+                drop(value);
+            })
+            .expect("thread starts")
+            .join()
+            .expect("collector and existing Deep disposal fit a 512 KiB stack");
     }
 }

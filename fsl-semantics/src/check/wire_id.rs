@@ -23,10 +23,12 @@ use std::convert::Infallible;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment, CheckedOperandEntry,
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
+    resolve_held_id, CheckedDependencyOperand, CheckedNodeId, CheckedNodePathSegment,
+    CheckedOperandEntry, HeldIdRefusal, HeldIn, NativeJoinBudget, NativeJoinChargeKind,
+    NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use filament_exact::{InvalidNodeKey, NodeKey, PathSegment};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 
 /// Why a node id could not be converted.
@@ -47,6 +49,15 @@ pub enum WireIdError {
         index: u64,
         /// The graph's node count.
         len: usize,
+    },
+    /// A node-held id spells a path segment its holder does not hold: an index
+    /// segment names a node of the document's graph, which only a
+    /// document-held id spells (FSpec FR-322), so a node-held id holding one is
+    /// refused, whether or not the index is in range.
+    #[error("path segment {slot} of a node-held id is not an operand of its holder")]
+    NotHeldHere {
+        /// The position of the segment in the id's path.
+        slot: usize,
     },
     /// Graph node `node` reaches itself through own-path index segments.
     #[error("graph node {node} reaches itself through its own path's index segments")]
@@ -367,7 +378,7 @@ pub struct StructuralKeys {
 }
 
 /// Why a bounded structural-key conversion stopped.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum StructuralKeyMaterializationError {
     /// A reference is not a document-independent structural identity.
     #[error(transparent)]
@@ -632,63 +643,59 @@ pub fn declared_id(key: &NodeKey) -> Result<CheckedNodeId, WireIdError> {
 }
 
 /// The key of `id` when it holds no index segment: a structural id, or the
-/// id of a declared node.
+/// id of a declared node. This is the one conversion from a structural id to
+/// a [`NodeKey`] (FSpec FR-322 "Operand index segments"): it accepts name and
+/// node segments, and refuses an index, operand or dependency segment, which
+/// a holder resolves first ([`WireGraph`], [`resolve_held_id`]).
 ///
 /// # Errors
 ///
 /// [`WireIdError::NoGraph`] at an index segment, or [`WireIdError::Key`].
-pub fn node_key(id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
-    key_with(id, &mut |index| Err(WireIdError::NoGraph { index }))
+pub fn structural_key(id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
+    StructuralKeys::default().key(id)
 }
 
-/// The key of `id`, each index segment's key given by `index`.
-fn key_with(
+/// The refusal of [`resolve_held_id`] on `id`, as the wire error that names
+/// the segment `refusal` points at. `len` is the holding graph's node count and
+/// `row` the holding node's operand row when the id is node-held.
+fn held_error(
     id: &CheckedNodeId,
-    index: &mut dyn FnMut(u64) -> Result<NodeKey, WireIdError>,
-) -> Result<NodeKey, WireIdError> {
-    struct Frame<'a> {
-        id: &'a CheckedNodeId,
-        rest: std::slice::Iter<'a, CheckedNodePathSegment>,
-        path: Vec<PathSegment>,
-    }
-    fn frame(id: &CheckedNodeId) -> Frame<'_> {
-        Frame {
-            id,
-            rest: id.path.iter(),
-            path: Vec::with_capacity(id.path.len()),
+    refusal: HeldIdRefusal,
+    len: usize,
+    row: Option<&[CheckedOperandEntry]>,
+) -> WireIdError {
+    let at = |slot: usize| id.path.get(slot);
+    match refusal {
+        HeldIdRefusal::Foreign { package, node } => WireIdError::DependencyPosition {
+            package: package.to_string(),
+            node,
+        },
+        // A node-held id holds operand slots only: an index segment, in range
+        // or not, is the document's form and not the holder's.
+        HeldIdRefusal::NotHeldHere { slot }
+            if row.is_some() && matches!(at(slot), Some(CheckedNodePathSegment::Index(_))) =>
+        {
+            WireIdError::NotHeldHere { slot }
         }
-    }
-    let mut stack = vec![frame(id)];
-    while let Some(top) = stack.last_mut() {
-        match top.rest.next() {
-            Some(CheckedNodePathSegment::Name(name)) => {
-                top.path.push(PathSegment::Text(name.to_string()));
-            }
-            Some(CheckedNodePathSegment::Index(at)) => {
-                let key = index(*at)?;
-                top.path.push(PathSegment::Node(key));
-            }
-            Some(CheckedNodePathSegment::Operand(slot)) => {
-                return Err(WireIdError::OperandSlot { slot: *slot });
-            }
-            Some(CheckedNodePathSegment::Dependency { package, node }) => {
-                return Err(WireIdError::DependencyPosition {
-                    package: package.to_string(),
-                    node: *node,
-                });
-            }
-            Some(CheckedNodePathSegment::Node(nested)) => stack.push(frame(nested)),
-            None => {
-                let done = stack.pop().expect("the top frame exists");
-                let key = NodeKey::new(&*done.id.package, done.path, done.id.ordinal)?;
-                match stack.last_mut() {
-                    Some(parent) => parent.path.push(PathSegment::Node(key)),
-                    None => return Ok(key),
+        HeldIdRefusal::NotHeldHere { slot } | HeldIdRefusal::OutOfRange { slot } => {
+            match at(slot) {
+                Some(CheckedNodePathSegment::Index(index)) => {
+                    WireIdError::IndexOutOfRange { index: *index, len }
                 }
+                Some(CheckedNodePathSegment::Operand(operand)) => {
+                    match row
+                        .and_then(|row| usize::try_from(*operand).ok().and_then(|at| row.get(at)))
+                    {
+                        Some(CheckedOperandEntry::Node(index)) => {
+                            WireIdError::IndexOutOfRange { index: *index, len }
+                        }
+                        _ => WireIdError::OperandSlot { slot: *operand },
+                    }
+                }
+                _ => WireIdError::OperandSlot { slot: slot as u64 },
             }
         }
     }
-    unreachable!("the root frame returns its key")
 }
 
 /// The JSON node id `value` as a [`CheckedNodeId`], read from the borrowed
@@ -1132,126 +1139,80 @@ pub fn check_component_key_package(
     Ok(())
 }
 
-/// The graphs a key's peer clause ids resolve against, one per entry of the
-/// key's `assumptions`, in that order: the graph of the package of the
-/// `components` entry whose `name` is the `component` of the peer guarantee
-/// the assumption names (FSpec FR-322 "Scope"), never the id's own `package`
-/// member. `peers` gives that package of each structural clause id.
-///
-/// # Errors
-///
-/// The message of the first assumption that names no peer guarantee or whose
-/// package has no graph.
-pub fn peer_graphs<'g>(
-    key: &serde_json::Value,
-    peers: &dyn Fn(&filament_exact::NodeKey) -> Option<&'g WireGraph>,
-) -> Result<Vec<&'g WireGraph>, String> {
-    let Some(serde_json::Value::Array(ids)) = key.pointer(ASSUMPTIONS) else {
-        return Ok(Vec::new());
+/// Check the slot indices against the owning declaration's derived vector.
+/// Equality also binds each index to that declaration's component guarantee,
+/// rather than resolving an integer in a package's semantic graph.
+#[implements("FR-530-AC-10", "FR-1044-AC-15")]
+fn check_component_assumptions(key: &serde_json::Value, expected: &[usize]) -> Result<(), String> {
+    let Some(carried) = key.pointer(ASSUMPTIONS) else {
+        return if expected.is_empty() {
+            Ok(())
+        } else {
+            Err("missing declaration-derived assumption slots".to_owned())
+        };
     };
-    ids.iter()
-        .map(|id| {
-            let node = fsl_foundation::node_wire::node_key_from_json(id)
-                .map_err(|error| error.to_string())?;
-            peers(&node).ok_or_else(|| format!("no graph for the assumption {id}"))
-        })
-        .collect()
+    let slots = carried
+        .as_array()
+        .ok_or("assumptions must be slot indices")?;
+    if slots.len() != expected.len() || !expected.windows(2).all(|pair| pair[0] < pair[1]) {
+        return Err("assumptions differ from the declaration-derived slots".to_owned());
+    }
+    for (slot, expected) in slots.iter().zip(expected) {
+        if slot.as_u64().and_then(|slot| usize::try_from(slot).ok()) != Some(*expected) {
+            return Err("assumptions differ from the declaration-derived slots".to_owned());
+        }
+    }
+    Ok(())
 }
 
 /// FSpec FR-322 "Scope": the structural form of the `component-guarantee`
 /// slot `key` of a `composition` item, whose node ids index `graph`, the
 /// graph of the package of the slot's component (`package`, `None` when the
 /// guarantee names no `components` entry). The check of the subject identity
-/// precedes the range check. `peers` holds the graph of each entry of the
-/// key's `assumptions`, in order ([`peer_graphs`] for the structural writer;
-/// the caller derives it from the declaration's own assumption set for a held
-/// key).
+/// precedes the range check. `assumptions` is the owning declaration's derived
+/// peer slot vector; those indices remain unchanged in either identity form.
 ///
 /// # Errors
 ///
 /// [`ComponentKeyRefusal`].
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
 pub fn component_key_structural(
     graph: &WireGraph,
     package: Option<&str>,
     key: &serde_json::Value,
-    peers: &[&WireGraph],
+    assumptions: &[usize],
 ) -> Result<serde_json::Value, ComponentKeyRefusal> {
     check_component_key_package(package, key)?;
-    let mut rest = key.clone();
-    let assumptions = rest.pointer_mut(ASSUMPTIONS).map(serde_json::Value::take);
-    let range = |at: &str, value: &serde_json::Value, graph: &WireGraph| {
-        let len = graph.keys().len();
-        match out_of_range_segment(value, len) {
-            Some((pointer, index)) => Err(ComponentKeyRefusal::IndexOutOfRange {
-                pointer: format!("{at}{pointer}"),
-                index,
-                len,
-            }),
-            None => Ok(()),
-        }
-    };
-    range("", &rest, graph)?;
-    let mut structural = graph
-        .structural_value(&rest)
-        .map_err(ComponentKeyRefusal::Unresolved)?;
-    if let Some(serde_json::Value::Array(ids)) = assumptions {
-        if ids.len() != peers.len() {
-            return Err(ComponentKeyRefusal::Unresolved(format!(
-                "{} assumptions for {} peer graphs",
-                ids.len(),
-                peers.len()
-            )));
-        }
-        let mut resolved = Vec::with_capacity(ids.len());
-        for (at, (id, peer)) in ids.iter().zip(peers).enumerate() {
-            range(&format!("{ASSUMPTIONS}/{at}"), id, peer)?;
-            resolved.push(
-                peer.structural_value(id)
-                    .map_err(ComponentKeyRefusal::Unresolved)?,
-            );
-        }
-        if let Some(slot) = structural.pointer_mut(ASSUMPTIONS) {
-            *slot = serde_json::Value::Array(resolved);
-        }
+    check_component_assumptions(key, assumptions).map_err(ComponentKeyRefusal::Unresolved)?;
+    let len = graph.keys().len();
+    if let Some((pointer, index)) = out_of_range_segment(key, len) {
+        return Err(ComponentKeyRefusal::IndexOutOfRange {
+            pointer,
+            index,
+            len,
+        });
     }
-    Ok(structural)
+    graph
+        .structural_value(key)
+        .map_err(ComponentKeyRefusal::Unresolved)
 }
 
 /// FSpec FR-322 "Scope": the document-held form of the `component-guarantee`
 /// key `key` (structural), its ids written against `graph`, the graph of the
-/// slot's component package. The ids of the subject's `assumptions` are the
-/// clauses of peer components, whose nodes `graph` does not hold: each is
-/// written against the matching entry of `peers` ([`peer_graphs`]).
+/// slot's component package. The subject's `assumptions` stay the owning
+/// declaration's derived peer slot indices, checked against `assumptions`.
 ///
 /// # Errors
 ///
 /// The message of the first id that has no held form.
+#[implements("FR-1044-AC-15", "FR-530-AC-10")]
 pub fn component_key_held(
     graph: &WireGraph,
     key: &serde_json::Value,
-    peers: &[&WireGraph],
+    assumptions: &[usize],
 ) -> Result<serde_json::Value, String> {
-    let mut rest = key.clone();
-    let assumptions = rest.pointer_mut(ASSUMPTIONS).map(serde_json::Value::take);
-    let mut held = graph.document_value(&rest)?;
-    if let Some(serde_json::Value::Array(ids)) = assumptions {
-        if ids.len() != peers.len() {
-            return Err(format!(
-                "{} assumptions for {} peer graphs",
-                ids.len(),
-                peers.len()
-            ));
-        }
-        let written = ids
-            .iter()
-            .zip(peers)
-            .map(|(id, peer)| peer.document_value(id))
-            .collect::<Result<Vec<_>, _>>()?;
-        if let Some(slot) = held.pointer_mut(ASSUMPTIONS) {
-            *slot = serde_json::Value::Array(written);
-        }
-    }
-    Ok(held)
+    check_component_assumptions(key, assumptions)?;
+    graph.document_value(key)
 }
 
 /// The pointer, in a `component-guarantee` key, of the subject's peer
@@ -1263,6 +1224,8 @@ const ASSUMPTIONS: &str = "/temporal/subject/assumptions";
 #[derive(Clone, Default)]
 pub struct WireGraph {
     keys: Vec<NodeKey>,
+    /// Each node's id with its operands resolved, in graph order.
+    resolved: Vec<Arc<CheckedNodeId>>,
     index: HashMap<NodeKey, u64>,
     slots: BTreeMap<CheckedNodeId, Option<usize>>,
     rows: Vec<Vec<CheckedOperandEntry>>,
@@ -1290,6 +1253,12 @@ enum IdentityView {
     Document,
 }
 
+/// `id` with each operand slot replaced by what `row` names: an index segment
+/// or a dependency position. The document view and
+/// [`WireGraph::with_operand_rows`] keep both forms, which the contract
+/// model's `resolve_held_id` refuses or never writes, so they stay on this
+/// reader until the contract-model resolver can keep dependency positions
+/// (QSL-3921); a key goes through `resolve_held_id`.
 fn resolve_slots(id: &mut CheckedNodeId, row: &[CheckedOperandEntry]) -> Result<(), WireIdError> {
     for segment in &mut id.path {
         if let CheckedNodePathSegment::Operand(slot) = segment {
@@ -1351,6 +1320,13 @@ impl WireGraph {
                 .ok_or(WireIdError::IndexOutOfRange { index, len })
         };
         let mut keys: Vec<Option<NodeKey>> = vec![None; len];
+        let pending_id = Arc::new(CheckedNodeId {
+            package: "".into(),
+            path: Vec::new(),
+            ordinal: 0,
+        });
+        let mut resolved: Vec<Arc<CheckedNodeId>> = vec![pending_id; len];
+        let mut cache = StructuralKeys::default();
         let mut open = vec![false; len];
         for root in 0..len {
             if keys[root].is_some() {
@@ -1373,11 +1349,12 @@ impl WireGraph {
                     stack.push((at, index_segments(ids[at]), 0));
                     continue;
                 }
-                let key = key_with(ids[node], &mut |index| {
-                    Ok(keys[position(index)?]
-                        .clone()
-                        .expect("every operand is resolved before its holder"))
-                })?;
+                // Every operand is resolved before its holder, so the keys the
+                // holder names are in `resolved`.
+                let held = resolve_held_id(ids[node], HeldIn::Document { keys: &resolved })
+                    .map_err(|refusal| held_error(ids[node], refusal, len, None))?;
+                let key = cache.key(&held)?;
+                resolved[node] = Arc::new(held);
                 keys[node] = Some(key);
                 open[node] = false;
                 stack.pop();
@@ -1391,6 +1368,7 @@ impl WireGraph {
             .collect();
         Ok(Self {
             keys,
+            resolved,
             index,
             slots: BTreeMap::new(),
             rows: Vec::new(),
@@ -1440,11 +1418,28 @@ impl WireGraph {
     ///
     /// Refuses a missing holder, an invalid slot or an invalid graph index.
     pub fn key_in_row(&self, holder: usize, id: &CheckedNodeId) -> Result<NodeKey, WireIdError> {
-        self.key(&self.resolved_in_row(holder, id)?)
+        if self.rows.is_empty() {
+            return self.key(id);
+        }
+        let row = self.rows.get(holder).ok_or(WireIdError::IndexOutOfRange {
+            index: holder as u64,
+            len: self.rows.len(),
+        })?;
+        let held = resolve_held_id(
+            id,
+            HeldIn::Node {
+                row,
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), Some(row)))?;
+        self.key_of_held(id, &held, Some(row))
     }
 
     /// `id`, held by the node at `holder`, with each operand slot replaced by
     /// what that node's row names: an index segment, or a dependency position.
+    /// The document view keeps the dependency position as written, which
+    /// `resolve_held_id` refuses (QSL-3921).
     fn resolved_in_row(
         &self,
         holder: usize,
@@ -1700,16 +1695,47 @@ impl WireGraph {
         if let Some(Some(position)) = self.slots.get(id) {
             return Ok(self.keys[*position].clone());
         }
-        key_with(id, &mut |index| {
-            usize::try_from(index)
-                .ok()
-                .and_then(|at| self.keys.get(at))
-                .cloned()
-                .ok_or(WireIdError::IndexOutOfRange {
-                    index,
-                    len: self.keys.len(),
-                })
-        })
+        let held = resolve_held_id(
+            id,
+            HeldIn::Document {
+                keys: &self.resolved,
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), None))?;
+        self.key_of_held(id, &held, None)
+    }
+
+    /// The key of `held`, `id` resolved. The operands the graph holds are
+    /// keyed already; seed them so only this id's own path is converted. `row`
+    /// is the holding node's operand row when `id` is node-held.
+    fn key_of_held(
+        &self,
+        id: &CheckedNodeId,
+        held: &CheckedNodeId,
+        row: Option<&[CheckedOperandEntry]>,
+    ) -> Result<NodeKey, WireIdError> {
+        let mut cache = StructuralKeys::default();
+        for (segment, key) in id.path.iter().zip(held.path.iter()) {
+            let at = match (segment, row) {
+                (CheckedNodePathSegment::Index(at), _) => Some(*at),
+                (CheckedNodePathSegment::Operand(slot), Some(row)) => usize::try_from(*slot)
+                    .ok()
+                    .and_then(|slot| row.get(slot))
+                    .and_then(|entry| match entry {
+                        CheckedOperandEntry::Node(index) => Some(*index),
+                        CheckedOperandEntry::Dependency(_) => None,
+                    }),
+                _ => None,
+            };
+            if let (Some(at), CheckedNodePathSegment::Node(operand)) = (at, key) {
+                if let Some(key) = usize::try_from(at).ok().and_then(|at| self.keys.get(at)) {
+                    cache
+                        .by_operand
+                        .insert(Arc::as_ptr(operand), (Arc::clone(operand), key.clone()));
+                }
+            }
+        }
+        cache.key(held)
     }
 
     /// The wire id of `key` in this document: its own path, each operand
@@ -1802,6 +1828,28 @@ mod tests {
         );
     }
 
+    /// An index segment of a node-held id is refused as not held there
+    /// (FSpec FR-322), with an in-range index too: `key_in_row` names the real
+    /// cause, not an out-of-range index.
+    #[test]
+    fn a_node_held_id_with_an_index_segment_is_not_held_here() {
+        let keys = chain(2);
+        let by_index = wire_ids(&keys);
+        let mut ids = by_index.clone();
+        ids[1].path.pop();
+        ids[1].path.push(CheckedNodePathSegment::Operand(0));
+        ids[2].path.pop();
+        ids[2].path.push(CheckedNodePathSegment::Operand(0));
+        let row = |index| vec![CheckedOperandEntry::Node(index)];
+        let graph = WireGraph::with_operand_rows(&ids, &[vec![], row(0), row(1)]).unwrap();
+        let slot = by_index[1].path.len() - 1;
+        assert_eq!(by_index[1].path[slot], CheckedNodePathSegment::Index(0));
+        assert_eq!(
+            graph.key_in_row(1, &by_index[1]).unwrap_err(),
+            WireIdError::NotHeldHere { slot }
+        );
+    }
+
     /// Current checked-package documents may already hold resolved node IDs
     /// and omit operand rows; byte and value readers interpret that form alike.
     #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-280")]
@@ -1855,6 +1903,7 @@ mod tests {
     fn wire_ids(keys: &[NodeKey]) -> Vec<CheckedNodeId> {
         let graph = WireGraph {
             keys: keys.to_vec(),
+            resolved: Vec::new(),
             slots: BTreeMap::new(),
             rows: Vec::new(),
             index: keys
@@ -1960,7 +2009,7 @@ mod tests {
             panic!("two operands");
         };
         assert!(Arc::ptr_eq(left, right));
-        assert_eq!(node_key(&id).unwrap(), pair);
+        assert_eq!(structural_key(&id).unwrap(), pair);
     }
 
     /// FR-322 "Dependency references": a declared id holds only strings.
@@ -2101,6 +2150,32 @@ mod tests {
                 node: 7,
             }
         );
+    }
+
+    /// The one structural-id conversion accepts name and node segments and
+    /// refuses every segment a holder resolves first.
+    #[test]
+    fn the_structural_key_accepts_names_and_nodes_only() {
+        let keys = chain(1);
+        let ids = wire_ids(&keys);
+        let structural = structural_id(&keys[1]);
+        assert_eq!(structural_key(&structural).unwrap(), keys[1]);
+        // The document-held form of the same node holds an index segment.
+        assert_eq!(
+            structural_key(&ids[1]).unwrap_err(),
+            WireIdError::NoGraph { index: 0 }
+        );
+        let mut operand = ids[1].clone();
+        operand.path.pop();
+        operand.path.push(CheckedNodePathSegment::Operand(3));
+        assert_eq!(
+            structural_key(&operand).unwrap_err(),
+            WireIdError::OperandSlot { slot: 3 }
+        );
+        assert!(matches!(
+            structural_key(&dependency_id()),
+            Err(WireIdError::DependencyPosition { node: 7, .. })
+        ));
     }
 
     /// The document view keeps a dependency position as the wire writes it.
@@ -2349,41 +2424,62 @@ mod tests {
             ))
         ));
     }
+}
 
-    /// FR-322 "Scope": a peer assumption id resolves in the graph of the
-    /// peer guarantee's component package, not the graph its own `package`
-    /// member names.
-    #[ix_trace_rs::trace("FSpec-TC-233", "FSpec-FR-322-AC-520")]
-    #[test]
-    fn a_peer_assumption_id_resolves_in_the_peer_components_graph() {
+#[cfg(test)]
+mod component_slot_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn assumed_key() -> (WireGraph, serde_json::Value) {
         let own = WireGraph::of_package_value(&serde_json::json!({"semantic_graph": {"nodes": [
             {"node_id": {"package": "a", "path": ["g"], "ordinal": 0}}
         ]}}))
         .expect("graph");
-        // The peer's clause is owned by a third package but sits in the
-        // peer component's graph, beside the node it names as operand.
-        let peer = WireGraph::of_package_value(&serde_json::json!({"semantic_graph": {"nodes": [
-            {"node_id": {"package": "third", "path": ["h"], "ordinal": 0}},
-            {"node_id": {"package": "third", "path": ["set", {"node": 0}], "ordinal": 0}}
-        ]}}))
-        .expect("graph");
         let structural = serde_json::json!({"claim": {"node":
             {"package": "a", "path": ["g"], "ordinal": 0}},
-            "temporal": {"subject": {"identity": "a using m", "assumptions": [
-                {"package": "third", "ordinal": 0, "path": ["set",
-                    {"package": "third", "path": ["h"], "ordinal": 0}]}]}}});
-        let held = component_key_held(&own, &structural, &[&peer]).expect("held");
+            "temporal": {"subject": {"identity": "a using m", "assumptions": [3, 7]}}});
+        (own, structural)
+    }
+
+    /// Slot indices survive either identity form and are checked against
+    /// the declaration's vector, independently of semantic graph size.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn assumption_slot_indices_preserve_the_declaration_binding() {
+        let (own, structural) = assumed_key();
+        let held = component_key_held(&own, &structural, &[3, 7]).expect("held");
         assert_eq!(
-            held["temporal"]["subject"]["assumptions"][0]["path"][1],
-            serde_json::json!({"node": 0})
+            held["temporal"]["subject"]["assumptions"],
+            serde_json::json!([3, 7])
         );
         assert_eq!(
-            component_key_structural(&own, Some("a"), &held, &[&peer]).expect("resolves"),
+            component_key_structural(&own, Some("a"), &held, &[3, 7]).expect("resolves"),
             structural
         );
-        // The graph of the id's own `package` member is no graph for it.
-        assert!(component_key_held(&own, &structural, &[&own]).is_err());
-        // A peer count that differs from the assumption count has no form.
+    }
+
+    /// Both conversion directions refuse another declaration's vector and
+    /// values outside the strictly ascending integer-slot representation.
+    #[trace("FR-530-AC-10", "FR-1044-AC-15")]
+    #[test]
+    fn malformed_assumption_slot_indices_are_refused() {
+        let (own, structural) = assumed_key();
+        assert!(component_key_held(&own, &structural, &[3, 8]).is_err());
         assert!(component_key_held(&own, &structural, &[]).is_err());
+        for malformed in [
+            serde_json::json!([7, 3]),
+            serde_json::json!([3, 3]),
+            serde_json::json!([-1, 7]),
+            serde_json::json!([3.0, 7]),
+            serde_json::json!(["3", 7]),
+            serde_json::json!(null),
+            serde_json::json!([{"package": "a", "path": ["g"], "ordinal": 0}, 7]),
+        ] {
+            let mut key = structural.clone();
+            key["temporal"]["subject"]["assumptions"] = malformed;
+            assert!(component_key_held(&own, &key, &[3, 7]).is_err());
+            assert!(component_key_structural(&own, Some("a"), &key, &[3, 7]).is_err());
+        }
     }
 }

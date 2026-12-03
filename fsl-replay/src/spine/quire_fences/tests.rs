@@ -31,7 +31,7 @@ struct Entry {
 fn account(clauses: &[(&str, &str)], crlf: bool) -> Entry {
     let mut text = ACCOUNT_PREFIX.to_owned();
     for (id, expression) in clauses {
-        text.push_str(&format!("### {id}\n\n```quire\n{expression}\n```\n\n"));
+        text.push_str(&format!("### {id}\n\n```filament\n{expression}\n```\n\n"));
     }
     if crlf {
         text = text.replace('\n', "\r\n");
@@ -161,6 +161,42 @@ fn accepted_and_refused_invariants_are_reported_in_order_deterministically() {
         run(&invalid, CheckLimits::default(), &cancelled),
         Err(fsl_foundation::diagnostic::StageFailure::Cancelled(_))
     ));
+}
+
+#[test]
+#[trace("FR-355-AC-10")]
+fn obsolete_only_and_mixed_clause_fences_refuse_the_whole_inventory() {
+    for language in [
+        "quire",
+        "fsl",
+        "Filament",
+        "QUIRE",
+        "",
+        "unknown",
+        "acme:",
+        ":tla",
+        "acme:tla:extra",
+    ] {
+        for mixed in [false, true] {
+            let mut artifact = account(&[("obsolete", "true")], false);
+            let text = String::from_utf8(artifact.bytes).expect("authored UTF-8");
+            let mut text = text.replace("```filament", &format!("```{language}"));
+            if mixed {
+                text.push_str("\n### current\n\n```filament\ntrue\n```\n");
+            }
+            artifact.bytes = text.into_bytes();
+            let error = run(
+                &inventory(artifact, None),
+                CheckLimits::default(),
+                &Cancel::new(),
+            )
+            .expect_err("an obsolete clause language prevents the whole report");
+            let fsl_foundation::diagnostic::StageFailure::Refused(cause) = error else {
+                panic!("obsolete language must be a typed refusal");
+            };
+            assert_eq!(cause.code(), fsl_foundation::Code::InvalidModelBinding);
+        }
+    }
 }
 
 #[test]
@@ -325,7 +361,7 @@ fn text_fences_are_ignored_and_unavailable_object_types_are_local_refusals() {
             .replace("object: entity", "object: gadget")
             .replace(
                 "## Invariants\n\n",
-                "## Invariants\n\n### unknown_type\n\n```quire\ntrue\n```\n\n",
+                "## Invariants\n\n### unknown_type\n\n```filament\ntrue\n```\n\n",
             )
             .into_bytes(),
     };

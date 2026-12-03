@@ -828,7 +828,7 @@ fn a_state_budget_of_one_settles_incomplete() {
     assert!(record.exact_probabilistic.is_none());
 }
 
-#[trace("TC-763", "FR-201", "FR-203-AC-2", "FR-282")]
+#[trace("TC-763", "FR-203-AC-2")]
 #[test]
 fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_evidence() {
     let world = World::new(&prob_world::link(CLAIMS));
@@ -884,7 +884,7 @@ fn cancellation_at_the_checker_acceptance_boundary_settles_incomplete_without_ev
     }
 }
 
-#[trace("TC-763", "FR-201", "FR-203-AC-2", "FR-282")]
+#[trace("TC-763", "FR-203-AC-2")]
 #[test]
 fn cancelling_after_the_solver_finishes_is_observed_by_the_independent_checker() {
     use std::cell::Cell;
@@ -1253,7 +1253,9 @@ fn the_bound_reference_is_part_of_the_product_key() {
         .expect("the claim has an over");
     let model = system
         .state_key(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("the owner encodes its initial state")
@@ -1554,7 +1556,10 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
     assert!(pre_read[5].is_null(), "unbounded monitor is null");
     assert!(pre_read[6].is_null(), "unbounded accumulator is null");
     let limits = world.request("Work", ModelCheckLimits::default()).limits;
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload_decl = system.input().probabilistic.workload("Even").unwrap();
     let returning = system.weighted_steps_with_cancel(&initial, workload_decl, &Cancel::new()).unwrap().unwrap().into_iter().find(|step| matches!(step.random.as_slice(), [filament_exact::Value::Integer(value)] if value == &Integer::from(1_i64))).unwrap();
     let TransitionId::Operation(transition) = returning.transition else {
@@ -1570,6 +1575,7 @@ fn undefined_replay_distinguishes_workload_repeated_keys_and_scheduler_choices()
         draw: Some(returning.random),
         post: returning.post,
         post_key: workload.path.initial_key.clone(),
+        resolved: None,
         elapsed: ratio(0, 1),
     };
     workload.path.paths[0].steps.insert(0, first);
@@ -1732,7 +1738,8 @@ fn undefined_replay_preserves_limits_and_cancellation_at_the_final_poll() {
                 expansion,
                 meter: &meter,
             },
-        );
+        )
+        .expect("the fixture native construction succeeds");
         assert!(
             matches!(
                 (budget, settled.value()),
@@ -1934,7 +1941,6 @@ fn undefined_replay_stops_at_decisions_with_matching_claim_keys() {
     );
 }
 
-#[trace("FR-201", "FR-202")]
 #[test]
 fn defined_always_items_keep_their_prior_unsupported_disposition() {
     let claims = "probabilistic True using ev on M over (c: M::Coin) under Even on origin { probability >= 0.5 [ always[0,0] holds(c.v = 0) ] }\n\
@@ -2074,7 +2080,9 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     let monitor_key = monitor.key(control).unwrap();
     let raw = system
         .state_key(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
@@ -2089,7 +2097,6 @@ fn external_always_initial_key(world: &World, system: &ModelSystem<'_>) -> Proba
     .unwrap()
 }
 
-#[trace("FR-201")]
 #[test]
 fn external_always_probability_certificate_remains_unsupported() {
     let world = external_always_world(">= 0.5");
@@ -2154,7 +2161,6 @@ fn external_always_probability_certificate_remains_unsupported() {
     ));
 }
 
-#[trace("FR-202")]
 #[test]
 fn external_always_path_set_remains_unsupported() {
     let world = external_always_world("<= 0.5");
@@ -2167,7 +2173,10 @@ fn external_always_path_set_remains_unsupported() {
         item: identity.clone(),
         binding: binding.map(|binding| binding.reference),
         instance: None,
-        initial: system.initial().remove(0),
+        initial: system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
         initial_key: key,
         scheduler: Vec::new(),
         paths: vec![fsl_replay::ProbabilityWitnessPath { steps: Vec::new() }],

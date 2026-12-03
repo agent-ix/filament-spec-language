@@ -5,9 +5,7 @@
 use base64::Engine as _;
 use fsl_eval::model_subject::RoleBinding;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_eval::simulation::protocol::{
-    send_record_json, transition_json, ProtocolSystem, Sc, StepKind,
-};
+use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -24,15 +22,28 @@ pub(crate) fn order_steps(kinds: &[StepKind]) -> Vec<Value> {
 }
 
 /// [`order_steps`] over `package`, which declares the protocol `Flow`.
-fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -> Vec<Value> {
+pub(crate) fn order_steps_over(
+    package: &fsl_package::CheckedPackage,
+    kinds: &[StepKind],
+) -> Vec<Value> {
+    order_steps_with_roles(package, &["Buyer", "Seller"], kinds)
+}
+
+/// [`order_steps_over`] with the static roles `roles` bound.
+fn order_steps_with_roles(
+    package: &fsl_package::CheckedPackage,
+    roles: &[&str],
+    kinds: &[StepKind],
+) -> Vec<Value> {
     let documents = crate::litmus::Documents::new();
     let mut subject = documents.subject(package, "Flow", &[]);
-    subject.roles = ["Buyer", "Seller"]
+    subject.roles = roles
+        .iter()
         .map(|role| RoleBinding {
-            role: role.to_owned(),
+            role: (*role).to_owned(),
             model: crate::litmus::PACKAGE.to_owned(),
         })
-        .to_vec();
+        .collect();
     let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
     let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
     let mut state = system
@@ -50,12 +61,14 @@ fn order_steps_over(package: &fsl_package::CheckedPackage, kinds: &[StepKind]) -
             .expect("the step is enabled");
         let key = system.canonical_state_key(&post).expect("the key encodes");
         let mut step = json!({
-            "transition": transition_json(&transition).expect("the identity is spelled"),
+            "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition)
+                .expect("the identity is spelled"),
             "post_state": {"key": base64::engine::general_purpose::URL_SAFE_NO_PAD
                 .encode(key.as_bytes())},
         });
         if let Some(record) = transition.send_record() {
-            step["send_record"] = send_record_json(record).expect("the record is spelled");
+            step["send_record"] = fsl_replay::shared_wire::protocol_send_record_wire(record)
+                .expect("the record is spelled");
         }
         steps.push(step);
         state = post;
@@ -67,6 +80,70 @@ pub(crate) fn trace_document(identity: &str, steps: &[Value]) -> Value {
     json!({"format": "filament.protocol-trace/v1",
         "identity": {"authority": "test", "identity": identity},
         "prefix": steps})
+}
+
+/// FR-286-AC-41: a supplied step that holds an object reference in the
+/// engine's text spelling is not refused at read; it is stale at its position
+/// and the item settles `declined` `invalid-input`, `invalid-value` there.
+#[trace("TC-2066", "FR-286-AC-41")]
+#[test]
+fn a_supplied_step_holding_the_engine_text_is_stale_at_its_position() {
+    fn engine_text(value: &mut Value) -> bool {
+        match value {
+            Value::Object(members) => {
+                if members.get("type") == Some(&json!("reference")) {
+                    let hex = members["identity"].as_str().expect("identity").to_owned();
+                    let bytes: Vec<u8> = (0..hex.len())
+                        .step_by(2)
+                        .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).expect("hex"))
+                        .collect();
+                    members["identity"] = json!(String::from_utf8(bytes).expect("utf-8 key"));
+                    return true;
+                }
+                members.values_mut().any(engine_text)
+            }
+            Value::Array(elements) => elements.iter_mut().any(engine_text),
+            _ => false,
+        }
+    }
+    let body = order_protocol(true).replace(
+        "role Buyer on M::Cell;",
+        "role Buyer each M::Cell from cells max 2 lifetime workflow;",
+    );
+    let package = crate::litmus::package_called("analyze-unit", &body);
+    let steps = order_steps_with_roles(
+        &package,
+        &["Seller"],
+        &[
+            StepKind::Spawn,
+            StepKind::Send,
+            StepKind::Receive,
+            StepKind::Finish,
+        ],
+    );
+    let mut changed = steps.clone();
+    let position = changed
+        .iter_mut()
+        .position(engine_text)
+        .expect("a step of the replicated order protocol holds an object reference");
+    let item = replay_item_over(
+        "engine-text",
+        &body,
+        &trace_document("engine-text", &changed),
+    )
+    .item(0);
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["cause"], "invalid-value",
+        "{item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["position"], position,
+        "{item}"
+    );
+    let good = replay_item_over("hex-text", &body, &trace_document("hex-text", &steps)).item(0);
+    assert_eq!(label(&good), "proved", "{good}");
 }
 
 /// The analyze outcome of one `finite-replay` item over the order protocol
@@ -495,7 +572,7 @@ fn replay_item_over(identity: &str, body: &str, trace: &Value) -> crate::analyze
 /// The order fixture requiring the temporal clauses `clauses`, each a
 /// `(name, formula)` over `k: M::Core` under the infinite-trace profile,
 /// in `requires` order.
-fn order_requiring(clauses: &[(&str, &str)]) -> String {
+pub(crate) fn order_requiring(clauses: &[(&str, &str)]) -> String {
     let mut declarations = String::new();
     let mut requirements = String::new();
     for (name, formula) in clauses {
@@ -567,7 +644,7 @@ fn a_claim_with_a_formula_is_decided_over_the_replayed_behaviour() {
 /// the `receive` constraint over a capture equal to 0: Linked admits the
 /// call, and the body's `6 mod x` is undefined at run time, so the
 /// constraint has no value at the state after the send.
-fn undefined_receive_unit() -> String {
+pub(crate) fn undefined_receive_unit() -> String {
     format!(
         "function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{}",
         order_protocol(true)
@@ -586,7 +663,7 @@ fn undefined_receive_unit() -> String {
 
 /// The in-process `finite-replay` item over the Kernel-checked `body` and
 /// the trace document `trace`: the settled outcome items.
-fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> {
+pub(crate) fn kernel_replay_items(body: &str, identity: &str, trace: &Value) -> Vec<Value> {
     kernel_replay_items_without(body, identity, trace, None)
 }
 
@@ -688,6 +765,12 @@ fn kernel_replay_items_without(
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
+            invocation: Some(fsl_foundation::witness::InvocationDocumentRef {
+                authority: "test".to_owned(),
+                identity: "analyze".to_owned(),
+                revision_namespace: "test".to_owned(),
+                revision: "1".to_owned(),
+            }),
         },
         &crate::analyze_cli_support::Fr290,
         &filament_exact::Cancel::new(),

@@ -664,9 +664,9 @@ fn assert_process_missing_event_refusal(document: &Value, reference: &str) {
     assert_eq!(actual_member, &member("TypeDefinition.steps[1].emits[0]"));
 }
 
-/// FR-506-AC-1: `normalize.record` is charged once per declared type, field,
-/// operation, parameter, result and frame entry, so a package's count is its
-/// intake records plus its parameters, results and frame entries.
+/// FR-506-AC-1: `normalize.record` is charged once per declaration record
+/// intake builds from a domain-package IR node. Nested operation parameters,
+/// results, frame entries and variant cases are not separate records.
 fn assert_record_charge_count(meter: &NormalizationMeter, expected: usize) {
     assert_eq!(
         meter
@@ -819,7 +819,7 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
         .filter_map(|record| match record {
             DomainPackageRecord::Clause(clause)
                 if clause.owner == machine.key
-                    && clause.language == "quire"
+                    && clause.language == "filament"
                     && !guards.contains(&clause.key.node) =>
             {
                 Some(clause.key.node.clone())
@@ -1059,7 +1059,7 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         type_named_mut(document, "Money")["clauses"] =
             json!([clause("Money", "NonNegative", "self.amount_minor >= 0")]);
     });
-    let package = read_k2(&invariant_document).expect("quire clause is admitted");
+    let package = read_k2(&invariant_document).expect("Filament clause is admitted");
     let invariant_key = filament_checked::key::DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("Money/NonNegative"),

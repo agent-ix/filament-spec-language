@@ -1113,12 +1113,12 @@ fn function_claim_reports_missing_first_parameter_before_population_conflict() {
     };
 
     let report = run_clause(request).unwrap();
-    let refusal = match report.disposition {
+    let refusal = match &report.disposition {
         ClauseDisposition::ArgumentRefusal(refusal) => refusal,
         other => panic!("expected a missing-parameter refusal, got {other:?}"),
     };
     assert!(
-        matches!(*refusal, fsl_replay::spine::RunRefusal::UnboundParameter { ref parameter } if parameter == "flag"),
+        matches!(refusal.as_ref(), fsl_replay::spine::RunRefusal::UnboundParameter { ref parameter } if parameter == "flag"),
         "{refusal:?}"
     );
 }
@@ -1173,12 +1173,12 @@ fn function_claim_reports_missing_last_parameter_before_population_conflict() {
     };
 
     let report = run_clause(request).unwrap();
-    let refusal = match report.disposition {
+    let refusal = match &report.disposition {
         ClauseDisposition::ArgumentRefusal(refusal) => refusal,
         other => panic!("expected a missing-parameter refusal, got {other:?}"),
     };
     assert!(
-        matches!(*refusal, fsl_replay::spine::RunRefusal::UnboundParameter { ref parameter } if parameter == "flag"),
+        matches!(refusal.as_ref(), fsl_replay::spine::RunRefusal::UnboundParameter { ref parameter } if parameter == "flag"),
         "{refusal:?}"
     );
 }

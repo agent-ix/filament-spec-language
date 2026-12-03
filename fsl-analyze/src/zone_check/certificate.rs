@@ -17,10 +17,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::Integer;
 use fsl_replay::{
-    CertEdge, CertNode, CertificateItem, Components, DivergenceWitness, DivergentTarget, LuBounds,
-    NonZeno, SilentMove, StateGraphCertificateForm, StateGraphPart, Zone, ZoneCertificate,
+    CertEdge, CertNode, Components, DivergenceWitness, DivergentTarget, LuBounds, NonZeno,
+    SilentMove, StateGraphCertificateForm, StateGraphPart, Zone, ZoneCertificate,
 };
-use fsl_route::deadlock::{ItemObligation, ObligationKind};
+use fsl_route::deadlock::ItemObligation;
 use num_bigint::BigInt;
 
 #[cfg(test)]
@@ -34,30 +34,6 @@ mod false_claim_tests;
 use super::divergence::{EscapeTarget, EscapeWitness, Move};
 use super::search::{Halt, Run, SymbolicEdge, TimedStateGraph};
 use super::{Bound, Dbm, ZoneCheckRefusal};
-
-/// The item `obligation` names, as FR-245's checker compares it with the
-/// recompiled item: its argument `item_of` for an EN-6 certificate.
-pub fn certificate_item<S>(obligation: &ItemObligation<S>) -> CertificateItem<'_> {
-    match &obligation.kind {
-        ObligationKind::Authored(occurrence) => CertificateItem::Clause(occurrence),
-        ObligationKind::StateGraphAuthored(occurrence) => CertificateItem::StateGraph(occurrence),
-        ObligationKind::DeadlockFreedom => CertificateItem::DeadlockFreedom,
-        ObligationKind::TimeLockFreedom => CertificateItem::TimeLockFreedom,
-        ObligationKind::Refinement {
-            occurrence,
-            abstract_initial,
-        } => CertificateItem::Refinement {
-            occurrence,
-            abstract_initial,
-        },
-        // A protocol subject is never timed, so EN-6 decides neither.
-        ObligationKind::ProtocolAuthored { .. }
-        | ObligationKind::ProtocolDeadlockFreedom { .. }
-        | ObligationKind::RaceFreedom { .. } => CertificateItem::Other,
-        ObligationKind::ProtocolLoopInvariant { .. }
-        | ObligationKind::ProtocolLoopTermination { .. } => CertificateItem::Other,
-    }
-}
 
 /// A certificate before it names the obligation it proves.
 #[derive(Clone, Debug)]

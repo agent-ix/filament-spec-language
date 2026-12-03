@@ -22,6 +22,7 @@ use fsl_semantics::check::wire_id::{
 use fsl_semantics::check::{
     CompositionGraphRefusal, CompositionRule, PackageClauseForm, PackagePropertyRefusal,
 };
+use ix_trace_rs::implements;
 
 use super::composition_graph::{composition_cycle_rows, CompositionCycleRefusal, CompositionEdge};
 use super::declaration::{
@@ -550,6 +551,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
     /// # Errors
     /// Original view, witness, form, property and native refusals; no missing
     /// package fact is replaced by a source declaration or an empty fact set.
+    #[implements("FSpec-FR-491-AC-9")]
     pub fn from_view(
         root: &'a BarePackage<'p>,
         view: &CompositionView<'p>,
@@ -812,7 +814,6 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
             }
         }
         for (position, &at) in guarantees.iter().enumerate() {
-            let mut assumption_nodes = Vec::new();
             let mut peers = Vec::new();
             if rule == CompositionRule::AssumeGuarantee {
                 for premise in &premises {
@@ -837,11 +838,6 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                             work.room(&mut peers)?;
                             peers.push(peer_position);
                         }
-                        insert_node(
-                            &mut assumption_nodes,
-                            &result.clauses[known].node,
-                            &mut work,
-                        )?;
                     }
                 }
             }
@@ -857,6 +853,13 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                     next -= 1;
                 }
             }
+            let mut assumption_indices = Vec::new();
+            for &peer in &peers {
+                work.visit()?;
+                work.room(&mut assumption_indices)?;
+                assumption_indices
+                    .push(u64::try_from(peer).map_err(|_| PackageCompositionRefusal::Member)?);
+            }
             let clause = &result.clauses[at];
             let form = clause
                 .form
@@ -870,7 +873,7 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
                     claim: OccurrenceKey::new(clause.node.clone(), Origin::new(Role::new(role), 0)),
                     kind: ClaimKind::TemporalSatisfaction,
                     subject_identity: &clause.subject,
-                    assumptions: &assumption_nodes,
+                    assumptions: &assumption_indices,
                     fairness,
                     stutter_closure: clause.property == Some(PropertyForm::Liveness),
                     correspondence: None,
@@ -1055,30 +1058,6 @@ impl<'a, 'p> PackageComposition<'a, 'p> {
         Ok(result)
     }
 }
-fn insert_node(
-    nodes: &mut Vec<NodeKey>,
-    node: &NodeKey,
-    work: &mut Work<'_>,
-) -> Result<(), PackageCompositionRefusal> {
-    let mut at = 0;
-    while let Some(known) = nodes.get(at) {
-        work.visit()?;
-        match known.cmp(node) {
-            std::cmp::Ordering::Equal => return Ok(()),
-            std::cmp::Ordering::Greater => break,
-            std::cmp::Ordering::Less => at += 1,
-        }
-    }
-    work.room(nodes)?;
-    nodes.push(node.clone());
-    let mut next = nodes.len() - 1;
-    while next > at {
-        work.visit()?;
-        nodes.swap(next - 1, next);
-        next -= 1;
-    }
-    Ok(())
-}
 fn supplied(
     context: &fsl_package::CompositionModelContext<'_>,
     supply: &filament_contract_model::CheckedFairnessSupply,
@@ -1165,6 +1144,29 @@ mod tests {
         assert_eq!(projected.node(), source.node());
         assert_eq!(projected.rule(), source.rule());
         assert_eq!(projected.assumptions(), source.item().assumptions);
+        let source_declaration =
+            super::super::PlannerDeclaration::from_package(&fixture.source, source.node())
+                .expect("the source declaration derives the same keys");
+        let source_keys = source_declaration
+            .slots
+            .iter()
+            .filter_map(|slot| match &slot.key {
+                super::super::SlotKey::Item(item) => Some(item.clone()),
+                super::super::SlotKey::Local(_) => None,
+            })
+            .collect::<Vec<_>>();
+        let admitted_keys = projected
+            .slots()
+            .iter()
+            .filter_map(|slot| match &slot.derived.key {
+                super::super::SlotKey::Item(item) => Some(item.clone()),
+                super::super::SlotKey::Local(_) => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            admitted_keys, source_keys,
+            "both producer routes share item identity"
+        );
         for actual in projected.clauses() {
             let expected = source
                 .clauses()

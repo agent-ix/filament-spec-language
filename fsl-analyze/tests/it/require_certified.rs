@@ -293,12 +293,10 @@ fn assurance_profile_transfer(
         .replace("post Inc", "post SpecInc");
     let clause = crate::counter::clause_text("SpecBounded", "", "always holds(c.value <= 3)")
         .replace("M::", "Spec::");
-    let refinement = format!(
-        "refinement Same using t0 abstract Spec concrete M {{\n\
+    let refinement = "refinement Same using t0 abstract Spec concrete M {\n\
          population Spec::counters from M::counters;\n\
-         object Spec::Counter from M::Counter {{ value = self.value; }}\n\
-         step M::Counter::inc -> Spec::Counter::inc(self);\n}}\n"
-    );
+         object Spec::Counter from M::Counter { value = self.value; }\n\
+         step M::Counter::inc -> Spec::Counter::inc(self);\n}\n";
     let body = format!("{}{}{}", contract, clause, refinement);
     let unit = crate::counter::unit_text(&body).replacen(
         "model M = \"test/counter\";\n",
@@ -350,7 +348,7 @@ fn assurance_profile_transfer(
         "request": {
             "request_index": 0,
             "kind": "temporal-satisfaction",
-            "claim": {"node": {"ordinal": 0, "package": "analyze-unit", "path": ["Same"]},
+            "claim": {"node": {"ordinal": 0, "package": "analyze-unit", "path": ["relation", "refinement", "Same"]},
                 "occurrence": {"ordinal": 0, "role": "declaration"}},
             "extent": {"classification": "unbounded"},
             "temporal": {"fairness": [], "item_kind": "refinement", "subject": {

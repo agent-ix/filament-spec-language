@@ -153,6 +153,53 @@ struct FairAction<'a> {
     kind: FairnessKind,
 }
 
+/// Authenticated source-region enabledness and actual operation occurrences.
+/// A neutral dispatch has no enabledness reading; it is never "disabled".
+pub(crate) struct SourceFairObligation {
+    pub(crate) kind: FairnessKind,
+    pub(crate) enabled: Vec<Option<bool>>,
+    pub(crate) fired: Vec<Vec<bool>>,
+}
+
+/// Refine the original timed source through the same fairness kernel as the
+/// position product. Identities and inside-delay enabledness are resolved by
+/// the source owner, before any component restriction is considered.
+#[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-924-AC-10")]
+pub(crate) fn source_fair_components_with_meter(
+    product: &ProbProduct,
+    obligations: &[SourceFairObligation],
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<Vec<Vec<usize>>, FairProductError> {
+    let graph = Graph::new(product)?;
+    for obligation in obligations {
+        if obligation.enabled.len() != product.states.len()
+            || obligation.fired.len() != product.states.len()
+            || obligation
+                .fired
+                .iter()
+                .zip(&graph.choices)
+                .any(|(labels, choices)| labels.len() != choices.len())
+        {
+            return Err(FairProductError::InvalidForm);
+        }
+    }
+    Ok(
+        fair_components_by(product, &graph, &graph, &[], Some(obligations), &mut || {
+            charge_refinement_work(meter, cancel)
+        })?
+        .into_iter()
+        .map(|component| {
+            component
+                .states
+                .into_iter()
+                .map(ProbStateId::index)
+                .collect()
+        })
+        .collect(),
+    )
+}
+
 /// Decompose an MDP into maximal fair end components by the FR-200 refinement.
 ///
 /// A whole-operation constraint covers all identities with the resolved
@@ -209,6 +256,19 @@ fn fair_components(
     fairness: &[FairnessConstraint],
     work: &mut impl FnMut() -> Result<(), UnboundedError>,
 ) -> Result<Vec<FairEndComponent>, FairProductError> {
+    fair_components_by(product, graph, enabled_graph, fairness, None, work)
+}
+
+#[implements("FR-200-AC-2", "FR-200-AC-5", "FR-200-AC-11", "FR-1041-AC-6")]
+#[implements("FR-924-AC-10")]
+fn fair_components_by(
+    product: &ProbProduct,
+    graph: &Graph<'_>,
+    enabled_graph: &Graph<'_>,
+    fairness: &[FairnessConstraint],
+    source: Option<&[SourceFairObligation]>,
+    work: &mut impl FnMut() -> Result<(), UnboundedError>,
+) -> Result<Vec<FairEndComponent>, FairProductError> {
     let actions = fairness_actions(product, fairness)?;
 
     let mut pending = VecDeque::from(maximal_end_components_from_with_work(
@@ -222,21 +282,36 @@ fn fair_components(
         let candidate = states.iter().copied().collect::<BTreeSet<_>>();
         let mut split = None;
         let mut discarded = false;
-        for fairness_action in &actions {
+        for index in 0..source.map_or(actions.len(), <[SourceFairObligation]>::len) {
             work()?;
+            let source = source.map(|obligations| &obligations[index]);
+            let fairness_action = actions.get(index);
+            let kind = source.map_or_else(
+                || fairness_action.expect("legacy obligation").kind,
+                |source| source.kind,
+            );
             let mut enabled = Vec::new();
             let mut any_enabled = false;
             let mut all_enabled = true;
             for state in candidate.iter().copied() {
                 work()?;
-                if is_row_dispatch_state(product, state) {
-                    continue;
-                }
-                let mut at_state = false;
-                for choice in &enabled_graph.choices[state] {
-                    work()?;
-                    at_state |= choice_matches(choice, fairness_action);
-                }
+                let at_state = if let Some(source) = source {
+                    let Some(enabled) = source.enabled[state] else {
+                        continue;
+                    };
+                    enabled
+                } else {
+                    if is_row_dispatch_state(product, state) {
+                        continue;
+                    }
+                    let mut enabled = false;
+                    for choice in &enabled_graph.choices[state] {
+                        work()?;
+                        enabled |=
+                            choice_matches(choice, fairness_action.expect("legacy obligation"));
+                    }
+                    enabled
+                };
                 any_enabled |= at_state;
                 all_enabled &= at_state;
                 enabled.push((state, at_state));
@@ -244,9 +319,13 @@ fn fair_components(
             let mut taken = false;
             for state in candidate.iter().copied() {
                 work()?;
-                for choice in &graph.choices[state] {
+                for (choice_index, choice) in graph.choices[state].iter().enumerate() {
                     work()?;
-                    if !choice_matches(choice, fairness_action) {
+                    let matches = source.map_or_else(
+                        || choice_matches(choice, fairness_action.expect("legacy obligation")),
+                        |source| source.fired[state][choice_index],
+                    );
+                    if !matches {
                         continue;
                     }
                     let mut internal = true;
@@ -266,7 +345,7 @@ fn fair_components(
             if taken {
                 continue;
             }
-            match fairness_action.kind {
+            match kind {
                 FairnessKind::Weak if !enabled.is_empty() && all_enabled => {
                     discarded = true;
                     break;

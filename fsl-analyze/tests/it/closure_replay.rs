@@ -65,7 +65,10 @@ fn key_of(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
 /// `(operation, value reached)` move, and the key of the state they end at.
 fn walk(fixture: &Fixture, moves: &[(&str, i64)]) -> (Vec<ModelStep>, StateKey) {
     let system = system(fixture);
-    let mut current = system.initial()[0].clone();
+    let mut current = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut steps = Vec::new();
     for (operation, reached) in moves {
         let text = system
@@ -517,7 +520,8 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
         &fixture.certificate_request(&undefined, UNLIMITED),
         &Cancel::new(),
         |found| replay_entry(&fixture, found.clone(), &undefined, true),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             &settled.value,
@@ -536,7 +540,7 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
 /// the written lasso, on which the stutter-sensitive clause is true, settles
 /// `inconclusive`, `ReplayParity` by `Verdicts`, never `reproduced`. The
 /// mixed form itself is no closure lasso and refuses placement.
-#[trace("TC-523", "FR-128-AC-13", "FR-364-AC-29")]
+#[trace("TC-523", "FR-128-AC-13", "FSpec-FR-364-AC-29")]
 #[test]
 fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
     let clause = "(always (holds(c.value = 1) implies not once[1,1] holds(c.value = 1))) \

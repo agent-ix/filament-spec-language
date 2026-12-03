@@ -281,6 +281,8 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     let concrete = world.concrete_request(UNLIMITED);
     let outcome = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: subject(world),
             abstract_package: world.package(),
@@ -311,7 +313,8 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         &outcome.safety,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
-            concrete: concrete.clone(),
+            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                .expect("the concrete input names its package"),
             refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: vec![initial.clone()].into(),
         },
@@ -325,6 +328,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             )
         },
     )
+    .expect("the fixture native construction succeeds")
     .value
 }
 

@@ -52,8 +52,8 @@ pub use cross_check::{
 pub use plugin::{read_plugin_cause_kind, FslOnlyCause, PluginResultRefusal, ValueFault};
 pub(crate) use plugin_read::{child, first_undefined, name_order};
 pub use plugin_read::{
-    read_first_party_solver_basis, read_plugin_assignments, read_plugin_basis,
-    read_plugin_certification, read_plugin_hybrid_counterexample,
+    read_assignment_counterexample, read_first_party_solver_basis, read_plugin_assignments,
+    read_plugin_basis, read_plugin_certification, read_plugin_hybrid_counterexample,
     read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause,
     read_plugin_inconclusive_cause_over,
 };
@@ -194,6 +194,179 @@ pub enum ProofBasis {
         /// Each applied reduction, in the order symmetry, partial-order.
         reductions: Vec<AppliedReduction>,
     },
+}
+
+impl ProofBasis {
+    /// Construct the exact basis from the checker's accepted native values and
+    /// original covered binding/instance rows. Rejected checks yield no basis.
+    #[implements("FR-203-AC-8", "FR-125-AC-9")]
+    pub fn from_exact_probability(
+        check: &crate::ExactProbabilityCertificateCheck,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        if matches!(
+            check,
+            crate::ExactProbabilityCertificateCheck::AcceptedVacuous(_)
+                | crate::ExactProbabilityCertificateCheck::AcceptedInfinite(_)
+        ) {
+            return Some(Self::Exhaustive);
+        }
+        let crate::ExactProbabilityCertificateCheck::Accepted(accepted) = check else {
+            return None;
+        };
+        let value = ExactRational::new(accepted.value().clone());
+        let entries = match accepted.initial_values() {
+            Some(coverage) => {
+                if coverage.is_empty()
+                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
+                    || coverage
+                        .windows(2)
+                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
+                {
+                    return None;
+                }
+                let entries = coverage
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(position, (initial, value))| {
+                        value.as_ref().map(|value| ExactEntry {
+                            initial: *initial,
+                            binding: accepted
+                                .initial_bindings()
+                                .and_then(|bindings| bindings.get(position))
+                                .cloned()
+                                .flatten(),
+                            instance: accepted
+                                .initial_instances()
+                                .and_then(|instances| instances.get(position))
+                                .cloned()
+                                .flatten(),
+                            value: ExactOrBounds::Exact {
+                                value: ExactRational::new(value.clone()),
+                            },
+                            extremum,
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                if entries.is_empty() {
+                    return None;
+                }
+                entries
+            }
+            None => vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Exact {
+                    value: value.clone(),
+                },
+                extremum,
+            }],
+        };
+        if !accepted.initial_entries_match(&entries) {
+            return None;
+        }
+        Some(Self::ExactValue {
+            value,
+            entries,
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a complete interval from accepted opposite-side documents.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    pub fn from_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        counterpart: &crate::ExactProbabilityCertificateCheck,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+            return None;
+        };
+        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
+            return None;
+        }
+        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
+            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
+            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
+            _ => return None,
+        };
+        let side_kind = match claim.side() {
+            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
+            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
+        };
+        if claim.bound()? != side_kind || lower.value() > upper.value() {
+            return None;
+        }
+        let (lower_value, upper_value) = (
+            ExactRational::new(lower.value().clone()),
+            ExactBound::Finite(ExactRational::new(upper.value().clone())),
+        );
+        Some(Self::ValueBounds {
+            lower: lower_value.clone(),
+            upper: upper_value.clone(),
+            method,
+            exploration: BoundsExploration::Complete,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower: lower_value,
+                    upper: upper_value,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
+
+    /// Construct a partial interval from an accepted lower document and the
+    /// objective's original least upper bound.
+    #[implements("FR-1042-AC-11", "FR-125-AC-9")]
+    pub fn from_partial_probability_bounds(
+        claim: &crate::ExactProbabilityCertificateCheck,
+        upper: ExactBound,
+        method: BoundsMethod,
+        extremum: Option<Extremum>,
+        binding: Option<ObjectReference>,
+    ) -> Option<Self> {
+        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
+        let Accepted(claim) = claim else {
+            return None;
+        };
+        if claim.bound()? != SubsystemBoundKind::Lower {
+            return None;
+        }
+        if let ExactBound::Finite(upper) = &upper {
+            if claim.value() > upper.value() {
+                return None;
+            }
+        }
+        let lower = ExactRational::new(claim.value().clone());
+        let entry_upper = upper.clone();
+        Some(Self::ValueBounds {
+            lower: lower.clone(),
+            upper,
+            method,
+            exploration: BoundsExploration::Partial,
+            entries: vec![ExactEntry {
+                initial: 0,
+                binding,
+                instance: None,
+                value: ExactOrBounds::Bounds {
+                    lower,
+                    upper: entry_upper,
+                },
+                extremum,
+            }],
+            reductions: Vec::new(),
+        })
+    }
 }
 
 /// The extremum an exact probabilistic item computes over scheduler choices.
@@ -537,6 +710,8 @@ impl SettlementBasis {
 /// FR-331's reason a run has no completed result.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum IncompleteCause {
+    /// A family-specific semantic cause reported an incomplete result.
+    FamilySemanticIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -591,6 +766,7 @@ impl IncompleteCause {
     #[implements("FSpec-FR-331-AC-74")]
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::FamilySemanticIncomplete(_) => "family-semantic-incomplete",
             Self::TimedOut => "timed-out",
             Self::Cancelled { .. } => "cancelled",
             Self::ResourceExhausted | Self::LimitReached { .. } => "limit-reached",
@@ -598,6 +774,31 @@ impl IncompleteCause {
             Self::IdleTailUndecided(_) => crate::statistical::IdleTailUndecided::CAUSE,
             Self::RouteUnavailableRegionMdp => "route-unavailable",
             Self::UnresolvedDynamics | Self::CertificateUnchecked => "bounded-search-incomplete",
+        }
+    }
+
+    /// Bytes this cause adds beyond its fixed-size terminal value.
+    #[implements("FR-069-AC-4")]
+    fn measured_bytes(&self) -> usize {
+        match self {
+            Self::FamilySemanticIncomplete(cause) => cause
+                .code
+                .len()
+                .saturating_add(cause.cause.len())
+                .saturating_add(cause.fields.as_ref().map_or(0, |fields| {
+                    fields.iter().fold(0usize, |bytes, (key, value)| {
+                        bytes.saturating_add(key.len()).saturating_add(value.len())
+                    })
+                })),
+            Self::TimedOut
+            | Self::Cancelled { .. }
+            | Self::ResourceExhausted
+            | Self::LimitReached { .. }
+            | Self::UnresolvedDynamics
+            | Self::CertificateUnchecked
+            | Self::RouteUnavailableRegionMdp
+            | Self::PrecisionBudget { .. }
+            | Self::IdleTailUndecided(_) => 0,
         }
     }
 }
@@ -723,10 +924,11 @@ pub enum UnavailabilityCause {
         /// The scaled total.
         total: Integer,
     },
-    /// A free delay raced in a timed statistical sample (FR-254).
+    /// A free delay is not stochastic for an exact EN-5 claim or races in a
+    /// timed statistical sample.
     NotStochastic {
-        /// The canonical timed-state key.
-        state: fsl_eval::simulation::StateKey,
+        /// The canonical timed-state or exact digital product key.
+        state: NotStochasticState,
         /// The typed transition identity whose delay is free.
         identity: filament_semantic_value::model_transition::ModelTransition,
     },
@@ -773,9 +975,27 @@ pub enum UnavailabilityCause {
         /// The reason.
         reason: crate::contract_check::ContractCheckUnsupported,
     },
+    /// FSpec FR-485-AC-20: an operation-contract item reads the populations
+    /// of a second model, which the state record does not carry.
+    ContractCrossModelState {
+        /// The claim form.
+        form: crate::contract_check::ContractForm,
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
+        models: Vec<String>,
+    },
     /// ADR-036 PA-21 (FSL FR-575): a protocol analysis met a construct
     /// outside the `bounded-static` profile, spelled by its slug.
     ProtocolAnalysis(crate::protocol_analysis::UnsupportedCause),
+}
+
+/// The state key carried by the existing `not-stochastic` cause.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NotStochasticState {
+    /// FR-254's canonical timed model-state key.
+    Model(fsl_eval::simulation::StateKey),
+    /// FR-203-AC-17's canonical EN-5 digital product key.
+    Product(crate::ProbabilityProductKey),
 }
 
 /// One wire failure in FR-220's `WeakAccessShape.failures` list.
@@ -869,7 +1089,9 @@ impl UnavailabilityCause {
             Self::ZeroDelayCycle { .. } => "zero-delay-cycle",
             Self::TimedFormShape { .. } => "timed-form-shape",
             Self::PunctualInterval { .. } => "punctual-interval",
-            Self::ValueCheck { .. } | Self::ContractCheck { .. } => {
+            Self::ValueCheck { .. }
+            | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. } => {
                 NegotiationOutcome::UnsupportedRequestedCapability
                     .code()
                     .cause()
@@ -905,6 +1127,7 @@ impl UnavailabilityCause {
             | Self::StatisticalRequest(_)
             | Self::ValueCheck { .. }
             | Self::ContractCheck { .. }
+            | Self::ContractCrossModelState { .. }
             | Self::ProtocolAnalysis(_) => Some("unsupported_projection"),
         }
     }
@@ -930,6 +1153,7 @@ impl UnavailabilityCause {
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::Pending
             | TemporalOutcome::Incomplete(_)
+            | TemporalOutcome::FamilyIncomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => None,
         }
     }
@@ -981,6 +1205,16 @@ pub enum InconclusiveCause {
     UndecidedSuccessor,
     /// The subject supplies no initial state.
     NoInitialState,
+    /// FR-126-AC-33: inexact fingerprint exploration completed without a
+    /// candidate, so this collision-risk bound cannot establish a proof.
+    FingerprintCollisionBound {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
+    },
     /// A liveness lasso exists only after memory-origin fairness constraints
     /// are omitted. It is diagnostic evidence, never a refutation or proof.
     RefutedIgnoringConstraints,
@@ -1044,6 +1278,17 @@ pub enum InconclusiveCause {
         setting: &'static str,
         /// The original numeric byte bound and full attempted input size.
         exceeded: crate::BoundExceeded,
+    },
+    /// A replay re-read stopped at a stage limit other than
+    /// `replay.input_bytes` (an `i2.*` reader or native-join limit): the
+    /// refusal's code, and the limit itself, which names its setting, its
+    /// configured bound and the count the refused charge would have reached
+    /// (FR-255-AC-58, FR-255 Behavior 1).
+    ReplayRefusedAtLimit {
+        /// The refusal's catalog code.
+        code: Code,
+        /// The limit reached.
+        limit: Box<fsl_foundation::diagnostic::LimitExceeded>,
     },
     /// A requested package or refinement identity differs from the current
     /// package or refinement identity (FR-149, FR-282, FR-331).
@@ -1312,6 +1557,25 @@ impl InconclusiveCause {
                     exceeded: *exceeded,
                 }
             }
+            ReplayRefusal::Package(admission)
+            | ReplayRefusal::PackageWithIdentity {
+                refusal: admission, ..
+            } => match admission.limit() {
+                Some(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit),
+                },
+                None => Self::ReplayRefused(refusal.code()),
+            },
+            ReplayRefusal::Recompile {
+                refusal: compile, ..
+            } => match &**compile {
+                crate::spine::CompileRefusal::Limit(limit) => Self::ReplayRefusedAtLimit {
+                    code: refusal.code(),
+                    limit: Box::new(limit.clone()),
+                },
+                _ => Self::ReplayRefused(refusal.code()),
+            },
             _ => Self::ReplayRefused(refusal.code()),
         }
     }
@@ -1328,6 +1592,7 @@ impl InconclusiveCause {
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
             Self::UndecidedSuccessor => "undecided-successor",
             Self::NoInitialState => "no-initial-state",
+            Self::FingerprintCollisionBound { .. } => "fingerprint-collision-bound",
             Self::RefutedIgnoringConstraints => "refuted-ignoring-constraints",
             Self::NoInstance => "no-instance",
             Self::TemporalPending => "pending",
@@ -1339,7 +1604,9 @@ impl InconclusiveCause {
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
             Self::ReplayParity(_) => REPLAY_PARITY_KIND,
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => REPLAY_REFUSED_KIND,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
             Self::StaleDependency { .. } => "stale-dependency",
             Self::ScalarAgrees(_) => "scalar-agrees",
             Self::SolverInconclusive { .. } => "solver-inconclusive",
@@ -1376,6 +1643,7 @@ impl InconclusiveCause {
             | Self::HypothesesNotEstablished { .. }
             | Self::UndecidedSuccessor
             | Self::NoInitialState
+            | Self::FingerprintCollisionBound { .. }
             | Self::RefutedIgnoringConstraints
             | Self::NoInstance
             | Self::TemporalPending
@@ -1422,7 +1690,9 @@ impl InconclusiveCause {
             }
             Self::WellDefinednessUnchecked { .. } => 0,
             Self::ReplayParity(cause) => cause.measured_bytes(),
-            Self::ReplayRefused(_) | Self::ReplayRefusedAtBound { .. } => 0,
+            Self::ReplayRefused(_)
+            | Self::ReplayRefusedAtBound { .. }
+            | Self::ReplayRefusedAtLimit { .. } => 0,
             Self::ScalarAgrees(agreement) => agreement.measured_bytes(),
         }
     }
@@ -1497,12 +1767,28 @@ pub enum TerminalValue {
     Inconclusive(InconclusiveCause),
     /// A backend result of `failed`: the tool itself failed.
     Failed,
+    /// FR-331's provider-defined failure while reading or writing model-check
+    /// spill storage.
+    SpillStorageFailed(SpillStorageFailure),
     /// FR-291: a `failed` result whose cause is a plugin-run failure.
     ToolFailed(ToolFailure),
     /// FR-192: a completed statistical run's `measured` result, on its own
     /// axis with no truth and no basis; never proof evidence (ADR-024
     /// SV-1, SV-10).
     Measured(Box<StatisticalVerdict>),
+}
+
+/// FR-331's stable cause for a model-check scratch-store failure.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SpillStorageFailure {
+    /// The affected frontier or seen set.
+    pub store: &'static str,
+    /// The failed create/read/write/flush/verify/close/remove operation.
+    pub operation: &'static str,
+    /// Stable platform-neutral storage error category.
+    pub category: &'static str,
+    /// The affected segment, if the operation names one.
+    pub segment: Option<u64>,
 }
 
 impl ReportedInconclusiveCause {
@@ -1561,7 +1847,9 @@ impl TerminalValue {
             Self::Declined { .. } => Category::Refusal,
             Self::Unsupported(_) => Category::Unsupported,
             Self::Incomplete(_) => Category::Incomplete,
-            Self::Failed | Self::ToolFailed(_) => Category::InternalFailure,
+            Self::Failed | Self::SpillStorageFailed(_) | Self::ToolFailed(_) => {
+                Category::InternalFailure
+            }
             // FR-192 (ADR-024 RU-2): a rejected measurement fails the
             // pipeline as a violation does.
             Self::Measured(verdict) => match verdict.decision {
@@ -1599,6 +1887,7 @@ impl TerminalValue {
             | Self::Unsupported(_)
             | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_)
             | Self::Measured(_) => None,
         }
@@ -1658,9 +1947,10 @@ impl TerminalValue {
             | Self::Refuted
             | Self::Declined { .. }
             | Self::Unsupported(_)
-            | Self::Incomplete(_)
             | Self::Failed
+            | Self::SpillStorageFailed(_)
             | Self::ToolFailed(_) => 0,
+            Self::Incomplete(cause) => cause.measured_bytes(),
             Self::Measured(verdict) => verdict.measured_bytes(),
         }
     }
@@ -1671,7 +1961,7 @@ impl TerminalValue {
 /// (ADR-013 O-24), and a consumer joins on the index, never on text.
 ///
 /// filament:canonical
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct TerminalRecord {
     request_index: RequestIndex,
     /// The producing backend, present when this record was settled from a
@@ -1706,9 +1996,85 @@ pub struct TerminalRecord {
     /// The `detail` of `diagnostic` for a record an engine settled, naming
     /// what the refusal concerns (a replayed trace step's position).
     diagnostic_detail: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Backend spelling retained while the actual reference runtime was live.
+    /// The original native cause remains in `value` for settlement and replay.
+    backend_transition: Option<crate::ReferenceOutput>,
+    backend_verdict: Option<crate::ReferenceOutput>,
+    backend_basis: Option<crate::ReferenceOutput>,
 }
 
+impl PartialEq for TerminalRecord {
+    fn eq(&self, other: &Self) -> bool {
+        self.request_index == other.request_index
+            && self.backend == other.backend
+            && self.value == other.value
+            && self.cross_check == other.cross_check
+            && self.replay == other.replay
+            && self.protocol_analysis_key == other.protocol_analysis_key
+            && self.protocol_analysis_root == other.protocol_analysis_root
+            && self.diagnostic == other.diagnostic
+            && self.exact_certificate == other.exact_certificate
+            && self.exact_certificate_document == other.exact_certificate_document
+            && self.exact_counterpart_document == other.exact_counterpart_document
+            && self.disposition_detail == other.disposition_detail
+            && self.disposed == other.disposed
+            && self.diagnostic_detail == other.diagnostic_detail
+    }
+}
+
+impl Eq for TerminalRecord {}
+
 impl TerminalRecord {
+    /// Retain the backend transition spelling of the original native cause.
+    #[must_use]
+    #[implements("FR-940-AC-61")]
+    pub fn with_backend_transition(mut self, transition: crate::ReferenceOutput) -> Self {
+        self.backend_transition = Some(transition);
+        self
+    }
+
+    /// The backend spelling prepared against the cause's actual runtime.
+    pub fn backend_transition(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_transition.as_ref()
+    }
+
+    /// Retain the complete backend verdict prepared by the original runtime.
+    #[must_use]
+    pub fn with_backend_verdict(mut self, verdict: crate::ReferenceOutput) -> Self {
+        self.backend_verdict = Some(verdict);
+        self
+    }
+
+    /// Borrow the complete backend verdict without rebuilding its references.
+    pub fn backend_verdict(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_verdict.as_ref()
+    }
+
+    /// Retain the complete basis spelling prepared against its actual runtime.
+    #[must_use]
+    #[implements("FR-940-AC-61", "FR-277-AC-14")]
+    pub fn with_backend_basis(mut self, basis: crate::ReferenceOutput) -> Self {
+        self.backend_basis = Some(basis);
+        self
+    }
+
+    /// Borrow the backend basis without changing the native proof value.
+    pub fn backend_basis(&self) -> Option<&crate::ReferenceOutput> {
+        self.backend_basis.as_ref()
+    }
+
+    /// Preserve a backend output refusal's existing catalog diagnostic and
+    /// member pointer beside the settlement that classified its typed cause.
+    #[must_use]
+    pub fn with_reference_output_error(mut self, error: &crate::ReferenceOutputError) -> Self {
+        self.diagnostic = Some(error.catalog_code());
+        self.diagnostic_detail = Some(serde_json::Map::from_iter([(
+            "pointer".to_owned(),
+            serde_json::Value::String(error.pointer().to_owned()),
+        )]));
+        self
+    }
+
     /// Build a refuted terminal record from a replay result that reproduced
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
@@ -1791,6 +2157,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -1883,67 +2252,12 @@ impl TerminalRecord {
         else {
             return None;
         };
-        let value = ExactRational::new(accepted.value().clone());
-        let entries = match accepted.initial_values() {
-            Some(coverage) => {
-                if coverage.is_empty()
-                    || coverage.first().map(|(initial, _)| *initial) != Some(0)
-                    || coverage
-                        .windows(2)
-                        .any(|pair| pair[1].0 != pair[0].0 && pair[1].0 != pair[0].0 + 1)
-                {
-                    return None;
-                }
-                let entries = coverage
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(position, (initial, value))| {
-                        value.as_ref().map(|value| ExactEntry {
-                            initial: *initial,
-                            binding: accepted
-                                .initial_bindings()
-                                .and_then(|bindings| bindings.get(position))
-                                .cloned()
-                                .flatten(),
-                            instance: accepted
-                                .initial_instances()
-                                .and_then(|instances| instances.get(position))
-                                .cloned()
-                                .flatten(),
-                            value: ExactOrBounds::Exact {
-                                value: ExactRational::new(value.clone()),
-                            },
-                            extremum,
-                        })
-                    })
-                    .collect::<Vec<_>>();
-                if entries.is_empty() {
-                    return None;
-                }
-                entries
-            }
-            None => vec![ExactEntry {
-                initial: 0,
-                binding,
-                instance: None,
-                value: ExactOrBounds::Exact {
-                    value: value.clone(),
-                },
-                extremum,
-            }],
-        };
-        if !accepted.initial_entries_match(&entries) {
-            return None;
-        }
+        let basis = ProofBasis::from_exact_probability(check, extremum, binding)?;
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ExactValue {
-                    value: value.clone(),
-                    entries,
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -1968,50 +2282,20 @@ impl TerminalRecord {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let (Accepted(claim), Accepted(counterpart)) = (claim, counterpart) else {
+        let basis =
+            ProofBasis::from_probability_bounds(claim, counterpart, method, extremum, binding)?;
+        let (
+            crate::ExactProbabilityCertificateCheck::Accepted(claim),
+            crate::ExactProbabilityCertificateCheck::Accepted(counterpart),
+        ) = (claim, counterpart)
+        else {
             return None;
         };
-        if claim.initial_values().is_some() || counterpart.initial_values().is_some() {
-            return None;
-        }
-        let (lower, upper) = match (claim.bound()?, counterpart.bound()?) {
-            (SubsystemBoundKind::Lower, SubsystemBoundKind::Upper) => (claim, counterpart),
-            (SubsystemBoundKind::Upper, SubsystemBoundKind::Lower) => (counterpart, claim),
-            _ => return None,
-        };
-        let side_kind = match claim.side() {
-            crate::ProbabilityBoundSide::AtLeast => SubsystemBoundKind::Lower,
-            crate::ProbabilityBoundSide::AtMost => SubsystemBoundKind::Upper,
-        };
-        if claim.bound()? != side_kind || lower.value() > upper.value() {
-            return None;
-        }
-        let (lower_value, upper_value) = (
-            ExactRational::new(lower.value().clone()),
-            ExactBound::Finite(ExactRational::new(upper.value().clone())),
-        );
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower_value.clone(),
-                    upper: upper_value.clone(),
-                    method,
-                    exploration: BoundsExploration::Complete,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower: lower_value,
-                            upper: upper_value,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2031,41 +2315,16 @@ impl TerminalRecord {
         extremum: Option<Extremum>,
         binding: Option<ObjectReference>,
     ) -> Option<Self> {
-        use crate::{ExactProbabilityCertificateCheck::Accepted, SubsystemBoundKind};
-        let Accepted(claim) = claim else {
+        let basis =
+            ProofBasis::from_partial_probability_bounds(claim, upper, method, extremum, binding)?;
+        let crate::ExactProbabilityCertificateCheck::Accepted(claim) = claim else {
             return None;
         };
-        if claim.bound()? != SubsystemBoundKind::Lower {
-            return None;
-        }
-        if let ExactBound::Finite(upper) = &upper {
-            if claim.value() > upper.value() {
-                return None;
-            }
-        }
-        let lower = ExactRational::new(claim.value().clone());
-        let entry_upper = upper.clone();
         let mut record = Self::with_backend(
             request_index,
             backend,
             TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
-                    lower: lower.clone(),
-                    upper,
-                    method,
-                    exploration: BoundsExploration::Partial,
-                    entries: vec![ExactEntry {
-                        initial: 0,
-                        binding,
-                        instance: None,
-                        value: ExactOrBounds::Bounds {
-                            lower,
-                            upper: entry_upper,
-                        },
-                        extremum,
-                    }],
-                    reductions: Vec::new(),
-                },
+                basis,
                 certification: Certification::Certified,
             },
         );
@@ -2268,6 +2527,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2318,6 +2580,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2349,10 +2614,36 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
         }
+    }
+
+    /// Settle an item whose output needs an unavailable package graph.
+    /// The original stop code determines its category; the diagnostic keeps
+    /// the stop's typed cause and detail without retaining unavailable ids.
+    #[implements("FR-621-AC-30")]
+    pub fn disposition_unavailable_graph(
+        request_index: RequestIndex,
+        code: Code,
+        diagnostic: CatalogCode,
+        detail: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        let mut record = Self::disposition_invalid_request(request_index, diagnostic, detail);
+        record.value = match code.category() {
+            Category::Incomplete => TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
+            Category::Unsupported => TerminalValue::Unsupported(UnavailabilityCause::Disposition),
+            Category::InternalFailure => TerminalValue::Failed,
+            _ => TerminalValue::Declined {
+                cause: ProofRefusalCause::InvalidInput,
+                code: DeclineCode::Fsl(code),
+            },
+        };
+        record
     }
 
     /// Build a failed record settled before an engine ran, with no producing
@@ -2371,6 +2662,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2388,17 +2682,28 @@ impl TerminalRecord {
 
     /// FR-259 B6: an allocator stop, carrying its requested byte count and
     /// no configured setting or bound. This is not a semantic replay refusal.
+    #[implements("FR-286-AC-43")]
     pub fn allocation_failed(
         request_index: RequestIndex,
         backend: BackendId,
         requested: usize,
     ) -> Self {
+        Self::allocation_failed_with_location(request_index, backend, requested, None)
+    }
+
+    /// Preserve a physical allocation failure's actual native point, when owned.
+    #[implements("FR-286-AC-43")]
+    pub fn allocation_failed_with_location(
+        request_index: RequestIndex,
+        backend: BackendId,
+        requested: usize,
+        location: Option<&filament_semantic_value::location::ExpressionLocation>,
+    ) -> Self {
         Self::incomplete(request_index, backend, IncompleteCause::ResourceExhausted)
             .with_diagnostic(Some(fsl_foundation::diagnostic::ALLOCATION_FAILED))
-            .with_diagnostic_detail(serde_json::Map::from_iter([(
-                "requested".to_owned(),
-                serde_json::Value::String(requested.to_string()),
-            )]))
+            .with_diagnostic_detail(crate::outcome::native_allocation_details(
+                requested, location,
+            ))
     }
 
     /// Build a failed record with the producing backend identity.
@@ -2435,6 +2740,19 @@ impl TerminalRecord {
         diagnostic: CatalogCode,
     ) -> Self {
         Self::failed(request_index, backend).with_diagnostic(Some(diagnostic))
+    }
+
+    /// Build a failed record with FR-331's typed spill-storage cause.
+    pub fn spill_storage_failed(
+        request_index: RequestIndex,
+        backend: BackendId,
+        cause: SpillStorageFailure,
+    ) -> Self {
+        Self::with_backend(
+            request_index,
+            backend,
+            TerminalValue::SpillStorageFailed(cause),
+        )
     }
 
     /// The record of a settled state-graph instance (FR-169) produced by
@@ -2550,6 +2868,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -2581,6 +2902,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: Some(detail),
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -2610,6 +2934,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: Some(detail),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: true,
             cross_check: None,
             warnings: Vec::new(),
@@ -2652,6 +2979,9 @@ impl TerminalRecord {
             },
             disposition_detail: disposed.then(serde_json::Map::new),
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed,
             cross_check: None,
             warnings: Vec::new(),
@@ -2688,6 +3018,9 @@ impl TerminalRecord {
             exact_counterpart_document: None,
             disposition_detail: None,
             diagnostic_detail: None,
+            backend_transition: None,
+            backend_verdict: None,
+            backend_basis: None,
             disposed: false,
             cross_check: None,
             warnings: Vec::new(),
@@ -3080,11 +3413,11 @@ mod tests {
             None
         );
     }
-    /// FR-235 V-8, cause only: an item the request writer disposed
+    /// V-8, cause only: an item the request writer disposed
     /// `PunctualInterval` maps to the `punctual-interval` cause with basis
     /// `unavailable` and category `unsupported`. No settlement path exists
     /// yet, so this backs no acceptance criterion.
-    #[trace("TC-690", "FR-235")]
+    #[trace("TC-690")]
     #[test]
     fn a_punctual_item_settles_unsupported_naming_the_interval() {
         let span = fsl_foundation::Span { start: 4, end: 16 };
@@ -3131,11 +3464,92 @@ mod tests {
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use ix_trace_rs::trace;
 
+    #[trace("FR-621-AC-30")]
+    #[test]
+    fn an_unavailable_graph_disposition_retains_the_stop_category_and_cause() {
+        for (code, cause, expected) in [
+            (
+                Code::MissingDeclaration,
+                "missing-selection",
+                Category::Refusal,
+            ),
+            (
+                Code::StageLimitExceeded,
+                "output-bytes-exceeded",
+                Category::Incomplete,
+            ),
+            (
+                Code::UnsupportedConstruct,
+                "not-yet-implemented",
+                Category::Unsupported,
+            ),
+        ] {
+            let diagnostic = CatalogCode::new(code.as_str(), cause);
+            let record = TerminalRecord::disposition_unavailable_graph(
+                RequestIndex::new(3),
+                code,
+                diagnostic,
+                serde_json::Map::new(),
+            );
+            assert_eq!(record.value().category(), expected);
+            assert_eq!(record.request_index(), RequestIndex::new(3));
+            assert_eq!(record.diagnostic(), Some(diagnostic));
+            assert!(record.settled_by_disposition());
+            assert!(record.backend().is_none());
+        }
+    }
+
     fn source(items: Vec<TerminalRecord>) -> BackendProviderSource {
         BackendProviderSource {
             backend_identity: "kani-backend-1".to_owned(),
             items,
         }
+    }
+
+    /// FR-069-AC-4: semantic-incomplete terminal causes retain owned catalog
+    /// field bytes in the reader measurement and enforce the exact boundary.
+    #[trace("FR-069-AC-4")]
+    #[test]
+    fn bounded_semantic_incomplete_terminal_counts_owned_field_bytes() {
+        use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+
+        let terminal = |fields: Option<std::collections::BTreeMap<String, String>>| {
+            TerminalRecord::incomplete(
+                RequestIndex::new(0),
+                BackendId::new("kani-backend-1"),
+                IncompleteCause::FamilySemanticIncomplete(Box::new(SemanticIncomplete {
+                    code: "semantic_incomplete".to_owned(),
+                    cause: "missing-value".to_owned(),
+                    fields,
+                    occurrence_index: Some(2),
+                })),
+            )
+        };
+        let bare = source(vec![terminal(None)]);
+        let result = source(vec![terminal(Some(std::collections::BTreeMap::from([(
+            "field".to_owned(),
+            "Aλ".to_owned(),
+        )])))]);
+        let measured = measured_encoded_bytes(&result);
+        let expected_field_bytes = "field".len() + "Aλ".len();
+        assert_eq!(
+            measured - measured_encoded_bytes(&bare),
+            u128::try_from(expected_field_bytes).expect("small field payload")
+        );
+
+        let exact = ReplayLimits::default()
+            .with_input_bytes(u64::try_from(measured).expect("small semantic incomplete result"));
+        assert!(read_backend_provider_envelope(&result, exact).is_ok());
+        let one_short = ReplayLimits::default().with_input_bytes(
+            u64::try_from(measured - 1).expect("small semantic incomplete result"),
+        );
+        assert_eq!(
+            read_backend_provider_envelope(&result, one_short),
+            Err(ProofResultRefusal::BoundExceeded(BoundExceeded {
+                bound: one_short.input_bytes,
+                actual: measured,
+            }))
+        );
     }
 
     /// A completed verdict with no test and no witness.
@@ -3179,6 +3593,7 @@ mod tests {
             },
             tests: Vec::new(),
             witnesses: Vec::new(),
+            witnesses_found: 0,
         }
     }
 

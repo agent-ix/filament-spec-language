@@ -70,7 +70,7 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
         .edges
         .iter()
         .flat_map(|edge| &edge.rewards)
-        .map(|(name, value)| {
+        .filter_map(|(name, value)| {
             assert!(
                 allowed.contains(&name.as_str()),
                 "{claim}: reward {}",
@@ -82,7 +82,6 @@ fn grow_cost(world: &World, claim: &str, reward: &str, allowed: &[&str]) -> i64 
             };
             (name.as_str() == reward).then_some(cost)
         })
-        .flatten()
         .filter(|cost| *cost != 0)
         .collect();
     let [cost] = costs[..] else {
@@ -115,11 +114,11 @@ fn a_claim_is_analyzed_over_the_package_its_own_unit_binds() {
     }
 }
 
-/// The FR-569 control: two units binding `M` to one package are one model,
+/// The control: two units binding `M` to one package are one model,
 /// so their rewards (named apart, as one model has one reward of a name) and
 /// claims meet on that package. A claim of each unit is analyzed with its
 /// own unit's reward, in both assignments of the units.
-#[trace("FR-480-AC-23", "FR-569")]
+#[trace("FR-480-AC-23")]
 #[test]
 fn two_units_binding_one_package_are_analyzed_as_one_model() {
     let a = || server("test/alias-a", 3, "costa", "WA", "CA", true);

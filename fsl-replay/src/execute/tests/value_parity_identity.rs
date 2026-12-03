@@ -45,7 +45,7 @@ fn site(source: &str, function: &str) -> crate::CallSite<crate::FunctionSite> {
 /// (FR-484 "Retained claim inputs"), binding `value` to its first parameter.
 fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWire {
     let located = site(source, function);
-    let compiled = spine(source, &BTreeMap::new());
+    let compiled = spine(source, &fsl_semantics::model::intake::PackageInput::new());
     let mut wire = request(
         source.as_bytes(),
         &compiled,
@@ -67,7 +67,7 @@ fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWi
 }
 
 fn function_node(source: &str, function: &str) -> NodeKey {
-    let compiled = spine(source, &BTreeMap::new());
+    let compiled = spine(source, &fsl_semantics::model::intake::PackageInput::new());
     compiled
         .package
         .graph()
@@ -83,7 +83,7 @@ fn function_node(source: &str, function: &str) -> NodeKey {
 #[test]
 fn tc_1252_call_site_mints_the_identity_of_a_value_function_only() {
     let source = unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let semantic = compiled.package.graph().semantic_graph();
     for function in ["inc", "add"] {
         let located = site(&source, function).site;
@@ -211,7 +211,7 @@ fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
 #[test]
 fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let source = unit();
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     let inc_node = (function_node(&source, "inc")).clone();
     // `inc`'s `x + 1` application: an `expression` occurrence found by its
     // region text (a record-less occurrence still counts).
@@ -331,6 +331,9 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
             crate::ReplaySource::Hybrid(_) => {
                 panic!("value-parity packets cannot carry hybrid sources")
             }
+            crate::ReplaySource::ModelTrace => {
+                panic!("value-parity packets cannot carry model-trace sources")
+            }
         };
         let packet = WitnessPacket {
             obligation_identity: Some(identity),
@@ -373,7 +376,11 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
         built.accounting_limits = envelope.run_limits();
         built.backend = envelope.backend().as_str().to_owned();
         built.source = envelope.source().clone().into();
-        built.replay_target = crate::RequestTargetWire::from(envelope.replay_target().clone());
+        built.replay_target = envelope
+            .replay_target()
+            .clone()
+            .try_into()
+            .expect("the replay envelope target is external");
         built.replay_target.occurrence_key = Some(envelope.occurrence_key().clone());
         let report = replay_generated(built, integer(generated), ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind, "{function}");
@@ -544,7 +551,11 @@ fn tc_1252_the_target_refusal_precedes_the_profile_refusal() {
         let mut wire = retained_request(&source, "inc", 3);
         wire.profile_selections = vec![filament_selection()];
         make_unrecompilable(&mut wire);
-        wire.replay_target = target.into();
+        wire.replay_target = target
+            .try_into()
+            .expect("the refusal-control target is external");
+        wire.invocation = None;
+        wire.source_invocation = None;
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         assert_wrong_target(
             refusal_of(&report),

@@ -48,10 +48,11 @@ pub use protocol_system::{
 };
 pub(crate) use step::closure_path_node_bytes;
 pub use step::{
-    check_initial, check_protocol_initial, check_protocol_initial_with_transition_limit,
-    check_protocol_state_relations, check_protocol_step, check_protocol_step_with_transition_limit,
-    check_step, check_step_for_model, protocol_observation_label, ConcreteStep,
-    ProtocolRelationError, ProtocolStateRelation, RefinementPosition,
+    abstract_step_arguments, check_initial, check_protocol_initial,
+    check_protocol_initial_with_transition_limit, check_protocol_state_relations,
+    check_protocol_step, check_protocol_step_with_transition_limit, check_step,
+    check_step_for_model, protocol_observation_label, ConcreteStep, ProtocolRelationError,
+    ProtocolStateRelation, RefinementPosition,
 };
 
 /// Canonical abstract step class spelling for one admitted protocol

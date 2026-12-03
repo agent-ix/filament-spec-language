@@ -16,7 +16,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     CheckedHyperLetters, ModelEvaluator, ModelRelationDescriptor, ModelSystem,
 };
-use fsl_eval::simulation::{StateKey, SymmetryGroup, TransitionSystem};
+use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, SymmetryGroup, TransitionSystem};
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::{CheckedHyperClause, CheckedModelRelation, CopyGroup, HyperForm};
 use fsl_semantics::model::state::StateModel;
@@ -30,12 +30,13 @@ pub use relation::{
 
 use super::closure::{CertificateRejection, TemporalCertificateCheck};
 use super::scc::{check_partition, CertificateState, Component, ComponentWitness, ProductGraph};
+use super::subject::{CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits};
 use super::{CertificateLocus, CertificateRule};
 use crate::shared_wire::state_key_text;
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
 
 /// The full canonical tuple and property key, including HP-3 witness members.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProductStateKey(pub StateKey);
 
 impl serde::Serialize for ProductStateKey {
@@ -188,6 +189,8 @@ pub enum ProductClosureCheck {
         /// The first unpaid tuple, only for an HP-1 tuple-budget stop.
         tuple: Option<HyperTupleStop>,
     },
+    /// A clause evaluation stopped on a semantic family incomplete result.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
 }
 
 /// The original checked inputs that the core uses to reconstruct the product.
@@ -196,10 +199,14 @@ pub struct ProductClosureRequest<'a> {
     pub package: &'a CheckedPackage,
     /// The clause being proved.
     pub clause: ProductClosureClause<'a>,
-    /// One source model subject per distinct alias, in clause alias order.
+    /// One subject binding per distinct alias, in clause alias order.
     /// A unit that selects several models carries, per alias, the snapshot
-    /// provision reduced to that alias's model.
-    pub subjects: &'a [ModelSubject<'a>],
+    /// provision reduced to that alias's model. The checker reads each
+    /// alias's model input from `package` itself (FR-1051 "No producer
+    /// objects").
+    pub subjects: &'a [SubjectBinding<'a>],
+    /// The limits every alias's model system runs under.
+    pub limits: SubjectRunLimits,
     /// Atom and match accounting limits.
     pub meter: ScalarLimits,
 }
@@ -237,6 +244,26 @@ pub fn check_model_relation_closure(
 }
 
 impl<'a> ProductClosureRequest<'a> {
+    /// The checker's own model subject of each alias: its binding over the
+    /// model input the checker reads from `package`.
+    pub(crate) fn model_subjects(&self) -> Vec<ModelSubject<'a>> {
+        self.subjects
+            .iter()
+            .map(|binding| {
+                CheckedSubject {
+                    package: SubjectPackage::Source {
+                        package: self.package,
+                        read: None,
+                    },
+                    binding: binding.clone(),
+                    limits: self.limits,
+                    proof_bounds: Vec::new(),
+                }
+                .model_subject()
+            })
+            .collect()
+    }
+
     /// Read the temporal owner, refusing a relation passed to a temporal operation.
     pub(crate) fn hyper_clause(&self) -> Result<&'a CheckedHyperClause, ProductClosureRefusal> {
         match self.clause {
@@ -385,9 +412,15 @@ pub(crate) fn complete_package_hyper_scope(
 /// A malformed original input or an invariant failure while reconstructing.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProductClosureRefusal {
+    /// The original native construction failed physically during reconstruction.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// A budget or cancellation stopped product reconstruction.
     #[error("hyper product certificate recomputation stopped")]
     Stopped(IncompleteCause),
+    /// The product's clause evaluation produced a semantic incomplete result.
+    #[error("hyper product clause evaluation is semantically incomplete")]
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The supplied subject or binding does not admit.
     #[error("hyper certificate input does not admit: {0}")]
     Input(&'static str),
@@ -397,6 +430,26 @@ pub enum ProductClosureRefusal {
     /// The product could not be constructed or expanded.
     #[error("hyper certificate recomputation failed: {0}")]
     Recompute(&'static str),
+}
+
+impl ProductClosureRefusal {
+    /// The original physical request retained by product reconstruction.
+    #[implements("FR-262-AC-14")]
+    pub fn allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::NativeConstruction(stop) => stop.allocation_requested,
+            Self::Admission(failure) => failure.allocation_requested(),
+            Self::Stopped(_) | Self::FamilyIncomplete(_) | Self::Input(_) | Self::Recompute(_) => {
+                None
+            }
+        }
+    }
+}
+
+impl From<fsl_eval::simulation::ExpansionStop> for ProductClosureRefusal {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::NativeConstruction(stop)
+    }
 }
 
 /// Canonicalize a product key without a digest or search-location identity.
@@ -468,12 +521,13 @@ pub(crate) fn complete_scope(
             Err(ProductClosureRefusal::Input("certificate-scope"))
         };
     }
+    let subjects = request.model_subjects();
     complete_hyper_scope(
         &HyperOriginals {
             clause: request.hyper_clause()?,
             evaluator_clause: request.hyper_clause()?.evaluator_view(),
             evaluator: request.package,
-            subjects: request.subjects,
+            subjects: &subjects,
             meter: request.meter,
         },
         certificates,
@@ -582,13 +636,14 @@ fn complete_hyper_scope(
 /// # Errors
 ///
 /// Returns a refusal when the original program or its model inputs do not admit.
-#[implements("FR-163-AC-1")]
+#[implements("FR-163-AC-1", "FR-090-AC-27")]
 pub fn check_product_closure(
     request: &ProductClosureRequest<'_>,
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let subjects = request.model_subjects();
     let result = match request.clause {
         ProductClosureClause::Relation(clause) => {
             let relation = ModelRelationDescriptor::of_source(request.package, clause)
@@ -597,7 +652,7 @@ pub fn check_product_closure(
                 &ModelRelationClosureRequest {
                     relation: &relation,
                     evaluator: request.package,
-                    subjects: request.subjects,
+                    subjects: &subjects,
                     meter: request.meter,
                 },
                 certificate,
@@ -610,7 +665,7 @@ pub fn check_product_closure(
                 clause,
                 evaluator_clause: clause.evaluator_view(),
                 evaluator: request.package,
-                subjects: request.subjects,
+                subjects: &subjects,
                 meter: request.meter,
             },
             certificate,
@@ -622,10 +677,14 @@ pub fn check_product_closure(
         Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
+        Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
+            Ok(ProductClosureCheck::FamilyIncomplete(cause))
+        }
         other => other,
     }
 }
 
+#[implements("FR-090-AC-27")]
 fn checked_hyper(
     request: &HyperOriginals<'_, '_>,
     certificate: &ProductClosureCertificate,
@@ -640,6 +699,10 @@ fn checked_hyper(
         Ok(TemporalCertificateCheck::Stopped(cause))
         | Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
+        }
+        Ok(TemporalCertificateCheck::FamilyIncomplete(cause))
+        | Err(ProductClosureRefusal::FamilyIncomplete(cause)) => {
+            Ok(ProductClosureCheck::FamilyIncomplete(cause))
         }
         Ok(
             TemporalCertificateCheck::MemoryBoundReached { .. }
@@ -783,9 +846,12 @@ fn check(
     if product.start().is_err() {
         return Err(product_stop(&product, request, limits)?);
     }
-    let members: BTreeSet<ProductStateKey> = closure.iter().cloned().collect();
+    let mut members = IdentitySet::default();
+    for key in closure.iter().cloned() {
+        members.insert(key);
+    }
     let mut pending = VecDeque::new();
-    let mut seen = BTreeMap::new();
+    let mut seen = IdentityMap::default();
     for state in product.initial() {
         let state = canonical(&product, state, group.as_ref())?;
         let key = product_state_key(&product.key(&state))?;
@@ -1048,7 +1114,13 @@ impl<'r, 's> Product<'r, 's> {
             Self::Witness(product) => product.start(),
             Self::Projected(product) => product.start(),
         };
-        result.map_err(|_| ProductClosureRefusal::Recompute("initial-product"))
+        result.map_err(|stop| {
+            if stop.allocation_requested.is_some() {
+                ProductClosureRefusal::NativeConstruction(stop)
+            } else {
+                ProductClosureRefusal::Recompute("initial-product")
+            }
+        })
     }
 
     fn automaton(&self) -> std::cell::Ref<'_, PropertyAutomaton> {
@@ -1068,6 +1140,7 @@ impl<'r, 's> Product<'r, 's> {
     }
 }
 
+#[implements("FR-090-AC-27")]
 fn product_stop(
     product: &Product<'_, '_>,
     request: &HyperOriginals<'_, '_>,
@@ -1087,6 +1160,24 @@ fn product_stop(
             .take_halt()
             .ok_or(ProductClosureRefusal::Recompute("product-halt"))?
         {
+            Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+                ProductClosureRefusal::NativeConstruction(stop)
+            }
+            Halt::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation { requested }) => {
+                ProductClosureRefusal::NativeConstruction(
+                    fsl_eval::simulation::ExpansionStop::allocation(requested),
+                )
+            }
+            Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+                fsl_eval::simulation::model::ClauseOutcome::Allocation { requested, .. },
+            )) => ProductClosureRefusal::NativeConstruction(
+                fsl_eval::simulation::ExpansionStop::allocation(requested),
+            ),
+            Halt::Atom(fsl_eval::model_subject::AtomStop::Unobservable(stop))
+                if stop.allocation_requested.is_some() =>
+            {
+                ProductClosureRefusal::NativeConstruction(stop)
+            }
             Halt::Automaton(value) => stopped(ModelCheckLimit::MaxAutomatonStates, value),
             Halt::WitnessSet(_) => stopped(ModelCheckLimit::MaxWitnessSet, limits.max_witness_set),
             Halt::Meter(counter) => stopped(
@@ -1126,6 +1217,10 @@ fn product_stop(
                 // Core products apply no selected state constraint. A halt
                 // here refuses reconstruction; it can never accept a proof.
                 ProductClosureRefusal::Recompute("constraint-undefined")
+            }
+            Halt::Atom(fsl_eval::model_subject::AtomStop::FamilyIncomplete(cause))
+            | Halt::ConstraintFamilyIncomplete(cause) => {
+                ProductClosureRefusal::FamilyIncomplete(cause)
             }
             Halt::AutomatonKey(_) | Halt::Atom(_) | Halt::Encoding(_) | Halt::Fault(_) => {
                 ProductClosureRefusal::Recompute("product-halt")

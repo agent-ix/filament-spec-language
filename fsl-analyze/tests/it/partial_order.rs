@@ -24,10 +24,10 @@ use fsl_eval::simulation::{
     ExpansionStop, Limits, Location, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_replay::{
-    settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
-    IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceSettlement, ProofBasis, ProofCertificate, Proviso, ReachedLimit,
-    ReductionCause, ResultLabel, SettlementBasis, TerminalValue,
+    settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceSettlement, ProofBasis, ProofCertificate, Proviso, ReachedLimit, ReductionCause,
+    ResultLabel, SettlementBasis, TerminalValue,
 };
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use fsl_semantics::check::footprint::{FootprintObject, SymbolicLocation};
@@ -261,7 +261,10 @@ fn ample_sets_reduce_independent_bumps_to_one_interleaving() {
         }]
         .into()
     );
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let visible = |key: &str| {
         let transition = system
             .successors(&initial)
@@ -1185,15 +1188,18 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::DeadlockFreedom,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &world.subject(),
+            &[],
+            &ModelCheckItem::DeadlockFreedom,
+            None,
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 fn run_reaches_two(
@@ -1355,7 +1361,10 @@ fn a_state_constraint_makes_the_transitions_it_reads_visible() {
         ]
         .into()
     );
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let bumps: Vec<ModelTransition> = system
         .successors(&initial)
         .expect("expands")
@@ -1528,7 +1537,10 @@ fn a_guards_footprint_makes_the_transitions_it_reads_visible() {
         .into()),
     );
     let instances = counter_instance("a");
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let visible = |guarded: bool, key: &str| {
         let por = Por::new(
             &system,

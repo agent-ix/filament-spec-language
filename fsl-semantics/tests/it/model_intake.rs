@@ -42,7 +42,7 @@
 use filament_semantic_value::checking::CheckMode;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::OnceLock;
+use std::sync::{Barrier, OnceLock};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
@@ -113,6 +113,55 @@ fn the_model_reader_cohort_admits_dimensions_and_scaled_units() {
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].code, fsl_foundation::Code::MissingDeclaration);
     assert_eq!(errors[0].cause.as_str(), "missing-name");
+}
+
+#[trace("NFR-141-AC-30")]
+#[test]
+fn package_input_and_admission_parse_each_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = package_input([bytes.as_slice()]).expect("package input parses");
+    let (_, document) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("package admits");
+    let (_, reused) = admit(
+        "acme/orders",
+        &packages,
+        fsl_foundation::IntakeLimits::default(),
+    )
+    .expect("the cached package admits again");
+
+    assert_eq!(packages.parse_count(), 1);
+    assert!(std::sync::Arc::ptr_eq(&document, &reused));
+    assert_eq!(document.tree()["package"]["identity"], "acme/orders");
+}
+
+#[trace("NFR-141-AC-30")]
+#[test]
+fn concurrent_admission_parses_each_package_document_once() {
+    let bytes = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
+    let packages = std::sync::Arc::new(
+        std::iter::once(("acme/orders".to_owned(), bytes.to_vec())).collect::<PackageInput>(),
+    );
+    let barrier = std::sync::Arc::new(Barrier::new(16));
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            let packages = std::sync::Arc::clone(&packages);
+            let barrier = std::sync::Arc::clone(&barrier);
+            scope.spawn(move || {
+                barrier.wait();
+                admit(
+                    "acme/orders",
+                    &packages,
+                    fsl_foundation::IntakeLimits::default(),
+                )
+                .expect("concurrent package admission succeeds");
+            });
+        }
+    });
+    assert_eq!(packages.parse_count(), 1);
 }
 
 fn package_with_dimension_and_unit_graph() -> Value {
@@ -1300,7 +1349,7 @@ fn duplicate_package_documents_refuse_and_one_identity_can_have_two_aliases() {
     assert_eq!(admitted[0].view, admitted[1].view);
 }
 
-#[trace("NFR-012", "TC-434")]
+#[trace("TC-434")]
 #[test]
 fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
     let package_identity = "test/unit-intake-scaling";
@@ -1327,7 +1376,7 @@ fn unit_intake_projection_work_scales_linearly_for_flat_record_fields() {
     assert!(work_units[2] <= 5 * work_units[1], "4x ratio={ratio_2:.4}");
 }
 
-#[trace("NFR-012", "TC-434")]
+#[trace("TC-434")]
 #[test]
 fn unit_intake_projection_charge_denial_returns_no_selected_models() {
     let package_identity = "test/unit-intake-denial";
@@ -2576,6 +2625,48 @@ fn lift_document_blocks_on_a_duplicate_identity() {
     }
 }
 
+/// FR-710 requires duplicate clause members to refuse at the second source name.
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
+fn duplicate_operation_clauses_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/dup";
+object Counter {
+  number: Int[0,4];
+  operation right() modifies self.number { pre Start { self.number = 0 }; }
+  operation left() modifies self.number { pre Start { self.number = 0 }; }
+}
+population counters: Counter;
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-operation-clause"),
+        "duplicate-clause.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-clause source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err("the compiler must refuse duplicate clause members before writing a document");
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second clause name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
+}
+
 /// A bare-string core kind refuses at the member `kind` of the declaration,
 /// through the package read as well as the record read.
 #[test]
@@ -3687,10 +3778,25 @@ fn bare_native_text_rational_and_decimal_model_members_are_admitted() {
 /// native's type and raises no `UnsupportedModelMember`.
 #[trace("TC-3031", "FR-056-AC-63")]
 #[test]
-#[ignore = "QSL-2961: re-run on main with core-data a92d60e6 (#364, FR-142-AC-17): still refused at admission: UnitIntakeRefusal InvalidModelBinding IntakeMalformedDeclaration TypeDefinition.target (/ir/types/0/target) on ix://test/rational-value-type/Ratio, agent-ix-semantic-ir SCHEMA_VIOLATION \"a value_type construct carries no target\"; the pinned semantic-ir validator code still rejects target on a value_type, so a92d60e6 is spec-only for FR-142-AC-17 and needs the implementing core-data change"]
 fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
+    use filament_exact::{
+        CollectionKind, CollectionType, FloatType, IeeeWidth, RoundingMode, ValueType,
+    };
+
     let package = "test/rational-value-type";
-    for native in ["Boolean", "Integer", "String", "Float64", "Float32"] {
+    for (native, expected) in [
+        ("Boolean", ValueType::Boolean),
+        ("Integer", ValueType::Integer),
+        ("String", ValueType::String),
+        (
+            "Float64",
+            ValueType::Float(FloatType::new(IeeeWidth::Binary64, RoundingMode::Exact)),
+        ),
+        (
+            "Float32",
+            ValueType::Float(FloatType::new(IeeeWidth::Binary32, RoundingMode::Exact)),
+        ),
+    ] {
         let mut document = rational_intake_document();
         let ratio = &mut document["types"][0];
         let node = ratio.as_object_mut().expect("Ratio node");
@@ -3700,7 +3806,44 @@ fn a_value_type_bound_to_a_data_native_by_target_is_that_native() {
             "target".to_owned(),
             format!("ix://filament/native/{native}").into(),
         );
-        assemble_model_document(package, &document, &format!("bound-{native}"))
-            .unwrap_or_else(|refusal| panic!("a value type bound to {native}: {refusal:?}"));
+        for (presence, multiplicity, expected_field) in [
+            (
+                "optional",
+                serde_json::json!({"lower": 0, "ordered": false, "unique": true}),
+                ValueType::collection(CollectionType::new(
+                    CollectionKind::Set,
+                    expected.clone(),
+                    None,
+                )),
+            ),
+            (
+                "required",
+                serde_json::json!({"lower": 1, "upper": 1, "ordered": false, "unique": true}),
+                expected,
+            ),
+        ] {
+            document["types"][1]["fields"][0]["presence"] = presence.into();
+            document["types"][1]["fields"][0]["multiplicity"] = multiplicity;
+            let declarations =
+                assemble_model_document(package, &document, &format!("bound-{native}"))
+                    .unwrap_or_else(|refusal| {
+                        panic!("a value type bound to {native}: {refusal:?}")
+                    });
+            let holder = declarations
+                .types
+                .object_types()
+                .find(|object| object.name() == "M::Holder")
+                .expect("Holder is declared");
+            let field = holder
+                .attributes()
+                .iter()
+                .find(|field| field.name() == "ratio")
+                .expect("ratio has a checked field type");
+            assert_eq!(
+                field.value_type(),
+                &expected_field,
+                "{presence} target-bound {native}"
+            );
+        }
     }
 }

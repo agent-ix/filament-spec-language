@@ -51,11 +51,11 @@ use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
 use fsl_replay::{
     check_closure, check_components, check_product_closure, encode_hyper_query,
-    encode_temporal_smt_query, CertificateRequest, ClosureCertificate, ComponentCertificate,
-    HyperQueryRequest, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure,
-    ProductClosureCertificate, ProductClosureClause, ProductClosureRequest, ProofCertificate,
-    Refusal as SmtRefusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind,
-    StateGraphCertificate, StateGraphCertificateRequest, StateGraphOutcome,
+    encode_temporal_smt_query, ClosureCertificate, ComponentCertificate, HyperQueryRequest,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProductClosure, ProductClosureCertificate,
+    ProductClosureClause, ProductClosureRequest, ProofCertificate, Refusal as SmtRefusal,
+    SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind, StateGraphCertificate,
+    StateGraphCertificateRequest, StateGraphOutcome,
 };
 use fsl_semantics::check::{CheckedStateGraphClaim, HyperForm};
 use fsl_semantics::model::intake::package_input;
@@ -546,6 +546,12 @@ fn binding(item: &Json) -> Option<String> {
     .map(str::to_owned)
 }
 
+/// The FR-181-AC-21 identity of an object key: the lowercase hex of its
+/// UTF-8 bytes, written once.
+fn identity_hex(key: &str) -> String {
+    key.bytes().map(|b| format!("{b:02x}")).collect()
+}
+
 fn short(value: &Json) -> String {
     value.to_string().chars().take(300).collect()
 }
@@ -699,19 +705,8 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
             wrong.extend(judge(case, 0, &document, 0));
             continue;
         };
-        // These authored cases use five ASCII object keys. FR-181 writes
-        // their UTF-8 octets, retaining the same instance order.
-        let expected: Vec<_> = expected
-            .iter()
-            .map(|key| match *key {
-                "a" => "61",
-                "b" => "62",
-                "c" => "63",
-                "d" => "64",
-                "e" => "65",
-                other => panic!("add the hand-written wire oracle for {other}"),
-            })
-            .collect();
+        // FR-181-AC-21: an identity is the hex of the key's UTF-8 bytes.
+        let expected: Vec<String> = expected.iter().map(|key| identity_hex(key)).collect();
         let item = &document["items"][0];
         let entries = match route {
             Probabilistic::Exact => &item["record"]["basis"]["entries"],
@@ -726,15 +721,6 @@ fn probabilistic_findings(from: Subject, route: Probabilistic, cases: &[Case]) -
                 entry["binding"]["identity"]
                     .as_str()
                     .or_else(|| entry["binding"]["key"]["identity"].as_str())
-            })
-            .collect();
-        // The statistical verdict's binding is the FSpec FR-181 reference,
-        // whose identity is the lowercase hex of the key's bytes.
-        let expected: Vec<String> = expected
-            .iter()
-            .map(|key| match route {
-                Probabilistic::Exact => (*key).to_owned(),
-                Probabilistic::Statistical => key.bytes().map(|b| format!("{b:02x}")).collect(),
             })
             .collect();
         if listed != expected {
@@ -784,10 +770,11 @@ fn check_conformance(cases: &[Case]) {
                     // The counterexample's protocol subject
                     // names the blocked key.
                     Some(key) => {
+                        let hex = identity_hex(key);
                         result == "refuted"
                             && item["counterexample"]
                                 .to_string()
-                                .contains(&format!("\"identity\":\"{key}\""))
+                                .contains(&format!("\"identity\":\"{hex}\""))
                     }
                     None => result == "proved",
                 };
@@ -880,6 +867,8 @@ impl Library {
 
     fn state_graph<'a>(&'a self, claim: &'a CheckedStateGraphClaim) -> StateGraphRequest<'a> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(),
             temporal_clock_selections: Vec::new(),
             items: vec![StateGraphItem::new(claim)],
@@ -957,6 +946,8 @@ fn prove_and_check(
     let limits = ModelCheckLimits::default();
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject.subject(),
@@ -969,12 +960,15 @@ fn prove_and_check(
         },
         &Cancel::new(),
     );
-    let request = CertificateRequest {
-        temporal_clock_selections: &[],
-        subject: subject.subject(),
-        item: item(),
-        smt_encoding: Default::default(),
-    };
+    let claim = fsl_replay::node_occurrence(node);
+    let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+        &subject.subject(),
+        &[],
+        &item(),
+        Some(&claim),
+        Default::default(),
+    )
+    .expect("the certificate request names the subject's package and clause");
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
             check_components(&request, proof, &limits, &Cancel::new())
@@ -1098,7 +1092,8 @@ fn check_state_graph_library(cases: &[Case]) {
         if !matches!(case.expect, Expect::Instances(_)) {
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
-                    subject: library.subject(),
+                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject())
+                        .expect("the subject names its package"),
                     claim,
                     over: Some(a_reference()),
                 },
@@ -1151,7 +1146,8 @@ fn check_state_graph_library(cases: &[Case]) {
             };
             let checked = fsl_replay::check_state_graph(
                 &StateGraphCertificateRequest {
-                    subject: library.subject(),
+                    subject: fsl_analyze::analyze::checked_model_subject(&library.subject())
+                        .expect("the subject names its package"),
                     claim,
                     over: instance.over.clone(),
                 },
@@ -1348,7 +1344,8 @@ impl Library {
             &ProductClosureRequest {
                 package: &self.package,
                 clause: ProductClosureClause::Hyper(&self.package.graph().hyper_clauses()[0]),
-                subjects: &subjects,
+                subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+                limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
                 meter: UNLIMITED,
             },
             &ProductClosureCertificate {

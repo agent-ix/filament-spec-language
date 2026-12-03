@@ -10,6 +10,7 @@ use filament_contract_model::{
     TimedModelForm,
 };
 use filament_exact::{Integer, Rational};
+use ix_trace_rs::implements;
 
 /// One admitted timed model, reconstructed from its closed graph nodes.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -364,6 +365,25 @@ impl CheckedClockPlace {
     pub(crate) fn project(node: &CheckedSemanticNodeV2) -> Result<Self, &'static str> {
         project_place(node)
     }
+
+    /// The admitted direct model-union path needed to recover guarded
+    /// presence without copying arbitrary-length clock paths.
+    #[implements("FR-940-AC-29")]
+    pub(crate) fn direct_union_presence_path(
+        node: &CheckedSemanticNodeV2,
+    ) -> Result<Option<(String, String)>, &'static str> {
+        if TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Place) {
+            return Err("clock place reference has wrong form");
+        }
+        let path = aggregate(binding(&node.body, "path")?)?;
+        let [field, union] = path else {
+            return Ok(None);
+        };
+        match (project_path_step(field)?, project_path_step(union)?) {
+            (ClockPathStep::Field(field), ClockPathStep::Union(case)) => Ok(Some((field, case))),
+            _ => Ok(None),
+        }
+    }
 }
 
 impl CheckedTimedModel {
@@ -424,7 +444,10 @@ impl CheckedTimedModel {
             }],
             recursion_group: None,
             declaration: Some(CheckedDeclaration {
-                qualified_name: vec![source_alias.into(), "Timed".into()],
+                qualified_name: fsl_semantics::check::node_path::timed_root_name(source_alias)
+                    .into_iter()
+                    .map(Into::into)
+                    .collect(),
             }),
             owner: Some(owner),
         };

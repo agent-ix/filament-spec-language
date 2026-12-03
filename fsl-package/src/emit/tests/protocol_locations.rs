@@ -623,6 +623,16 @@ fn reader_view_over(
     edit: impl FnOnce(&mut Value),
     check: impl FnOnce(Result<&crate::reader_protocol_projection::ReaderProtocolSlots, &ViewFailure>),
 ) {
+    reader_view_over_with_limits(source, V2ReadLimits::fixture(), edit, check);
+}
+
+/// The reader-backed view under the caller's independent I2 resource limits.
+fn reader_view_over_with_limits(
+    source: &str,
+    limits: V2ReadLimits,
+    edit: impl FnOnce(&mut Value),
+    check: impl FnOnce(Result<&crate::reader_protocol_projection::ReaderProtocolSlots, &ViewFailure>),
+) {
     let (package, _) = checked_and_emitted(source);
     let mut emission = emit_checked(&package).expect("fixture emits");
     let mut edited = wire(&emission);
@@ -639,7 +649,7 @@ fn reader_view_over(
         &emission,
         LibraryName::new(identity.name.to_string()).unwrap(),
         &packages,
-        V2ReadLimits::fixture(),
+        limits,
         crate::EmitLimits::fixture(),
         crate::SourceWitnessSupplier::new(&emission),
     )
@@ -1066,6 +1076,7 @@ fn deep_projection(
                 diagnostics: u64::MAX,
                 work: u64::MAX,
                 storage: 1 << 30,
+                read_storage_bytes: u64::MAX,
             };
             let read = crate::read_evaluation_emission(
                 &package,
@@ -1130,6 +1141,7 @@ fn a_slot_expression_4000_deep_projects_on_a_small_stack() {
 #[trace("TC-902", "FR-356-AC-5")]
 #[test]
 fn a_function_body_100000_deep_projects_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     const TERMS: usize = 100_000;
     let function = format!(
         "function f using v(x: Integer): Integer pure {{ {}x }}\n",
@@ -1198,8 +1210,9 @@ fn nested_lets_2000_deep_project_on_the_next_frame_slots_on_a_small_stack() {
                      as (dm: M::Flag) {{ {chain} }};\n"
                 ),
             );
-            reader_view_over(
+            reader_view_over_with_limits(
                 &source,
+                V2ReadLimits::fixture().with_work(1 << 30),
                 |_| {},
                 |slots| {
                     let slots = slots.expect("the admitted nested lets are projected");

@@ -1,0 +1,2938 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Independent General source reconstruction under the original claim context.
+
+mod activation;
+mod approximation;
+mod check;
+mod continuation;
+mod given;
+mod grid;
+mod law_cell;
+mod plans;
+mod realization;
+pub(in crate::probability_certificate) use check::{check, replay};
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use filament_exact::{Integer, ObjectReference, Rational};
+use fsl_eval::simulation::model::{
+    ClockValuation, GuardedStep, ModelSimState, ScheduledIdentity, TimedState, TimedSystem,
+};
+use fsl_semantics::check::{
+    CheckedProbabilisticClaim, ClaimActivation, ProbForm, ProbScheduler, Weighting,
+};
+use ix_trace_rs::implements;
+use num_traits::ToPrimitive;
+
+use crate::probability_certificate::document::timed::region::CheckerRegion;
+use crate::probability_certificate::document::ProbabilityDocumentError;
+use crate::probability_certificate::document::{
+    fairness, long_run as numerical, LongRunPolicyChoice, LongRunProbabilityComponent,
+};
+use crate::probability_certificate::document::{reset_long_run, timed};
+use crate::probability_certificate::ProbabilityKeyAdmission;
+use crate::{
+    ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, GeneralLongRunControl,
+    ProbabilityProductKey, ProductAction, RegionClock, RegionKey, Schedule,
+};
+use crate::{
+    ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
+};
+use filament_semantic_value::fairness::FairnessGranularity;
+use law_cell::{unavailable, Budget};
+
+type Error = ProbabilityDocumentError;
+
+/// An actual source region and one closure corner, with only live coordinates.
+/// Complete native key encoding restores canonical inactive slots separately.
+#[derive(Clone)]
+struct Frame {
+    state: ModelSimState,
+    live_slots: Vec<usize>,
+    region: CheckerRegion,
+    corner: Vec<u64>,
+    /// The current plan's extra live dimension is always last.
+    commit: Option<u64>,
+}
+
+impl Frame {
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14", "FSpec-FR-725-AC-16")]
+    fn begin_free_wait(&self, caps: &[u64], budget: &mut Budget<'_>) -> Result<Self, Error> {
+        self.begin_plan(caps, 0, budget)
+    }
+
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    fn begin_plan(&self, caps: &[u64], bound: u64, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        if self.commit.is_some() {
+            return Err(unavailable());
+        }
+        budget.retain(self.live_slots.len().saturating_add(1).saturating_mul(128))?;
+        let mut live_caps = self
+            .live_slots
+            .iter()
+            .map(|slot| caps.get(*slot).copied().ok_or_else(unavailable))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut sources = (0..self.live_slots.len()).map(Some).collect::<Vec<_>>();
+        let mut resets = vec![None; self.live_slots.len()];
+        live_caps.push(bound.checked_add(1).ok_or_else(unavailable)?);
+        sources.push(None);
+        resets.push(Some(0));
+        let (region, corner) = self
+            .region
+            .post_image(&self.corner, &live_caps, &sources, &resets)
+            .ok_or_else(unavailable)?;
+        Ok(Self {
+            state: self.state.clone(),
+            live_slots: self.live_slots.clone(),
+            region,
+            corner,
+            commit: Some(bound),
+        })
+    }
+
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    fn remove_commit(&self, caps: &[u64], budget: &mut Budget<'_>) -> Result<Self, Error> {
+        if self.commit.is_none() {
+            return Err(unavailable());
+        }
+        budget.retain(self.live_slots.len().saturating_mul(128))?;
+        let live_caps = self
+            .live_slots
+            .iter()
+            .map(|slot| caps.get(*slot).copied().ok_or_else(unavailable))
+            .collect::<Result<Vec<_>, _>>()?;
+        let sources = (0..self.live_slots.len()).map(Some).collect::<Vec<_>>();
+        let (region, corner) = self
+            .region
+            .post_image(
+                &self.corner,
+                &live_caps,
+                &sources,
+                &vec![None; sources.len()],
+            )
+            .ok_or_else(unavailable)?;
+        Ok(Self {
+            state: self.state.clone(),
+            live_slots: self.live_slots.clone(),
+            region,
+            corner,
+            commit: None,
+        })
+    }
+
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    fn lawful_region(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        let point = self.physical(timed, scale, budget)?;
+        let bounds = timed
+            .invariants(&self.state)
+            .map_err(reset_long_run::timed_stop)?;
+        for bound in bounds {
+            budget.work(1)?;
+            if !bound.holds(point.clocks()) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// A genuine primitive virtual wait; even abstract duration zero needs
+    /// a positive physical wait, so urgency excludes both alternatives.
+    #[implements("FR-921-AC-33", "FR-922-AC-13")]
+    fn wait_successor(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<(Self, Rational)>, Error> {
+        if !self.lawful_region(timed, scale, budget)?
+            || timed
+                .is_urgent(&self.state)
+                .map_err(reset_long_run::timed_stop)?
+        {
+            return Ok(None);
+        }
+        budget.work(self.live_slots.len().saturating_add(1))?;
+        let (region, corner, elapsed) = if let Some(corner) = self.region.unit_corner(&self.corner)
+        {
+            (
+                self.region.clone(),
+                corner,
+                Rational::new(Integer::from(1_u64), Integer::from(scale))
+                    .map_err(|_| unavailable())?,
+            )
+        } else if let Some(region) = self.region.successor_at_corner(&self.corner) {
+            if region == self.region {
+                return Ok(None);
+            }
+            (
+                region,
+                self.corner.clone(),
+                Rational::from_integer(Integer::from(0_u64)),
+            )
+        } else {
+            return Ok(None);
+        };
+        let target = Self {
+            state: self.state.clone(),
+            live_slots: self.live_slots.clone(),
+            region,
+            corner,
+            commit: self.commit,
+        };
+        if target.lawful_region(timed, scale, budget)? {
+            Ok(Some((target, elapsed)))
+        } else {
+            Ok(None)
+        }
+    }
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    fn initial(
+        timed: &TimedSystem<'_, '_>,
+        state: &TimedState,
+        caps: &[u64],
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        if timed.places().len() != caps.len() || state.clocks().values().len() != caps.len() {
+            return Err(unavailable());
+        }
+        let mut live_slots = Vec::new();
+        let mut live_caps = Vec::new();
+        let mut values = Vec::new();
+        for (slot, place) in timed.places().iter().enumerate() {
+            budget.work(1)?;
+            if timed.live(place, state.discrete()) {
+                let value = state.clocks().get(slot).ok_or_else(unavailable)?;
+                if !value.is_zero() {
+                    return Err(unavailable());
+                }
+                live_slots.push(slot);
+                live_caps.push(caps[slot]);
+                values.push(value.clone());
+            }
+        }
+        budget.retain(live_slots.len().saturating_mul(192))?;
+        let region =
+            CheckerRegion::from_valuation(&values, &live_caps, 1).ok_or_else(unavailable)?;
+        Ok(Self {
+            state: state.discrete().clone(),
+            corner: vec![0; live_slots.len()],
+            live_slots,
+            region,
+            commit: None,
+        })
+    }
+
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    fn physical(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<TimedState, Error> {
+        budget.work(self.live_slots.len())?;
+        budget.retain(
+            timed
+                .places()
+                .len()
+                .saturating_add(1)
+                .saturating_mul(std::mem::size_of::<Rational>()),
+        )?;
+        let values = self.region.representative(scale).ok_or_else(unavailable)?;
+        let mut clocks = vec![Rational::from_integer(Integer::from(0_u64)); timed.places().len()];
+        for (slot, value) in self.live_slots.iter().zip(&values) {
+            if !timed.live(
+                timed.places().get(*slot).ok_or_else(unavailable)?,
+                &self.state,
+            ) {
+                return Err(unavailable());
+            }
+            *clocks.get_mut(*slot).ok_or_else(unavailable)? = value.clone();
+        }
+        Ok(TimedState::new(
+            self.state.clone(),
+            ClockValuation::new(clocks),
+        ))
+    }
+
+    /// The source owns both the place identities and the live reindex map.
+    /// All old-coordinate selections are completed before reset overrides.
+    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-19")]
+    fn post(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        self.post_image(timed, step, caps, scale, false, budget)
+    }
+
+    /// The original due set is still being processed. An authored post maps
+    /// model coordinates simultaneously while carrying COMMIT unchanged.
+    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28")]
+    fn post_committed(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        self.post_image(timed, step, caps, scale, true, budget)
+    }
+
+    #[implements("FR-921-AC-33", "FR-922-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-19")]
+    fn post_image(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        step: &GuardedStep,
+        caps: &[u64],
+        scale: u64,
+        keep_commit: bool,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
+        if caps.len() != timed.places().len() {
+            return Err(unavailable());
+        }
+        budget.retain(caps.len().saturating_mul(128))?;
+        let positions = self
+            .live_slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| (*slot, index))
+            .collect::<BTreeMap<_, _>>();
+        let mut carried = BTreeMap::new();
+        for (to, from) in step.carries() {
+            budget.work(1)?;
+            if carried.insert(*to, *from).is_some() {
+                return Err(unavailable());
+            }
+        }
+        let mut written = BTreeMap::new();
+        for (slot, value) in step.resets() {
+            budget.work(1)?;
+            let value = budget
+                .ticks(value, scale)?
+                .as_big()
+                .to_u64()
+                .ok_or_else(unavailable)?;
+            written.insert(*slot, value);
+        }
+        let mut live_slots = Vec::new();
+        let mut live_caps = Vec::new();
+        let mut sources = Vec::new();
+        let mut resets = Vec::new();
+        for (slot, place) in timed.places().iter().enumerate() {
+            budget.work(1)?;
+            if !timed.live(place, step.post()) {
+                continue;
+            }
+            let old_slot = carried.get(&slot).copied().unwrap_or(slot);
+            sources.push(positions.get(&old_slot).copied());
+            resets.push(written.get(&slot).copied());
+            live_slots.push(slot);
+            live_caps.push(caps[slot]);
+        }
+        let commit = if keep_commit {
+            let bound = self.commit.ok_or_else(unavailable)?;
+            budget.retain(128)?;
+            live_caps.push(bound.checked_add(1).ok_or_else(unavailable)?);
+            sources.push(Some(self.live_slots.len()));
+            resets.push(None);
+            Some(bound)
+        } else {
+            None
+        };
+        let (region, corner) = self
+            .region
+            .post_image(&self.corner, &live_caps, &sources, &resets)
+            .ok_or_else(unavailable)?;
+        Ok(Self {
+            state: step.post().clone(),
+            live_slots,
+            region,
+            corner,
+            commit,
+        })
+    }
+
+    /// Encode through the existing complete-key owner, with original bindings
+    /// and instance phase; a clock discovery index never becomes an identity.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    fn key(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        caps: &[u64],
+        scale: u64,
+        node: &SourceNode,
+        budget: &mut Budget<'_>,
+    ) -> Result<ProbabilityProductKey, Error> {
+        let binding = node.binding.as_ref();
+        let activation = node
+            .activation
+            .as_ref()
+            .map(|(instance, phase)| (instance, *phase));
+        let control = &node.control;
+        let pending = node.pending.as_deref();
+        let tail = node.tail;
+        use crate::probability_certificate::ProbabilityKeyAdmission;
+        if caps.len() != timed.places().len() {
+            return Err(unavailable());
+        }
+        budget.work(caps.len())?;
+        let slots = caps.len().checked_add(1).ok_or(Error::KeySizeOverflow)?;
+        budget.retain(
+            caps.len()
+                .checked_mul(std::mem::size_of::<RegionClock>() + std::mem::size_of::<Vec<u8>>())
+                .and_then(|bytes| {
+                    slots
+                        .checked_mul(
+                            std::mem::size_of::<u64>() + std::mem::size_of::<ClockPlace>(),
+                        )?
+                        .checked_add(bytes)
+                })
+                .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ClaimClock>()))
+                .ok_or(Error::KeySizeOverflow)?,
+        )?;
+        let discrete = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            timed
+                .system()
+                .state_key_bytes_with_budget(
+                    &self.state,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    budget.cancel,
+                )
+                .map_err(|error| admission.refusal(error))?
+        };
+        let mut clock_rows = Vec::with_capacity(caps.len());
+        let mut corner_rows = Vec::with_capacity(
+            caps.len()
+                .saturating_add(usize::from(self.commit.is_some())),
+        );
+        let mut identities = Vec::with_capacity(caps.len());
+        let places = self.region.places();
+        for (slot, source_place) in timed.places().iter().enumerate() {
+            let identity = {
+                let mut admission = ProbabilityKeyAdmission::new(
+                    budget.meter,
+                    budget.storage,
+                    budget.limits.storage_bytes,
+                    budget.cancel,
+                );
+                timed
+                    .clock_place_identity_bytes_with_budget(
+                        slot,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &mut admission,
+                        budget.cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))?
+            };
+            identities.push(identity);
+            let (place, corner) = if timed.live(source_place, &self.state) {
+                let index = self
+                    .live_slots
+                    .binary_search(&slot)
+                    .map_err(|_| unavailable())?;
+                (
+                    *places.get(index).ok_or_else(unavailable)?,
+                    *self.corner.get(index).ok_or_else(unavailable)?,
+                )
+            } else {
+                (ClockPlace::Integer(0), 0)
+            };
+            clock_rows.push(RegionClock {
+                identity: serde_json::Value::Null,
+                cap: caps[slot],
+                place,
+            });
+            corner_rows.push(corner);
+        }
+        let claim_clocks = match self.commit {
+            None => Vec::new(),
+            Some(bound) => {
+                let index = self.live_slots.len();
+                corner_rows.push(*self.corner.get(index).ok_or_else(unavailable)?);
+                vec![ClaimClock::Commit {
+                    bound,
+                    place: *places.get(index).ok_or_else(unavailable)?,
+                }]
+            }
+        };
+        let key = RegionKey {
+            binding: None,
+            discrete: serde_json::Value::Null,
+            unit: serde_json::Value::Null,
+            scale,
+            clocks: clock_rows,
+            claim_clocks,
+            tail,
+            monitor: None,
+            accumulator: None,
+            pending: None,
+            corner: Some(Corner {
+                coordinates: corner_rows,
+                ticks_per_unit: 1,
+            }),
+        };
+        let mut admission = ProbabilityKeyAdmission::new(
+            budget.meter,
+            budget.storage,
+            budget.limits.storage_bytes,
+            budget.cancel,
+        );
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        let mut key = key
+            .encode_general_from_canonical_with_budget(
+                control,
+                pending,
+                &discrete,
+                &identities,
+                binding,
+                &timed.source().unit_node,
+                identity,
+                &mut admission,
+                budget.cancel,
+            )
+            .map_err(|error| admission.refusal(error))?;
+        if let Some((instance, phase)) = activation {
+            key = key
+                .with_activation_with_budget(
+                    instance,
+                    phase,
+                    identity,
+                    &mut admission,
+                    budget.cancel,
+                )
+                .map_err(|error| admission.refusal(error))?;
+        }
+        budget.retain(key.as_bytes().len().saturating_mul(4))?;
+        Ok(key)
+    }
+}
+
+#[derive(Clone)]
+struct PhysicalDraw {
+    probability: Rational,
+    pending: Vec<u8>,
+    posts: Vec<GuardedStep>,
+}
+
+#[derive(Clone)]
+struct PhysicalChoice {
+    schedule: Schedule,
+    identity: ScheduledIdentity,
+    draws: Vec<PhysicalDraw>,
+}
+
+#[derive(Clone)]
+enum Payload {
+    None,
+    Fire(Vec<PhysicalChoice>),
+    Operation {
+        continuation: Option<(ProbabilityProductKey, Vec<Schedule>)>,
+        posts: Vec<GuardedStep>,
+    },
+}
+
+#[derive(Clone)]
+struct SourceAction {
+    choice: ProductAction,
+    successors: Vec<(ProbabilityProductKey, Rational)>,
+    elapsed: Rational,
+    /// Only physical post edges take operations. Dispatch/draw identities do not.
+    taken: Option<Schedule>,
+    observed: bool,
+}
+
+impl SourceAction {
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-19")]
+    fn deterministic(
+        choice: ProductAction,
+        target: ProbabilityProductKey,
+        elapsed: Rational,
+        taken: Option<Schedule>,
+        observed: bool,
+    ) -> Self {
+        Self {
+            choice,
+            successors: vec![(target, Rational::from_integer(Integer::from(1_u64)))],
+            elapsed,
+            taken,
+            observed,
+        }
+    }
+}
+
+/// Original timed source coordinates shared by plan and race reconstruction.
+#[derive(Clone, Copy)]
+struct SourceContext<'a, 'm, 's> {
+    timed: &'a TimedSystem<'m, 's>,
+    caps: &'a [u64],
+    scale: u64,
+}
+
+#[derive(Clone)]
+struct SourceNode {
+    frame: Frame,
+    control: GeneralLongRunControl,
+    binding: Option<ObjectReference>,
+    activation: Option<(ObjectReference, ActivationPhase)>,
+    pending: Option<Vec<u8>>,
+    tail: DigitalTail,
+    payload: Payload,
+    actions: Vec<SourceAction>,
+}
+
+impl SourceNode {
+    #[implements("FR-196-AC-31", "FR-921-AC-33")]
+    fn selected_action(&self, choice: &ProductAction) -> Result<&SourceAction, Error> {
+        self.actions
+            .iter()
+            .find(|action| &action.choice == choice)
+            .ok_or(Error::MalformedMember("policy"))
+    }
+}
+
+/// The independent graph remains private to Replay. A completed source graph
+/// is required before any document row or component can establish a bound.
+pub(super) struct SourceGraph {
+    nodes: BTreeMap<ProbabilityProductKey, SourceNode>,
+    roots: Vec<(u32, ProbabilityProductKey, Option<ObjectReference>)>,
+    edges: usize,
+    pending_nodes: VecDeque<ProbabilityProductKey>,
+    law_cells: BTreeMap<ProbabilityProductKey, law_cell::LawCell>,
+    /// Immutable complete Fire inventory for each authenticated original Ready.
+    ready_plans: BTreeMap<ProbabilityProductKey, Vec<ProbabilityProductKey>>,
+    #[cfg(test)]
+    key_attempts: usize,
+    #[cfg(test)]
+    last_key_bytes: usize,
+    #[cfg(test)]
+    max_key_bytes: usize,
+}
+
+struct AcceptingComponent {
+    keys: BTreeSet<ProbabilityProductKey>,
+}
+
+impl SourceGraph {
+    #[implements("FR-921-AC-32", "FR-921-AC-33")]
+    fn check_source_keys<'a>(
+        &self,
+        offered: impl Iterator<Item = &'a ProbabilityProductKey>,
+    ) -> Result<(), Error> {
+        if !self.nodes.keys().eq(offered) {
+            return Err(Error::MalformedMember("values"));
+        }
+        Ok(())
+    }
+
+    // Authored for insertion into the existing private SourceGraph impl after the
+    // joint compile freeze. This file is not included in the shared worktree.
+
+    /// Derive finite physical flow-to-lock from the complete source row. A
+    /// selected policy, a virtual recurrent wait or a zero-only component is
+    /// never consulted to establish a lock.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn physical_lock_keys(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
+        let mut locks = BTreeSet::new();
+        for (key, node) in &self.nodes {
+            budget.work(1)?;
+            if !node.actions.is_empty() {
+                continue;
+            }
+            // Only a fully enumerated Free source position can end a finite
+            // physical continuation. Missing draw/dispatch/idle rows are not
+            // time-lock evidence.
+            if !matches!(node.control, GeneralLongRunControl::Free { .. })
+                || node.tail != DigitalTail::Running
+                || !node.frame.lawful_region(timed, scale, budget)?
+                || timed
+                    .is_quiescent(&node.frame.state)
+                    .map_err(reset_long_run::timed_stop)?
+                || node.frame.wait_successor(timed, scale, budget)?.is_some()
+                || !physical_choices(&node.frame, timed, scale, budget)?.is_empty()
+            {
+                return Err(unavailable());
+            }
+            // Ordinary regions retain the complete upper-invariant boundary
+            // and all actual enabledness atoms. With no physical step or next
+            // region, the only remaining residence is bounded, or urgency
+            // prevents residence altogether. This authenticates flow-to-lock
+            // from original source effects, including strict invariant ends.
+            let urgent = timed
+                .is_urgent(&node.frame.state)
+                .map_err(reset_long_run::timed_stop)?;
+            let invariants = timed
+                .invariants(&node.frame.state)
+                .map_err(reset_long_run::timed_stop)?;
+            budget.work(invariants.len())?;
+            if !urgent && invariants.is_empty() {
+                return Err(unavailable());
+            }
+            budget.retain(key.as_bytes().len().saturating_add(128))?;
+            locks.insert(key.clone());
+        }
+        Ok(locks)
+    }
+
+    /// Check source-complete Bellman bounds and a proper selected routing
+    /// toward independently accepting committed components or physical locks.
+    /// No selected recurrent behavior defines either target class.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn check_routing(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        original: &CheckedProbabilisticClaim,
+        document: &crate::GeneralLongRunDocument,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+        if document.conditional.is_some() {
+            return Err(Error::MalformedMember("conditional"));
+        }
+        let certificate = &document.certificate;
+        self.check_source_keys(certificate.values.iter().map(|row| &row.state))?;
+        if !self
+            .nodes
+            .iter()
+            .filter(|(_, node)| node.control.held())
+            .map(|(key, _)| key)
+            .eq(certificate.predicate_states.iter())
+        {
+            return Err(Error::MalformedMember("predicate_states"));
+        }
+        let minimum =
+            match certificate.optimization {
+                crate::LongRunOptimization::Minimum
+                | crate::LongRunOptimization::WorkloadMinimum => true,
+                crate::LongRunOptimization::Maximum
+                | crate::LongRunOptimization::WorkloadMaximum => false,
+                crate::LongRunOptimization::Workload => {
+                    // This label's bound direction comes from the original
+                    // comparison, already authenticated by the objective owner.
+                    match document.reading {
+                        crate::ProbabilityLimitReading::Liminf => true,
+                        crate::ProbabilityLimitReading::Limsup => false,
+                    }
+                }
+            };
+        let components = self.accepting_components(timed, original, document.scale, budget)?;
+        if components.len() != certificate.components.len() {
+            return Err(Error::MalformedMember("components"));
+        }
+        budget.retain(self.nodes.len().saturating_mul(256))?;
+        let values = certificate
+            .values
+            .iter()
+            .map(|row| (&row.state, &row.value))
+            .collect::<BTreeMap<_, _>>();
+        let failed = |state: &ProbabilityProductKey, rule| {
+            Some(ProbabilityCertificateRejection {
+                rule,
+                at: ProbabilityCertificateLocus::ProductState(state.clone()),
+            })
+        };
+        let locks = self.physical_lock_keys(timed, document.scale, budget)?;
+        let mut committed = BTreeSet::new();
+        for (component, offered) in components.iter().zip(&certificate.components) {
+            if let Some(rejection) = self.check_core(component, offered, minimum, budget)? {
+                return Ok(Some(rejection));
+            }
+            let first = component.keys.first().ok_or_else(unavailable)?;
+            let value = *values.get(first).ok_or_else(unavailable)?;
+            if if minimum {
+                value > &offered.value
+            } else {
+                value < &offered.value
+            } {
+                return Ok(failed(first, ProbabilityCertificateRule::InequalityFails));
+            }
+            for key in &component.keys {
+                budget.work(1)?;
+                if *values.get(key).ok_or_else(unavailable)? != value {
+                    return Ok(failed(key, ProbabilityCertificateRule::InequalityFails));
+                }
+                if value == &offered.value {
+                    budget.retain(key.as_bytes().len().saturating_add(128))?;
+                    committed.insert(key.clone());
+                }
+            }
+        }
+        let transient = self
+            .nodes
+            .keys()
+            .filter(|key| !locks.contains(*key) && !committed.contains(*key))
+            .collect::<Vec<_>>();
+        if !transient
+            .iter()
+            .copied()
+            .eq(document.policy.iter().map(|row| &row.state))
+        {
+            return Err(Error::MalformedMember("policy"));
+        }
+        if !transient
+            .iter()
+            .copied()
+            .eq(document.ranking.iter().map(|row| &row.0))
+        {
+            return Err(Error::MalformedMember("ranking"));
+        }
+        budget.retain(transient.len().saturating_mul(256))?;
+        let policy = document
+            .policy
+            .iter()
+            .map(|row| (&row.state, &row.choice))
+            .collect::<BTreeMap<_, _>>();
+        let ranks = document
+            .ranking
+            .iter()
+            .map(|(key, rank)| (key, *rank))
+            .collect::<BTreeMap<_, _>>();
+        for (key, node) in &self.nodes {
+            budget.work(1)?;
+            let own = *values.get(key).ok_or_else(unavailable)?;
+            if locks.contains(key) {
+                if !own.is_zero() {
+                    return Ok(failed(key, ProbabilityCertificateRule::InequalityFails));
+                }
+                continue;
+            }
+            let selected = if committed.contains(key) {
+                None
+            } else {
+                let choice = *policy.get(key).ok_or(Error::MalformedMember("policy"))?;
+                let LongRunPolicyChoice::Deterministic(choice) = choice else {
+                    return Err(Error::MalformedMember("policy"));
+                };
+                node.selected_action(choice)?;
+                Some(choice)
+            };
+            let mut tight = None;
+            for action in &node.actions {
+                budget.work(1)?;
+                let mut expected = Rational::from_integer(Integer::from(0_u64));
+                for (target, probability) in &action.successors {
+                    budget.work(1)?;
+                    let value = *values.get(target).ok_or_else(unavailable)?;
+                    let weighted = crate::probability_certificate::document::arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(probability, value),
+                        budget.meter,
+                        budget.cancel,
+                    )?;
+                    crate::probability_certificate::document::check_scalar(
+                        &weighted,
+                        budget.limits,
+                    )?;
+                    expected = crate::probability_certificate::document::arithmetic(
+                        filament_exact::RationalArithmetic::Add(&expected, &weighted),
+                        budget.meter,
+                        budget.cancel,
+                    )?;
+                    crate::probability_certificate::document::check_scalar(
+                        &expected,
+                        budget.limits,
+                    )?;
+                }
+                if if minimum {
+                    own > &expected
+                } else {
+                    own < &expected
+                } {
+                    return Ok(failed(key, ProbabilityCertificateRule::InequalityFails));
+                }
+                if selected == Some(&action.choice) {
+                    if own != &expected {
+                        return Ok(failed(key, ProbabilityCertificateRule::InequalityFails));
+                    }
+                    tight = Some(action);
+                }
+            }
+            if selected.is_none() {
+                continue;
+            }
+            let action = tight.ok_or(Error::MalformedMember("policy"))?;
+            let rank = *ranks.get(key).ok_or(Error::MalformedMember("ranking"))?;
+            if rank == 0
+                || !action.successors.iter().any(|(target, probability)| {
+                    probability > &Rational::from_integer(Integer::from(0_u64))
+                        && (locks.contains(target)
+                            || committed.contains(target)
+                            || ranks.get(target).is_some_and(|next| *next < rank))
+                })
+            {
+                return Ok(failed(key, ProbabilityCertificateRule::RankBroken));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Source enabledness is rederived on every actual region visited during
+    /// waiting as well as at actual positions; dispatch is never a taken step.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn accepting_components(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        claim: &CheckedProbabilisticClaim,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<Vec<AcceptingComponent>, Error> {
+        let keys = self.nodes.keys().collect::<Vec<_>>();
+        budget.retain(
+            keys.len()
+                .saturating_mul(256)
+                .saturating_add(self.edges.saturating_mul(32)),
+        )?;
+        let positions = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (*key, index))
+            .collect::<BTreeMap<_, _>>();
+        let mut operations = BTreeMap::<Schedule, String>::new();
+        let mut nodes = Vec::with_capacity(keys.len());
+        for key in &keys {
+            budget.work(1)?;
+            let node = self.nodes.get(*key).ok_or_else(unavailable)?;
+            let choices = physical_choices(&node.frame, timed, scale, budget)?;
+            let mut enabled = Vec::new();
+            for choice in choices {
+                if let Some(operation) = operations.get(&choice.schedule) {
+                    if operation != &choice.identity.operation {
+                        return Err(unavailable());
+                    }
+                } else {
+                    budget.retain(
+                        choice
+                            .schedule
+                            .as_bytes()
+                            .len()
+                            .saturating_add(choice.identity.operation.len())
+                            .saturating_add(128),
+                    )?;
+                    operations.insert(choice.schedule.clone(), choice.identity.operation);
+                }
+                if !enabled.contains(&choice.schedule) {
+                    enabled.push(choice.schedule);
+                }
+            }
+            let mut actions = Vec::new();
+            for action in &node.actions {
+                let mut successors = Vec::new();
+                for (target, probability) in &action.successors {
+                    budget.work(1)?;
+                    if probability > &Rational::from_integer(Integer::from(0_u64)) {
+                        successors.push(*positions.get(target).ok_or_else(unavailable)?);
+                    }
+                }
+                actions.push(fairness::FairGraphAction {
+                    identity: action.taken.clone(),
+                    successors,
+                });
+            }
+            nodes.push(fairness::FairGraphState { actions, enabled });
+        }
+        let mut obligations = Vec::new();
+        for constraint in &claim.fairness {
+            budget.work(1)?;
+            let operation = constraint.operation();
+            let operation = timed
+                .system()
+                .operation_text(operation.declaring_type(), operation.name())
+                .ok_or_else(unavailable)?
+                .to_owned();
+            if constraint.granularity() == FairnessGranularity::Whole {
+                obligations.push(fairness::FairObligation {
+                    operation,
+                    kind: constraint.kind(),
+                    whole: true,
+                    identity: None,
+                });
+            } else {
+                let mut identities = Vec::new();
+                for node in &nodes {
+                    for identity in &node.enabled {
+                        budget.work(1)?;
+                        if operations
+                            .get(identity)
+                            .is_some_and(|actual| actual == &operation)
+                            && !identities.contains(identity)
+                        {
+                            identities.push(identity.clone());
+                        }
+                    }
+                }
+                for identity in identities {
+                    obligations.push(fairness::FairObligation {
+                        operation: operation.clone(),
+                        kind: constraint.kind(),
+                        whole: false,
+                        identity: Some(identity),
+                    });
+                }
+            }
+        }
+        let candidates = fairness::reconstructed_components_by(
+            &nodes,
+            &obligations,
+            (0..keys.len()).collect(),
+            |schedule, operation| {
+                operations
+                    .get(schedule)
+                    .is_some_and(|actual| actual == operation)
+            },
+            budget.limits,
+            budget.cancel,
+            budget.meter,
+            budget.storage,
+        )?;
+        let mut accepting = Vec::new();
+        for candidate in candidates {
+            let mut elapsed = false;
+            let mut observed = false;
+            for state in &candidate {
+                let node = self.nodes.get(keys[*state]).ok_or_else(unavailable)?;
+                for action in &node.actions {
+                    budget.work(1)?;
+                    if action.successors.iter().all(|(target, _)| {
+                        positions
+                            .get(target)
+                            .is_some_and(|target| candidate.contains(target))
+                    }) {
+                        elapsed |= action.elapsed > Rational::from_integer(Integer::from(0_u64));
+                        observed |= action.observed;
+                    }
+                }
+            }
+            if elapsed && observed {
+                accepting.push(AcceptingComponent {
+                    keys: candidate
+                        .into_iter()
+                        .map(|index| (*keys[index]).clone())
+                        .collect(),
+                });
+            }
+        }
+        accepting.sort_by(|left, right| left.keys.first().cmp(&right.keys.first()));
+        Ok(accepting)
+    }
+
+    /// Derive this delta controller's OWN positive rate before any geometric
+    /// error is selected. The cover uses every internal source action.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn controller_rate(
+        &self,
+        component: &AcceptingComponent,
+        delta: &Rational,
+        budget: &mut Budget<'_>,
+    ) -> Result<Rational, Error> {
+        let mut most_actions = 0;
+        let mut least_branch = Rational::from_integer(Integer::from(1_u64));
+        let mut least_elapsed: Option<Rational> = None;
+        for key in &component.keys {
+            let node = self.nodes.get(key).ok_or_else(unavailable)?;
+            let mut count = 0;
+            for action in &node.actions {
+                budget.work(1)?;
+                if !action
+                    .successors
+                    .iter()
+                    .all(|(target, _)| component.keys.contains(target))
+                {
+                    continue;
+                }
+                count += 1;
+                for (_, probability) in &action.successors {
+                    if probability <= &Rational::from_integer(Integer::from(0_u64)) {
+                        return Err(unavailable());
+                    }
+                    least_branch = least_branch.min(probability.clone());
+                }
+                if action.elapsed > Rational::from_integer(Integer::from(0_u64)) {
+                    least_elapsed = Some(least_elapsed.map_or(action.elapsed.clone(), |value| {
+                        value.min(action.elapsed.clone())
+                    }));
+                }
+            }
+            if count == 0 {
+                return Err(unavailable());
+            }
+            most_actions = most_actions.max(count);
+        }
+        numerical::approximation_rate_bound(
+            component.keys.len(),
+            most_actions,
+            &least_branch,
+            &least_elapsed.ok_or_else(unavailable)?,
+            delta,
+            budget.limits,
+            budget.cancel,
+            budget.meter,
+        )
+    }
+
+    /// Verify all internal source actions, then the selected tight core and
+    /// every recurrent denominator. Fairness/observations belong to the cover.
+    #[implements("FR-921-AC-33", "FR-924-AC-10", "FSpec-FR-725-AC-16")]
+    fn check_core(
+        &self,
+        component: &AcceptingComponent,
+        offered: &LongRunProbabilityComponent,
+        minimum: bool,
+        budget: &mut Budget<'_>,
+    ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
+        let first = component.keys.first().ok_or_else(unavailable)?;
+        let fail = |state: &ProbabilityProductKey| {
+            Some(ProbabilityCertificateRejection {
+                rule: ProbabilityCertificateRule::InequalityFails,
+                at: ProbabilityCertificateLocus::ProductState(state.clone()),
+            })
+        };
+        if !component
+            .keys
+            .iter()
+            .eq(offered.bias.iter().map(|row| &row.state))
+        {
+            return Err(Error::MalformedMember("components"));
+        }
+        let policy = offered
+            .policy
+            .as_deref()
+            .ok_or(Error::MissingMember("policy"))?;
+        if !component
+            .keys
+            .iter()
+            .eq(policy.iter().map(|row| &row.state))
+        {
+            return Err(Error::MalformedMember("policy"));
+        }
+        if offered.gain != offered.value
+            || offered.bias.first().is_none_or(|row| !row.value.is_zero())
+        {
+            return Ok(fail(first));
+        }
+        let keys = component.keys.iter().collect::<Vec<_>>();
+        budget.retain(keys.len().saturating_mul(256))?;
+        let positions = keys
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (*key, index))
+            .collect::<BTreeMap<_, _>>();
+        let bias = offered
+            .bias
+            .iter()
+            .map(|row| (&row.state, &row.value))
+            .collect::<BTreeMap<_, _>>();
+        let mut chain = Vec::new();
+        let mut elapsed = Vec::new();
+        for (key, row) in keys.iter().zip(policy) {
+            budget.work(1)?;
+            let node = self.nodes.get(*key).ok_or_else(unavailable)?;
+            let LongRunPolicyChoice::Deterministic(selected) = &row.choice else {
+                return Err(Error::MalformedMember("policy"));
+            };
+            node.selected_action(selected)?;
+            let mut chosen = None;
+            for action in &node.actions {
+                if !action
+                    .successors
+                    .iter()
+                    .all(|(target, _)| component.keys.contains(target))
+                {
+                    continue;
+                }
+                let indicator =
+                    Rational::from_integer(Integer::from(u64::from(node.control.held())));
+                let centered = crate::probability_certificate::document::arithmetic(
+                    filament_exact::RationalArithmetic::Subtract(&indicator, &offered.value),
+                    budget.meter,
+                    budget.cancel,
+                )?;
+                let mut next = crate::probability_certificate::document::arithmetic(
+                    filament_exact::RationalArithmetic::Multiply(&action.elapsed, &centered),
+                    budget.meter,
+                    budget.cancel,
+                )?;
+                for (target, probability) in &action.successors {
+                    budget.work(1)?;
+                    let target = *bias.get(target).ok_or_else(unavailable)?;
+                    let weighted = crate::probability_certificate::document::arithmetic(
+                        filament_exact::RationalArithmetic::Multiply(probability, target),
+                        budget.meter,
+                        budget.cancel,
+                    )?;
+                    crate::probability_certificate::document::check_scalar(
+                        &weighted,
+                        budget.limits,
+                    )?;
+                    next = crate::probability_certificate::document::arithmetic(
+                        filament_exact::RationalArithmetic::Add(&next, &weighted),
+                        budget.meter,
+                        budget.cancel,
+                    )?;
+                    crate::probability_certificate::document::check_scalar(&next, budget.limits)?;
+                }
+                let own = *bias.get(*key).ok_or_else(unavailable)?;
+                if if minimum { &next < own } else { &next > own } {
+                    return Ok(fail(key));
+                }
+                if &action.choice == selected {
+                    if &next != own {
+                        return Ok(fail(key));
+                    }
+                    chosen = Some(action);
+                }
+            }
+            let chosen = chosen.ok_or(Error::MalformedMember("policy"))?;
+            chain.push(
+                chosen
+                    .successors
+                    .iter()
+                    .map(|(target, probability)| {
+                        Ok((
+                            *positions.get(target).ok_or_else(unavailable)?,
+                            probability.clone(),
+                        ))
+                    })
+                    .collect::<Result<Vec<_>, Error>>()?,
+            );
+            elapsed.push(chosen.elapsed.clone());
+        }
+        if !numerical::positive_core_elapsed(
+            &chain,
+            &elapsed,
+            budget.limits,
+            budget.cancel,
+            budget.meter,
+            budget.storage,
+        )? {
+            return Ok(fail(first));
+        }
+        Ok(None)
+    }
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    fn admit(
+        &mut self,
+        timed: &TimedSystem<'_, '_>,
+        caps: &[u64],
+        scale: u64,
+        node: SourceNode,
+        budget: &mut Budget<'_>,
+    ) -> Result<ProbabilityProductKey, Error> {
+        #[cfg(test)]
+        {
+            self.key_attempts = self.key_attempts.saturating_add(1);
+        }
+        let result = node.frame.key(timed, caps, scale, &node, budget);
+        #[cfg(test)]
+        if result.is_err() {
+            let (stage, reference_bytes) = match &node.control {
+                GeneralLongRunControl::Ready { .. } => ("ready", None),
+                GeneralLongRunControl::Free { ready, .. } => ("free", Some(ready.as_bytes().len())),
+                GeneralLongRunControl::Given { ready, .. } => {
+                    ("given", Some(ready.as_bytes().len()))
+                }
+                GeneralLongRunControl::Fire { ready, .. } => ("fire", Some(ready.as_bytes().len())),
+                GeneralLongRunControl::Wait { fire, .. } => ("wait", Some(fire.as_bytes().len())),
+                GeneralLongRunControl::Tied { fire, .. } => ("tied", Some(fire.as_bytes().len())),
+                GeneralLongRunControl::Operation { physical_pre, .. } => {
+                    ("operation", Some(physical_pre.as_bytes().len()))
+                }
+            };
+            eprintln!("Replay General key failure: attempts={} states={} edges={} stage={} current_key_bytes=unavailable last_key_bytes={} max_key_bytes={} reference_bytes={:?} pending_bytes={}",
+                self.key_attempts, self.nodes.len(), self.edges, stage, self.last_key_bytes, self.max_key_bytes,
+                reference_bytes, node.pending.as_ref().map_or(0, Vec::len));
+        }
+        let key = result?;
+        #[cfg(test)]
+        {
+            self.last_key_bytes = key.as_bytes().len();
+            self.max_key_bytes = self.max_key_bytes.max(key.as_bytes().len());
+        }
+        if self.nodes.contains_key(&key) {
+            return Ok(key);
+        }
+        let count = self
+            .nodes
+            .len()
+            .checked_add(1)
+            .ok_or(Error::KeySizeOverflow)?;
+        if count > budget.limits.states {
+            return Err(crate::probability_certificate::document::exceeded(
+                crate::probability_certificate::document::ProbabilityDocumentLimit::States,
+                u64::try_from(budget.limits.states).unwrap_or(u64::MAX),
+                u64::try_from(count).unwrap_or(u64::MAX),
+            ));
+        }
+        budget.retain(
+            key.as_bytes()
+                .len()
+                .saturating_mul(3)
+                .saturating_add(std::mem::size_of::<SourceNode>())
+                .saturating_add(node.frame.live_slots.len().saturating_mul(192)),
+        )?;
+        self.nodes.insert(key.clone(), node);
+        self.pending_nodes.push_back(key.clone());
+        Ok(key)
+    }
+
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    fn action(
+        &mut self,
+        key: &ProbabilityProductKey,
+        action: SourceAction,
+        budget: &mut Budget<'_>,
+    ) -> Result<(), Error> {
+        if let Some(previous) = self
+            .nodes
+            .get(key)
+            .ok_or_else(unavailable)?
+            .actions
+            .iter()
+            .find(|old| old.choice == action.choice)
+        {
+            if previous.successors == action.successors
+                && previous.elapsed == action.elapsed
+                && previous.taken == action.taken
+                && previous.observed == action.observed
+            {
+                return Ok(());
+            }
+            return Err(unavailable());
+        }
+        self.edges = self
+            .edges
+            .checked_add(action.successors.len())
+            .ok_or(Error::KeySizeOverflow)?;
+        if self.edges > budget.limits.edges {
+            return Err(crate::probability_certificate::document::exceeded(
+                crate::probability_certificate::document::ProbabilityDocumentLimit::Edges,
+                u64::try_from(budget.limits.edges).unwrap_or(u64::MAX),
+                u64::try_from(self.edges).unwrap_or(u64::MAX),
+            ));
+        }
+        budget.work(action.successors.len())?;
+        budget.retain(
+            action
+                .successors
+                .iter()
+                .map(|(key, _)| key.as_bytes().len().saturating_add(128))
+                .sum::<usize>()
+                .saturating_add(std::mem::size_of::<SourceAction>()),
+        )?;
+        self.nodes
+            .get_mut(key)
+            .ok_or_else(unavailable)?
+            .actions
+            .push(action);
+        Ok(())
+    }
+}
+
+/// The Every/free source lane. Other original source lanes are retained for
+/// subsequent construction; this function never reauthors their claim as Origin.
+#[implements(
+    "FR-921-AC-33",
+    "FR-196-AC-30",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-19"
+)]
+fn enumerate_every_free(
+    timed_system: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    scale: u64,
+    caps: &[u64],
+    budget: &mut Budget<'_>,
+) -> Result<SourceGraph, Error> {
+    if timed::admission::delays_of(timed_system.system(), claim)?
+        != fsl_eval::simulation::model::DelayClass::Free
+    {
+        return Err(unavailable());
+    }
+    enumerate_every(timed_system, claim, scale, caps, budget)
+}
+
+#[implements(
+    "FR-921-AC-33",
+    "FR-196-AC-28",
+    "FR-196-AC-30",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18"
+)]
+fn enumerate_every(
+    timed_system: &TimedSystem<'_, '_>,
+    claim: &CheckedProbabilisticClaim,
+    scale: u64,
+    caps: &[u64],
+    budget: &mut Budget<'_>,
+) -> Result<SourceGraph, Error> {
+    let ProbForm::LongRunFraction {
+        predicate: _,
+        weight: Some(Weighting::Delay),
+        ..
+    } = &claim.form
+    else {
+        return Err(Error::ObjectiveMismatch);
+    };
+    if !matches!(claim.scheduler, ProbScheduler::Every) {
+        return Err(unavailable());
+    }
+    if scale == 0 || caps.len() != timed_system.places().len() {
+        return Err(unavailable());
+    }
+    if timed_system.is_free_delay()
+        || timed_system.tick_period().is_some()
+        || timed_system.source().source != fsl_semantics::check::TimeSourceKind::Dense
+    {
+        return Err(unavailable());
+    }
+    let bindings = match &claim.over {
+        None => vec![None],
+        Some(over) => {
+            let filament_exact::ValueType::Reference(object) = &over.value_type else {
+                return Err(
+                    crate::probability_certificate::ExactProbabilityGraphError::UnsupportedBinding
+                        .into(),
+                );
+            };
+            let instances = timed_system
+                .system()
+                .claim_instances(&over.value_type)
+                .map_err(|error| match error {
+                    fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
+                        crate::probability_certificate::instance_graph_error(error)
+                    }
+                    fsl_eval::simulation::model::NoClaimInstances::NoInitialState => {
+                        crate::probability_certificate::ExactProbabilityGraphError::NoInitialState
+                    }
+                    fsl_eval::simulation::model::NoClaimInstances::NoInstance => {
+                        crate::probability_certificate::ExactProbabilityGraphError::NoInstance
+                    }
+                })?;
+            budget.retain(instances.as_slice().len().saturating_mul(256))?;
+            let mut bindings = Vec::new();
+            for instance in instances.as_slice() {
+                budget.work(1)?;
+                bindings.push(Some(timed_system.system().written_reference(object.clone(), instance).map_err(|_| crate::probability_certificate::ExactProbabilityGraphError::ExpansionRefused)?));
+            }
+            bindings
+        }
+    };
+    let instances = match &claim.activation {
+        ClaimActivation::Origin => vec![None],
+        ClaimActivation::Each { value_type, .. } => {
+            activation::references(timed_system.system(), value_type, budget)?
+                .into_iter()
+                .map(|instance| Some((instance, ActivationPhase::Waiting)))
+                .collect()
+        }
+    };
+    let mut graph = SourceGraph {
+        nodes: BTreeMap::new(),
+        roots: Vec::new(),
+        edges: 0,
+        pending_nodes: VecDeque::new(),
+        law_cells: BTreeMap::new(),
+        ready_plans: BTreeMap::new(),
+        #[cfg(test)]
+        key_attempts: 0,
+        #[cfg(test)]
+        last_key_bytes: 0,
+        #[cfg(test)]
+        max_key_bytes: 0,
+    };
+    for (position, initial) in timed_system.initial()?.into_iter().enumerate() {
+        for binding in &bindings {
+            for instance in &instances {
+                let frame = Frame::initial(timed_system, &initial, caps, budget)?;
+                if !frame.lawful_region(timed_system, scale, budget)? {
+                    return Err(unavailable());
+                }
+                let (activation, held) = activation::observation(
+                    &frame,
+                    timed_system,
+                    claim,
+                    binding.as_ref(),
+                    instance.as_ref(),
+                    scale,
+                    budget,
+                )?;
+                let key = graph.admit(
+                    timed_system,
+                    caps,
+                    scale,
+                    SourceNode {
+                        frame,
+                        control: GeneralLongRunControl::Ready { held },
+                        binding: binding.clone(),
+                        activation,
+                        pending: None,
+                        tail: DigitalTail::Running,
+                        payload: Payload::None,
+                        actions: Vec::new(),
+                    },
+                    budget,
+                )?;
+                budget.retain(key.as_bytes().len().saturating_add(256))?;
+                graph.roots.push((
+                    u32::try_from(position).map_err(|_| Error::KeySizeOverflow)?,
+                    key,
+                    binding.clone(),
+                ));
+            }
+        }
+    }
+    if graph.roots.is_empty() {
+        return Err(
+            crate::probability_certificate::ExactProbabilityGraphError::NoInitialState.into(),
+        );
+    }
+    while let Some(key) = graph.pending_nodes.pop_front() {
+        budget.work(1)?;
+        budget.retain(
+            key.as_bytes()
+                .len()
+                .saturating_mul(4)
+                .saturating_add(std::mem::size_of::<SourceNode>()),
+        )?;
+        let current = graph.nodes.get(&key).ok_or_else(unavailable)?.clone();
+        let held = current.control.held();
+        let zero = Rational::from_integer(Integer::from(0_u64));
+        match &current.control {
+            GeneralLongRunControl::Ready { .. } => {
+                if current.tail == DigitalTail::Running
+                    && given::draw_public(
+                        &mut graph,
+                        &key,
+                        &current,
+                        timed_system,
+                        caps,
+                        scale,
+                        budget,
+                    )?
+                {
+                    continue;
+                }
+
+                let waiting = current.frame.begin_free_wait(caps, budget)?;
+                let target = graph.admit(
+                    timed_system,
+                    caps,
+                    scale,
+                    SourceNode {
+                        frame: waiting,
+                        control: GeneralLongRunControl::Free {
+                            held,
+                            ready: key.clone(),
+                        },
+                        binding: current.binding.clone(),
+                        activation: current.activation.clone(),
+                        pending: None,
+                        tail: if current.tail == DigitalTail::Running {
+                            DigitalTail::Running
+                        } else {
+                            DigitalTail::IdleReady
+                        },
+                        payload: Payload::None,
+                        actions: Vec::new(),
+                    },
+                    budget,
+                )?;
+                // Starting a plan is not a positive physical delay, including
+                // a plan for an already selected idle continuation.
+                let choice = ProductAction::PostState(target.clone());
+                graph.action(
+                    &key,
+                    SourceAction::deterministic(choice, target, zero.clone(), None, false),
+                    budget,
+                )?;
+                if current.tail == DigitalTail::Running
+                    && timed_system
+                        .is_quiescent(&current.frame.state)
+                        .map_err(reset_long_run::timed_stop)?
+                {
+                    let target = graph.admit(
+                        timed_system,
+                        caps,
+                        scale,
+                        SourceNode {
+                            frame: current.frame.clone(),
+                            control: current.control.clone(),
+                            binding: current.binding.clone(),
+                            activation: current.activation.clone(),
+                            pending: None,
+                            tail: DigitalTail::IdleReady,
+                            payload: Payload::None,
+                            actions: Vec::new(),
+                        },
+                        budget,
+                    )?;
+                    graph.action(
+                        &key,
+                        SourceAction::deterministic(
+                            ProductAction::EnterIdleTail,
+                            target,
+                            zero,
+                            None,
+                            false,
+                        ),
+                        budget,
+                    )?;
+                }
+            }
+            GeneralLongRunControl::Free { ready, .. } => {
+                if let Some((frame, elapsed)) =
+                    current.frame.wait_successor(timed_system, scale, budget)?
+                {
+                    let target = graph.admit(
+                        timed_system,
+                        caps,
+                        scale,
+                        SourceNode {
+                            frame,
+                            control: current.control.clone(),
+                            binding: current.binding.clone(),
+                            activation: current.activation.clone(),
+                            pending: None,
+                            tail: if current.tail == DigitalTail::Running {
+                                DigitalTail::Running
+                            } else {
+                                DigitalTail::IdleDelayed
+                            },
+                            payload: Payload::None,
+                            actions: Vec::new(),
+                        },
+                        budget,
+                    )?;
+                    let choice = if elapsed.is_zero() {
+                        ProductAction::PostState(target.clone())
+                    } else if current.tail == DigitalTail::Running {
+                        ProductAction::UnitDelay
+                    } else {
+                        ProductAction::IdleDelay
+                    };
+                    graph.action(
+                        &key,
+                        SourceAction::deterministic(choice, target, elapsed, None, false),
+                        budget,
+                    )?;
+                }
+                if current.tail == DigitalTail::Running
+                    && timed_system
+                        .is_quiescent(&current.frame.state)
+                        .map_err(reset_long_run::timed_stop)?
+                {
+                    // The wait has made no new position. Selecting the idle
+                    // continuation preserves its ORIGINAL Ready and COMMIT;
+                    // its first stutter may use that already-positive wait.
+                    let target = graph.admit(
+                        timed_system,
+                        caps,
+                        scale,
+                        SourceNode {
+                            frame: current.frame.clone(),
+                            control: current.control.clone(),
+                            binding: current.binding.clone(),
+                            activation: current.activation.clone(),
+                            pending: None,
+                            tail: DigitalTail::IdleDelayed,
+                            payload: Payload::None,
+                            actions: Vec::new(),
+                        },
+                        budget,
+                    )?;
+                    graph.action(
+                        &key,
+                        SourceAction::deterministic(
+                            ProductAction::EnterIdleTail,
+                            target,
+                            zero.clone(),
+                            None,
+                            false,
+                        ),
+                        budget,
+                    )?;
+                }
+                if current.tail == DigitalTail::IdleDelayed {
+                    if current.frame.region.places().last() == Some(&ClockPlace::Saturated) {
+                        let frame = current.frame.remove_commit(caps, budget)?;
+                        let (next_activation, held) = activation::observation(
+                            &frame,
+                            timed_system,
+                            claim,
+                            current.binding.as_ref(),
+                            current.activation.as_ref(),
+                            scale,
+                            budget,
+                        )?;
+                        let target = graph.admit(
+                            timed_system,
+                            caps,
+                            scale,
+                            SourceNode {
+                                frame,
+                                control: GeneralLongRunControl::Ready { held },
+                                binding: current.binding.clone(),
+                                activation: next_activation,
+                                pending: None,
+                                tail: DigitalTail::IdleReady,
+                                payload: Payload::None,
+                                actions: Vec::new(),
+                            },
+                            budget,
+                        )?;
+                        graph.action(
+                            &key,
+                            SourceAction::deterministic(
+                                ProductAction::IdleObserve,
+                                target,
+                                zero,
+                                None,
+                                true,
+                            ),
+                            budget,
+                        )?;
+                    }
+                } else if current.tail == DigitalTail::Running {
+                    plans::fire_at_current(
+                        &mut graph,
+                        &key,
+                        &current,
+                        ready,
+                        &SourceContext {
+                            timed: timed_system,
+                            caps,
+                            scale,
+                        },
+                        budget,
+                    )?;
+                }
+            }
+            GeneralLongRunControl::Fire { .. } => {
+                let Payload::Fire(choices) = current.payload.clone() else {
+                    return Err(unavailable());
+                };
+                given::dispatch(
+                    &mut graph,
+                    &key,
+                    &current,
+                    choices,
+                    &SourceContext {
+                        timed: timed_system,
+                        caps,
+                        scale,
+                    },
+                    budget,
+                )?;
+            }
+            GeneralLongRunControl::Operation { identity, .. } => {
+                let Payload::Operation {
+                    continuation,
+                    posts,
+                } = current.payload.clone()
+                else {
+                    return Err(unavailable());
+                };
+                for step in posts {
+                    let frame = if continuation.is_some() {
+                        current
+                            .frame
+                            .post_committed(timed_system, &step, caps, scale, budget)?
+                    } else {
+                        current
+                            .frame
+                            .post(timed_system, &step, caps, scale, budget)?
+                    };
+                    if !frame.lawful_region(timed_system, scale, budget)? {
+                        return Err(unavailable());
+                    }
+                    let (next_activation, held) = activation::observation(
+                        &frame,
+                        timed_system,
+                        claim,
+                        current.binding.as_ref(),
+                        current.activation.as_ref(),
+                        scale,
+                        budget,
+                    )?;
+                    let control = if let Some((fire, remaining)) = &continuation {
+                        if remaining.is_empty() {
+                            return Err(unavailable());
+                        }
+                        GeneralLongRunControl::Tied {
+                            held,
+                            fire: fire.clone(),
+                            remaining: remaining.clone(),
+                        }
+                    } else {
+                        GeneralLongRunControl::Ready { held }
+                    };
+                    let target = graph.admit(
+                        timed_system,
+                        caps,
+                        scale,
+                        SourceNode {
+                            frame,
+                            control,
+                            binding: current.binding.clone(),
+                            activation: next_activation,
+                            pending: None,
+                            tail: DigitalTail::Running,
+                            payload: Payload::None,
+                            actions: Vec::new(),
+                        },
+                        budget,
+                    )?;
+                    graph.action(
+                        &key,
+                        SourceAction::deterministic(
+                            ProductAction::PostState(target.clone()),
+                            target,
+                            zero.clone(),
+                            Some(identity.as_ref().clone()),
+                            true,
+                        ),
+                        budget,
+                    )?;
+                }
+            }
+            GeneralLongRunControl::Given { .. } => given::commit_fixed_race(
+                &mut graph,
+                &key,
+                &current,
+                claim,
+                &SourceContext {
+                    timed: timed_system,
+                    caps,
+                    scale,
+                },
+                budget,
+            )?,
+            GeneralLongRunControl::Wait { .. } => given::wait(
+                &mut graph,
+                &key,
+                &current,
+                timed_system,
+                caps,
+                scale,
+                budget,
+            )?,
+            GeneralLongRunControl::Tied { .. } => given::tied(
+                &mut graph,
+                &key,
+                &current,
+                timed_system,
+                caps,
+                scale,
+                budget,
+            )?,
+        }
+    }
+    Ok(graph)
+}
+
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+fn discrete_key(
+    timed: &TimedSystem<'_, '_>,
+    state: &ModelSimState,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<u8>, Error> {
+    let mut admission = ProbabilityKeyAdmission::new(
+        budget.meter,
+        budget.storage,
+        budget.limits.storage_bytes,
+        budget.cancel,
+    );
+    timed
+        .system()
+        .state_key_bytes_with_budget(
+            state,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &mut admission,
+            budget.cancel,
+        )
+        .map_err(|error| admission.refusal(error))
+}
+
+/// Complete positive current argument draws and every feasible physical post
+/// on the ACTUAL ordinary region, including qualified clock selectors.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn physical_choices(
+    frame: &Frame,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    let templates = physical_templates(frame, timed, budget)?;
+    let point = frame.physical(timed, scale, budget)?;
+    let enabled = timed.steps(&point).map_err(reset_long_run::timed_stop)?;
+    budget.retain(enabled.len().saturating_mul(384))?;
+    let mut keyed = Vec::with_capacity(enabled.len());
+    for (step, post) in &enabled {
+        keyed.push((step, discrete_key(timed, post.discrete(), budget)?));
+    }
+    let mut result = Vec::new();
+    for mut template in templates {
+        let mut complete = true;
+        for draw in &mut template.draws {
+            let mut posts = Vec::new();
+            for step in &draw.posts {
+                let post_key = discrete_key(timed, step.post(), budget)?;
+                for (actual, actual_key) in &keyed {
+                    budget.work(1)?;
+                    if step.transition() == actual.transition()
+                        && &post_key == actual_key
+                        && step.resets() == actual.resets()
+                        && step.carries() == actual.carries()
+                    {
+                        // Retain every qualified physical clock effect. Equal
+                        // data keys alone do not identify a post alternative.
+                        budget.retain(step.transition().retained_bytes().saturating_add(384))?;
+                        posts.push(step.clone());
+                    }
+                }
+            }
+            complete &= !posts.is_empty();
+            draw.posts = posts;
+        }
+        if complete {
+            result.push(template);
+        }
+    }
+    Ok(result)
+}
+
+/// Complete original current-draw law before actual clock qualification.
+/// Given windows and lawful-cell trees reuse this source owner, retaining
+/// disabled guard parts and every physical post effect for later checking.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn physical_templates(
+    frame: &Frame,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<PhysicalChoice>, Error> {
+    let expansion = timed
+        .guarded_expansion(&frame.state)
+        .map_err(reset_long_run::timed_stop)?;
+    if let Some(finding) = expansion.undefined {
+        return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
+    }
+    if let Some(finding) = expansion.refused {
+        return Err(reset_long_run::refused_finding(&finding, budget.cancel));
+    }
+    let actions = {
+        let mut admission = ProbabilityKeyAdmission::new(
+            budget.meter,
+            budget.storage,
+            budget.limits.storage_bytes,
+            budget.cancel,
+        );
+        timed
+            .actions_with_budget(
+                &frame.state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                budget.cancel,
+            )
+            .map_err(|error| admission.expansion_refusal(error))?
+            .map_err(|_| Error::Build(Box::new(crate::ExactProbBuildIssue::UndecidedSuccessor)))?
+    };
+    budget.retain(expansion.steps.len().saturating_mul(384))?;
+    let mut keyed_steps = Vec::with_capacity(expansion.steps.len());
+    for step in &expansion.steps {
+        keyed_steps.push((step, discrete_key(timed, step.post(), budget)?));
+    }
+    let mut result = Vec::new();
+    for action in actions {
+        let scheduled = reset_long_run::scheduled_identities_with_budget(
+            timed.system(),
+            &action,
+            &expansion.steps,
+            budget.limits,
+            budget.cancel,
+            budget.meter,
+            budget.storage,
+        )?;
+        for scheduled in scheduled {
+            budget.work(1)?;
+            let schedule = schedule_of_transition(timed, &scheduled, budget)?;
+            let mut draws = Vec::new();
+            let mut mass = Rational::from_integer(Integer::from(0_u64));
+            for draw in &action.draws {
+                budget.work(1)?;
+                crate::probability_certificate::document::check_scalar(
+                    &draw.probability,
+                    budget.limits,
+                )?;
+                if draw.probability < Rational::from_integer(Integer::from(0_u64)) {
+                    return Err(unavailable());
+                }
+                if draw.probability.is_zero() {
+                    continue;
+                }
+                if draw.successors.is_empty() {
+                    let state = fsl_eval::simulation::StateKey::from_canonical_bytes(discrete_key(
+                        timed,
+                        &frame.state,
+                        budget,
+                    )?);
+                    budget.retain(
+                        std::mem::size_of::<fsl_eval::simulation::model::NotMarkov>()
+                            .saturating_add(std::mem::size_of::<crate::ExactProbBuildIssue>()),
+                    )?;
+                    return Err(Error::Build(Box::new(
+                        crate::ExactProbBuildIssue::NotMarkov(Box::new(
+                            fsl_eval::simulation::model::NotMarkov {
+                                state,
+                                transition: action.identity.clone(),
+                                drawn_transition: draw.transition.clone(),
+                                random: draw.random.clone(),
+                                post_states: 0,
+                                post_state_examples: Vec::new(),
+                            },
+                        )),
+                    )));
+                }
+                let pending = {
+                    let mut admission = ProbabilityKeyAdmission::new(
+                        budget.meter,
+                        budget.storage,
+                        budget.limits.storage_bytes,
+                        budget.cancel,
+                    );
+                    let bytes = timed
+                        .system()
+                        .pending_transition_key_bytes_with_budget(
+                            &scheduled,
+                            &draw.random,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &mut admission,
+                            budget.cancel,
+                        )
+                        .map_err(|error| admission.refusal(error))?;
+                    bytes
+                };
+                let mut posts = Vec::new();
+                for (transition, post) in &draw.successors {
+                    let expected = discrete_key(timed, post, budget)?;
+                    for (step, actual) in &keyed_steps {
+                        budget.work(1)?;
+                        if actual == &expected
+                            && reset_long_run::matches_selected_draw(
+                                step.transition(),
+                                transition,
+                                &scheduled,
+                                action.identity.arguments.len(),
+                            )
+                        {
+                            budget
+                                .retain(step.transition().retained_bytes().saturating_add(384))?;
+                            posts.push((**step).clone());
+                        }
+                    }
+                }
+                mass = crate::probability_certificate::document::arithmetic(
+                    filament_exact::RationalArithmetic::Add(&mass, &draw.probability),
+                    budget.meter,
+                    budget.cancel,
+                )?;
+                crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
+                draws.push(PhysicalDraw {
+                    probability: draw.probability.clone(),
+                    pending,
+                    posts,
+                });
+            }
+            if mass != Rational::from_integer(Integer::from(1_u64)) {
+                return Err(unavailable());
+            }
+            result.push(PhysicalChoice {
+                schedule,
+                identity: action.identity.clone(),
+                draws,
+            });
+        }
+    }
+    result.sort_by(|left, right| left.schedule.cmp(&right.schedule));
+    if result
+        .windows(2)
+        .any(|pair| pair[0].schedule == pair[1].schedule)
+    {
+        return Err(unavailable());
+    }
+    Ok(result)
+}
+
+/// Decode the full canonical Schedule through the existing admitted pending
+/// owner, using an empty temporary draw only to project a scheduled identity.
+/// No source Operation node or current random draw is created by this helper.
+#[implements("FR-196-AC-25", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
+fn schedule_of_transition(
+    timed: &TimedSystem<'_, '_>,
+    scheduled: &filament_semantic_value::model_transition::ModelTransition,
+    budget: &mut Budget<'_>,
+) -> Result<Schedule, Error> {
+    let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let mut admission = ProbabilityKeyAdmission::new(
+        budget.meter,
+        budget.storage,
+        budget.limits.storage_bytes,
+        budget.cancel,
+    );
+    let pending = timed
+        .system()
+        .pending_transition_key_bytes_with_budget(
+            scheduled,
+            &[],
+            identity,
+            &mut admission,
+            budget.cancel,
+        )
+        .map_err(|error| admission.refusal(error))?;
+    Schedule::read_pending_with_budget(&pending, identity, &mut admission, budget.cancel)
+        .map_err(|error| admission.refusal(error))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace(
+        "FR-921-AC-33",
+        "FR-196-AC-30",
+        "FR-924-AC-10",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-19"
+    )]
+    #[test]
+    fn general_every_free_source_graph_rereads_clock_p_on_noop_and_qualified_idle_observations() {
+        let document = crate::timed_world::document(&["x"], &[("read", &[])]);
+        let body = format!(
+            "{}\
+            pre ReadReady using v on M::Call::read {{ self.x > 0 ms }}\n\
+            post ReadSame using v on M::Call::read {{ true }}\n\
+            probabilistic Upper using inf on M over (c: M::Call) under every scheduler on origin {{\
+            long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Upper")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        assert_eq!(timed.places().len(), 1);
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.states = 2048;
+        limits.edges = 16384;
+        limits.storage_bytes = 256_000_000;
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
+        assert_eq!(graph.roots.len(), 1);
+        let indexed = graph
+            .ready_plans
+            .values()
+            .flatten()
+            .collect::<BTreeSet<_>>();
+        assert!(
+            indexed.iter().copied().eq(graph.law_cells.keys()),
+            "the immutable Ready inventory retains every authenticated Fire law exactly once"
+        );
+        for (ready, fires) in &graph.ready_plans {
+            for fire in fires {
+                let GeneralLongRunControl::Fire {
+                    ready: original,
+                    given,
+                    tie,
+                    ..
+                } = &graph.nodes[fire].control
+                else {
+                    panic!("authenticated Fire")
+                };
+                assert_eq!(original, ready);
+                assert!(given.is_empty() && !tie.is_empty());
+            }
+        }
+        let mut noop_changes = 0;
+        let mut idle_changes = 0;
+        let mut held_wait = false;
+        let mut idle_starts = 0;
+        let mut idle_waits = 0;
+        for (key, node) in &graph.nodes {
+            if matches!(node.control, GeneralLongRunControl::Operation { .. }) {
+                assert!(node.pending.is_some());
+            }
+            if matches!(node.control, GeneralLongRunControl::Free { .. })
+                && node.tail == DigitalTail::Running
+            {
+                assert!(node.actions.iter().any(|action| action.choice == ProductAction::EnterIdleTail),
+                    "quiescent free waits retain their lawful idle continuation without inventing a position");
+            }
+            for action in &node.actions {
+                if matches!(
+                    action.choice,
+                    ProductAction::UnitDelay | ProductAction::IdleDelay
+                ) {
+                    assert!(action.elapsed > Rational::from_integer(Integer::from(0_u64)));
+                    assert_eq!(
+                        action.choice == ProductAction::UnitDelay,
+                        node.tail == DigitalTail::Running
+                    );
+                }
+                if matches!(node.control, GeneralLongRunControl::Ready { .. })
+                    && node.tail == DigitalTail::IdleReady
+                {
+                    assert!(matches!(action.choice, ProductAction::PostState(_)));
+                    assert!(action.elapsed.is_zero());
+                }
+                for (target, probability) in &action.successors {
+                    assert!(probability > &Rational::from_integer(Integer::from(0_u64)));
+                    let after = graph.nodes.get(target).unwrap();
+                    if matches!(node.control, GeneralLongRunControl::Ready { .. })
+                        && node.tail == DigitalTail::IdleReady
+                    {
+                        assert!(matches!(after.control, GeneralLongRunControl::Free { .. }));
+                        assert_eq!(
+                            after.tail,
+                            DigitalTail::IdleReady,
+                            "starting an idle plan is not its first physical wait"
+                        );
+                        assert_eq!(after.frame.commit, Some(0));
+                        assert_eq!(
+                            after.frame.region.places().last(),
+                            Some(&ClockPlace::Integer(0))
+                        );
+                        assert!(!action.observed && action.taken.is_none());
+                        assert_eq!(node.control.held(), after.control.held());
+                        idle_starts += 1;
+                    }
+                    if matches!(node.control, GeneralLongRunControl::Free { .. })
+                        && node.tail != DigitalTail::Running
+                        && matches!(
+                            action.choice,
+                            ProductAction::PostState(_) | ProductAction::IdleDelay
+                        )
+                    {
+                        assert!(
+                            matches!(after.control, GeneralLongRunControl::Free { .. }),
+                            "an idle plan never takes an authored operation"
+                        );
+                        assert_eq!(after.tail, DigitalTail::IdleDelayed);
+                        assert!(!action.observed && action.taken.is_none());
+                        assert_eq!(node.control.held(), after.control.held());
+                        idle_waits += 1;
+                    }
+                    if node.control.held() && !after.control.held() {
+                        if action.taken.is_some() {
+                            assert!(action.observed);
+                            noop_changes += 1;
+                        }
+                        if action.choice == ProductAction::IdleObserve {
+                            assert!(action.observed);
+                            idle_changes += 1;
+                        }
+                    }
+                    if action.choice == ProductAction::UnitDelay {
+                        assert!(!action.observed);
+                        assert!(action.taken.is_none());
+                        assert_eq!(node.control.held(), after.control.held());
+                        held_wait |= node.control.held()
+                            && target == key
+                            && action.elapsed > Rational::from_integer(Integer::from(0_u64));
+                    }
+                }
+            }
+        }
+        assert!(
+            noop_changes > 0,
+            "an actual no-op after x>1 must reread the original clock predicate"
+        );
+        assert!(
+            idle_starts > 0 && idle_waits > 0,
+            "the original idle source executes both plan start and positive physical waiting"
+        );
+        assert!(
+            idle_changes > 0,
+            "qualified idle stutters must reread P after advancing x"
+        );
+        assert!(
+            held_wait,
+            "the graph retains virtual waits for separate observation/progress acceptance"
+        );
+        let continuation = continuation::classify(&graph, &mut budget).unwrap();
+        assert!(
+            !continuation.no_observing_stay.is_empty(),
+            "virtual wait-only cores remain separate from physical progress"
+        );
+        let components = graph
+            .accepting_components(&timed, claim, 1, &mut budget)
+            .unwrap();
+        assert!(!components.is_empty());
+        assert!(
+            graph
+                .physical_lock_keys(&timed, 1, &mut budget)
+                .unwrap()
+                .is_empty(),
+            "quiescent continuations are never invented physical locks"
+        );
+        for component in &components {
+            assert!(
+                component
+                    .keys
+                    .iter()
+                    .all(|key| !graph.nodes[key].control.held()),
+                "the irreversible clock predicate has no accepting true wait-only stay"
+            );
+            let (target, stay) = component
+                .keys
+                .iter()
+                .find_map(|key| {
+                    graph.nodes[key]
+                        .actions
+                        .iter()
+                        .find(|action| {
+                            action.elapsed > Rational::from_integer(Integer::from(0_u64))
+                                && action.successors.iter().all(|(next, _)| next == key)
+                        })
+                        .map(|action| (key.clone(), action.choice.clone()))
+                })
+                .expect("the saturated false source has a positive virtual wait core");
+            let mut distances = BTreeMap::from([(target.clone(), 0_usize)]);
+            loop {
+                let mut additions = Vec::new();
+                for key in &component.keys {
+                    if distances.contains_key(key) {
+                        continue;
+                    }
+                    let distance = graph.nodes[key]
+                        .actions
+                        .iter()
+                        .filter(|action| {
+                            action
+                                .successors
+                                .iter()
+                                .all(|(next, _)| component.keys.contains(next))
+                        })
+                        .flat_map(|action| action.successors.iter())
+                        .filter_map(|(next, _)| distances.get(next))
+                        .min()
+                        .map(|distance| distance + 1);
+                    if let Some(distance) = distance {
+                        additions.push((key.clone(), distance));
+                    }
+                }
+                if additions.is_empty() {
+                    break;
+                }
+                distances.extend(additions);
+            }
+            assert_eq!(distances.len(), component.keys.len());
+            let mut policy = Vec::new();
+            let mut bias = Vec::new();
+            for key in &component.keys {
+                let choice = if key == &target {
+                    stay.clone()
+                } else {
+                    graph.nodes[key]
+                        .actions
+                        .iter()
+                        .find(|action| {
+                            action
+                                .successors
+                                .iter()
+                                .all(|(next, _)| component.keys.contains(next))
+                                && action
+                                    .successors
+                                    .iter()
+                                    .any(|(next, _)| distances[next] < distances[key])
+                        })
+                        .unwrap()
+                        .choice
+                        .clone()
+                };
+                policy.push(crate::LongRunPolicyRow {
+                    state: key.clone(),
+                    choice: LongRunPolicyChoice::Deterministic(choice),
+                });
+                bias.push(crate::ExactProbabilityValue {
+                    state: key.clone(),
+                    value: Rational::from_integer(Integer::from(0_u64)),
+                });
+            }
+            let mut offered = LongRunProbabilityComponent {
+                value: Rational::from_integer(Integer::from(0_u64)),
+                gain: Rational::from_integer(Integer::from(0_u64)),
+                bias,
+                policy: Some(policy),
+            };
+            assert_eq!(
+                graph
+                    .check_core(component, &offered, false, &mut budget)
+                    .unwrap(),
+                None
+            );
+            assert!(
+                graph
+                    .controller_rate(
+                        component,
+                        &Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap(),
+                        &mut budget
+                    )
+                    .unwrap()
+                    > Rational::from_integer(Integer::from(0_u64))
+            );
+            let delta = Rational::new(Integer::from(1_u64), Integer::from(2_u64)).unwrap();
+            let finite =
+                approximation::construct(&graph, component, &offered, false, &delta, &mut budget)
+                    .unwrap()
+                    .unwrap();
+            assert!(finite.rate > Rational::from_integer(Integer::from(0_u64)));
+            assert_eq!(finite.chain.len(), component.keys.len());
+            assert_eq!(finite.policy.len(), component.keys.len());
+            assert_eq!(finite.elapsed.len(), component.keys.len());
+            let epsilon = Rational::new(Integer::from(1_u64), Integer::from(4_u64)).unwrap();
+            let mut controller = realization::controller(
+                &graph,
+                component,
+                &offered,
+                false,
+                realization::Accuracy {
+                    delta: &delta,
+                    epsilon: &epsilon,
+                },
+                1,
+                &mut budget,
+            )
+            .unwrap()
+            .unwrap();
+            assert_eq!(controller.finite.policy, finite.policy);
+            // A strict physical proposal below one retains the closure endpoint
+            // at one, but specialization must restore its original strict law.
+            let region = CheckerRegion::from_places(&[], &[]).unwrap();
+            let (mut cell, _) =
+                law_cell::LawCell::new(&region, &[], &[], 0, 1, &mut budget).unwrap();
+            cell.minimum(&[0], &mut budget).unwrap();
+            assert!(cell
+                .commit_region(
+                    ClockPlace::Open {
+                        integer: 0,
+                        class: 1
+                    },
+                    1,
+                    &mut budget
+                )
+                .unwrap());
+            let whole = |value| Rational::from_integer(Integer::from(value));
+            let endpoint = [whole(0_u64), whole(1_u64), whole(2_u64), whole(2_u64)];
+            for _ in 0..2 {
+                let assignment = controller
+                    .assignment(&cell, &endpoint, &[whole(1_u64)], &mut budget)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    assignment[1],
+                    whole(1_u64),
+                    "the known source anchor stays fixed"
+                );
+                assert!(
+                    assignment[2] > whole(1_u64) && assignment[2] < whole(2_u64),
+                    "a rounded endpoint must become a strictly positive proposal below one"
+                );
+                assert_eq!(
+                    assignment[2], assignment[3],
+                    "the original sole winner survives specialization"
+                );
+            }
+            let invalid = [whole(0_u64), whole(1_u64), whole(3_u64), whole(3_u64)];
+            assert!(
+                controller
+                    .assignment(&cell, &invalid, &[whole(1_u64)], &mut budget)
+                    .unwrap()
+                    .is_none(),
+                "an endpoint outside the source closure is refused"
+            );
+            offered.value = Rational::from_integer(Integer::from(1_u64));
+            offered.gain = offered.value.clone();
+            assert!(
+                graph
+                    .check_core(component, &offered, true, &mut budget)
+                    .unwrap()
+                    .is_some(),
+                "a positive elapsed false core cannot establish gain one"
+            );
+        }
+    }
+    #[trace("FR-875-AC-9", "FR-875-AC-10", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_source_activation_reads_original_instance_only_at_actual_positions() {
+        let document =
+            crate::timed_world::document(&["x"], &[("raise", &["late"]), ("lower", &["late"])]);
+        let body = format!(
+            "{}\
+        pre RaiseReady using v on M::Call::raise {{ not self.late and self.x > 0 ms }}\n\
+        post Raised using v on M::Call::raise {{ self.late = true }}\n\
+        pre LowerReady using v on M::Call::lower {{ self.late and self.x > 0 ms }}\n\
+        post Lowered using v on M::Call::lower {{ self.late = false }}\n\
+        probabilistic Each using inf on M over (c: M::Call) under every scheduler \
+        on each (q: M::Call) when (q.late) {{ \
+        long_run_fraction holds(q.late and c.x <= 1 ms) weighted by delay <= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Each")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.states = 16384;
+        limits.edges = 65536;
+        limits.storage_bytes = 512_000_000;
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let graph = enumerate_every_free(&timed, claim, 1, &[2], &mut budget).unwrap();
+        let mut activated_true = false;
+        let mut active_false = false;
+        for (_, key, _) in &graph.roots {
+            assert_eq!(
+                graph.nodes[key].activation.as_ref().unwrap().1,
+                ActivationPhase::Waiting
+            );
+            assert!(!graph.nodes[key].control.held());
+        }
+        for node in graph.nodes.values() {
+            let (instance, phase) = node.activation.as_ref().unwrap();
+            if *phase == ActivationPhase::Waiting {
+                assert!(!node.control.held());
+            }
+            for action in &node.actions {
+                for (target, _) in &action.successors {
+                    let after = &graph.nodes[target];
+                    let (after_instance, after_phase) = after.activation.as_ref().unwrap();
+                    assert_eq!(instance, after_instance);
+                    if *phase == ActivationPhase::Active {
+                        assert_eq!(*after_phase, ActivationPhase::Active);
+                    }
+                    if !action.observed {
+                        assert_eq!(phase, after_phase);
+                        assert_eq!(node.control.held(), after.control.held());
+                    }
+                    if *phase == ActivationPhase::Waiting && *after_phase == ActivationPhase::Active
+                    {
+                        assert!(action.observed);
+                        assert!(
+                            action.taken.is_some(),
+                            "the data guard cannot activate on idle alone"
+                        );
+                        activated_true |= after.control.held();
+                    }
+                    active_false |= action.observed
+                        && *phase == ActivationPhase::Active
+                        && *after_phase == ActivationPhase::Active
+                        && !after.control.held();
+                }
+            }
+        }
+        assert!(
+            activated_true,
+            "first activation samples clock-P with the original q binding"
+        );
+        assert!(
+            active_false,
+            "losing the guard later does not deactivate the instance"
+        );
+    }
+
+    #[trace(
+        "FR-196-AC-31",
+        "FR-921-AC-32",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
+    #[test]
+    fn general_given_source_publishes_whole_vectors_then_waits_and_keeps_original_due_ties() {
+        let document = crate::timed_world::document(&["x"], &[("a", &[]), ("b", &[])]);
+        let body = format!(
+            "{}\
+        pre AReady using v on M::Call::a {{ true }}\n\
+        post ASame using v on M::Call::a {{ true }}\n\
+        pre BReady using v on M::Call::b {{ true }}\n\
+        post BSame using v on M::Call::b {{ true }}\n\
+        delay M::Call::a ~ discrete {{ 1 ms: 1, 2 ms: 1 }};\n\
+        delay M::Call::b ~ discrete {{ 1 ms: 1, 2 ms: 1 }};\n\
+        probabilistic Given using inf on M over (c: M::Call) under every scheduler on origin {{ \
+        long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Given")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.states = 16384;
+        limits.edges = 65536;
+        limits.storage_bytes = 512_000_000;
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let reconstructed_grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        assert_eq!(reconstructed_grid.scale, 1);
+        assert_eq!(reconstructed_grid.caps, vec![2]);
+        let graph = enumerate_every(&timed, claim, 1, &[2], &mut budget).unwrap();
+        let root = &graph.nodes[&graph.roots[0].1];
+        assert_eq!(root.actions.len(), 1);
+        let automatic = &root.actions[0];
+        assert!(!automatic.observed && automatic.taken.is_none());
+        assert_eq!(automatic.successors.len(), 4);
+        let mut vectors = BTreeSet::new();
+        for (target, probability) in &automatic.successors {
+            assert_eq!(
+                probability,
+                &Rational::new(Integer::from(1_u64), Integer::from(4_u64)).unwrap()
+            );
+            let GeneralLongRunControl::Given { ready, given, .. } = &graph.nodes[target].control
+            else {
+                panic!("public full Given vector");
+            };
+            assert_eq!(ready, &graph.roots[0].1);
+            assert_eq!(given.len(), 2);
+            assert!(given[0].0 < given[1].0);
+            assert_eq!(
+                automatic.choice,
+                ProductAction::Identity(given[0].0.clone())
+            );
+            vectors.insert(given.iter().map(|(_, delay)| *delay).collect::<Vec<_>>());
+        }
+        assert_eq!(
+            vectors,
+            BTreeSet::from([vec![1, 1], vec![1, 2], vec![2, 1], vec![2, 2]])
+        );
+        let mut racers =
+            given::conditioned_racers(&root.frame, &timed, 1, &[2], &mut budget).unwrap();
+        let mut ordered = BTreeMap::new();
+        given::public_vectors(&racers, &mut budget, |vector, probability, _| {
+            ordered.insert(vector, probability);
+            Ok(())
+        })
+        .unwrap();
+        racers.reverse();
+        let mut reordered = BTreeMap::new();
+        given::public_vectors(&racers, &mut budget, |vector, probability, _| {
+            reordered.insert(vector, probability);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(
+            ordered, reordered,
+            "original racer traversal order cannot alter canonical G or its joint law"
+        );
+        let actual_given = &automatic.successors[0].0;
+        let given_node = &graph.nodes[actual_given];
+        let GeneralLongRunControl::Given { given, .. } = &given_node.control else {
+            unreachable!()
+        };
+        for alias in [
+            ProductAction::Identity(given[1].0.clone()),
+            ProductAction::PostState(actual_given.clone()),
+        ] {
+            assert!(matches!(root.selected_action(&alias), Err(Error::MalformedMember("policy"))),
+                "another representative or a vector-selecting alias is not the original automatic row");
+        }
+        let mut forged_control = given_node.control.clone();
+        let GeneralLongRunControl::Given { given, .. } = &mut forged_control else {
+            unreachable!()
+        };
+        given[0].1 = 3;
+        let forged_law = given_node
+            .frame
+            .key(
+                &timed,
+                &[2],
+                1,
+                &SourceNode {
+                    control: forged_control,
+                    ..given_node.clone()
+                },
+                &mut budget,
+            )
+            .unwrap();
+        {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            assert!(GeneralLongRunControl::from_key_with_budget(
+                &forged_law,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                &cancel
+            )
+            .is_ok());
+        }
+        let mut offered = graph
+            .nodes
+            .keys()
+            .filter(|key| *key != actual_given)
+            .collect::<Vec<_>>();
+        offered.push(&forged_law);
+        offered.sort();
+        assert!(matches!(graph.check_source_keys(offered.into_iter()), Err(Error::MalformedMember("values"))),
+            "a structurally valid unsampled Given3 cannot replace the independently reconstructed law");
+        let foreign_document = crate::timed_world::document(&["y"], &[("a", &[]), ("b", &[])]);
+        let foreign_body = body.replace("c.x", "c.y");
+        let foreign_world = crate::timed_world::world_with_source_identity(
+            &foreign_document,
+            crate::timed_hand_models::PROFILES,
+            &foreign_body,
+            "general-foreign-clock",
+        );
+        let foreign_system = foreign_world.system();
+        let foreign_claim = foreign_world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Given")
+            .unwrap();
+        let foreign_timed =
+            TimedSystem::for_subject(&foreign_system, &foreign_claim.subject).unwrap();
+        let initial = foreign_timed
+            .initial()
+            .expect("the foreign timed initial states construct")
+            .remove(0);
+        let foreign_frame = Frame::initial(&foreign_timed, &initial, &[2], &mut budget).unwrap();
+        let foreign_binding = activation::references(
+            &foreign_system,
+            &foreign_claim.over.as_ref().unwrap().value_type,
+            &mut budget,
+        )
+        .unwrap()
+        .remove(0);
+        let (_, foreign_held) = activation::observation(
+            &foreign_frame,
+            &foreign_timed,
+            foreign_claim,
+            Some(&foreign_binding),
+            None,
+            1,
+            &mut budget,
+        )
+        .unwrap();
+        let foreign_key = foreign_frame
+            .key(
+                &foreign_timed,
+                &[2],
+                1,
+                &SourceNode {
+                    frame: foreign_frame.clone(),
+                    binding: Some(foreign_binding.clone()),
+                    activation: None,
+                    control: GeneralLongRunControl::Ready { held: foreign_held },
+                    pending: None,
+                    tail: DigitalTail::Running,
+                    payload: Payload::None,
+                    actions: Vec::new(),
+                },
+                &mut budget,
+            )
+            .unwrap();
+        {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                limits.storage_bytes,
+                &cancel,
+            );
+            assert!(GeneralLongRunControl::from_key_with_budget(
+                &foreign_key,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                &cancel
+            )
+            .is_ok());
+        }
+        assert!(!graph.nodes.contains_key(&foreign_key));
+        let mut offered = graph.nodes.keys().collect::<Vec<_>>();
+        offered.push(&foreign_key);
+        offered.sort();
+        assert!(matches!(graph.check_source_keys(offered.into_iter()), Err(Error::MalformedMember("values"))),
+            "a canonical native clock key from a foreign subject does not prove original source membership");
+        let mut tied_posts = 0;
+        for node in graph.nodes.values() {
+            match &node.control {
+                GeneralLongRunControl::Ready { .. } => {
+                    assert!(
+                        node.actions
+                            .iter()
+                            .all(|action| action.choice != ProductAction::EnterIdleTail),
+                        "eligible Given races forbid even an undrawn idle escape"
+                    );
+                }
+                GeneralLongRunControl::Wait { fire, .. } => {
+                    assert!(node.frame.commit.is_some());
+                    assert!(node.actions.iter().all(|action| !action.observed
+                        && action.taken.is_none()
+                        && !matches!(
+                            action.choice,
+                            ProductAction::Identity(_)
+                                | ProductAction::EnterIdleTail
+                                | ProductAction::IdleDelay
+                                | ProductAction::IdleObserve
+                        )));
+                    for action in &node.actions {
+                        for (target, _) in &action.successors {
+                            match &graph.nodes[target].control {
+                                GeneralLongRunControl::Wait { fire: same, .. } => {
+                                    assert_eq!(same, fire)
+                                }
+                                GeneralLongRunControl::Fire { .. } => assert_eq!(target, fire),
+                                _ => panic!("a committed wait retains its immutable original Fire"),
+                            }
+                        }
+                    }
+                }
+                GeneralLongRunControl::Tied {
+                    fire, remaining, ..
+                } => {
+                    assert!(
+                        node.frame.commit.is_some(),
+                        "the original plan survives until every original due identity is processed"
+                    );
+                    assert_eq!(remaining.len(), 1);
+                    let GeneralLongRunControl::Fire { tie, .. } = &graph.nodes[fire].control else {
+                        panic!("original Fire");
+                    };
+                    assert_eq!(tie.len(), 2);
+                    assert!(tie.binary_search(&remaining[0]).is_ok());
+                    tied_posts += 1;
+                }
+                GeneralLongRunControl::Operation { .. } => {
+                    assert!(
+                        node.pending.is_some(),
+                        "empty current draws remain actual drawn nodes"
+                    );
+                    assert!(node
+                        .actions
+                        .iter()
+                        .all(|action| action.observed && action.taken.is_some()));
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            tied_posts > 0,
+            "ties retain a second original due operation after the first actual post"
+        );
+    }
+    #[trace("FR-921-AC-31", "FR-922-AC-8", "FSpec-FR-725-AC-19")]
+    #[test]
+    fn general_grid_keeps_reset_and_given_denominators_out_of_constraint_caps() {
+        let document = crate::timed_world::document(&["x"], &[("read", &["x"])]);
+        let body = format!(
+            "{}\
+            unit us : Time = rational(1, 1000000) * s;\n\
+            pre Ready using v on M::Call::read {{ self.x > 0 ms }}\n\
+            post Reset using v on M::Call::read {{ self.x = 4500 us }}\n\
+            delay M::Call::read ~ discrete {{ 750 us: 1 }};\n\
+            probabilistic Grid using inf on M over (c: M::Call) under every scheduler on origin {{\
+            long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1, 2) }}\n",
+            crate::timed_world::DENSE
+        );
+        let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Grid")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = filament_exact::Cancel::new();
+        let mut limits = crate::probability_certificate::document::tests::limits();
+        limits.accounting = system.meter_limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        assert_eq!(
+            grid.scale, 4,
+            "9/2 reset and 3/4 Given support both remain on the original LCD"
+        );
+        assert_eq!(
+            grid.caps,
+            vec![5],
+            "only the largest compared constant1 seeds x's cap at scale4"
+        );
+    }
+}

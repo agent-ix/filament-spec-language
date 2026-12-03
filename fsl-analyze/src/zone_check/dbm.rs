@@ -214,6 +214,31 @@ impl Dbm {
         self.dim
     }
 
+    /// Close a nonempty canonical cell without changing its numerical bounds.
+    /// Empty strict cells have no closure edge. The caller reserves the whole
+    /// destination matrix, then `admit` checks each scalar before copying it.
+    #[implements("FR-196-AC-29", "FR-203-AC-29")]
+    pub(crate) fn closed_nonempty<E>(
+        &self,
+        mut admit: impl FnMut(&Bound) -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let mut bounds = Vec::with_capacity(self.bounds.len());
+        for bound in &self.bounds {
+            admit(bound)?;
+            bounds.push(match bound {
+                Bound::Finite { value, .. } => Bound::le(value.clone()),
+                Bound::Infinite => Bound::Infinite,
+            });
+        }
+        Ok(Some(Self {
+            dim: self.dim,
+            bounds,
+        }))
+    }
+
     /// Reindex this closed zone to a list of clocks in the old zone. The
     /// reference clock must remain first; repeated indices deliberately
     /// identify clocks that have the same valuation in the resulting zone.

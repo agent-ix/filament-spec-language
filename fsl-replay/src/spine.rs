@@ -252,7 +252,7 @@ pub use call::{
 };
 #[cfg(test)]
 pub(crate) use call::{run_compiled, CallSources};
-pub(crate) use call::{run_reading, run_reading_with_integer_division};
+pub(crate) use call::{run_reading, run_reading_with_integer_division, CallEmissionPolicy};
 pub(crate) use identity_form::is_effective_form;
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
@@ -261,6 +261,10 @@ pub use package_call::{
     PackageSourceAttributionFailure,
 };
 pub(crate) use run_value::unit_bound_defect;
+pub(crate) use run_value::{
+    catalog_error_cause, catalog_error_code, reference_cancel_cause, reference_error_cause,
+    reference_error_code, reference_error_pointer,
+};
 pub use run_value::{ArgumentDefect, UnitBoundDefect};
 
 pub(crate) mod clause;
@@ -270,14 +274,15 @@ pub use clause::{
     incomplete_of, name_clause_atom, pending_report, profile_reads, read_evidence_ledger,
     read_ledger, render_clause_atom, run_clause, run_clause_batch, run_clause_observed,
     run_clause_with_source_map, run_clause_with_temporal_selections, run_package_behaviours,
-    run_package_sampled, run_package_sampled_authenticated, run_package_snapshots,
-    run_package_temporal, run_package_temporal_bounded, run_package_trace_subject,
-    run_package_valuation, run_program_batch, run_temporal_behaviours, run_temporal_valuation,
-    run_trace_subject_clause, sample_position, settle_correction, settle_run_correction,
-    temporal_batch_exit_code, temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition,
-    AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument,
-    ClauseArgumentValue, ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress,
-    ClauseRefusal, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport,
+    run_package_sampled, run_package_sampled_authenticated,
+    run_package_sampled_authenticated_with_budget, run_package_snapshots, run_package_temporal,
+    run_package_temporal_bounded, run_package_trace_subject, run_package_valuation,
+    run_program_batch, run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
+    sample_position, settle_correction, settle_run_correction, temporal_batch_exit_code,
+    temporal_batch_outcome, write_ledger, AdmittedLate, AdmittedPosition, AdmittedValue, Advance,
+    AuthenticatedTemporalSelection, AuthenticationFailure, ClauseArgument, ClauseArgumentValue,
+    ClauseDisposition, ClauseLimits, ClauseMark, ClauseOpen, ClauseProgress, ClauseRefusal,
+    ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunReport,
     ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, ClauseRunUsage,
     ClauseState, ClauseTraceKind, ConsequentContext, ConsequentContextKind, ConsequentContextRef,
     ConsequentEventRefusal, ConsequentObservationLimits, ConsequentSourceEvent,
@@ -311,6 +316,7 @@ mod protocol_proof;
 mod protocol_structure;
 #[cfg(test)]
 pub(crate) use native_result::reencode_clause_document as native_result_reencode_for_tests;
+pub(crate) use native_result::undefined_cause;
 pub(crate) use native_result::{item_record, ReasonWire};
 pub use native_result::{
     item_run_result_value, read_labelled, read_native_run_result, read_native_run_result_bounded,
@@ -323,8 +329,8 @@ pub use native_result::{
     NativeRunOutcome, NativeRunReadError, NativeRunResult, NativeRunResultError,
     OutcomeDiagnosticRead, ProgressValueRead, ProtocolAnalysisKind, ProtocolAnalysisRecord,
     ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolRecordError,
-    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, TemporalRecord,
-    UndefinedLocusRead, UnsupportedDiagnostic,
+    ProtocolSettlementEntry, RefusalLocus, RunPosition, RunSpan, SourceRef, StepTag,
+    TemporalRecord, UndefinedLocusRead, UnsupportedDiagnostic,
 };
 pub(crate) use native_result::{replay_locus_wire, replay_outcome_wire};
 pub use native_result::{
@@ -362,7 +368,7 @@ pub(crate) use call::{convert_outcome, kernel_undefined_reason};
 /// Why the spine's front-end operations produced no output. Each
 /// variant is the stage that refused, with its typed cause and, where the
 /// stage records one, the region of the unit it concerns.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum CompileRefusal {
     /// FR-480: unit-list admission refused before the package is assembled.
     #[error("{0}")]
@@ -472,7 +478,7 @@ pub enum CompileRefusal {
     /// ADR-015 D-1: a library's own refusal, raised while resolving or
     /// compiling it. It reports the library's own stage and region, located
     /// in the library's source.
-    #[error("{}", library_refused(.path, .refusal))]
+    #[error("{}", refusal_owned::dependency_message(.path, .refusal))]
     Dependency {
         /// The library identities from the unit's import down to the
         /// library that refused, that library last.
@@ -502,8 +508,9 @@ pub enum CompileRefusal {
 /// A refusal nested under many imports is a chain of these: dropping one
 /// walks the chain from a loop, so a deep chain never recurses. The owner
 /// is a newtype because `CompileRefusal` itself is taken apart by value.
-#[derive(Debug)]
 pub struct NestedRefusal(Box<CompileRefusal>);
+
+mod refusal_owned;
 
 impl NestedRefusal {
     /// Hold `refusal`.
@@ -530,6 +537,7 @@ impl AsRef<CompileRefusal> for NestedRefusal {
 }
 
 impl std::fmt::Display for NestedRefusal {
+    #[implements("FR-356-AC-14")]
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         std::fmt::Display::fmt(&*self.0, formatter)
     }
@@ -561,12 +569,22 @@ impl Drop for NestedRefusal {
 }
 
 impl CompileRefusal {
+    #[implements("FR-356-AC-14")]
+    fn dependency_leaf(&self) -> &Self {
+        let mut current = self;
+        while let Self::Dependency { refusal, .. } = current {
+            current = refusal;
+        }
+        current
+    }
+
     /// The limit this refusal reports, directly or through the library
     /// dependency chain whose innermost refusal it is.
+    #[implements("FR-356-AC-14")]
     pub fn limit(&self) -> Option<&LimitExceeded> {
-        match self {
+        match self.dependency_leaf() {
             Self::Limit(limit) => Some(limit),
-            Self::Dependency { refusal, .. } => refusal.limit(),
+            Self::Emit(refusal, _) => refusal.limit(),
             _ => None,
         }
     }
@@ -574,20 +592,33 @@ impl CompileRefusal {
     /// This refusal's message with a reached limit's advice rendered for
     /// `request` (FR-255-AC-2), keeping the library prefix of a dependency
     /// chain. Every other refusal renders as its `Display`.
-    #[implements("FR-255-AC-2")]
+    #[implements("FR-255-AC-2", "FR-356-AC-14")]
     pub fn render_for(&self, request: fsl_foundation::diagnostic::RequestKind) -> String {
-        match self {
-            Self::Limit(limit) => limit.render(request).to_string(),
-            Self::Dependency { path, refusal } => {
-                library_refused(path, refusal.render_for(request))
-            }
-            other => other.to_string(),
+        let mut rendered = String::new();
+        let mut leaf = self;
+        while let Self::Dependency { path, refusal } = leaf {
+            use std::fmt::Write;
+            write!(rendered, "the library {} refused: ", display_path(path))
+                .expect("writing a dependency prefix to a String");
+            leaf = refusal;
         }
+        let message = match leaf {
+            Self::Limit(limit) => limit.render(request).to_string(),
+            Self::Emit(refusal, _) if refusal.limit().is_some() => refusal
+                .limit()
+                .expect("guarded reached producer limit")
+                .render(request)
+                .to_string(),
+            other => other.to_string(),
+        };
+        rendered.push_str(&message);
+        rendered
     }
 
     /// The catalog code of this refusal: the stage cause's own.
+    #[implements("FR-356-AC-14")]
     pub fn code(&self) -> Code {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(refusal) => refusal.code(),
             Self::Source(diagnostic) => diagnostic.code,
             Self::SourceDiagnostics { diagnostics } => diagnostics
@@ -615,7 +646,7 @@ impl CompileRefusal {
                 .map_or(Code::RuntimeInvariant, |refusal| refusal.cause.code()),
             Self::DependencyInput(refusal) => refusal.code(),
             Self::Import { refusal, .. } => refusal.code(),
-            Self::Dependency { refusal, .. } => refusal.code(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Link(refusal) => refusal.code(),
             Self::Emit(refusal, _) => refusal.code(),
             Self::Limit(_) => Code::StageLimitExceeded,
@@ -626,8 +657,9 @@ impl CompileRefusal {
 
     /// The catalog cause tag under [`Self::code`], where the stage cause
     /// names one.
+    #[implements("FR-356-AC-14")]
     pub fn cause(&self) -> Option<&'static str> {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(refusal) => refusal.cause(),
             Self::Source(diagnostic) => Some(diagnostic.cause.as_str()),
             Self::Forms { failure, .. }
@@ -650,7 +682,7 @@ impl CompileRefusal {
             Self::Extension(refusal) => Some(refusal.cause().as_str()),
             Self::DependencyInput(refusal) => refusal.cause(),
             Self::Import { refusal, .. } => refusal.cause(),
-            Self::Dependency { refusal, .. } => refusal.cause(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Link(refusal) => refusal.cause(),
             Self::Emit(refusal, _) => refusal.cause(),
             Self::Limit(limit) => Some(limit.kind().catalog_cause()),
@@ -665,8 +697,9 @@ impl CompileRefusal {
     /// FR-286 "Missing selections": the kind of thing a
     /// `missing_import`/`missing-selection` refusal says is missing, `None`
     /// for every other refusal.
+    #[implements("FR-356-AC-14")]
     pub fn selection(&self) -> Option<MissingSelection> {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(UnitListRefusal::SiblingImport { .. }) => {
                 Some(MissingSelection::SiblingUnit)
             }
@@ -687,7 +720,6 @@ impl CompileRefusal {
                 refusal: ImportRefusal::MissingSelection { .. },
                 ..
             } => Some(MissingSelection::Library),
-            Self::Dependency { refusal, .. } => refusal.selection(),
             _ => None,
         }
     }
@@ -697,13 +729,13 @@ impl CompileRefusal {
     /// ceiling's record: the intake size record, or a denied charge's `setting`,
     /// `limit`, `actual` and retained charge (FR-255 Behavior 1). `None`
     /// for a refusal that is no limit.
+    #[implements("FR-356-AC-14")]
     pub fn fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
-        match self {
+        match self.dependency_leaf() {
             Self::Limit(limit) => limit.catalog_fields(),
             Self::Intake { refusal, .. } => {
                 refusal.cause.denial().map(|denial| denial.catalog_fields())
             }
-            Self::Dependency { refusal, .. } => refusal.fields(),
             // FR-302: a family that stopped on a caller-budget ceiling
             // reports its retained charge.
             Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => {
@@ -738,8 +770,9 @@ impl CompileRefusal {
     }
 
     /// The stage that refused.
+    #[implements("FR-356-AC-14")]
     pub fn stage(&self) -> SpineStage {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(_) => SpineStage::Intake,
             Self::Source(_) | Self::SourceDiagnostics { .. } => SpineStage::Source,
             Self::Forms { .. } => SpineStage::Forms,
@@ -753,7 +786,7 @@ impl CompileRefusal {
             | Self::TypeInvariant { .. }
             | Self::DependencyInput(_)
             | Self::Import { .. } => SpineStage::Intake,
-            Self::Dependency { refusal, .. } => refusal.stage(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Assembly { .. } | Self::Profile { .. } | Self::Extension(_) => {
                 SpineStage::Assembly
             }
@@ -765,6 +798,10 @@ impl CompileRefusal {
                 | Setting::ExportOutputBytes
                 | Setting::ExportNodes
                 | Setting::ExportWorkUnits
+                | Setting::ExportEvidenceMaxWallTime
+                | Setting::ExportEvidenceMaxMemory
+                | Setting::ExportEvidenceMaxOutput
+                | Setting::ExportEvidenceMaxArtifact
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
                 | Setting::PrepareCodeBytes => {
@@ -772,7 +809,9 @@ impl CompileRefusal {
                         "format, render, export and prepare limits are not compile refusals"
                     )
                 }
-                Setting::EmitOutputBytes => SpineStage::Emit,
+                Setting::EmitOutputBytes
+                | Setting::EmitUseLocationWorkUnits
+                | Setting::EmitUseLocationStorage => SpineStage::Emit,
                 Setting::S1InputBytes
                 | Setting::S1Tokens
                 | Setting::S1Nodes
@@ -810,7 +849,8 @@ impl CompileRefusal {
                 | Setting::I2Occurrences
                 | Setting::I2Diagnostics
                 | Setting::I2WorkUnits
-                | Setting::I2NativeJoinStorage => SpineStage::Intake,
+                | Setting::I2NativeJoinStorage
+                | Setting::I2ReadStorageBytes => SpineStage::Intake,
                 // Limits of operations outside the front-end compile: no
                 // front-end refusal carries one, so they name no stage of it.
                 // The `temporal_evidence.*` ceilings are of this kind: a
@@ -907,8 +947,9 @@ impl CompileRefusal {
 
     /// The region of the unit this refusal concerns, when its stage records
     /// one.
+    #[implements("FR-356-AC-14")]
     pub fn region(&self) -> Option<&SourceRegion> {
-        match self {
+        match self.dependency_leaf() {
             Self::UnitList(refusal) => refusal.region(),
             Self::Source(diagnostic) => diagnostic.region.as_ref(),
             Self::SourceDiagnostics { diagnostics } => diagnostics
@@ -921,7 +962,7 @@ impl CompileRefusal {
             | Self::Import { region, .. }
             | Self::Check { region, .. } => region.as_ref(),
             Self::CheckDiagnostics { regions, .. } => regions.first().and_then(Option::as_ref),
-            Self::Dependency { refusal, .. } => refusal.region(),
+            Self::Dependency { .. } => unreachable!("dependency_leaf removes dependency wrappers"),
             Self::Emit(_, region) => region.as_ref(),
             Self::Limit(limit) => match limit.locus() {
                 Some(Locus::Region(region)) => Some(region),
@@ -951,8 +992,23 @@ impl CompileRefusal {
         })
     }
 
+    /// The first check cause's imported path, source identity and coordinates.
+    /// An outer `Some` identifies an imported subject even without coordinates;
+    /// absence must not be replaced with the selecting program's region.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
+    pub fn imported_check_origin(
+        &self,
+    ) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
+        let refusals = match self {
+            Self::Check { refusals, .. } | Self::CheckDiagnostics { refusals, .. } => refusals,
+            _ => return None,
+        };
+        refusals.first().and_then(checked_imported_origin)
+    }
+
     /// Project every retained cause as an outcome diagnostic in source or
     /// intake, assembly or checker order.
+    #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
     pub fn outcome_diagnostics(&self) -> Vec<crate::outcome::OutcomeDiagnostic> {
         use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
 
@@ -1002,7 +1058,11 @@ impl CompileRefusal {
                 .zip(regions)
                 .map(|(refusal, region)| checked_diagnostic(refusal, region.as_ref()))
                 .collect(),
-            Self::Check { refusals, region } if self.unbounded_parameter_origin().is_some() => {
+            Self::Check { refusals, region }
+                if refusals
+                    .iter()
+                    .any(|refusal| checked_imported_origin(refusal).is_some()) =>
+            {
                 refusals
                     .iter()
                     .enumerate()
@@ -1558,20 +1618,53 @@ fn check_message(refusals: &[SemanticCheckRefusal]) -> String {
         .join("\n")
 }
 
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
+fn checked_imported_origin(
+    refusal: &SemanticCheckRefusal,
+) -> Option<Option<(&str, &str, fsl_foundation::SourceCoordinates)>> {
+    use fsl_semantics::model::refusal::ModelRefusalCause;
+
+    match &*refusal.cause {
+        CheckCause::PlanUnboundedParameter { origin, .. } => Some(
+            origin
+                .as_ref()
+                .map(|origin| (origin.path.as_str(), origin.artifact.as_str(), origin.span)),
+        ),
+        CheckCause::ModelConformance(failure)
+            if matches!(
+                failure.cause,
+                ModelRefusalCause::SubsettingType { .. }
+                    | ModelRefusalCause::VarianceResult
+                    | ModelRefusalCause::MultiplicityNarrowing { .. }
+                    | ModelRefusalCause::TypeMismatch
+                    | ModelRefusalCause::VarianceParameter { .. }
+                    | ModelRefusalCause::EffectEscape { .. }
+            ) =>
+        {
+            Some(
+                failure
+                    .member_origin
+                    .as_ref()
+                    .and_then(fsl_semantics::check::imported_source_location),
+            )
+        }
+        _ => None,
+    }
+}
+
+#[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 fn checked_diagnostic(
     refusal: &SemanticCheckRefusal,
     region: Option<&SourceRegion>,
 ) -> crate::outcome::OutcomeDiagnostic {
     use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
-    let locus = match &*refusal.cause {
-        CheckCause::PlanUnboundedParameter { origin, .. } => {
-            origin.as_ref().map(|origin| OutcomeLocus::ImportedLocated {
-                file: origin.path.clone(),
-                source_identity: origin.artifact.clone(),
-                span: origin.span,
-            })
-        }
-        _ => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+    let locus = match checked_imported_origin(refusal) {
+        Some(origin) => origin.map(|(path, identity, span)| OutcomeLocus::ImportedLocated {
+            file: path.to_owned(),
+            source_identity: identity.to_owned(),
+            span,
+        }),
+        None => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
     };
     OutcomeDiagnostic::new(
         refusal.cause.cause(),
@@ -2814,12 +2907,6 @@ fn region(source: &RawSourceRef, span: Span) -> Option<SourceRegion> {
     SourceRegion::new(source.clone(), start, end).ok()
 }
 
-/// A library's refusal `inner` as the dependency message, shared by the
-/// `Dependency` display and [`CompileRefusal::render_for`].
-fn library_refused(path: &[LibraryName], inner: impl core::fmt::Display) -> String {
-    format!("the library {} refused: {inner}", display_path(path))
-}
-
 /// A dependency path written `a -> b -> c`.
 fn display_path(path: &[LibraryName]) -> String {
     path.iter()
@@ -3300,6 +3387,8 @@ pub struct SpineLimits {
     /// The export limits a caller supplied (`export.*`, FR-1015): each is
     /// `None` until given, so a request that also names one is refused.
     pub export: ExportLimits,
+    /// The `export_evidence.*` limits of a target-tool run (FR-1022).
+    pub evidence: EvidenceLimits,
 }
 
 /// `i2.native_join_storage` default, in logical ownership units (FR-255,
@@ -3324,6 +3413,7 @@ impl Default for SpineLimits {
             progress: ProgressLimits::default(),
             package: PackageLimits::default(),
             export: ExportLimits::default(),
+            evidence: EvidenceLimits::default(),
         }
     }
 }
@@ -3340,6 +3430,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
         bounds.extend(self.progress.bounds());
         bounds.extend(self.package.bounds());
         bounds.extend(self.export.bounds());
+        bounds.extend(self.evidence.bounds());
         bounds
     }
 
@@ -3353,6 +3444,7 @@ impl fsl_foundation::SettingLimits for SpineLimits {
             || self.progress.set_bound(setting, bound)
             || self.package.set_bound(setting, bound)
             || self.export.set_bound(setting, bound)
+            || self.evidence.set_bound(setting, bound)
     }
 }
 
@@ -3390,6 +3482,60 @@ impl fsl_foundation::SettingLimits for ExportLimits {
             _ => return false,
         };
         *slot = Some(bound);
+        true
+    }
+}
+
+/// The ceilings on one target-tool run over an export (`export_evidence.*`,
+/// FR-1022, FR-255): wall-clock seconds, peak summed resident bytes of the
+/// tool's process group, bytes of its output and bytes of each artifact
+/// read. They are outside the request key and each is used as given.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EvidenceLimits {
+    /// `export_evidence.max_wall_time`, whole seconds. Defaults to 120.
+    pub max_wall_time: u64,
+    /// `export_evidence.max_memory`, bytes. Defaults to 2147483648.
+    pub max_memory: u64,
+    /// `export_evidence.max_output`, bytes. Defaults to 4194304.
+    pub max_output: u64,
+    /// `export_evidence.max_artifact`, bytes. Defaults to 16777216.
+    pub max_artifact: u64,
+}
+
+impl Default for EvidenceLimits {
+    fn default() -> Self {
+        let published = |setting: Setting| setting.default_bound().unwrap_or(u64::MAX);
+        Self {
+            max_wall_time: published(Setting::ExportEvidenceMaxWallTime),
+            max_memory: published(Setting::ExportEvidenceMaxMemory),
+            max_output: published(Setting::ExportEvidenceMaxOutput),
+            max_artifact: published(Setting::ExportEvidenceMaxArtifact),
+        }
+    }
+}
+
+/// FR-255: the `export_evidence.*` settings.
+impl fsl_foundation::SettingLimits for EvidenceLimits {
+    #[implements("FR-255-AC-59")]
+    fn bounds(&self) -> Vec<(Setting, u64)> {
+        vec![
+            (Setting::ExportEvidenceMaxWallTime, self.max_wall_time),
+            (Setting::ExportEvidenceMaxMemory, self.max_memory),
+            (Setting::ExportEvidenceMaxOutput, self.max_output),
+            (Setting::ExportEvidenceMaxArtifact, self.max_artifact),
+        ]
+    }
+
+    #[implements("FR-255-AC-59")]
+    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
+        let slot = match setting {
+            Setting::ExportEvidenceMaxWallTime => &mut self.max_wall_time,
+            Setting::ExportEvidenceMaxMemory => &mut self.max_memory,
+            Setting::ExportEvidenceMaxOutput => &mut self.max_output,
+            Setting::ExportEvidenceMaxArtifact => &mut self.max_artifact,
+            _ => return false,
+        };
+        *slot = bound;
         true
     }
 }
@@ -3644,6 +3790,7 @@ mod tests {
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
     use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity, Span};
+    use fsl_semantics::check::Edge;
     use fsl_semantics::check::{
         CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
         RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
@@ -3657,7 +3804,7 @@ mod tests {
     fn refinement_missing_row_messages_name_the_missing_subject() {
         let refusal = |cause| SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::Refinement(Box::new(RefinementRefusal {
+            cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
                 refinement: "ClientChargesOnce".to_owned(),
                 span: Span { start: 0, end: 1 },
                 cause,
@@ -3727,21 +3874,21 @@ mod tests {
                 let span = Span { start: 2, end: 5 };
                 let wrapped = [
                     cause.clone(),
-                    CheckCause::StateModel(Box::new(StateModelRefusal {
+                    CheckCause::StateModel(Edge::new(StateModelRefusal {
                         cause: cause.clone(),
                         absent_dereferenced_model_field: false,
                         receiver: None,
                     })),
-                    CheckCause::StateGraph(Box::new(StateGraphCause::Predicate {
+                    CheckCause::StateGraph(Edge::new(StateGraphCause::Predicate {
                         role: PredicateRole::Target,
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::Temporal(Box::new(TemporalCause::TimedPredicate {
+                    CheckCause::Temporal(Edge::new(TemporalCause::TimedPredicate {
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::Temporal(Box::new(TemporalCause::Multiple {
+                    CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
                         causes: vec![
                             TemporalCause::TimedPredicate {
                                 span,
@@ -3755,12 +3902,12 @@ mod tests {
                             },
                         ],
                     })),
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::KeyClause {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::KeyClause {
                         channel: "channel".to_owned(),
                         span,
                         cause: Box::new(cause.clone()),
                     })),
-                    CheckCause::ProtocolAnchor(Box::new(ProtocolAnchorCause::SlotClause {
+                    CheckCause::ProtocolAnchor(Edge::new(ProtocolAnchorCause::SlotClause {
                         node: "slot".to_owned(),
                         slot: SlotKind::Condition,
                         span,
@@ -3803,7 +3950,7 @@ mod tests {
         use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
         use fsl_semantics::check::TemporalCause;
         let span = Span { start: 1, end: 4 };
-        let cause = CheckCause::Temporal(Box::new(TemporalCause::Multiple {
+        let cause = CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
             causes: vec![
                 TemporalCause::TimedPredicate {
                     span,
@@ -3867,6 +4014,24 @@ mod tests {
         assert!(limits.set_bound(Setting::I2NativeJoinStorage, 4096));
         assert_eq!(limits.imports.storage, 4096);
         assert_eq!(limits.imports.work, 1_000_000);
+    }
+
+    /// FR-255-AC-51: strict-read heap bytes have an independent setting.
+    #[trace("FR-255-AC-51", "TC-721")]
+    #[test]
+    fn strict_read_storage_uses_its_named_setting_and_default() {
+        let mut limits = SpineLimits::default();
+        assert_eq!(
+            limits.imports.read_storage_bytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        );
+        assert!(limits.bounds().contains(&(
+            Setting::I2ReadStorageBytes,
+            fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+        )));
+        assert!(limits.set_bound(Setting::I2ReadStorageBytes, 0));
+        assert_eq!(limits.imports.read_storage_bytes, 0);
+        assert_eq!(limits.imports.storage, 16_777_216);
     }
 
     /// FR-447: a hybrid checker refusal may belong to a temporal claim, so
@@ -4019,7 +4184,7 @@ mod tests {
         for (cause, expected) in cases {
             let refusal = SemanticCheckRefusal {
                 location: Location::root(Origin::Expression),
-                cause: Box::new(CheckCause::ProtocolAnchor(Box::new(cause))),
+                cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(cause))),
             };
             let message = check_message(&[refusal]);
             assert!(message.ends_with(expected), "{message}");
@@ -4033,7 +4198,7 @@ mod tests {
     fn channel_delivery_range_message_names_the_channel_and_both_counts() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::ChannelDeliveryRange {
                     channel: "Pay".to_owned(),
                     lower: 4,
@@ -4058,7 +4223,7 @@ mod tests {
     fn fifo_key_instability_message_names_the_type_and_channel() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::KeyEquality {
                     channel: "Q".to_owned(),
                     operator: "=".to_owned(),
@@ -4081,7 +4246,7 @@ mod tests {
     fn refused_protocol_dependency_message_includes_typed_target_cause() {
         let refusal = SemanticCheckRefusal {
             location: Location::root(Origin::Expression),
-            cause: Box::new(CheckCause::ProtocolAnchor(Box::new(
+            cause: Box::new(CheckCause::ProtocolAnchor(Edge::new(
                 ProtocolAnchorCause::RefusedDependency {
                     function: "Retired".to_owned(),
                     refused_dependency: Box::new(RefusedProtocolDependency {
@@ -4118,7 +4283,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             UNIT.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits {
                 checking: CheckingLimits::new(4),
@@ -4144,9 +4309,8 @@ mod tests {
     /// now resolves an attempt's own operation at assembly (E3),
     /// mirroring a `pre`/`post` clause's own resolution, so this undeclared
     /// model now refuses there rather than only at the check stage's own
-    /// FR-113 anchor pass -- an earlier, stronger catch of the same defect,
+ /// anchor pass -- an earlier, stronger catch of the same defect,
     /// not a weaker one.
-    #[trace("FR-113")]
     #[test]
     fn a_protocol_naming_an_undeclared_model_does_not_compile_silently() {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4165,7 +4329,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4199,7 +4363,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4231,7 +4395,7 @@ mod tests {
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 unit.as_bytes(),
-                &BTreeMap::new(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 &DependencyInput::default(),
                 SpineLimits::default(),
             )
@@ -4370,7 +4534,6 @@ mod tests {
     /// an undeclared binder type and ill-typed bodies -- still refuses at
     /// check, through the whole front-end pipeline, rather than compiling
     /// with the protocol silently missing from the emitted package.
-    #[trace("FR-113", "FR-114")]
     #[test]
     fn a_protocol_with_unchecked_garbage_content_does_not_compile_silently() {
         let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4387,7 +4550,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4422,7 +4585,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )
@@ -4569,7 +4732,7 @@ mod tests {
             SourceIdentity::new("a", "u"),
             "unit.native",
             unit.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
         )

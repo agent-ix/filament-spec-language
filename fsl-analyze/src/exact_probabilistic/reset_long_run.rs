@@ -16,6 +16,7 @@ use fsl_eval::simulation::model::{
     ScheduledIdentity, TimedState, TimedStop, TimedSystem, TimedTerminalClass,
 };
 use fsl_replay::{ModelCheckLimit, ProbabilityKeyAdmission};
+use fsl_semantics::source::Written;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -91,7 +92,7 @@ pub(crate) struct MacroChoice {
     pub draws: Vec<Draw>,
 }
 
-/// One actual-operation position; all live clocks are exactly zero.
+/// One actual-operation position; the retained live clock ages are zero.
 pub(crate) struct ResetState {
     pub model: ModelSimState,
     pub key: Vec<u8>,
@@ -109,6 +110,8 @@ pub(crate) struct Source {
     pub initial: Vec<usize>,
     pub scale: u64,
     pub caps: Vec<u64>,
+    pub retained_fields: Vec<bool>,
+    pub full_resets: bool,
     pub tau: Option<Rational>,
     pub retained_bytes: u64,
 }
@@ -188,7 +191,7 @@ fn key(
         .map_err(|error| BuildError::Document(admission.refusal(error)))
 }
 
-fn timed_error(error: TimedStop) -> BuildError {
+pub(crate) fn timed_error(error: TimedStop) -> BuildError {
     match error {
         TimedStop::Expansion(error) => ProductRefusal::Expansion(error).into(),
         TimedStop::MaxClocks { max_clocks } => {
@@ -205,6 +208,7 @@ fn timed_error(error: TimedStop) -> BuildError {
 /// Delay cells are obtained from all symbolic guards, not a delay grid.
 #[implements("FR-204-AC-42", "FR-204-AC-43", "FR-204-AC-44", "FR-204-AC-45")]
 #[implements("FR-480-AC-22")]
+#[implements("FR-204-AC-48")]
 pub(crate) fn source(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -241,16 +245,22 @@ pub(crate) fn source(
         retained: 0,
     };
     let (scale, caps) = scale_and_caps(timed, &mut budget)?;
+    let retained_fields = observed_fields(system, timed, &mut budget)?;
     let mut result = Source {
         states: Vec::new(),
         initial: Vec::new(),
         scale,
         caps,
+        retained_fields,
+        full_resets: true,
         tau: None,
         retained_bytes: 0,
     };
     let mut known = BTreeMap::new();
-    for state in timed.initial() {
+    for state in timed
+        .initial()
+        .map_err(|stop| BuildError::Refused(ProductRefusal::Expansion(stop)))?
+    {
         if timed.places().iter().enumerate().any(|(at, place)| {
             timed.live(place, state.discrete())
                 && state.clocks().get(at).is_none_or(|value| !value.is_zero())
@@ -500,8 +510,69 @@ pub(crate) fn source(
         result.states[at].terminal = terminal;
         result.states[at].lock = lock;
     }
+    // Plain required scalar clocks have their complete age-read set in
+    // the normalized constraints/selector table. Presence and aggregate
+    // reads need a qualified dependency proof before ages can be omitted.
+    // Literal full-reset evidence keeps its original complete-clock scan.
+    if !result.full_resets
+        && timed.model().clocks().iter().any(|clock| {
+            clock.presence_bit()
+                || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
+        })
+    {
+        return Err(BuildError::OutsideStage);
+    }
     result.retained_bytes = budget.retained;
     Ok(result)
+}
+
+/// Canonical field dependency closure, independently derived from source
+/// declarations. Every placement of a retained field is handled by its owner.
+#[implements("FR-204-AC-48", "FR-196-AC-26")]
+fn observed_fields(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Admission<'_>,
+) -> BuildResult<Vec<bool>> {
+    budget.reserve(timed.model().clocks().len())?;
+    let mut retained = vec![false; timed.model().clocks().len()];
+    for constraint in super::digital::model_constraints(timed) {
+        budget.step()?;
+        *retained
+            .get_mut(constraint.clock().index())
+            .ok_or(BuildError::OutsideStage)? = true;
+    }
+    for (declaring, name, _) in system.operations() {
+        budget.step()?;
+        let declarations = system.input().operations.declared_by(declaring.clone());
+        let declaration = declarations
+            .iter()
+            .find(|operation| operation.name() == name)
+            .ok_or(BuildError::OutsideStage)?;
+        for (position, _) in declaration.clock_parameters() {
+            budget.step()?;
+            let range = timed.model().clock_parameters().iter().find(|range| {
+                range.position() == *position
+                    && range.operation().declaring == declaring
+                    && range.operation().declaration.name() == name
+            });
+            match range {
+                Some(range) => {
+                    for clock in range.range() {
+                        budget.step()?;
+                        *retained
+                            .get_mut(clock.index())
+                            .ok_or(BuildError::OutsideStage)? = true;
+                    }
+                }
+                None => retained.fill(true),
+            }
+        }
+    }
+    // The evaluator owns declared collection-write provenance and its
+    // backwards least fixed point; do not invent a second carry kernel.
+    timed.raise_by_carries(&mut retained);
+    Ok(retained)
 }
 
 fn intern(
@@ -539,7 +610,13 @@ fn intern(
 }
 
 #[implements("FR-204-AC-43")]
-fn check_live_resets(timed: &TimedSystem<'_, '_>, step: &GuardedStep) -> BuildResult<()> {
+#[implements("FR-204-AC-48")]
+fn check_live_resets(
+    timed: &TimedSystem<'_, '_>,
+    step: &GuardedStep,
+    retained: &[bool],
+) -> BuildResult<bool> {
+    let mut full = true;
     for (at, place) in timed.places().iter().enumerate() {
         if timed.live(place, step.post())
             && !step
@@ -549,10 +626,17 @@ fn check_live_resets(timed: &TimedSystem<'_, '_>, step: &GuardedStep) -> BuildRe
                 .find(|(target, _)| *target == at)
                 .is_some_and(|(_, value)| value.is_zero())
         {
-            return Err(BuildError::OutsideStage);
+            full = false;
+            if retained
+                .get(place.clock().index())
+                .copied()
+                .ok_or(BuildError::OutsideStage)?
+            {
+                return Err(BuildError::OutsideStage);
+            }
         }
     }
-    Ok(())
+    Ok(full)
 }
 
 fn admissible(
@@ -572,6 +656,7 @@ fn admissible(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-204-AC-43")]
+#[implements("FR-204-AC-48")]
 fn law_at(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -626,7 +711,7 @@ fn law_at(
                 {
                     continue;
                 }
-                check_live_resets(timed, step)?;
+                source.full_resets &= check_live_resets(timed, step, &source.retained_fields)?;
                 budget.step()?;
                 let target = intern(system, post.clone(), source, known, budget)?;
                 budget.reserve(std::mem::size_of::<usize>())?;
@@ -673,7 +758,8 @@ fn law_at(
     Ok(Some(result))
 }
 
-fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
+#[implements("FR-196-AC-25")]
+pub(crate) fn data_prefix(full: &ModelTransition, data: &ModelTransition) -> bool {
     full.operation() == data.operation()
         && full.receiver() == data.receiver()
         && full.arguments().starts_with(data.arguments())
@@ -707,7 +793,7 @@ fn scheduled_identities(
 }
 
 #[implements("FR-196-AC-25")]
-fn selected_draw(
+pub(crate) fn selected_draw(
     system: &ModelSystem<'_>,
     data: &ModelTransition,
     selected: &ModelTransition,
@@ -739,17 +825,20 @@ fn same_law(left: &[Draw], right: &[Draw]) -> bool {
         })
 }
 
+#[implements("FR-196-AC-27", "FR-204-AC-45")]
 fn scale_and_caps(
     timed: &TimedSystem<'_, '_>,
     budget: &mut Admission<'_>,
 ) -> BuildResult<(u64, Vec<u64>)> {
     let constants = super::digital::model_constraints(timed);
     let mut scale = BigInt::one();
-    let reset_values = timed
-        .model()
-        .resets()
-        .iter()
-        .flat_map(|reset| reset.resets().iter().map(|reset| reset.value()));
+    let reset_values = source_reset_values_with_budget(timed, |bytes, work| {
+        budget.reserve(bytes)?;
+        for _ in 0..work {
+            budget.step()?;
+        }
+        Ok::<_, BuildError>(())
+    })?;
     for value in constants
         .iter()
         .map(|constant| constant.bound())
@@ -810,6 +899,75 @@ fn scale_and_caps(
         })
         .collect::<BuildResult<Vec<_>>>()?;
     Ok((scale, caps))
+}
+
+/// Every normalized authored reset, including disabled nested Fresh writes.
+/// This is the static source owner; callers fund each visit and retained slot.
+#[implements("FR-196-AC-27", "FR-204-AC-45")]
+pub(crate) fn source_reset_values_with_budget<'t, E>(
+    timed: &'t TimedSystem<'_, '_>,
+    mut admit: impl FnMut(usize, u64) -> Result<(), E>,
+) -> Result<Vec<&'t Rational>, E> {
+    // Fresh clock components were cut out of the ordinary data literals.
+    // Their checked provenance remains relevant even on disabled writes.
+    let mut pending = Vec::new();
+    let mut fresh_values = Vec::new();
+    for resets in timed.model().resets() {
+        admit(0, 1)?;
+        for reset in resets.resets() {
+            admit(std::mem::size_of::<&Rational>(), 1)?;
+            fresh_values.reserve_exact(1);
+            fresh_values.push(reset.value());
+        }
+    }
+    for resets in timed.model().resets() {
+        admit(
+            resets
+                .writes()
+                .len()
+                .saturating_mul(std::mem::size_of::<&Written>()),
+            1,
+        )?;
+        pending.reserve_exact(resets.writes().len());
+        pending.extend(resets.writes().iter().map(|write| write.written()));
+    }
+    while let Some(written) = pending.pop() {
+        admit(0, 1)?;
+        match written {
+            Written::Fresh(values) => {
+                admit(
+                    values
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Rational>()),
+                    0,
+                )?;
+                fresh_values.reserve_exact(values.len());
+                fresh_values.extend(values.iter().map(|(_, value)| value));
+            }
+            Written::Literal { occurrences, .. } => {
+                admit(
+                    occurrences
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Written>()),
+                    0,
+                )?;
+                pending.reserve_exact(occurrences.len());
+                pending.extend(occurrences);
+            }
+            Written::Filter(inner) | Written::Flatten(inner) | Written::Convert(inner) => {
+                admit(std::mem::size_of::<&Written>(), 0)?;
+                pending.reserve_exact(1);
+                pending.push(inner);
+            }
+            Written::Map { source, body } => {
+                admit(2_usize.saturating_mul(std::mem::size_of::<&Written>()), 0)?;
+                pending.reserve_exact(2);
+                pending.extend([&**source, &**body]);
+            }
+            Written::Field { .. } | Written::Element(_) => {}
+        }
+    }
+    Ok(fresh_values)
 }
 
 fn zeros(clocks: usize) -> ClockValuation {

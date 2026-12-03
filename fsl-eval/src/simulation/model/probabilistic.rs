@@ -563,6 +563,16 @@ impl ModelSystem<'_> {
         self.input.probabilistic
     }
 
+    /// The declaration identity text of every operation this system applies.
+    /// A written transition names an operation by its `node` URI, and a reader
+    /// resolves that URI back to one of these texts (FR-120).
+    pub fn operation_identity_texts(&self) -> impl Iterator<Item = &str> {
+        self.applications
+            .values()
+            .flatten()
+            .map(|application| application.text.as_str())
+    }
+
     /// The operation whose declaration identity text is `text`: its
     /// declaring type and name.
     pub(crate) fn operation_of_text(&self, text: &str) -> Option<(EffectiveId, &str)> {
@@ -580,6 +590,36 @@ impl ModelSystem<'_> {
             Some((declaring, name)) => self.probabilistic.random_of(declaring, name),
             None => &[],
         }
+    }
+
+    /// The parameter positions drawn by the operation named by `text`, in
+    /// declaration order. These are excluded from a plan's scheduled action
+    /// identity (FSpec FR-809).
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub fn random_parameter_positions<'s>(
+        &'s self,
+        text: &str,
+    ) -> impl Iterator<Item = usize> + 's {
+        self.random_of_text(text)
+            .iter()
+            .map(|support| support.position)
+    }
+
+    /// The exact checked mass assigned to `value` at one random parameter.
+    /// Plan search uses this alongside the native candidate cursor, which
+    /// avoids materializing the legacy full expansion.
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    pub fn random_value_probability(
+        &self,
+        text: &str,
+        position: usize,
+        value: &Value,
+    ) -> Option<Rational> {
+        self.random_of_text(text)
+            .iter()
+            .find(|support| support.position == position)?
+            .probability(value)
+            .cloned()
     }
 
     /// `value` in FR-181 typed canonical form under this system's
@@ -634,7 +674,7 @@ impl ModelSystem<'_> {
     #[implements("FR-940-AC-39")]
     pub fn reward_value_type(
         &self,
-        subject: &fsl_semantics::check::ModelSubjectRef,
+        subject: &fsl_semantics::source::ModelSubjectRef,
         name: &str,
     ) -> Option<&ValueType> {
         self.declared_rewards()
@@ -654,6 +694,7 @@ impl ModelSystem<'_> {
     ) -> Result<Value, ExpansionStop> {
         self.reward_read_with_cancel(reward, arguments, cancel)
             .map_err(|failure| match failure {
+                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => stop,
                 super::ProbabilityAdmissionFailure::Evaluation(incomplete) => {
                     exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
                 }
@@ -688,7 +729,12 @@ impl ModelSystem<'_> {
         {
             return Ok(value.clone());
         }
-        match verdict(&evaluation.outcome) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
+            Verdict::Undecided(ClauseOutcome::Allocation { requested, .. }) => {
+                Err(super::ProbabilityAdmissionFailure::NativeConstruction(
+                    ExpansionStop::allocation(requested),
+                ))
+            }
             Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
                 Err(super::ProbabilityAdmissionFailure::Evaluation(incomplete))
             }
@@ -771,6 +817,12 @@ impl ModelSystem<'_> {
     ) -> Result<(), AdmissionFailure> {
         self.check_rewards_metered(cancel)
             .map_err(|failure| match failure {
+                super::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+                    match stop.allocation_record() {
+                        Some(record) => AdmissionFailure::Incomplete(Box::new(record)),
+                        None => super::fault("ordinary-native-construction-fault"),
+                    }
+                }
                 super::ProbabilityAdmissionFailure::Admission(failure) => failure,
                 super::ProbabilityAdmissionFailure::Evaluation(_) => {
                     AdmissionFailure::Incomplete(Box::new(super::record(

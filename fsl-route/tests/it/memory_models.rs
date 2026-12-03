@@ -63,7 +63,7 @@ fn candidates(registry: &Registry, model: MemoryModelName) -> Vec<Candidate> {
 /// `{test candidate}`. A backend whose descriptor carries no memory models
 /// advertises `sc` only: it decides the `sc` request and no `tso` or `ra`
 /// one.
-#[trace("TC-671")]
+#[trace("TC-671", "FR-226-AC-3")]
 #[test]
 fn a_weak_item_is_given_only_backends_advertising_its_resolved_model() {
     let en1 = || temporal("EN-1", &[Sc, Tso, Ra]);

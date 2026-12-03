@@ -1,0 +1,1 @@
+{"format":"native-run/1","request":{"models":[],"call":{"function":"f","arguments":[{"parameter":"a","value":{"type":"integer","value":"8"}}]},"program":{"source":{"file":"fact-ac19.native","authority":"agent-ix","identity":"test:collections:fact-ac19","document":"fact-ac19","formal_revision":1}}}}

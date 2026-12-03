@@ -17,6 +17,8 @@ use fsl_semantics::check::{Capability, RequirementMap};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
+use std::sync::Arc;
 
 use crate::spine::{
     default_accounting, Call, CallArgument, CallOutcome, DependencyInput, ProfileCatalogInput,
@@ -60,6 +62,7 @@ pub struct CallRequirements {
     function: String,
     arguments: Vec<CallArgument>,
     members: Vec<CallRequirement>,
+    temporal_selections: Arc<[fsl_package::TemporalClockSelection]>,
 }
 
 impl CallRequirements {
@@ -69,7 +72,23 @@ impl CallRequirements {
             function: call.function.clone(),
             arguments: call.arguments.clone(),
             members,
+            temporal_selections: Arc::default(),
         }
+    }
+
+    #[implements("FR-621-AC-31")]
+    pub(crate) fn with_temporal_selections(
+        mut self,
+        selections: Arc<[fsl_package::TemporalClockSelection]>,
+    ) -> Self {
+        self.temporal_selections = selections;
+        self
+    }
+
+    /// The genuine clock selections retained by this call's compilation.
+    #[implements("FR-621-AC-31")]
+    pub fn temporal_selections(&self) -> &[fsl_package::TemporalClockSelection] {
+        &self.temporal_selections
     }
 
     /// The selected function's name, as received.
@@ -245,6 +264,7 @@ pub fn run_with_requirements_reading_and_profile_catalog<T>(
 
 /// [`run_with_requirements_reading_and_profile_catalog`] with an optional
 /// caller-selected integer-division law for the program unit (FR-767).
+#[implements("FR-621-AC-31")]
 pub fn run_with_requirements_reading_and_profile_catalog_and_integer_division<T>(
     run: &RequirementsRun<'_>,
     profile_catalog: Option<ProfileCatalogInput<'_>>,
@@ -266,12 +286,14 @@ pub fn run_with_requirements_reading_and_profile_catalog_and_integer_division<T>
         &fsl_eval::execution::PrepareLimits::default(),
         profile_catalog,
         integer_division,
+        crate::spine::CallEmissionPolicy::Requirements,
         run.cancel,
-        |checked, _, _| {
+        |checked, _, _, selections| {
             let graph = checked.package().graph();
             let members = associate(graph.requirements(), graph, &run.call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-            let requirements = CallRequirements::new(run.call, members);
+            let requirements = CallRequirements::new(run.call, members)
+                .with_temporal_selections(Arc::from(selections));
             let read = read(checked, &requirements);
             Ok((requirements, read))
         },
@@ -326,7 +348,6 @@ pub(crate) fn associate(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
 
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
@@ -354,9 +375,14 @@ mod tests {
         )
         .expect("parses")
         .into_value();
-        let models = spine::select(&parsed, &BTreeMap::new(), limits.model, &cancel)
-            .expect("selects")
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &fsl_semantics::model::intake::PackageInput::new(),
+            limits.model,
+            &cancel,
+        )
+        .expect("selects")
+        .into_value();
         let unit = spine::check(
             &parsed,
             "fixture".to_owned(),

@@ -182,7 +182,7 @@ fn request_proved_over(
         simulation.meter,
         Vec::new(),
         fsl_foundation::BackendId::new("fsl-en-1"),
-        payload,
+        crate::fixture_ids::evidence_document(&world.package, simulation.clone(), claim, &payload),
     );
     let mut wire = crate::model_settle_support::request(
         &world.package,

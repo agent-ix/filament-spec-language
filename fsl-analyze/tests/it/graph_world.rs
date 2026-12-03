@@ -471,6 +471,49 @@ impl World {
         keys: &[&str],
         limits: ReplayLimits,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let document = crate::fixture_ids::evidence_document(
+            &self.package,
+            self.subject(keys, UNLIMITED).simulation,
+            claim,
+            &evidence,
+        );
+        self.replay_document(claim, document, keys, limits)
+    }
+
+    /// Recompile and replay the evidence document `document` as written, so
+    /// a test can hand the reader bytes no writer produced.
+    pub(crate) fn replay_document(
+        &self,
+        claim: &CheckedStateGraphClaim,
+        document: Vec<u8>,
+        keys: &[&str],
+        limits: ReplayLimits,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
+        let occurrence = claim
+            .occurrence()
+            .expect("a checked claim has an occurrence");
+        self.replay_envelope(
+            occurrence,
+            fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+            keys,
+            document,
+            keys,
+            limits,
+        )
+    }
+
+    /// Recompile and replay `document` in an envelope that names `occurrence`
+    /// with the obligation `kind` and the subject over `identity_keys`, while
+    /// the replayed subject is over `keys`.
+    pub(crate) fn replay_envelope(
+        &self,
+        occurrence: &filament_semantic_value::provenance::OccurrenceKey,
+        kind: fsl_route::deadlock::ObligationKind,
+        identity_keys: &[&str],
+        document: Vec<u8>,
+        keys: &[&str],
+        limits: ReplayLimits,
+    ) -> Result<GraphReplayResult, ReplayRefusal> {
         let original_source = self.package.graph().source();
         let byte_provision = vec![(
             original_source.authority().to_owned(),
@@ -480,14 +523,11 @@ impl World {
         let mut documents = vec![self.document.clone()];
         documents.extend(self.snapshots.values().cloned());
         let obligation = crate::fixture_ids::obligation_identity();
-        let occurrence = claim
-            .occurrence()
-            .expect("a checked claim has an occurrence");
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
             fsl_route::deadlock::ItemObligation {
-                subject: fsl_replay::SubjectIdentity::of(&self.subject(keys, UNLIMITED)),
-                kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(occurrence.clone()),
+                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys, UNLIMITED)),
+                kind,
                 reductions: Default::default(),
             },
             occurrence.clone(),
@@ -496,15 +536,30 @@ impl World {
             UNLIMITED,
             Vec::new(),
             BackendId::new("fsl-en-1"),
-            evidence,
+            document,
         );
-        let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&self.package);
+        let mut temporal_clock_selections =
+            crate::fill::tcb_01_event_position_selection(&self.package);
+        for hyper in self.package.graph().hyper_clauses() {
+            // FR-640: a hyper clause is configured per quantified trace.
+            for quantifier in hyper.quantifiers() {
+                let mut selection = fsl_package::TemporalClockSelection::new(
+                    self.package.graph().source().clone(),
+                    hyper.span(),
+                    fsl_package::ClockConfiguration::EventPosition {
+                        sequence_authority: "test-hyper-events".into(),
+                    },
+                );
+                selection.trace = Some(quantifier.variable.as_str().into());
+                temporal_clock_selections.push(selection);
+            }
+        }
         let emission = fsl_package::emit_checked_with_temporal_selections(
             &self.package,
             &temporal_clock_selections,
             fsl_package::EmitLimits::fixture(),
         )
-        .expect("the original checked graph package emits");
+        .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
         let wire = ReplayRequestWire {
             certificate: None,
             package: fsl_replay::ReplayPackage::read(
@@ -516,6 +571,8 @@ impl World {
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
+            invocation: None,
+            source_invocation: None,
             obligation_identity: obligation,
             backend: "fsl-en-1".to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
@@ -589,6 +646,8 @@ impl World {
         limits: ModelCheckLimits,
     ) -> StateGraphRequest<'w> {
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: self.subject(keys, UNLIMITED),
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
             items,

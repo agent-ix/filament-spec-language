@@ -191,32 +191,42 @@ impl Subject<'_, '_> {
         if !claim.fairness.is_empty() || !untimed(self.system, claim) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let binding = super::claim_subject::claim_binding(self.system, claim)?;
+        let bindings = super::claim_subject::claim_bindings(self.system, claim)?;
+        let references = bindings
+            .iter()
+            .map(|binding| binding.reference.clone())
+            .collect::<Vec<_>>();
         let workload = super::claim_subject::claim_workload(self.system, claim)?;
         if !infinite_trace(claim) {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let reference = binding.as_ref().map(|bound| &bound.reference);
-        self.enumerate(profile, reference, workload, scope, None)
-            .map_err(|error| match error {
-                ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
-                    let bound = u64::try_from(self.limits.states).unwrap_or(u64::MAX);
-                    ProbabilityDocumentError::Limit {
-                        limit: ProbabilityDocumentLimit::States,
-                        bound,
-                        actual: bound.saturating_add(1),
-                    }
+        self.enumerate(
+            profile,
+            references.first(),
+            references.get(1..).unwrap_or_default(),
+            workload,
+            scope,
+            None,
+        )
+        .map_err(|error| match error {
+            ProbabilityDocumentError::Graph(ExactProbabilityGraphError::LimitReached) => {
+                let bound = u64::try_from(self.limits.states).unwrap_or(u64::MAX);
+                ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::States,
+                    bound,
+                    actual: bound.saturating_add(1),
                 }
-                ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached) => {
-                    let bound = u64::try_from(self.limits.edges).unwrap_or(u64::MAX);
-                    ProbabilityDocumentError::Limit {
-                        limit: ProbabilityDocumentLimit::Edges,
-                        bound,
-                        actual: bound.saturating_add(1),
-                    }
+            }
+            ProbabilityDocumentError::Graph(ExactProbabilityGraphError::EdgeLimitReached) => {
+                let bound = u64::try_from(self.limits.edges).unwrap_or(u64::MAX);
+                ProbabilityDocumentError::Limit {
+                    limit: ProbabilityDocumentLimit::Edges,
+                    bound,
+                    actual: bound.saturating_add(1),
                 }
-                other => other,
-            })
+            }
+            other => other,
+        })
     }
 
     /// The cyclic-MDP reading, over every scheduler.
@@ -234,15 +244,26 @@ impl Subject<'_, '_> {
         {
             return Err(ProbabilityDocumentError::Unsupported);
         }
-        let binding = super::claim_subject::claim_binding(self.system, claim)?;
-        let reference = binding.as_ref().map(|bound| &bound.reference);
-        self.enumerate(Profile::CyclicMdp, reference, None, scope, expand)
+        let bindings = super::claim_subject::claim_bindings(self.system, claim)?;
+        let references = bindings
+            .iter()
+            .map(|binding| binding.reference.clone())
+            .collect::<Vec<_>>();
+        self.enumerate(
+            Profile::CyclicMdp,
+            references.first(),
+            references.get(1..).unwrap_or_default(),
+            None,
+            scope,
+            expand,
+        )
     }
 
     fn enumerate(
         &self,
         profile: Profile,
         binding: Option<&ObjectReference>,
+        additional_bindings: &[ObjectReference],
         workload: Option<&Workload>,
         scope: &mut Scope<'_>,
         expand: Option<&BTreeSet<Vec<u8>>>,
@@ -261,7 +282,6 @@ impl Subject<'_, '_> {
         let unit = objective.unit.clone();
         let mut reading = Costs {
             system: self.system,
-            binding,
             workload,
             name: self.reward,
             unit,
@@ -276,6 +296,7 @@ impl Subject<'_, '_> {
         let question = |target, stop_at_target| Question {
             target,
             binding,
+            additional_bindings,
             workload,
             stop_at_target,
             visit_after_target: profile != Profile::Acyclic,
@@ -322,7 +343,7 @@ impl Subject<'_, '_> {
             Profile::CyclicMdp => Ok(RewardSubject {
                 graph,
                 ranks: BTreeMap::new(),
-                costs,
+                costs: Some(costs),
                 objective: None,
             }),
             Profile::CyclicDtmc => {
@@ -330,7 +351,7 @@ impl Subject<'_, '_> {
                 Ok(RewardSubject {
                     graph,
                     ranks,
-                    costs,
+                    costs: None,
                     objective: None,
                 })
             }
@@ -343,13 +364,13 @@ impl Subject<'_, '_> {
     }
 }
 
-/// A reward profile's graph, its witness ranks (none for the cyclic MDP
-/// profile) and each expanded live state's draw costs, per choice and
-/// positive edge, aligned with the graph's edges.
+/// A reward profile's graph and witness ranks (none for the cyclic MDP
+/// profile). Cyclic MDP proofs retain draw costs so their Bellman values can
+/// derive progress ranks.
 pub(super) struct RewardSubject {
     pub(super) graph: Graph,
     pub(super) ranks: BTreeMap<Vec<u8>, u64>,
-    pub(super) costs: BTreeMap<Vec<u8>, Vec<Vec<Rational>>>,
+    pub(super) costs: Option<BTreeMap<Vec<u8>, Vec<Vec<Rational>>>>,
     /// The claim's reward objective, read and charged once with the graph.
     pub(super) objective: Option<fsl_replay::ProbabilityRewardObjective>,
 }
@@ -392,10 +413,20 @@ pub(super) fn reward_subject(
             if !claim.fairness.is_empty() || !untimed(system, claim) || !infinite_trace(claim) {
                 return Err(ProbabilityDocumentError::Unsupported);
             }
-            let binding = super::claim_subject::claim_binding(system, claim)?;
+            let bindings = super::claim_subject::claim_bindings(system, claim)?;
+            let references = bindings
+                .iter()
+                .map(|binding| binding.reference.clone())
+                .collect::<Vec<_>>();
             let workload = super::claim_subject::claim_workload(system, claim)?;
-            let reference = binding.as_ref().map(|bound| &bound.reference);
-            subject.enumerate(profile, reference, workload, scope, expand)
+            subject.enumerate(
+                profile,
+                references.first(),
+                references.get(1..).unwrap_or_default(),
+                workload,
+                scope,
+                expand,
+            )
         }
     }
 }
@@ -491,7 +522,6 @@ fn built(result: Result<Graph, Built>) -> Result<Graph, ProbabilityDocumentError
 /// expanded state's draw costs.
 struct Costs<'a, 'm> {
     system: &'a ModelSystem<'m>,
-    binding: Option<&'a ObjectReference>,
     workload: Option<&'a Workload>,
     name: &'a Identifier,
     unit: Option<filament_exact::UnitId>,
@@ -509,6 +539,7 @@ impl Reading for Costs<'_, '_> {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
+        binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
         let mut admission = ProbabilityKeyAdmission::new(
@@ -525,7 +556,7 @@ impl Reading for Costs<'_, '_> {
                 self.cancel,
             )?;
             super::keys::model_state_key_with_budget(
-                self.binding,
+                binding,
                 &raw,
                 self.identity,
                 &mut admission,
@@ -550,6 +581,7 @@ impl Reading for Costs<'_, '_> {
         key: &[u8],
         state: &ModelSimState,
         terminal: Option<bool>,
+        _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
         if self.collect && self.profile != Profile::Acyclic {
             poll(self.cancel)?;
@@ -598,7 +630,7 @@ impl Costs<'_, '_> {
                         cancel,
                     )
                     .map_err(|error| admission.expansion_refusal(error))?
-                    .map_err(model_graph::unsteppable)?
+                    .map_err(|stop| model_graph::unsteppable(self.system, stop, cancel))?
             };
             poll(cancel)?;
             if steps.iter().any(|step| {
@@ -890,10 +922,10 @@ fn acyclic_ranks(
             )>() as u64);
         charge(scope.storage, limits.storage_bytes, bytes)?;
     }
-    // Stop at the first target: the part reached from the initial state
+    // Stop at the first target: the part reached from all initial states
     // without passing a target.
-    let mut pending = VecDeque::from([graph.initial.clone()]);
-    let mut queued = BTreeSet::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initials.clone());
+    let mut queued = graph.initials.iter().cloned().collect::<BTreeSet<_>>();
     let mut stopped = BTreeMap::new();
     while let Some(key) = pending.pop_front() {
         poll(cancel)?;
@@ -957,7 +989,7 @@ fn acyclic_ranks(
     Ok(RewardSubject {
         graph,
         ranks,
-        costs,
+        costs: None,
         objective: None,
     })
 }

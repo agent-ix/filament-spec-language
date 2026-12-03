@@ -36,6 +36,25 @@ pub(super) fn replay(
             value: 0,
         });
     }
+    if super::super::document::is_window_claim(claim) {
+        // The window route keys its own monitor, accumulator and window clock:
+        // the checker's rebuilt graph, not the untimed measure replay, vouches
+        // for them.
+        return Ok(
+            match super::super::document::replay_window_undefined(
+                system, claim, witness, limits, cancel, work,
+            )? {
+                Some(mass) => {
+                    ProbabilityWitnessReplay::Reproduced(Box::new(ReproducedProbabilityWitness {
+                        evidence: evidence.clone(),
+                        mass: Some(mass),
+                        undefined: Some(Box::new(witness.clone())),
+                    }))
+                }
+                None => ProbabilityWitnessReplay::Parity,
+            },
+        );
+    }
     let timed = TimedSystem::for_subject(system, &claim.subject)
         .map_err(|_| ExactProbabilityGraphError::UnsupportedClaimForm)?;
     let mut meter = filament_exact::Meter::new(system.meter_limits()).with_cancel(cancel.clone());
@@ -47,11 +66,11 @@ pub(super) fn replay(
     }
     let deterministic = deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
-    let initial = timed.initial();
+    let initial = timed.initial()?;
     let [current] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
-    let model_initials = system.initial();
+    let model_initials = system.try_initial()?;
     let [model_initial] = model_initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };

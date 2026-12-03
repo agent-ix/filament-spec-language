@@ -16,7 +16,7 @@ use fsl_definitional_reference::{
     export_tchecker, ReferenceFiniteState, ReferenceObject, ReferenceOperation, ReferenceRefusal,
     ReferenceTcheckerExport, ReferenceTimedClaim,
 };
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::json;
 
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
@@ -53,6 +53,44 @@ struct Case {
 
 /// The `Rpc` operations the export reads.
 const RPC_OPERATIONS: [&str; 4] = ["send", "reply", "timeout", "reset"];
+
+/// One TChecker input prepared from a named case and its hand answer.
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) struct TcheckerCase {
+    pub(crate) route: String,
+    pub(crate) name: String,
+    pub(crate) reachable: bool,
+    pub(crate) label: &'static str,
+    pub(crate) system: String,
+}
+
+/// Prepare every exported timed system and hand-derived reachability answer.
+#[implements("FR-1051-AC-34")]
+#[allow(
+    dead_code,
+    reason = "consumed by the dedicated FR-1051 external test target"
+)]
+pub(crate) fn tchecker_cases() -> Vec<TcheckerCase> {
+    cases()
+        .into_iter()
+        .map(|case| {
+            let world = case.world();
+            let export = case
+                .export(&world)
+                .unwrap_or_else(|refusal| panic!("{}: {}", case.route, refusal.construct));
+            TcheckerCase {
+                route: case.route.to_owned(),
+                name: case.name.to_owned(),
+                reachable: case.reachable,
+                label: export.label,
+                system: export.system,
+            }
+        })
+        .collect()
+}
 
 fn safety(claim: &str, forbidden: &str) -> String {
     format!(

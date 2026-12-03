@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Complete source-keyed evidence and scoped endpoint realization.
 
+use super::super::candidate::ranks;
 use super::*;
-use crate::exact_probabilistic::{action_steps, policy_action, ProbProduct, ProbStateId};
+use crate::exact_probabilistic::{policy_action, ProbStateId};
 use ix_trace_rs::implements;
-use std::collections::VecDeque;
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
+#[implements("FR-920-AC-10")]
 pub(super) fn document(
     item: fsl_package::ObligationIdentity,
     bound: &Bound,
@@ -216,6 +217,11 @@ pub(super) fn document(
         },
         unit,
         scale: source.scale,
+        projection: if source.full_resets {
+            fsl_replay::ResetLongRunProjection::Reset
+        } else {
+            fsl_replay::ResetLongRunProjection::ObservedReset
+        },
         ranking,
         policy,
         realization: if anchors.is_empty() {
@@ -298,57 +304,6 @@ fn anchor(
 /// rank successor at each remaining state proves almost-sure arrival in a
 /// finite graph, without requiring every random successor to decrease.
 #[implements("FR-921-AC-27")]
-fn ranks(
-    product: &ProbProduct,
-    policy: &[Option<usize>],
-    committed: &[bool],
-    candidate: &mut CandidateBudget<'_>,
-) -> Result<Vec<Option<u64>>, ProbabilityDocumentError> {
-    let count = product.states.len();
-    let mut reverse = vec![Vec::new(); count];
-    let mut rank: Vec<Option<u64>> = vec![None; count];
-    let mut queue = VecDeque::new();
-    for state in product.ids() {
-        tick(candidate)?;
-        if committed[state.index()]
-            || product
-                .decided
-                .iter()
-                .any(|(terminal, _)| *terminal == state)
-        {
-            rank[state.index()] = Some(0);
-            queue.push_back(state.index());
-            continue;
-        }
-        let choice =
-            policy_action(product, state, policy).ok_or(ProbabilityDocumentError::Malformed)?;
-        for step in
-            action_steps(product, state, &choice).ok_or(ProbabilityDocumentError::Malformed)?
-        {
-            tick(candidate)?;
-            if step.probability > zero() {
-                reverse[step.to.index()].push(state.index());
-            }
-        }
-    }
-    while let Some(next) = queue.pop_front() {
-        tick(candidate)?;
-        let following = rank[next]
-            .ok_or(ProbabilityDocumentError::Malformed)?
-            .checked_add(1)
-            .ok_or(ProbabilityDocumentError::Malformed)?;
-        for previous in &reverse[next] {
-            if rank[*previous].is_none() {
-                rank[*previous] = Some(following);
-                queue.push_back(*previous);
-            }
-        }
-    }
-    if rank.iter().any(Option::is_none) {
-        return Err(ProbabilityDocumentError::Malformed);
-    }
-    Ok(rank)
-}
 
 fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentError> {
     let mut admission = candidate.admission();

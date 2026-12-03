@@ -15,6 +15,7 @@
 //! exactly when it holds for every object of that population, as an
 //! invariant's does.
 
+use crate::check::Edge;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
@@ -161,7 +162,6 @@ impl CheckedTerminal {
 
 /// A refusal of a `terminal when` predicate's checking: the declaration it is
 /// about and the refusal itself.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TerminalRefusal {
     /// The declaration's index among the package's `terminal` declarations.
     pub declaration: usize,
@@ -211,7 +211,7 @@ pub(crate) fn check_terminal<'a>(
     )
     .map_err(|refusal| SemanticCheckRefusal {
         location: refusal.location,
-        cause: Box::new(CheckCause::Terminal(Box::new(TerminalRefusal {
+        cause: Box::new(CheckCause::Terminal(Edge::new(TerminalRefusal {
             declaration: index,
             cause: *refusal.cause,
         }))),

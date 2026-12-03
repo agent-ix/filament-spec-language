@@ -122,6 +122,57 @@ fn strict_two_phase_ratio_has_exact_infimum_and_closed_maximum() {
     }
 }
 
+#[trace("FR-196-AC-27", "FR-921-AC-31")]
+#[test]
+fn an_unreachable_fresh_constructor_still_contributes_to_the_static_lcd() {
+    let base = two_phase(
+        &["x"],
+        &[],
+        "",
+        &claim("Upper", "on origin", "<= rational(3, 4)"),
+    );
+    let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
+    let body = std::str::from_utf8(&base.unit)
+        .unwrap()
+        .strip_prefix(&header)
+        .unwrap();
+    let mut package: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "x"]),
+            ("down", &["phase", "x"]),
+            ("seed", &["ts"]),
+        ],
+    ))
+    .unwrap();
+    package["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let world = timed_world::world_holding(
+        &serde_json::to_vec(&package).unwrap(),
+        PROFILES,
+        &format!(
+            "{body}\nunit us : Time = rational(1, 1000000) * s;\n\
+             pre Seed using v on M::Call::seed {{ false }}\n\
+             post Seeded using v on M::Call::seed {{ \
+             self.ts = sequence[M::Timer {{ x: 4500 us, n: 0 }}] }}\n"
+        ),
+        &json!({"ts":{"sequence":[]}}),
+    );
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(3, 4));
+    let mut proof = document(&record);
+    assert_eq!(proof["objective"]["timed"]["scale"], "2");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"],
+        "reset-position/v1"
+    );
+    assert!(accepted(&world, "Upper", &proof));
+    proof["objective"]["timed"]["scale"] = json!("1");
+    assert!(!accepted(&world, "Upper", &proof));
+}
+
 /// The selected package supplies both timing and delay declarations, even
 /// when a second unit binds the same alias to different clocks and rates.
 #[trace("FR-480-AC-22", "FR-480-AC-23", "FR-204-AC-41", "FR-921-AC-25")]
@@ -588,6 +639,47 @@ fn on_each_delay_ratio_remains_admitted_and_requires_the_general_route() {
     }
 }
 
+#[trace("FR-204-AC-45")]
+#[test]
+fn a_named_workload_free_delay_race_outside_the_stage_requires_the_general_route() {
+    let extra = "pre Skip using v on M::Call::skip { self.phase = 0 and self.x > 1 ms }\n\
+        workload W on M { weight Call::up = 1; weight Call::down = 1; weight Call::skip = 1; }";
+    let world = two_phase(
+        &["x"],
+        &[("skip", &[])],
+        extra,
+        "probabilistic Race using inf on M over (c: M::Call) under W on origin \
+        { long_run_fraction holds(c.phase = 0) weighted by delay >= rational(1, 2) }\n",
+    );
+    incomplete(&settle(&world, "Race"));
+}
+
+#[trace("FSpec-FR-411-AC-12")]
+#[test]
+fn an_undefined_on_each_reset_ratio_predicate_replays_before_the_general_route() {
+    let world = timed_world::world_with_mode(
+        &timed_world::document(&["x"], &[]),
+        PROFILES,
+        &format!(
+            "{}\n function q using v(x: Integer): Integer pure {{ 6 mod x }}\n\
+         probabilistic Undefined using inf on M over (c: M::Call) under every scheduler \
+         on each (p: M::Call) when (true) \
+         {{ long_run_fraction holds(q(c.phase) = 0) weighted by delay <= rational(3, 4) }}",
+            timed_world::DENSE
+        ),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let record = settle(&world, "Undefined");
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Refuted)
+        ),
+        "{:?}",
+        record.settlement
+    );
+}
+
 #[trace("FR-204-AC-46", "FR-920-AC-9")]
 #[test]
 fn a_partly_reachable_on_each_guard_cannot_reuse_an_origin_certificate() {
@@ -730,16 +822,274 @@ fn one_current_draw_preserves_both_feasible_post_choices_and_idle_payoffs() {
     }
 }
 
-#[trace("FR-204-AC-42", "FR-921-AC-25")]
+#[trace("FR-204-AC-48", "FR-196-AC-26", "FR-921-AC-30", "FSpec-FR-725-AC-10")]
 #[test]
-fn a_second_unreset_live_clock_requires_the_general_route() {
+fn an_unread_surviving_clock_has_the_same_exact_observed_reset_ratio() {
+    let claims = format!(
+        "{}{}",
+        claim("Lower", "on origin", ">= rational(1, 2)"),
+        claim("Upper", "on origin", "<= rational(3, 4)")
+    );
+    let world = two_phase(&["x", "y"], &[], "", &claims);
+    for (name, value) in [("Lower", ratio(1, 2)), ("Upper", ratio(3, 4))] {
+        let record = settle(&world, name);
+        assert_eq!(proved_value(&record), value, "{record:#?}");
+        let proof = document(&record);
+        assert_eq!(
+            proof["objective"]["timed"]["projection"],
+            "observed-reset-position/v1"
+        );
+        assert!(accepted(&world, name, &proof));
+        for key in document_keys(&proof) {
+            let clocks = key[4][1][4].as_array().expect("region clocks");
+            assert_eq!(clocks.len(), 1);
+            assert_eq!(clocks[0][0][1], "x");
+        }
+        let mut literal = proof.clone();
+        literal["objective"]["timed"]["projection"] = json!("reset-position/v1");
+        assert!(
+            !accepted(&world, name, &literal),
+            "literal reset still scans unreset y"
+        );
+    }
+}
+
+#[trace("FR-204-AC-48", "FR-196-AC-26", "FR-921-AC-30", "FSpec-FR-725-AC-12")]
+#[test]
+fn observed_reset_membership_excludes_an_unread_fully_reset_clock() {
+    let extra = "post UpZ using v on M::Call::up { self.z = 0 ms }\n\
+        post DownZ using v on M::Call::down { self.z = 0 ms }";
+    let world = two_phase(
+        &["x", "y", "z"],
+        &[],
+        extra,
+        &claim("Upper", "on origin", "<= rational(3, 4)"),
+    );
+    let record = settle(&world, "Upper");
+    assert_eq!(proved_value(&record), ratio(3, 4), "{record:#?}");
+    let proof = document(&record);
+    assert!(accepted(&world, "Upper", &proof));
+    let keys = document_keys(&proof);
+    for key in &keys {
+        let clocks = key[4][1][4].as_array().expect("region clocks");
+        assert_eq!(clocks.len(), 1);
+        assert_eq!(clocks[0][0][1], "x");
+    }
+    let mut extra_root = keys
+        .into_iter()
+        .find(|key| key[5][1] == "reset")
+        .expect("reset root");
+    let mut omitted_root = extra_root.clone();
+    omitted_root[4][1][4] = json!([]);
+    omitted_root[4][1][7] = json!([]);
+    let mut z = extra_root[4][1][4][0].clone();
+    z[0][1] = json!("z");
+    z[1] = json!("0");
+    z[2] = json!("1");
+    z[3] = json!("0");
+    extra_root[4][1][4].as_array_mut().unwrap().push(z);
+    extra_root[4][1][7].as_array_mut().unwrap().push(json!("0"));
+    for bad_root in [extra_root, omitted_root] {
+        let mut forged = proof.clone();
+        forged["values"].as_array_mut().unwrap().push(json!({
+            "state": URL_SAFE_NO_PAD.encode(serde_json::to_vec(&bad_root).unwrap()),
+            "value": {"numerator":"3", "denominator":"4"}
+        }));
+        forged["values"].as_array_mut().unwrap().sort_by_key(|row| {
+            URL_SAFE_NO_PAD
+                .decode(row["state"].as_str().unwrap())
+                .unwrap()
+        });
+        fsl_replay::read_reset_long_run_probability_certificate(
+            &serde_json::to_vec(&forged).unwrap(),
+            limits(),
+            &Cancel::new(),
+        )
+        .expect("the forged key is structurally well formed");
+        assert!(
+            !accepted(&world, "Upper", &forged),
+            "extra z or omitted observed x is outside the derived quotient"
+        );
+    }
+}
+
+// The true phase lasts (1, 3] ms and the false phase lasts exactly 1 ms.
+// The extra ages and their presence do not affect either guard or phase post,
+// so the original initial lower envelope is inf(t / (t + 1)) = 1/2.
+fn assert_general_lower_half(world: &World, name: &str, fixture: &str) {
+    let record = settle(world, name);
+    assert_general_lower_half_record(world, name, fixture, &record);
+}
+
+fn assert_general_lower_half_record(
+    world: &World,
+    name: &str,
+    fixture: &str,
+    record: &AnalyzeRecord,
+) {
+    assert!(
+        matches!(
+            record.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved { .. })
+        ),
+        "{fixture}: expected an exact General proof, got {:?}",
+        record.terminal().map(|terminal| terminal.value())
+    );
+    assert_eq!(proved_value(record), ratio(1, 2), "{fixture}");
+    let proof = document(record);
+    assert_eq!(proof["objective"]["timed"]["route"], "region", "{fixture}");
+    assert_eq!(
+        proof["objective"]["timed"]["projection"], "region-corner-envelope/v1",
+        "{fixture}"
+    );
+    let checked = super::general_source_oracles::general_check(world, name, &proof);
+    assert!(
+        matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
+        "{fixture}: independent General acceptance, got {:?}",
+        checked.as_ref().err()
+    );
+
+    assert_restricted_r_requires_general(world, name, fixture);
+}
+
+fn assert_restricted_r_requires_general(world: &World, name: &str, fixture: &str) {
+    // Supply a well-formed restricted-R candidate with this exact claim
+    // identity. The independent source premise scan must reject it before
+    // any transported numerical rows can establish an R reduction.
+    let reference = two_phase(
+        &["x"],
+        &[],
+        "",
+        &claim(name, "on origin", ">= rational(1, 2)"),
+    );
+    let reference = document(&settle(&reference, name));
+    let cancel = Cancel::new();
+    let original = request(world, name);
+    let document_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+        &original.limits,
+        original.subject.simulation.meter,
+    );
+    let mut restricted = fsl_replay::read_reset_long_run_probability_certificate(
+        &serde_json::to_vec(&reference).unwrap(),
+        document_limits,
+        &cancel,
+    )
+    .expect("the reference has an honest restricted-R document");
+    restricted.certificate.identity = claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim(name)
+            .expect("the original claim"),
+    )
+    .expect("the original claim identity");
+    for projection in [
+        fsl_replay::ResetLongRunProjection::Reset,
+        fsl_replay::ResetLongRunProjection::ObservedReset,
+    ] {
+        restricted.projection = projection;
+        let bytes = fsl_replay::write_reset_long_run_probability_certificate(
+            &restricted,
+            document_limits,
+            &cancel,
+        )
+        .expect("a closed restricted-R candidate");
+        let candidate = serde_json::from_slice(&bytes).expect("the native R writer emits JSON");
+        let checked = super::general_source_oracles::general_check(world, name, &candidate);
+        assert!(
+            matches!(checked.as_ref(), Err(ProbabilityDocumentError::Build(issue))
+                if matches!(issue.as_ref(), fsl_replay::ExactProbBuildIssue::RegionNotBuilt(
+                    fsl_eval::simulation::model::RegionCause::DelayWeightedFraction))),
+            "{fixture}: {projection:?} must require General, got {:?}",
+            checked.as_ref().err()
+        );
+    }
+}
+
+#[trace(
+    "FR-204-AC-48",
+    "FR-921-AC-30",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-10",
+    "FSpec-FR-725-AC-16"
+)]
+#[test]
+fn an_observed_surviving_clock_still_requires_the_general_route() {
     let world = two_phase(
         &["x", "y"],
         &[],
-        "",
-        &claim("Carry", "on origin", ">= rational(1, 2)"),
+        "pre ObserveY using v on M::Call::up { self.y >= 0 ms }",
+        &claim("Observed", "on origin", ">= rational(1, 2)"),
     );
-    incomplete(&settle(&world, "Carry"));
+    assert_general_lower_half(&world, "Observed", "observed surviving y");
+}
+
+#[trace("FR-204-AC-45", "FR-921-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[test]
+fn unestablished_presence_and_aggregate_masks_keep_the_general_route() {
+    let base = two_phase(
+        &["x", "y", "v"],
+        &[],
+        "",
+        &claim("Lower", "on origin", ">= rational(1, 2)"),
+    );
+    let header = timed_world::unit_text(timed_world::PACKAGE, PROFILES, "");
+    let body = std::str::from_utf8(&base.unit)
+        .unwrap()
+        .strip_prefix(&header)
+        .unwrap();
+    let mut optional: Value = serde_json::from_slice(&base.document).unwrap();
+    optional["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|field| field["name"] == "v")
+        .unwrap()["presence"] = json!("optional");
+    let optional = timed_world::world(&serde_json::to_vec(&optional).unwrap(), PROFILES, body);
+    let mut aggregate: Value = serde_json::from_slice(&timed_world::timers_document(
+        1,
+        &[
+            ("up", &["phase", "x", "ts"]),
+            ("down", &["phase", "x", "ts"]),
+        ],
+    ))
+    .unwrap();
+    aggregate["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(timed_world::wire_field("x", "ix://filament/native/Clock"));
+    let timer =
+        json!({"record":{"type":timed_world::ident("Timer"),"fields":{"n":{"integer":"0"}}}});
+    let aggregate = timed_world::world_holding(
+        &serde_json::to_vec(&aggregate).unwrap(),
+        PROFILES,
+        body,
+        &json!({"ts":{"sequence":[timer]}}),
+    );
+    assert_general_lower_half(&optional, "Lower", "optional v");
+
+    // The complete aggregate source reaches its original working ceiling.
+    // A known hand-derived ratio must not turn that bounded run into a proof.
+    let working_ceiling = request(&aggregate, "Lower").limits.document.storage_bytes;
+    let record = settle(&aggregate, "Lower");
+    let terminal = record.terminal().expect("aggregate timer clock settles");
+    assert!(
+        matches!(terminal.value(), TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::CertificateMaxWorkingBytes, value, ..
+        }) if *value == working_ceiling),
+        "aggregate timer clock: expected the original working-budget stop, got {:?}",
+        terminal.value()
+    );
+    assert!(
+        record.exact_probabilistic.is_none(),
+        "aggregate timer clock: no accepted exact value"
+    );
+    assert!(
+        terminal.exact_certificate_document().is_none(),
+        "aggregate timer clock: no completed certificate"
+    );
+    assert_restricted_r_requires_general(&aggregate, "Lower", "aggregate timer clock");
 }
 
 #[trace("FR-204-AC-42", "FR-921-AC-25")]
@@ -851,7 +1201,9 @@ fn a_newly_present_reset_clock_uses_authenticated_timed_action_context() {
     );
     let system = world.system();
     let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M").expect("timed");
-    let initial = timed.initial();
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs");
     assert!(!initial.is_empty());
     let mut saw_absent = false;
     for state in &initial {
@@ -1015,7 +1367,8 @@ fn an_unreached_strict_boundary_is_not_a_flow_to_lock() {
         monitor: Some(
             fsl_replay::ResetLongRunControl::StopLock { held: true, source }
                 .to_json()
-                .expect("control"),
+                .expect("control")
+                .into(),
         ),
         accumulator: None,
         pending: None,
@@ -1168,7 +1521,10 @@ fn original_guard_and_action_evaluations_share_work_and_cancellation() {
             .scoped_probability_worker(warm_scope.clone(), &cancel)
             .expect("worker");
         let warm_timed = TimedSystem::new(&warm, "M").expect("timed worker");
-        let warm_state = warm_timed.initial().remove(0);
+        let warm_state = warm_timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let before = warm_scope.consumed_work();
         if guard {
             let expanded = warm_timed
@@ -1194,7 +1550,10 @@ fn original_guard_and_action_evaluations_share_work_and_cancellation() {
             .scoped_probability_worker(scope.clone(), &Cancel::new())
             .expect("bounded worker");
         let timed = TimedSystem::new(&worker, "M").expect("timed");
-        let state = timed.initial().remove(0);
+        let state = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let mut stopped = false;
         for _ in 0..8 {
             if guard {

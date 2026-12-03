@@ -15,8 +15,8 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem};
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
+use fsl_eval::simulation::{IdentityMap, StateKey};
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
@@ -43,13 +43,13 @@ use crate::model_check::state_graph::{
 /// fairness filter that FR-181 assigns to those evidence arms.
 #[implements("FR-940-AC-17")]
 #[allow(clippy::too_many_arguments)]
-pub(super) fn replay_evidence(
+pub(super) fn replay_evidence<S>(
     system: &ModelSystem<'_>,
     evaluator: &dyn ModelEvaluator,
     checked_package: Option<&fsl_package::CheckedPackage>,
     contract_name: Option<&str>,
     clause: &CheckedHyperClause,
-    evidence: &GraphEvidence,
+    evidence: &GraphEvidence<S>,
     max_states: usize,
     max_transitions: usize,
     max_automaton_states: u64,
@@ -71,7 +71,10 @@ pub(super) fn replay_evidence(
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            let initial_count = system.initial().len();
+            let initial_count = system
+                .try_initial()
+                .map_err(crate::model_check::replay::native_construction)?
+                .len();
             if paths.len() != initial_count {
                 return Err(refused(ModelTraceRefusal::InitialState {
                     index: paths.len(),
@@ -356,7 +359,9 @@ fn replay_lasso(
     {
         TemporalOutcome::Holds => Ok(Some(true)),
         TemporalOutcome::Violated { .. } => Ok(Some(false)),
-        TemporalOutcome::Incomplete(_) | TemporalOutcome::WindowLimitReached(_) => Ok(None),
+        TemporalOutcome::Incomplete(_)
+        | TemporalOutcome::FamilyIncomplete(_)
+        | TemporalOutcome::WindowLimitReached(_) => Ok(None),
         TemporalOutcome::Undefined(_) => Ok(Some(false)),
         _ => Err(fault("the-HP-5-infinite-body-has-a-lasso-outcome")),
     }
@@ -380,7 +385,9 @@ pub(super) fn atom_location(
         .map(|(condition, _)| condition.location())
 }
 
+#[implements("FR-090-AC-27")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn replay_undefined(
     system: &ModelSystem<'_>,
     package: Option<&fsl_package::CheckedPackage>,
@@ -415,6 +422,12 @@ fn replay_undefined(
         let Some(clause_name) = clause_name else {
             return Ok(false);
         };
+        if let Some(transition) = &undefined.transition {
+            let last = positions
+                .last()
+                .ok_or_else(|| fault("an-HP-5-undefined-path-has-an-initial-state"))?;
+            super::graph_replay::admit_tested_transition(system, &last.0, transition)?;
+        }
         for (index, (state, _)) in positions.iter().enumerate() {
             let expansion = system
                 .successors(state)
@@ -426,7 +439,7 @@ fn replay_undefined(
                 .any(|contract| {
                     contract.clause == clause_name
                         && contract.guard_of.as_ref() == undefined.transition.as_ref()
-                        && contract.cause == undefined.cause
+                        && undefined.has_cause(&contract.cause)
                 });
             if matched {
                 return Ok(index + 1 == positions.len());
@@ -457,14 +470,22 @@ fn replay_undefined(
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
             let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
                 Ok(reading) => reading,
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ReplayRefusal::ObservedTemporalRefusal(
+                        fsl_eval::temporal::TemporalRefusal::Encoding(error),
+                    ))
+                }
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
+                Err(AtomStop::FamilyIncomplete(cause)) => {
+                    return Err(ReplayRefusal::FamilyIncomplete(cause));
+                }
                 Err(AtomStop::Incomplete(_) | AtomStop::Refused(_) | AtomStop::Unobservable(_)) => {
                     return Ok(false);
                 }
             };
             if let AtomReading::Undefined(cause) = reading {
                 return Ok(position_index + 1 == positions.len()
-                    && cause == undefined.cause
+                    && undefined.has_cause(&cause)
                     && location == expected_locus);
             }
         }
@@ -520,14 +541,16 @@ fn replay_product_trap(
     if product.start().is_err() {
         return product_halt_result(&product, max_candidates, accounting);
     }
-    let initial = system
-        .initial()
+    let initials = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
+    let initial = initials
         .get(stem.initial as usize)
         .cloned()
         .ok_or_else(|| {
             refused(ModelTraceRefusal::InitialState {
                 index: stem.initial as usize,
-                count: system.initial().len(),
+                count: initials.len(),
             })
         })?;
     if !stem.steps.is_empty() {
@@ -574,7 +597,7 @@ fn replay_product_trap(
     }
 
     let mut nodes = Vec::<ProductNode>::new();
-    let mut by_key = BTreeMap::<(StateKey, Option<usize>), usize>::new();
+    let mut by_key = IdentityMap::<(StateKey, Option<usize>), usize>::default();
     let mut queue = VecDeque::<usize>::new();
     for root in roots {
         let key = product_key(system, &root)?;
@@ -864,6 +887,7 @@ fn fairness_constraints(
     Ok(constraints)
 }
 
+#[implements("FR-090-AC-27")]
 fn product_halt_result(
     product: &HyperProduct<'_, '_>,
     max_candidates: u64,
@@ -874,6 +898,16 @@ fn product_halt_result(
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
     let reached = match halt {
+        Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+            outcome @ fsl_eval::simulation::model::ClauseOutcome::Allocation { .. },
+        )) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
+            ))
+        }
+        Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+            return Err(crate::model_check::replay::native_construction(stop))
+        }
         Halt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
         Halt::Expansion { stop, .. } => stop.limit.map(|limit| match limit {
             ExpansionLimit::MaxCandidates => (ModelCheckLimit::MaxCandidates, max_candidates),
@@ -887,6 +921,9 @@ fn product_halt_result(
             accounting_value(accounting, counter),
         )),
         Halt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
+        Halt::Atom(AtomStop::FamilyIncomplete(cause)) | Halt::ConstraintFamilyIncomplete(cause) => {
+            return Err(ReplayRefusal::FamilyIncomplete(cause));
+        }
         Halt::AutomatonKey(error) => {
             return Err(refused(ModelTraceRefusal::Automaton(error)));
         }

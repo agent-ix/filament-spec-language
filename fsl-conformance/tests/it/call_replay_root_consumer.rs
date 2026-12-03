@@ -3,12 +3,12 @@
 
 use fsl_replay::{
     run_with_replay_context, BackendId, Call, CallArgument, CallValue, CallerLimits, Cancel,
-    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer, NodeKey,
-    ObjectEnvironment, PathSegment, ProofBound, RequestIndex, ScalarLimits, SourceIdentity,
-    SuppliedLimits, TerminalValue, Value, WitnessValue,
+    CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
+    InvocationDocumentRef, NodeKey, ObjectEnvironment, PathSegment, ProofBound, RequestIndex,
+    ScalarLimits, SourceIdentity, SuppliedLimits, TerminalValue, Value, WitnessValue,
 };
+use fsl_semantics::model::intake::PackageInput;
 use ix_trace_rs::trace;
-use std::collections::BTreeMap;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n\
@@ -50,9 +50,11 @@ fn public_root_consumer_runs_builds_and_settles() {
         "fixture".to_owned(),
         "unit.native",
         SOURCE.as_bytes(),
-        &BTreeMap::new(),
+        &PackageInput::new(),
         &DependencyInput::default(),
         CallerLimits::default(),
+        invocation_ref("source"),
+        invocation_ref("product"),
         &call,
         &ObjectEnvironment::default(),
         &Cancel::new(),
@@ -121,4 +123,13 @@ fn public_root_consumer_runs_builds_and_settles() {
     let record = refusal.record(foreign_index, plugin.clone());
     assert_eq!(record.value(), &TerminalValue::Failed);
     assert_eq!(record.backend(), Some(&plugin));
+}
+
+fn invocation_ref(identity: &str) -> InvocationDocumentRef {
+    InvocationDocumentRef {
+        authority: "test".to_owned(),
+        identity: identity.to_owned(),
+        revision_namespace: "test-revisions".to_owned(),
+        revision: "1".to_owned(),
+    }
 }

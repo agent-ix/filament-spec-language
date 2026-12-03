@@ -159,13 +159,13 @@ fn a_state_machine_meaning_is_emitted_as_an_object_type() {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: not_yet_placed,
                 owner: machine.clone(),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "not self.status = 1".to_owned(),
             }),
             DomainPackageRecord::Clause(ClauseRecord {
                 key: consistent,
                 owner: machine.clone(),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "self.status = 1".to_owned(),
             }),
             DomainPackageRecord::Namespace(NamespaceRecord {
@@ -642,11 +642,10 @@ fn floating_types_are_admitted_and_reference_types_are_refused() {
     );
 }
 
-/// FR-326: the assembler keeps each `temporal` clause's form for the
+/// the assembler keeps each `temporal` clause's form for the
 /// `TemporalTrace` check, and records the unit's temporal profile
 /// selections; it refuses a clause whose `using` alias names no profile
 /// selection at that alias.
-#[trace("FR-326")]
 #[test]
 fn the_assembler_keeps_temporal_clauses_and_refuses_an_undeclared_alias() {
     let clause = |alias: &str| {
@@ -948,7 +947,7 @@ fn assembler_capacity_cause_preserves_native_request_unit() {
 /// unadmitted model (this fixture declares no `model M = ...;`) would
 /// refuse there instead -- `an_attempt_naming_an_unadmitted_model_refuses_
 /// at_assembly` below covers that.
-#[trace("TC-510", "FR-112")]
+#[trace("TC-510")]
 #[test]
 fn a_protocol_declaration_assembles_leaving_anchor_resolution_to_s3() {
     let (_, assembled) = assemble(
@@ -971,7 +970,7 @@ fn a_protocol_declaration_assembles_leaving_anchor_resolution_to_s3() {
 /// clause's own resolution (FR-104) -- so a context naming no admitted
 /// model refuses `missing_declaration`/`missing-name` at assembly, the same
 /// way an unresolved state-clause context does.
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn an_attempt_naming_an_unadmitted_model_refuses_at_assembly() {
     let (_, errors) = errors(
@@ -4097,7 +4096,8 @@ fn a_quantity_literal_refuses_with_the_first_violated_condition_in_order() {
 }
 
 /// FR-091-AC-44: the unit namespace is its own: a unit and a record both
-/// named `ms` check, and two units named `ms` refuse at both declarations.
+/// named `ms` check, duplicate units without a type use refuse at their
+/// declarations, and `Quantity<ms>` reports duplicate units at the use.
 /// The strict checked-package reader refuses the emitted package of a unit
 /// and a record that share a name (`AmbiguousDeclaration`); that is
 /// Remaining work: QSL-950, so this test asserts `check` only.
@@ -4143,41 +4143,99 @@ fn a_unit_and_a_record_share_a_name_and_two_units_do_not() {
          unit ms : Time = rational(1, 1);\n\
          function f using v(d: Quantity<ms>): Boolean pure { true }",
     );
-    assert_eq!(
-        found.len(),
-        2,
-        "U32 observed declaration and type-use refusals"
-    );
     let first = text.find("unit ms").expect("first") + "unit ".len();
     let second = text.rfind("unit ms").expect("second") + "unit ".len();
-    let duplicate = found
-        .iter()
-        .find(|error| matches!(&error.cause, AssemblyCause::DuplicateQuantityName { .. }))
-        .expect("the duplicate unit declaration is refused");
+    assert_eq!(found.len(), 1, "the ambiguous type use owns the refusal");
+    let type_use = &found[0];
     assert!(matches!(
-        &duplicate.cause,
-        AssemblyCause::DuplicateQuantityName { name, spans }
-            if name == "ms" && *spans == vec![at(first), at(second)]
+        &type_use.cause,
+        AssemblyCause::AmbiguousTypeName { name, candidates, native: false }
+            if name == "ms" && *candidates == vec![at(first), at(second)]
     ));
     assert_eq!(
-        duplicate.cause.catalog_code().to_string(),
+        type_use.cause.catalog_code().to_string(),
         "ambiguous_declaration/ambiguous-name",
-        "U32 duplicate names refuse at both declarations"
+        "TC-187 U32 duplicate names refuse at the use"
     );
-    let type_use = found
-        .iter()
-        .find(|error| matches!(&error.cause, AssemblyCause::UnresolvedUnitName { name, .. } if name == "ms"))
-        .expect("the duplicate makes Quantity<ms> unresolved");
+    assert_eq!(
+        type_use.span,
+        at(text.find("Quantity<ms>").expect("type use") + "Quantity<".len()),
+        "the ambiguity is reported at the unit name within the Quantity type use"
+    );
     assert_eq!(
         &text[type_use.span.start..type_use.span.end],
         "ms",
-        "QSL-3834 observed type-use locus"
+        "the type-use locus names the ambiguous unit"
     );
+
+    let linked_text = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         {PROFILE_V}model M = \"example/config-version\";\n\
+         model N = \"example/alternate-config-version\";\n\
+         function f using v(d: Quantity<ms>): Boolean pure {{ true }}"
+    );
+    let (linked_source, _) = parsed_unit_as("repo", "linked-quantity-units", &linked_text);
+    let mut spellings = super::ModelSpellings::new(linked_source.clone());
+    let first_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-first"));
+    let second_package = spellings.add_package(DomainPackageRef::fixture("bundle.qsl3834-second"));
+    let unit_id = |member: &str| {
+        filament_exact::UnitId::declared(
+            filament_exact::NodeKey::new(
+                "test",
+                vec![filament_exact::PathSegment::Text(member.to_owned())],
+                0,
+            )
+            .expect("unit key"),
+        )
+    };
+    spellings.set_units(
+        first_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("first-ms"))]),
+    );
+    spellings.set_units(
+        second_package,
+        BTreeMap::from([("ms".to_owned(), unit_id("second-ms"))]),
+    );
+    spellings.bind_model(&linked_source, "M", Some(first_package));
+    spellings.bind_model(&linked_source, "N", Some(second_package));
+    let local_unit = unit_id("local-ms");
+    let local_names = super::Names {
+        units: BTreeMap::from([("ms".to_owned(), local_unit.clone())]),
+        ..super::Names::default()
+    };
+    let local_and_linked_names = super::UnitNames {
+        names: &local_names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let names = super::Names::default();
+    let linked_names = super::UnitNames {
+        names: &names,
+        spellings: &spellings,
+        unit: Some(&linked_source),
+    };
+    let type_use_start = linked_text.find("Quantity<ms>").expect("type use") + "Quantity<".len();
+    let type_use_span = at(type_use_start);
+    let target = fsl_forms::TypeForm {
+        head: fsl_forms::TypeFormHead::Name(fsl_forms::NameForm::new("ms", type_use_span)),
+        arguments: Vec::new(),
+        bounds: Vec::new(),
+        quantity_bounds: None,
+        span: type_use_span,
+    };
     assert_eq!(
-        type_use.cause.catalog_code().to_string(),
-        "missing_declaration/missing-name",
-        "QSL-3834 actual type-use cause; TC-187 expects ambiguous-name at `Quantity<ms>`"
+        crate::check::type_form::quantity_unit(&local_and_linked_names, &target)
+            .expect("source-local unit takes precedence over linked units"),
+        local_unit
     );
+    let error = crate::check::type_form::quantity_unit(&linked_names, &target)
+        .expect_err("linked packages with the same unit member are ambiguous");
+    assert_eq!(error.span, type_use_span);
+    assert!(matches!(
+        error.fault,
+        TypeFormFault::AmbiguousUnitName { name, candidates }
+            if name == "ms" && candidates.is_empty()
+    ));
 }
 
 /// FR-091-AC-44 (FSpec FR-142-AC-13): a declaration named `Quantity` is
@@ -4284,7 +4342,6 @@ fn admit_composites(
 /// QSL-732: a composite generalization cycle refuses with the typed cause,
 /// `ill_typed`, and the `type-mismatch` catalog cause beside the object-type
 /// cycle; it is not reported as a broken invariant.
-#[trace("FR-143-AC-9", "TC-188")]
 #[test]
 fn a_composite_supertype_cycle_refuses_as_ill_typed_type_mismatch() {
     let refusal = admit_composites(vec![empty_record("A", &["B"]), empty_record("B", &["A"])])
@@ -4315,7 +4372,6 @@ fn a_composite_supertype_cycle_refuses_as_ill_typed_type_mismatch() {
 /// QSL-732: a composite supertype naming no declaration that any round set
 /// aside is its own refusal (`UnknownDeclaration`, a broken invariant), not a
 /// silently dropped child.
-#[trace("FR-143-AC-9", "TC-188")]
 #[test]
 fn a_dangling_composite_supertype_is_refused_not_dropped() {
     let refusal = admit_composites(vec![empty_record("Child", &["Missing"])])
@@ -4341,7 +4397,6 @@ fn a_dangling_composite_supertype_is_refused_not_dropped() {
 
 /// QSL-732: a child whose composite parent is itself refused is a
 /// consequence of the parent's refusal and is set aside unreported.
-#[trace("FR-143-AC-9", "TC-188")]
 #[test]
 fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     use filament_semantic_value::declaration::{
@@ -4364,11 +4419,11 @@ fn a_child_of_a_refused_composite_parent_is_a_consequence() {
     assert_eq!(invalid.declaration, "Parent");
 }
 
-/// Relaxing a widened redefinition retypes only the field that redefines the
-/// widened member (or a member it redefines), never a sibling field of the
-/// same type that redefines something else.
+/// Relaxing a widened redefinition batches equivalent descendant fields and
+/// leaves fields on unrelated redefinition chains unchanged.
+#[trace("NFR-141-AC-16")]
 #[test]
-fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
+fn relaxing_a_widening_batches_equivalent_descendants() {
     use filament_semantic_value::declaration::{FieldDeclaration, FieldRef, ObjectTypeDeclaration};
     let id = |byte: u8| {
         EffectiveId::new(
@@ -4376,7 +4431,7 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
             filament_exact::OriginalDeclarationKey::new("test", byte.to_string()),
         )
     };
-    let (a, b) = (id(1), id(2));
+    let (a, b, c) = (id(1), id(2), id(3));
     let int = |upper: i64| {
         ValueType::Int(
             IntegerInterval::new(
@@ -4405,7 +4460,14 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         ],
     )
     .with_supertypes(vec![a.clone()]);
-    let mut types = vec![parent, child];
+    let second_child = ObjectTypeDeclaration::new(
+        c,
+        "M::C",
+        vec![FieldDeclaration::new("x", int(7), Presence::Required)
+            .with_redefines(FieldRef::new(a.clone(), "x"))],
+    )
+    .with_supertypes(vec![a.clone()]);
+    let mut types = vec![parent, child, second_child];
     assert!(super::relax_widening(
         &mut types,
         "M::B",
@@ -4421,6 +4483,11 @@ fn relaxing_a_widening_leaves_a_sibling_redefinition_alone() {
         fields[1].value_type(),
         &int(3),
         "the sibling keeps its own type"
+    );
+    assert_eq!(
+        types[2].attributes()[0].value_type(),
+        &int(5),
+        "an equivalent widening of the same field is relaxed in the same pass"
     );
 }
 
@@ -6032,10 +6099,11 @@ fn compound_quantity_type_factors_reuse_the_quantity_cores_affine_refusal() {
 }
 
 /// FR-056-AC-43, FR-505-AC-6 (TC-897 step 3, TC-1300): a bare native `Text`,
-/// `Rational` or `Decimal` has no checked type -- the member is declared with
-/// no kernel type and refused where used. Read below the semantic-IR
+/// `Rational` or `Decimal`, directly or through a target-bound value type,
+/// has no checked type -- the member is declared with no kernel type and
+/// refused where used. Read below the semantic-IR
 /// validator, whose pinned native set names no `Rational`.
-#[trace("TC-897")]
+#[trace("TC-897", "FR-056-AC-43", "FR-056-AC-63")]
 #[test]
 fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
     let single = Multiplicity {
@@ -6044,25 +6112,38 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
         ordered: false,
         unique: true,
     };
-    let none = BTreeMap::new();
     for native in [
         NativeValueType::Text,
         NativeValueType::Rational,
         NativeValueType::Decimal,
     ] {
-        let mapped = model_value_type(
-            &ValueTypeRef::Native(native),
-            single,
-            &none,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-        );
-        assert!(
-            matches!(mapped, Err(super::Unmapped::Untyped(_))),
-            "{native:?}"
-        );
+        let scalar =
+            DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+                key: DeclarationKey {
+                    package: "p".to_owned(),
+                    node: "ix://p/Bound".to_owned(),
+                },
+                domain: ScalarValueDomain::Native(native),
+            });
+        let records = BTreeMap::from([(scalar.key(), &scalar)]);
+        for value_type in [
+            ValueTypeRef::Native(native),
+            ValueTypeRef::Package(scalar.key().clone()),
+        ] {
+            let mapped = model_value_type(
+                &value_type,
+                single,
+                &records,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+            );
+            assert!(
+                matches!(mapped, Err(super::Unmapped::Untyped(_))),
+                "{value_type:?}"
+            );
+        }
     }
 }
 
@@ -6070,7 +6151,7 @@ fn a_bare_native_text_rational_or_decimal_maps_to_no_checked_type() {
 /// with its declared key type and bound. A native `Text` key, bare or through
 /// an alias, is keyed as a `String` is; a `Float32` or `Float64` key draws the
 /// floating-type refusal a floating member does; a map with a bound carries it.
-#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19")]
+#[trace("FSpec-FR-154-AC-48", "FR-230-AC-19", "FR-056-AC-63")]
 #[test]
 fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
     let map = |name: &str, keys: ValueTypeRef, upper: Option<u64>| {
@@ -6083,6 +6164,9 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         })
     };
     let text_alias = DeclarationKey::fixture("model.Name");
+    let text_target = DeclarationKey::fixture("model.BoundText");
+    let float32_target = DeclarationKey::fixture("model.BoundFloat32");
+    let float64_target = DeclarationKey::fixture("model.BoundFloat64");
     let records = [
         map(
             "model.ByText",
@@ -6108,6 +6192,40 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
             ValueTypeRef::Native(NativeValueType::Float32),
             None,
         ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: text_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Text),
+        }),
+        map(
+            "model.ByTargetText",
+            ValueTypeRef::Package(text_target),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float32_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float32),
+        }),
+        map(
+            "model.ByTargetFloat32",
+            ValueTypeRef::Package(float32_target.clone()),
+            None,
+        ),
+        DomainPackageRecord::ScalarType(crate::model::domain_package::ScalarTypeRecord {
+            key: float64_target.clone(),
+            domain: ScalarValueDomain::Native(NativeValueType::Float64),
+        }),
+        map(
+            "model.ByTargetFloat64",
+            ValueTypeRef::Package(float64_target),
+            None,
+        ),
+        DomainPackageRecord::MapType(MapTypeRecord {
+            key: DeclarationKey::fixture("model.FloatBeforeBadValue"),
+            keys: ValueTypeRef::Package(float32_target),
+            values: ValueTypeRef::Package(DeclarationKey::fixture("model.Missing")),
+            lower: 0,
+            upper: None,
+        }),
     ];
     let by_key: BTreeMap<_, _> = records
         .iter()
@@ -6150,8 +6268,19 @@ fn a_package_map_type_assembles_with_its_declared_key_and_bound() {
         project("model.ByInt").expect("an Integer key assembles"),
         expected(ValueType::Integer, None)
     );
-    assert!(matches!(
-        project("model.ByFloat"),
-        Err(Unmapped::Unsupported)
-    ));
+    assert_eq!(
+        project("model.ByTargetText").expect("a Text-bound value type key assembles"),
+        expected(ValueType::String, None)
+    );
+    for name in [
+        "model.ByFloat",
+        "model.ByTargetFloat32",
+        "model.ByTargetFloat64",
+        "model.FloatBeforeBadValue",
+    ] {
+        assert!(
+            matches!(project(name), Err(Unmapped::Unsupported)),
+            "{name}"
+        );
+    }
 }

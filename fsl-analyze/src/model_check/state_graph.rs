@@ -113,6 +113,10 @@ pub struct StateGraphRequest<'a> {
     /// The maximum number of workers used for one breadth-first level.
     /// `1` expands on the calling thread. Zero is refused.
     pub workers: usize,
+    /// Opt-in inexact identity for every subject search (FR-126-AC-33).
+    pub fingerprint: Option<super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// Phase 0's seed; `None` runs under [`DEFAULT_WITNESS_SEED`].
     pub seed: Option<u64>,
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
@@ -147,13 +151,27 @@ pub struct PredicateLabel {
 /// One explored node.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GraphNode {
-    /// The node's full canonical state key.
-    pub key: StateKey,
+    /// The full canonical state key in exact mode. Fingerprint mode stores
+    /// only `identity` and reconstructs a key when a violation path is read.
+    pub key: Option<StateKey>,
+    /// Fixed-width coalescing identity in fingerprint mode.
+    pub identity: Option<Vec<u8>>,
     /// Its breadth-first depth.
     pub depth: u64,
     /// Every predicate's reading, by item, instance and predicate; empty for
     /// a node the run discovered and never took from its frontier.
     pub labels: Vec<PredicateLabel>,
+}
+
+impl GraphNode {
+    /// Exact key in exact mode, compact identity as a temporary placeholder
+    /// while a fingerprint violation path is reconstructed.
+    pub(super) fn represented_key(&self) -> StateKey {
+        self.key
+            .clone()
+            .or_else(|| self.identity.clone().map(StateKey::from_canonical_bytes))
+            .expect("each state-graph node has an identity")
+    }
 }
 
 /// One retained edge.
@@ -228,6 +246,8 @@ pub struct ExploredStateGraph {
     /// The first node in discovery order where one of the subject's own
     /// expressions is undefined (FR-168), with where and why.
     subject_undefined: Option<(NodeIndex, GraphUndefined)>,
+    /// The identity mode used to explore this graph.
+    pub fingerprint: Option<super::FingerprintOptions>,
 }
 
 impl ExploredStateGraph {
@@ -547,6 +567,9 @@ pub(super) fn expansion_stop(
     stop: &ExpansionStop,
     budgets: Budgets,
 ) -> Result<Halt, ModelCheckRefusal> {
+    if let Some(requested) = stop.allocation_requested {
+        return Err(fsl_eval::simulation::EncodingRefusal::Allocation { requested }.into());
+    }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => Ok(stopped(
             ModelCheckLimit::EvaluationMeter { counter },
@@ -583,7 +606,7 @@ pub(super) fn cancelled(cancel: &Cancel) -> Option<Halt> {
 ///
 /// [`ModelCheckRefusal`] when the subject does not admit, a root is
 /// unbounded, or an identity cannot be encoded; nothing is decided then.
-#[implements("FR-167-AC-7", "FR-167-AC-8")]
+#[implements("FR-167-AC-7", "FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-35")]
 pub fn check_state_graph(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -591,6 +614,7 @@ pub fn check_state_graph(
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
+    super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let seed = request.seed.unwrap_or(DEFAULT_WITNESS_SEED);
     let budgets = Budgets {
         meter: request.subject.simulation.meter,
@@ -779,6 +803,8 @@ pub fn check_state_graph(
         symmetry: &symmetry_group,
         retained: &retained,
         workers: request.workers,
+        fingerprint: request.fingerprint,
+        spill_memory_ceiling_bytes: request.spill_memory_ceiling_bytes,
     }
     .run(initial)?;
     let items = views
@@ -806,11 +832,13 @@ pub fn check_state_graph(
             }
             item.iter()
                 .map(|view| {
-                    let outcome = decide::decide(
+                    let outcome = decide::decide_with_replay(
                         &explored.graph,
                         entry.claim.form(),
                         view,
                         sampled.witnesses(view),
+                        Some(&system),
+                        explored.replay.as_ref(),
                     )?;
                     let outcome = if explored.reduced {
                         let reductions = applied_reductions(
@@ -835,6 +863,11 @@ pub fn check_state_graph(
                     } else {
                         outcome
                     };
+                    let outcome = fingerprint_clean_outcome(
+                        outcome,
+                        request.fingerprint,
+                        explored.fingerprint_key_inputs,
+                    );
                     Ok(StateGraphInstanceOutcome {
                         over: view.over.clone(),
                         outcome,
@@ -849,7 +882,13 @@ pub fn check_state_graph(
     Ok(StateGraphRun {
         graph: explored.graph,
         items,
-        deadlock: explored.deadlock,
+        deadlock: explored.deadlock.map(|outcome| {
+            fingerprint_clean_model_outcome(
+                outcome,
+                request.fingerprint,
+                explored.fingerprint_key_inputs,
+            )
+        }),
         seed,
     })
 }
@@ -964,6 +1003,8 @@ pub fn check_and_settle_state_graph(
 
 /// The native item's local resource stop ends settlement immediately after
 /// the failing replay callback. No partial instance result escapes as success.
+#[implements("FR-621-AC-25")]
+#[implements("FR-262-AC-14")]
 fn check_and_settle_state_graph_until(
     request: StateGraphRequest<'_>,
     cancel: &Cancel,
@@ -983,6 +1024,7 @@ fn check_and_settle_state_graph_until(
     let proof_bounds = request.subject.proof_bounds.clone();
     let temporal_clock_selections = request.temporal_clock_selections.clone();
     let limits = request.limits;
+    let state_constraint = request.reductions.constraint.is_some();
     let run = check_state_graph(request, cancel)?;
     let subject = ModelSubject {
         simulation,
@@ -992,6 +1034,7 @@ fn check_and_settle_state_graph_until(
         limits,
         max_depth,
         seed: run.seed,
+        state_constraint,
     };
     let mut records = Vec::new();
     for (claim, instances) in claims.into_iter().zip(&run.items) {
@@ -1024,11 +1067,103 @@ fn check_and_settle_state_graph_until(
                         .into(),
                 );
             }
+            let record = record.map_err(|stop| match stop.allocation_record() {
+                Some(record) => ModelCheckRefusal::Admission(Box::new(
+                    AdmissionFailure::Incomplete(Box::new(record)),
+                )),
+                None => {
+                    ModelCheckRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "analyze",
+                        "state-graph-settlement-stop",
+                    ))
+                }
+            })?;
             settled.push(record);
         }
         records.push(settled);
     }
     Ok(SettledStateGraphRun { run, records })
+}
+
+/// A clean proof from fingerprint coalescing is only a collision-risk bound,
+/// not an exhaustive exact-key proof (FR-126-AC-33).
+#[implements("FR-126-AC-33")]
+fn fingerprint_clean_outcome(
+    outcome: StateGraphOutcome,
+    options: Option<super::FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+) -> StateGraphOutcome {
+    let Some(options) = options else {
+        return outcome;
+    };
+    match outcome {
+        StateGraphOutcome::Holds { .. } | StateGraphOutcome::HoldsReduced { .. } => {
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+/// A clean deadlock-freedom proof from fingerprint coalescing is likewise
+/// inconclusive (FR-126-AC-33).
+#[implements("FR-126-AC-33")]
+fn fingerprint_clean_model_outcome(
+    outcome: ModelCheckOutcome,
+    options: Option<super::FingerprintOptions>,
+    fingerprint_key_inputs: u64,
+) -> ModelCheckOutcome {
+    let Some(options) = options else {
+        return outcome;
+    };
+    let stats = outcome.stats();
+    match outcome {
+        ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. } => {
+            ModelCheckOutcome::FingerprintComplete {
+                fingerprint_bits: options.bits.get(),
+                fingerprint_seed: options.seed.bytes(),
+                fingerprint_key_inputs,
+                stats,
+            }
+        }
+        outcome => outcome,
+    }
+}
+
+#[cfg(test)]
+mod fingerprint_tests {
+    use fsl_replay::StateGraphCertificate;
+    use ix_trace_rs::trace;
+
+    use super::{fingerprint_clean_outcome, StateGraphOutcome};
+    use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+
+    #[test]
+    #[trace("FR-126-AC-33", "TC-3244")]
+    fn fingerprinted_clean_state_graph_is_inconclusive() {
+        let options = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid fixed seed"),
+        };
+        let outcome = fingerprint_clean_outcome(
+            StateGraphOutcome::Holds {
+                certificate: StateGraphCertificate::default(),
+            },
+            Some(options),
+            17,
+        );
+        assert_eq!(
+            outcome,
+            StateGraphOutcome::FingerprintComplete {
+                fingerprint_bits: 64,
+                fingerprint_seed: [0xab; 32],
+                fingerprint_key_inputs: 17,
+            }
+        );
+    }
 }
 
 /// The run phase 0 stopped before any exploration: every instance and the

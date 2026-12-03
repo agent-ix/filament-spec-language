@@ -625,7 +625,7 @@ mod tests {
     /// fsl-semantics`, which `make ci` runs): with it, the meter keeps its
     /// ordered charge log, which allocates.
     #[cfg(not(feature = "test-support"))]
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_production_meter_owns_no_heap_memory_and_counts_every_charge() {
         assert!(!std::mem::needs_drop::<Counters>());
@@ -652,7 +652,7 @@ mod tests {
 
     /// A denied charge leaves every counter and the admission count as they
     /// were.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_denied_charge_changes_nothing() {
         let mut meter = NormalizationMeter::new(ModelNormalizationLimits {

@@ -70,9 +70,172 @@ fn results(document: &Value) -> Vec<String> {
         .collect()
 }
 
-/// FR-621, FR-286-AC-3: a proved item exits 0 with one `analyze` outcome.
 #[test]
-#[trace("FR-621", "FR-286-AC-3")]
+#[trace("FR-620-AC-18", "FR-620-AC-19")]
+fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([
+            {"claim": "WithinCapacity"}, {"claim": "NeverFull"}
+        ])),
+    );
+    let ordinary = command::analyze_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("ordinary real analyze");
+    let mut visits = 0;
+    let actual = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |execution| {
+            visits += 1;
+            let selection = execution.selection();
+            assert_eq!(selection.requests().len(), 2);
+            assert_eq!(
+                selection
+                    .providers()
+                    .map(|provider| provider.id().as_str())
+                    .collect::<Vec<_>>(),
+                ["en-1", "en-1"]
+            );
+            assert!(selection
+                .registry()
+                .descriptors()
+                .any(|descriptor| descriptor.id().as_str() == "en-1"));
+            execution.execute()
+        },
+    )
+    .expect("admit")
+    .expect("execute");
+    assert_eq!(visits, 1);
+    assert_eq!(actual.value.as_value(), ordinary.value.as_value());
+    assert_eq!(actual.exit_code, ordinary.exit_code);
+    assert_eq!(actual.sources().len(), ordinary.sources().len());
+}
+
+#[test]
+#[trace("FR-620-AC-19")]
+fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_paths() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let input = request(json!([{"claim": "WithinCapacity"}]));
+    let (case, path) = counter(SOURCE.as_bytes(), &input);
+    let meaning = |path: &std::path::Path| {
+        command::with_analyze_execution(
+            path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            Vec::new(),
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                (
+                    execution
+                        .package_identity(8_388_608)
+                        .expect("nominal identity"),
+                    execution
+                        .canonical_request(8_388_608)
+                        .expect("actual content meaning"),
+                )
+            },
+        )
+        .expect("admit without executing an engine")
+    };
+    let original = meaning(&path);
+    case.write("copied.fsl", SOURCE.as_bytes());
+    let mut copied = input.clone();
+    copied["request"]["program"]["source"]["file"] = "copied.fsl".into();
+    let copied_path = case.json("copy.json", &copied);
+    assert_eq!(
+        meaning(&copied_path),
+        original,
+        "physical paths are not logical identities"
+    );
+    case.write(
+        "copied.fsl",
+        SOURCE.replace("q.value <= 2", "q.value <= 1").as_bytes(),
+    );
+    assert_ne!(
+        meaning(&copied_path).1,
+        original.1,
+        "changed content cannot reuse the old meaning"
+    );
+    copied["request"]["program"]["source"]["identity"] = "different-logical-source".into();
+    let logical_path = case.json("logical.json", &copied);
+    assert_ne!(meaning(&logical_path).1, original.1);
+    let mut changed_options = input.clone();
+    changed_options["request"]["items"][0]["temporal"] = json!({"limits":{"max_states":1}});
+    let option_path = case.json("options.json", &changed_options);
+    assert_ne!(
+        meaning(&option_path).1,
+        original.1,
+        "effective engine limits belong to meaning"
+    );
+}
+
+#[test]
+#[trace("FR-620-AC-20")]
+fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_identity_first() {
+    use fsl_command::command::{self, CommandLimits};
+
+    let (_case, path) = counter(
+        SOURCE.as_bytes(),
+        &request(json!([{"claim": "WithinCapacity"}])),
+    );
+    let fault = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |_execution| Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+    )
+    .expect("admitted operation")
+    .expect_err("caller fault");
+    assert_eq!(fault.kind(), std::io::ErrorKind::PermissionDenied);
+    let mut visits = 0;
+    let refused = command::with_analyze_execution(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::analyze(),
+        &crate::negotiation::Fr290,
+        vec![fsl_analyze::analyze::Engine::model_check().expect("real linked engine")],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+        |_execution| {
+            visits += 1;
+        },
+    );
+    assert!(
+        refused.is_err(),
+        "a duplicate identity must refuse admission"
+    );
+    assert_eq!(
+        visits, 0,
+        "no downstream lookup can occur before identity admission"
+    );
+}
+
+/// FR-286-AC-3: a proved item exits 0 with one `analyze` outcome.
+
+#[test]
+#[trace("FR-286-AC-3")]
 fn a_proved_item_exits_0() {
     let (_case, path) = counter(
         SOURCE.as_bytes(),
@@ -111,10 +274,9 @@ fn an_item_over_budget_is_incomplete_and_outranks_a_violation() {
     assert_eq!(results(&outcome.document), ["refuted", "incomplete"]);
 }
 
-/// FR-624 (SIGINT/SIGTERM): a handle cancelled before the call settles every
+/// (SIGINT/SIGTERM): a handle cancelled before the call settles every
 /// item `incomplete`, exit 22.
 #[test]
-#[trace("FR-624")]
 fn a_cancelled_run_settles_every_item_incomplete() {
     let items = json!([{"claim": "WithinCapacity"}, {"claim": "NeverFull"}]);
     let (_case, path) = counter(SOURCE.as_bytes(), &request(items));
@@ -159,10 +321,10 @@ fn an_unknown_claim_is_an_invalid_request_item() {
     );
 }
 
-/// FR-620-AC-9, FR-624: a run request handed to analyze and an unknown
+/// FR-620-AC-9: a run request handed to analyze and an unknown
 /// request member each refuse the whole request, exit 20, `invalid-request`.
 #[test]
-#[trace("FR-620-AC-9", "FR-624")]
+#[trace("FR-620-AC-9")]
 fn whole_request_defects_refuse() {
     let mut wrong_format = request(json!([{"claim": "WithinCapacity"}]));
     wrong_format["format"] = json!("native-run/1");
@@ -226,9 +388,8 @@ fn request_byte_ceiling_is_reached_and_raised() {
 }
 
 /// `--provider-limit` with no provider configured changes no FSL-settled
-/// item (FR-964: limits are carried by provider requests only).
+/// item (: limits are carried by provider requests only).
 #[test]
-#[trace("FR-964")]
 fn provider_limits_without_a_provider_change_nothing() {
     let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([{"claim": "NeverFull"}])));
     let mut options = ProviderOptions::default();
@@ -240,10 +401,10 @@ fn provider_limits_without_a_provider_change_nothing() {
     assert_eq!(limited.bytes, plain.bytes);
 }
 
-/// FR-001: invalid UTF-8 in the program, and a missing, a directory and an
+/// invalid UTF-8 in the program, and a missing, a directory and an
 /// empty request operand, each refuse, exit 20.
 #[test]
-#[trace("FR-001-AC-3", "FR-001")]
+#[trace("FR-001-AC-3")]
 fn odd_input_refuses() {
     let (case, path) = counter(INVALID_UTF8, &request(json!([{"claim": "WithinCapacity"}])));
     analyze(&path).expect("analyze", "refusal", 20);
@@ -261,5 +422,1153 @@ fn odd_input_refuses() {
             "{}",
             outcome.document
         );
+    }
+}
+
+#[cfg(feature = "test-support")]
+mod persisted_analyze {
+    use super::*;
+    use fsl_analyze::analyze::{BackendTool, Engine};
+    use fsl_analyze::provider::{
+        ExternalProvider, ProviderRequest, ProviderTarget, ProviderVerdict,
+    };
+    use fsl_command::command::{self, AnalyzeReadLimits, CommandLimits};
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+
+    const BACKEND: &str = "native-counted-values";
+    const FUNCTIONS: &str = "function Yes using values(n: Int[0,3]): Boolean pure { n <= 3 }\n\
+        function No using values(n: Int[0,3]): Boolean pure { n = 3 }\n\
+        function Unbounded using values(n: Integer): Boolean pure { n = n }\n";
+    const LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
+        bytes: 16_777_216,
+        items: 8,
+        replay_cases: 1000,
+    };
+
+    #[derive(Debug)]
+    struct CountNative(Arc<AtomicUsize>);
+
+    impl ExternalProvider for CountNative {
+        fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict> {
+            use fsl_analyze::value_check::{check_value_target, ValueOutcome};
+            self.0.fetch_add(1, Ordering::SeqCst);
+            request
+                .targets()
+                .iter()
+                .map(|target| {
+                    let ProviderTarget::Value(target) = target else {
+                        panic!("only native value targets")
+                    };
+                    match check_value_target(
+                        target,
+                        std::num::NonZeroU64::new(1000).unwrap(),
+                        cancel,
+                    ) {
+                        Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
+                        Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
+                            counterexample: found.assignment().to_vec(),
+                        },
+                        _ => ProviderVerdict::Unknown,
+                    }
+                })
+                .collect()
+        }
+    }
+
+    fn engine(calls: &Arc<AtomicUsize>) -> Engine {
+        engine_with_origin(calls, fsl_route::ProviderOrigin::Linked)
+    }
+
+    fn engine_with_origin(calls: &Arc<AtomicUsize>, origin: fsl_route::ProviderOrigin) -> Engine {
+        configured_engine(calls, BACKEND, origin, "first", 1000)
+    }
+
+    fn configured_engine(
+        calls: &Arc<AtomicUsize>,
+        id: &str,
+        origin: fsl_route::ProviderOrigin,
+        option: &str,
+        max_cases: u64,
+    ) -> Engine {
+        let descriptor = fsl_route::descriptor_from_manifest(
+            fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
+            origin,
+            [
+                (Some("value-validity"), Some("bounded")),
+                (Some("value-validity"), Some("unbounded")),
+            ],
+            fsl_route::ManifestMembers {
+                domains: Some(&["integer"]),
+                fairness_kinds: None,
+                evidence_kinds: None,
+                memory_models: None,
+                reductions: None,
+            },
+        )
+        .expect("real native checker's advertised value domains")
+        .with_options([("strategy".to_owned(), option.to_owned())])
+        .with_max_cases(std::num::NonZeroU64::new(max_cases).unwrap());
+        Engine::external(
+            descriptor,
+            BackendTool::new("native-value-check", "1").unwrap(),
+            Box::new(CountNative(Arc::clone(calls))),
+        )
+        .expect("linked provider")
+    }
+
+    fn paths(mut item: Value) -> (Case, Vec<std::path::PathBuf>) {
+        item["kind"] = "value-validity".into();
+        let source = format!("{SOURCE}{FUNCTIONS}");
+        let input = request(json!([item]));
+        let (case, source_path) = counter(source.as_bytes(), &input);
+        let compile = json!({"format":"native-compile/1","request":{
+            "program":input["request"]["program"], "models":input["request"]["models"],
+            "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
+            "package_name":"persisted-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+        }});
+        command::compile(&case.json("compile.json", &compile))
+            .expect("actual checked package handoff");
+        let mut packaged = input;
+        packaged["request"]
+            .as_object_mut()
+            .unwrap()
+            .remove("program");
+        packaged["request"]["package"] = json!({"directory":"handoff"});
+        let package_path = case.json("analyze-package.json", &packaged);
+        (case, vec![source_path, package_path])
+    }
+
+    fn assert_supported_facts(facts: &command::AnalyzeFacts, expected: &str) {
+        assert!(!facts.contains_wall_time);
+        assert_eq!(facts.records.len(), 1);
+        assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+        match expected {
+            "proved" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Proved {
+                    certification: fsl_replay::Certification::Uncertified,
+                    ..
+                }
+            )),
+            "refuted" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Refuted
+            )),
+            "inconclusive" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Inconclusive(_)
+            )),
+            "incomplete" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::ValueCheckMaxCases,
+                    value: 1,
+                    ..
+                })
+            )),
+            _ => panic!("unexercised terminal form"),
+        }
+        assert_eq!(facts.category, facts.records[0].value().category());
+    }
+
+    fn round_trip(item: Value, expected: &str, counted: bool) {
+        let (_case, paths) = paths(item);
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let fresh = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                if counted {
+                    vec![engine(&calls)]
+                } else {
+                    vec![]
+                },
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let (fresh, original_facts) =
+                        compute.execute_with_facts().expect("native settlement");
+                    assert_supported_facts(&original_facts, expected);
+                    assert_eq!(
+                        fresh.value.as_value()["items"][0]["record"]["result"],
+                        expected
+                    );
+                    assert!(
+                        reader
+                            .encode(&fresh, AnalyzeReadLimits { bytes: 1, ..LIMITS })
+                            .is_err(),
+                        "encoding observes its explicit bound"
+                    );
+                    let typed = reader
+                        .validate_fresh(&fresh, LIMITS)
+                        .expect("fresh native facts");
+                    assert_eq!(
+                        typed.facts().origins,
+                        [Some(fsl_route::ProviderOrigin::Linked)]
+                    );
+                    assert!(!typed.facts().contains_wall_time);
+                    let bytes = reader
+                        .encode(&fresh, LIMITS)
+                        .unwrap_or_else(|error| panic!("{error:?}: {}", fresh.value.as_value()));
+                    (fresh, bytes)
+                },
+            )
+            .expect("original intake");
+            assert_eq!(calls.load(Ordering::SeqCst), usize::from(counted));
+            let hit = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                if counted {
+                    vec![engine(&calls)]
+                } else {
+                    vec![]
+                },
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let value = reader
+                        .read(&fresh.1, LIMITS)
+                        .expect("authoritative context-bound read");
+                    assert_supported_facts(value.facts(), expected);
+                    compute
+                        .finish(&reader, value)
+                        .expect("original owner finishes typed hit")
+                },
+            )
+            .expect("second original intake");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                usize::from(counted),
+                "hit never calls actual provider boundary"
+            );
+            assert_eq!(hit.value.as_value(), fresh.0.value.as_value());
+            assert_eq!(hit.exit_code, fresh.0.exit_code);
+            assert_eq!(hit.sources().len(), fresh.0.sources().len());
+        }
+    }
+
+    struct SelectProvider<'a>(&'a str);
+
+    impl fsl_analyze::analyze::document::Negotiate for SelectProvider<'_> {
+        fn negotiate(
+            &self,
+            _item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::Disposition,
+            Option<fsl_analyze::analyze::Diagnostic>,
+        ) {
+            let fsl_route::CandidateOutcome::Candidates(set) = candidates else {
+                panic!("actual candidate set")
+            };
+            let candidate = set
+                .candidates()
+                .iter()
+                .find(|candidate| candidate.id().as_str() == self.0)
+                .expect("selection is actually admitted");
+            (
+                fsl_route::routing::Disposition::Supported(candidate.clone()),
+                None,
+            )
+        }
+    }
+
+    #[test]
+    #[trace("FR-620-AC-19", "FR-621-AC-34")]
+    fn admitted_analyze_meaning_binds_selected_provider_defaults_origin_and_deadlines() {
+        use command::AnalyzeReadError;
+        let (case, paths) = paths(json!({"claim":"No"}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let providers = |origin, option: &str, cap| {
+                vec![
+                    configured_engine(&calls, BACKEND, origin, option, cap),
+                    configured_engine(
+                        &calls,
+                        "other-native-values",
+                        fsl_route::ProviderOrigin::Linked,
+                        "first",
+                        1000,
+                    ),
+                ]
+            };
+            let (original_meaning, original_requests, bytes) = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &SelectProvider(BACKEND),
+                providers(fsl_route::ProviderOrigin::Linked, "first", 1000),
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let meaning = execution.canonical_request(LIMITS.bytes).unwrap();
+                    let requests = execution.selection().requests().to_vec();
+                    let (reader, compute) = execution.into_parts();
+                    let bytes = reader.encode(&compute.execute().unwrap(), LIMITS).unwrap();
+                    // A registered identity is still the wrong selected producer.
+                    let mut wrong: Value = serde_json::from_slice(&bytes).unwrap();
+                    wrong["outcome"]["items"][0]["record"]["backend"] =
+                        "other-native-values".into();
+                    assert!(matches!(
+                        reader.read(&serde_json::to_vec(&wrong).unwrap(), LIMITS),
+                        Err(AnalyzeReadError::Context("/items/record/backend"))
+                    ));
+                    // Tool metadata is shape-checked, not semantic identity.
+                    let mut metadata: Value = serde_json::from_slice(&bytes).unwrap();
+                    metadata["outcome"]["registry"][0]["tool"]["version"] = "new-version".into();
+                    assert!(reader
+                        .read(&serde_json::to_vec(&metadata).unwrap(), LIMITS)
+                        .is_ok());
+                    (meaning, requests, bytes)
+                },
+            )
+            .unwrap();
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            for variant in 0..12 {
+                let mut options = ProviderOptions::default();
+                if variant >= 5 {
+                    let limits = &mut options.provider_limits;
+                    let field = match variant {
+                        5 => &mut limits.deadline_ms,
+                        6 => &mut limits.max_frame_bytes,
+                        7 => &mut limits.max_total_bytes,
+                        8 => &mut limits.grace_ms,
+                        9 => &mut limits.max_stderr_bytes,
+                        10 => &mut limits.max_memory_bytes,
+                        _ => &mut limits.max_cpu_ms,
+                    };
+                    *field += 1;
+                }
+                let changed_path = if variant == 4 {
+                    let mut input: Value =
+                        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+                    input["request"]["deadline_ms"] = 600_000.into();
+                    case.json("changed-deadline.json", &input)
+                } else {
+                    path.clone()
+                };
+                command::with_analyze_execution(
+                    &changed_path,
+                    RunLimits::default(),
+                    &CommandLimits::analyze(),
+                    &SelectProvider(if variant == 0 {
+                        "other-native-values"
+                    } else {
+                        BACKEND
+                    }),
+                    providers(
+                        if variant == 1 {
+                            fsl_route::ProviderOrigin::Process
+                        } else {
+                            fsl_route::ProviderOrigin::Linked
+                        },
+                        if variant == 2 { "second" } else { "first" },
+                        if variant == 3 { 999 } else { 1000 },
+                    ),
+                    &options,
+                    &Cancel::new(),
+                    |execution| {
+                        if variant == 0 {
+                            assert_eq!(
+                                execution.selection().requests(),
+                                original_requests,
+                                "selection changes while candidate echo remains unchanged"
+                            );
+                        }
+                        assert_ne!(
+                            execution.canonical_request(LIMITS.bytes).unwrap(),
+                            original_meaning,
+                            "effective context variant {variant}"
+                        );
+                        let (reader, _compute) = execution.into_parts();
+                        assert!(
+                            matches!(
+                                reader.read(&bytes, LIMITS),
+                                Err(AnalyzeReadError::Context(_))
+                            ),
+                            "old context must refuse variant {variant}"
+                        );
+                    },
+                )
+                .unwrap();
+                assert_eq!(
+                    calls.load(Ordering::SeqCst),
+                    1,
+                    "lookup refusal never calls a provider"
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[trace(
+        "FR-620-AC-18",
+        "FR-620-AC-19",
+        "FR-621-AC-33",
+        "FR-621-AC-34",
+        "FR-621-AC-36"
+    )]
+    fn admitted_analyze_persisted_success_source_and_package_hit_without_provider() {
+        round_trip(json!({"claim":"Yes","backend":BACKEND}), "proved", true);
+        round_trip(json!({"claim":"Yes"}), "proved", false);
+    }
+
+    #[test]
+    #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
+    fn admitted_analyze_persisted_refutation_replays_source_and_package_without_provider() {
+        round_trip(json!({"claim":"No","backend":BACKEND}), "refuted", true);
+    }
+
+    #[test]
+    #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
+    fn admitted_analyze_persisted_inconclusive_source_and_package_without_provider() {
+        round_trip(
+            json!({"claim":"Unbounded","backend":BACKEND}),
+            "inconclusive",
+            true,
+        );
+    }
+
+    #[test]
+    #[trace("FR-621-AC-33", "FR-621-AC-34", "FR-621-AC-36")]
+    fn admitted_analyze_persisted_deterministic_budget_source_and_package() {
+        round_trip(
+            json!({"claim":"Yes","check":{"limits":{"max_cases":1}}}),
+            "incomplete",
+            false,
+        );
+    }
+    #[test]
+    #[trace("FR-621-AC-34", "FR-621-AC-35", "FR-621-AC-36")]
+    fn admitted_analyze_persisted_refuses_malformed_context_evidence_and_quotas() {
+        use command::AnalyzeReadError;
+        let (case, paths) = paths(json!({"claim":"No","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    reader
+                        .encode(&compute.execute().expect("real refutation"), LIMITS)
+                        .expect("supported native value evidence")
+                },
+            )
+            .expect("admit");
+            command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, _compute) = execution.into_parts();
+                    let unsupported = json!({"result":"failed", "settled_by":"result", "backend":BACKEND,
+                        "cause":{"kind":"tool-failure","defect":"crash"}});
+                    assert!(matches!(fsl_replay::planner::read_analyze_record(&unsupported, 0, "value-validity",
+                        fsl_replay::planner::EntryOrigin::FirstParty, false),
+                        Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. })),
+                        "the analyze adapter must not coarsen an unsupported terminal family");
+
+                    assert!(matches!(
+                        reader
+                            .read(&bytes, AnalyzeReadLimits { bytes: 1, ..LIMITS })
+                            .err(),
+                        Some(AnalyzeReadError::Limit {
+                            resource: "bytes",
+                            ..
+                        })
+                    ));
+                    assert!(matches!(
+                        reader
+                            .read(&bytes, AnalyzeReadLimits { items: 0, ..LIMITS })
+                            .err(),
+                        Some(AnalyzeReadError::Limit {
+                            resource: "items",
+                            ..
+                        })
+                    ));
+                    assert!(matches!(
+                        reader
+                            .read(
+                                &bytes,
+                                AnalyzeReadLimits {
+                                    replay_cases: 0,
+                                    ..LIMITS
+                                }
+                            )
+                            .err(),
+                        Some(AnalyzeReadError::ReplayLimit)
+                    ));
+                    let original: Value = serde_json::from_slice(&bytes).unwrap();
+                    let mutations: Vec<Box<dyn Fn(&mut Value)>> = vec![
+                        Box::new(|value| value["surprise"] = true.into()),
+                        Box::new(|value| value["outcome"]["items"][0]["surprise"] = true.into()),
+                        Box::new(|value| { value["outcome"]["registry"][0].as_object_mut().unwrap().remove("tool"); }),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"] = 42.into()),
+                        Box::new(|value| value["outcome"]["registry"][0]["surprise"] = true.into()),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"]["surprise"] = true.into()),
+                        Box::new(|value| { value["outcome"]["registry"][0]["tool"].as_object_mut().unwrap().remove("version"); }),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"]["name"] = 42.into()),
+                        Box::new(|value| value["outcome"]["registry"][0]["tool"]["version"] = "".into()),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]
+                                .as_object_mut()
+                                .unwrap()
+                                .remove("counterexample");
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["record"]["result"] = 42.into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["record"]["surprise"] = true.into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["record"]["backend"] =
+                                "unregistered".into()
+                        }),
+                        Box::new(|value| value["outcome"]["items"][0]["request_index"] = 1.into()),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["category"] = "success".into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["replay"]["reproduced"] = false.into()
+                        }),
+                        Box::new(|value| {
+                            value["outcome"]["items"][0]["counterexample"]["surprise"] = true.into()
+                        }),
+                        Box::new(|value| value["outcome"]["aggregate"]["gaps"] = json!([])),
+                        Box::new(|value| value["outcome"]["items"] = json!([])),
+                    ];
+                    for (index, mutate) in mutations.into_iter().enumerate() {
+                        let mut changed = original.clone();
+                        mutate(&mut changed);
+                        let encoded = serde_json::to_vec(&changed).unwrap();
+                        assert!(
+                            reader.read(&encoded, LIMITS).is_err(),
+                            "mutation {index} admitted"
+                        );
+                    }
+                    let mut malformed = original;
+                    malformed["outcome"]["items"][0]["record"]["surprise"] = true.into();
+                    assert!(
+                        matches!(
+                            reader
+                                .read(&serde_json::to_vec(&malformed).unwrap(), LIMITS)
+                                .err(),
+                            Some(AnalyzeReadError::Record(_))
+                        ),
+                        "native typed record source retained"
+                    );
+                    assert!(matches!(
+                        reader.read(b"{", LIMITS).err(),
+                        Some(AnalyzeReadError::Json(_))
+                    ));
+                },
+            )
+            .expect("admit read controls");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "all adverse reads avoid providers"
+            );
+            let mut changed: Value =
+                serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            changed["request"]["items"][0]["claim"] = "Yes".into();
+            let changed_path = case.json("changed.json", &changed);
+            command::with_analyze_execution(
+                &changed_path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, _compute) = execution.into_parts();
+                    assert!(
+                        reader.read(&bytes, LIMITS).is_err(),
+                        "another actual request cannot admit the old result"
+                    );
+                },
+            )
+            .expect("changed request admits normally");
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+    }
+
+    #[test]
+    #[trace("FR-620-AC-21", "FR-621-AC-35", "FR-621-AC-36")]
+    fn admitted_analyze_stop_after_lookup_keeps_original_cancel_settlement() {
+        use command::AnalyzeReadError;
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    reader
+                        .encode(&compute.execute().expect("native success"), LIMITS)
+                        .expect("native persistence")
+                },
+            )
+            .expect("first admission");
+            let cancel = Cancel::new();
+            let cancelled = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &cancel,
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    let value = reader
+                        .read(&bytes, LIMITS)
+                        .expect("lookup before cancellation");
+                    cancel.cancel(filament_exact::CancelCause::Requested);
+                    assert!(matches!(
+                        reader.read(&bytes, LIMITS).err(),
+                        Some(AnalyzeReadError::Cancelled(_))
+                    ));
+                    compute.finish(&reader, value)
+                },
+            )
+            .expect("admission before stop")
+            .expect("original stop settlement");
+            assert_eq!(
+                cancelled.value.as_value()["items"][0]["record"]["result"],
+                "incomplete"
+            );
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "cancelled hit never invokes provider"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-621-AC-33", "FR-621-AC-35")]
+    fn admitted_analyze_unsupported_certificate_summary_preserves_fresh_result() {
+        let (_case, path) = counter(
+            SOURCE.as_bytes(),
+            &request(json!([{"claim":"WithinCapacity"}])),
+        );
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let fresh = compute.execute().expect("ordinary certified result");
+                let original = fresh.value.as_value();
+                assert!(matches!(
+                    reader.encode(&fresh, LIMITS),
+                    Err(command::AnalyzeReadError::Unsupported(_))
+                ));
+                assert_eq!(fresh.value.as_value(), original);
+                assert_eq!(fresh.exit_code, 0);
+            },
+        )
+        .expect("ordinary source admission");
+    }
+
+    #[test]
+    #[trace("FR-620-AC-18", "FR-620-AC-19")]
+    fn admitted_analyze_keeps_mixed_order_and_empty_requests_on_both_routes() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            input["request"]["items"] = json!([{"claim":"Yes","kind":"value-validity","backend":BACKEND},{"claim":"NeverFull"}]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let mixed = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    assert_eq!(
+                        execution
+                            .selection()
+                            .providers()
+                            .map(|provider| provider.id().as_str())
+                            .collect::<Vec<_>>(),
+                        [BACKEND, "en-1"]
+                    );
+                    execution.execute().expect("mixed native settlement")
+                },
+            )
+            .expect("mixed source/package admission");
+            assert_eq!(results(&mixed.value.as_value()), ["proved", "refuted"]);
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+            input["request"]["items"] = json!([]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let empty = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    assert!(execution.selection().requests().is_empty());
+                    execution.execute().expect("empty native settlement")
+                },
+            )
+            .expect("empty source/package admission");
+            assert!(empty.value.as_value()["items"]
+                .as_array()
+                .unwrap()
+                .is_empty());
+            assert_eq!(empty.exit_code, 0);
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "empty execution never calls provider"
+            );
+        }
+    }
+    #[test]
+    #[trace("FR-620-AC-20")]
+    fn admitted_analyze_caller_fault_remains_typed_before_and_after_actual_provider() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let before = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |_execution| {
+                    Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                },
+            )
+            .expect("original admission")
+            .expect_err("typed caller fault");
+            assert_eq!(before.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            let after = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let fresh = execution.execute().expect("real provider settlement");
+                    assert_eq!(
+                        fresh.value.as_value()["items"][0]["record"]["result"],
+                        "proved"
+                    );
+                    Err::<(), _>(std::io::Error::from(std::io::ErrorKind::StorageFull))
+                },
+            )
+            .expect("original admission")
+            .expect_err("typed record fault");
+            assert_eq!(after.kind(), std::io::ErrorKind::StorageFull);
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "caller recording fault never retries the provider"
+            );
+        }
+    }
+    #[test]
+    #[trace("FR-621-AC-34")]
+    fn admitted_analyze_persisted_indices_bind_original_item_order() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            input["request"]["items"] = json!([
+                {"claim":"Yes","kind":"value-validity","backend":BACKEND},
+                {"claim":"No","kind":"value-validity","backend":BACKEND}]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let bytes = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    reader
+                        .encode(
+                            &compute
+                                .execute()
+                                .expect("two actual native value settlements"),
+                            LIMITS,
+                        )
+                        .expect("supported results")
+                },
+            )
+            .expect("source/package admission");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "the actual linked provider batches both native targets"
+            );
+            command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let (reader, _compute) = execution.into_parts();
+                    assert_eq!(
+                        reader
+                            .read(&bytes, LIMITS)
+                            .expect("original order")
+                            .facts()
+                            .records
+                            .len(),
+                        2
+                    );
+                    let original: Value = serde_json::from_slice(&bytes).unwrap();
+                    let mut duplicate = original.clone();
+                    duplicate["outcome"]["items"][1]["request_index"] = 0.into();
+                    assert!(reader
+                        .read(&serde_json::to_vec(&duplicate).unwrap(), LIMITS)
+                        .is_err());
+                    let mut reordered = original.clone();
+                    reordered["outcome"]["items"]
+                        .as_array_mut()
+                        .unwrap()
+                        .swap(0, 1);
+                    assert!(reader
+                        .read(&serde_json::to_vec(&reordered).unwrap(), LIMITS)
+                        .is_err());
+                    let mut missing = original;
+                    missing["outcome"]["items"][0]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("request_index");
+                    assert!(reader
+                        .read(&serde_json::to_vec(&missing).unwrap(), LIMITS)
+                        .is_err());
+                },
+            )
+            .expect("same admitted context");
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "index refusals never execute provider work"
+            );
+        }
+    }
+    #[test]
+    #[trace("FR-620-AC-18", "FR-620-AC-19")]
+    fn admitted_analyze_process_origin_is_preserved_beside_builtin_items() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let mut input: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            input["request"]["items"] = json!([
+                {"claim":"Yes","kind":"value-validity","backend":BACKEND},
+                {"claim":"WithinCapacity"}]);
+            std::fs::write(&path, serde_json::to_vec(&input).unwrap()).unwrap();
+            let calls = Arc::new(AtomicUsize::new(0));
+            let result = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine_with_origin(
+                    &calls,
+                    fsl_route::ProviderOrigin::Process,
+                )],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    assert_eq!(
+                        execution
+                            .selection()
+                            .providers()
+                            .map(|provider| provider.origin())
+                            .collect::<Vec<_>>(),
+                        [
+                            fsl_route::ProviderOrigin::Process,
+                            fsl_route::ProviderOrigin::Linked
+                        ]
+                    );
+                    execution
+                        .execute()
+                        .expect("original mixed provider settlement")
+                },
+            )
+            .expect("source/package admission");
+            assert_eq!(results(&result.value.as_value()), ["proved", "proved"]);
+            assert_eq!(
+                result.value.as_value()["items"][0]["record"]["certification"],
+                "trusted"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 1);
+        }
+    }
+    #[test]
+    #[trace("FR-620-AC-19", "FR-620-AC-20", "FR-621-AC-34")]
+    fn admitted_analyze_typed_hit_retains_the_new_source_path_for_identical_content() {
+        let (case, paths) = paths(json!({"claim":"No","backend":BACKEND}));
+        let path = &paths[0];
+        let calls = Arc::new(AtomicUsize::new(0));
+        let (fresh, bytes) = command::with_analyze_execution(
+            path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![engine(&calls)],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let fresh = compute.execute().expect("real refutation");
+                let bytes = reader.encode(&fresh, LIMITS).expect("native persistence");
+                (fresh, bytes)
+            },
+        )
+        .expect("original source admission");
+        case.write("copied.fsl", format!("{SOURCE}{FUNCTIONS}").as_bytes());
+        let mut copied: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        copied["request"]["program"]["source"]["file"] = "copied.fsl".into();
+        let copied_path = case.json("copied-request.json", &copied);
+        let hit = command::with_analyze_execution(
+            &copied_path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![engine(&calls)],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let value = reader
+                    .read(&bytes, LIMITS)
+                    .expect("same logical identity and content at another physical path");
+                compute
+                    .finish(&reader, value)
+                    .expect("new source owner finishes hit")
+            },
+        )
+        .expect("copied source admission");
+        assert_eq!(hit.value.as_value(), fresh.value.as_value());
+        assert_eq!(hit.exit_code, fresh.exit_code);
+        assert!(
+            hit.sources()
+                .as_slice()
+                .iter()
+                .any(|source| source.path().ends_with("copied.fsl")),
+            "the new invocation's sources remain authoritative"
+        );
+        assert_eq!(
+            calls.load(Ordering::SeqCst),
+            1,
+            "a relocated hit executes no provider"
+        );
+    }
+    #[test]
+    #[trace("FR-620-AC-21", "FR-621-AC-35", "FR-621-AC-36")]
+    fn admitted_analyze_deadline_observed_after_read_refusal_wins_before_execution() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let armed = Arc::new(AtomicBool::new(false));
+            let polls = Arc::new(AtomicUsize::new(0));
+            let cancel = Arc::new_cyclic(|weak: &std::sync::Weak<Cancel>| {
+                let weak = weak.clone();
+                let armed = Arc::clone(&armed);
+                let polls = Arc::clone(&polls);
+                Cancel::observing(move || {
+                    if armed.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
+                        weak.upgrade()
+                            .expect("the caller still holds its handle")
+                            .cancel(filament_exact::CancelCause::Deadline);
+                    }
+                })
+            });
+            let calls = Arc::new(AtomicUsize::new(0));
+            let stopped = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &cancel,
+                |execution| {
+                    let (reader, compute) = execution.into_parts();
+                    armed.store(true, Ordering::SeqCst);
+                    assert!(
+                        matches!(
+                            reader.read(b"{", LIMITS).err(),
+                            Some(command::AnalyzeReadError::Cancelled(
+                                filament_exact::CancelCause::Deadline
+                            ))
+                        ),
+                        "the final observed stop outranks the malformed stored value"
+                    );
+                    assert_eq!(polls.load(Ordering::SeqCst), 2);
+                    let (result, facts) = compute
+                        .execute_with_facts()
+                        .expect("original stopped settlement");
+                    assert_eq!(
+                        facts.category,
+                        filament_semantic_value::catalog::Category::Incomplete
+                    );
+                    assert!(matches!(
+                        facts.records[0].value(),
+                        fsl_replay::TerminalValue::Incomplete(
+                            fsl_replay::IncompleteCause::Cancelled {
+                                source: filament_exact::CancelCause::Deadline
+                            }
+                        )
+                    ));
+                    result
+                },
+            )
+            .expect("admitted before the deadline");
+            assert_eq!(
+                stopped.value.as_value()["items"][0]["record"]["result"],
+                "incomplete"
+            );
+            assert_eq!(
+                stopped.value.as_value()["items"][0]["record"]["cause"]["source"],
+                "deadline"
+            );
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+        }
+    }
+    #[test]
+    #[trace("FR-620-AC-18", "FR-621-AC-36")]
+    fn admitted_analyze_fresh_facts_survive_unsupported_persistence_and_absent_producers() {
+        let (case, path) = counter(
+            SOURCE.as_bytes(),
+            &request(json!([{"claim":"WithinCapacity"}])),
+        );
+        command::with_analyze_execution(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let (fresh, facts) = compute
+                    .execute_with_facts()
+                    .expect("original certified proof");
+                assert_eq!(
+                    facts.category,
+                    filament_semantic_value::catalog::Category::Success
+                );
+                assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+                assert_eq!(facts.records[0].request_index().get(), 0);
+                assert!(matches!(
+                    facts.records[0].value(),
+                    fsl_replay::TerminalValue::Proved {
+                        certification: fsl_replay::Certification::Certified,
+                        ..
+                    }
+                ));
+                assert!(matches!(
+                    reader.encode(&fresh, LIMITS),
+                    Err(command::AnalyzeReadError::Unsupported(_))
+                ));
+                assert_eq!(fresh.exit_code, 0);
+                assert_eq!(
+                    fresh.value.as_value()["items"][0]["record"]["certification"],
+                    "certified"
+                );
+            },
+        )
+        .expect("real source admission");
+        let mixed = case.json(
+            "mixed-facts.json",
+            &request(json!([{"claim":"WithinCapacity"},{"claim":"Absent"}])),
+        );
+        command::with_analyze_execution(
+            &mixed,
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &crate::negotiation::Fr290,
+            vec![],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+            |execution| {
+                let (reader, compute) = execution.into_parts();
+                let (fresh, facts) = compute
+                    .execute_with_facts()
+                    .expect("original mixed settlement");
+                assert_eq!(
+                    facts.category,
+                    filament_semantic_value::catalog::Category::Refusal
+                );
+                assert_eq!(
+                    facts
+                        .records
+                        .iter()
+                        .map(|record| record.request_index().get())
+                        .collect::<Vec<_>>(),
+                    [0, 1]
+                );
+                assert_eq!(
+                    facts.origins,
+                    [Some(fsl_route::ProviderOrigin::Linked), None]
+                );
+                assert!(matches!(
+                    facts.records[1].value(),
+                    fsl_replay::TerminalValue::Declined { .. }
+                ));
+                assert!(reader.encode(&fresh, LIMITS).is_err());
+                assert_eq!(fresh.exit_code, 20);
+                assert_eq!(
+                    fresh.value.as_value()["items"][1]["record"]["settled_by"],
+                    "disposition"
+                );
+            },
+        )
+        .expect("source admission retains original item refusals");
     }
 }

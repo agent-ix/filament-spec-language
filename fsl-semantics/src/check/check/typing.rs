@@ -961,19 +961,32 @@ fn exact_rational_literal_type(expression: ExprRef<'_>) -> Option<ValueType> {
     Some(ValueType::Rational(domain))
 }
 
+/// The value of an exact integer literal under any number of negations. The
+/// negations are counted down the chain and applied once by parity, so the
+/// native stack does not grow with their number (FR-356 Behavior 5).
+fn integer_literal(expression: ExprRef<'_>) -> Option<Integer> {
+    let mut negations = 0_usize;
+    let mut current = expression;
+    let value = loop {
+        match current.node() {
+            ExprNode::Integer(value) => break value.clone(),
+            ExprNode::Negate(operand) => {
+                negations += 1;
+                current = current.at(*operand);
+            }
+            _ => return None,
+        }
+    };
+    Some(if negations % 2 == 1 {
+        value.neg()
+    } else {
+        value
+    })
+}
+
 /// The exact Rational range for an integer slash whose operands are exact
 /// integer literals.
 fn integer_slash_result_type(expression: ExprRef<'_>) -> Option<ValueType> {
-    fn integer_literal(expression: ExprRef<'_>) -> Option<Integer> {
-        match expression.node() {
-            ExprNode::Integer(value) => Some(value.clone()),
-            ExprNode::Negate(operand) => {
-                integer_literal(expression.at(*operand)).map(|value| value.neg())
-            }
-            _ => None,
-        }
-    }
-
     let ExprNode::Binary {
         operator: BinaryOperator::Divide,
         left,
@@ -1879,6 +1892,7 @@ impl<'a> Typer<'a> {
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
     #[implements("FR-063-AC-7")]
+    #[implements("FR-104-AC-7", "FR-104-AC-8")]
     #[ix_trace_rs::string_edge]
     fn infer_form<'e, 'r>(
         &mut self,
@@ -2442,6 +2456,12 @@ impl<'a> Typer<'a> {
             }
             ExprNode::Pre(operand) => {
                 let operand = expression.at(*operand);
+                // An immediately enclosing `pre` checked this same subtree
+                // before pushing its frame; no binding boundary has changed.
+                let enclosing_pre_checked = matches!(
+                    frames.last(),
+                    Some(Frame::Unary(frame)) if matches!(&frame.form, Unary::Pre)
+                );
                 // FR-153/FR-042 (FR-208 applies FR-042 to invariants and
                 // preconditions, naming this same cause explicitly): `pre(...)`
                 // is legal only in an operation's postcondition -- every other
@@ -2474,7 +2494,13 @@ impl<'a> Typer<'a> {
                 // FR-104: a state clause's `pre(e)` also reads `self` and
                 // fields through `self` or a parameter reference.
                 let eligible = if relation_body {
-                    relation_pre_eligible(operand, self.hyper.as_ref().expect("relation body"))
+                    enclosing_pre_checked
+                        || relation_pre_eligible(
+                            operand,
+                            self.hyper.as_ref().expect("relation body"),
+                        )
+                } else if matches!(operand.node(), ExprNode::Pre(_)) {
+                    true
                 } else if self.in_state_clause() {
                     self.state_pre_eligible(operand)
                 } else {
@@ -2491,7 +2517,7 @@ impl<'a> Typer<'a> {
                 // its population operand from a `let` local captured before
                 // this `pre(...)` was reached -- see
                 // `contains_captured_pre_alias`'s own doc.
-                if self.contains_captured_pre_alias(operand, self.slots) {
+                if !enclosing_pre_checked && self.contains_captured_pre_alias(operand, self.slots) {
                     return Err(refuse(
                         &location,
                         CheckCause::WrongSnapshot(WrongSnapshotCause::ForbiddenPreRead),
@@ -5562,5 +5588,64 @@ impl<'a> Typer<'a> {
             }
             .map(Step::Typed),
         }
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_integer_literal_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use fsl_forms::ExpressionBuilder;
+    use ix_trace_rs::trace;
+
+    /// The old recursive `integer_literal`.
+    fn integer_literal_recursive(expression: ExprRef<'_>) -> Option<Integer> {
+        match expression.node() {
+            ExprNode::Integer(value) => Some(value.clone()),
+            ExprNode::Negate(operand) => {
+                integer_literal_recursive(expression.at(*operand)).map(|value| value.neg())
+            }
+            _ => None,
+        }
+    }
+
+    /// `count` negations over `leaf`.
+    fn negations(count: usize, leaf: ExprNode) -> Expression {
+        let mut builder = ExpressionBuilder::new();
+        let mut at = builder.push(leaf).expect("a leaf");
+        for _ in 0..count {
+            at = builder.push(ExprNode::Negate(at)).expect("a negation");
+        }
+        builder.build().expect("one root")
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_integer_literal_matches_recursive() {
+        let mut some = 0;
+        for count in 0..12 {
+            for leaf in [
+                ExprNode::Integer(Integer::from(7_i64)),
+                ExprNode::Integer(Integer::from(-3_i64)),
+                ExprNode::Boolean(true),
+            ] {
+                let tree = negations(count, leaf);
+                let new = integer_literal(tree.root());
+                assert_eq!(new, integer_literal_recursive(tree.root()), "{count}");
+                some += usize::from(new.is_some());
+            }
+        }
+        assert_eq!(some, 24);
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_integer_literal_deep() {
+        on_small_stack(|| {
+            let tree = negations(100_000, ExprNode::Integer(Integer::from(5_i64)));
+            assert_eq!(integer_literal(tree.root()), Some(Integer::from(5_i64)));
+            let tree = negations(100_001, ExprNode::Integer(Integer::from(5_i64)));
+            assert_eq!(integer_literal(tree.root()), Some(Integer::from(-5_i64)));
+        });
     }
 }

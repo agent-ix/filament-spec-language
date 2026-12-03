@@ -4,8 +4,6 @@
 //! the import to its library, and refuses each ADR-015 D-1
 //! case with no package.
 
-use std::collections::BTreeMap;
-
 use fsl_cst::HostCause;
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;
@@ -47,7 +45,7 @@ fn view_of(
         package,
         &emission,
         lib(identity),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
@@ -80,7 +78,7 @@ fn compile_as(
         SourceIdentity::new("a", identity),
         &format!("{identity}.native"),
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         dependencies,
         SpineLimits::default(),
     )
@@ -480,7 +478,7 @@ fn compile_under(
         SourceIdentity::new("a", "u"),
         "u.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &input(libraries),
         SpineLimits {
             dependencies,
@@ -618,7 +616,7 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
         geometry.source.clone(),
         &geometry.path,
         &geometry.bytes,
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )

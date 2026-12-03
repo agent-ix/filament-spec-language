@@ -27,6 +27,8 @@ pub(super) enum Family {
     Compile,
     /// `prepare_analyze` and the analyze entries.
     Analyze,
+    /// `prove` and its native-prove/1 request.
+    Prove,
     /// `monitor`.
     Monitor,
     /// `export_with_limits_and_overrides`, with its selection.
@@ -40,6 +42,7 @@ impl Family {
             Self::RunReader => "run-reader",
             Self::Compile => "compile",
             Self::Analyze => "analyze",
+            Self::Prove => "prove",
             Self::Monitor => "monitor",
             Self::Export(_) => "export",
         }
@@ -56,6 +59,7 @@ impl Family {
             Self::RunReader => &[WireFormat::RunRequest],
             Self::Compile => &[WireFormat::CompileRequest],
             Self::Analyze => &[WireFormat::AnalyzeRequest],
+            Self::Prove => &[WireFormat::ProveRequest],
             Self::Monitor => &[WireFormat::MonitorRequest],
             Self::Export(_) => &[WireFormat::RunRequest],
         }
@@ -66,6 +70,7 @@ impl Family {
         match format {
             WireFormat::CompileRequest => Self::Compile,
             WireFormat::AnalyzeRequest => Self::Analyze,
+            WireFormat::ProveRequest => Self::Prove,
             WireFormat::MonitorRequest => Self::Monitor,
             _ => Self::Run,
         }
@@ -73,10 +78,11 @@ impl Family {
 }
 
 /// The request formats `request_example` knows, in FR-1047's order.
-const EXAMPLE_FORMATS: [WireFormat; 5] = [
+const EXAMPLE_FORMATS: [WireFormat; 6] = [
     WireFormat::RunRequest,
     WireFormat::CompileRequest,
     WireFormat::AnalyzeRequest,
+    WireFormat::ProveRequest,
     WireFormat::MonitorRequest,
     WireFormat::ReplayRequest,
 ];
@@ -122,7 +128,7 @@ fn missing_message(missing: &[Missing], shape: Option<&str>) -> String {
 /// FR-1015: the member `export` carries.
 const ORDINARY_SHAPE: &str = "export reads a native-run/1 request whose request holds an export object with at least profile and obligations";
 /// FR-1022: the member `export_evidence` carries.
-const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact";
+const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
 
 /// One missing entry: a required member, or a one-of group none of whose
 /// members is present.
@@ -164,6 +170,8 @@ enum Shape {
     Object(&'static [Entry]),
     /// An array of objects, each with these required members and groups.
     Objects(&'static [Entry]),
+    /// An array with one concrete example object and the same required shape.
+    ObjectsExample(&'static [Entry]),
 }
 
 struct Field {
@@ -201,6 +209,29 @@ const PROGRAM: &[Entry] = &[required("source", Shape::Object(SOURCE))];
 const MODEL: &[Entry] = &[
     required("format", Shape::Leaf("\"semantic-ir/2.0.0\"")),
     required("source", Shape::Object(SOURCE)),
+];
+
+const EVIDENCE_PROGRAM_SOURCE: &[Entry] = &[
+    required("file", Shape::Leaf("\"unit.native\"")),
+    required("authority", Shape::Leaf("\"export-contracts\"")),
+    required("identity", Shape::Leaf("\"contracts:counter\"")),
+    required("document", Shape::Leaf("\"Counter\"")),
+    required("formal_revision", Shape::Leaf("1")),
+];
+
+const EVIDENCE_PROGRAM: &[Entry] = &[required("source", Shape::Object(EVIDENCE_PROGRAM_SOURCE))];
+
+const EVIDENCE_MODEL_SOURCE: &[Entry] = &[
+    required("file", Shape::Leaf("\"counter.json\"")),
+    required("authority", Shape::Leaf("\"contracts\"")),
+    required("identity", Shape::Leaf("\"counter-reference\"")),
+    required("document", Shape::Leaf("\"CounterInput\"")),
+    required("formal_revision", Shape::Leaf("1")),
+];
+
+const EVIDENCE_MODEL: &[Entry] = &[
+    required("format", Shape::Leaf("\"semantic-ir/2.0.0\"")),
+    required("source", Shape::Object(EVIDENCE_MODEL_SOURCE)),
 ];
 
 const LIBRARY: &[Entry] = &[
@@ -268,11 +299,17 @@ const EXPORT: &[Entry] = &[
 ];
 
 const EXPORT_EVIDENCE: &[Entry] = &[
-    models(),
+    required(
+        "models",
+        Shape::ObjectsExample(
+            EVIDENCE_MODEL,
+        ),
+    ),
+    required("program", Shape::Object(EVIDENCE_PROGRAM)),
     required(
         "export_evidence",
         Shape::Leaf(
-            "{\"artifact\":\"proof.txt\",\"obligation\":\"Obligation\",\"package\":{},\"tool\":\"tlc\"}",
+            "{\"artifact\":\"bounded.cfg\",\"obligation\":\"Bounded\",\"package\":{\"generator\":{\"identity\":\"filament-spec-language\",\"version\":\"0.3.0\"},\"limits\":{\"export.nodes\":100000,\"export.output_bytes\":16777216,\"export.work_units\":16777216},\"source_package\":{\"identity\":\"contracts:counter\",\"version\":\"1\"},\"target_profile\":\"filament.output.tla2/v1\"},\"tool\":\"tlc\"}",
         ),
     ),
 ];
@@ -290,6 +327,13 @@ const ANALYZE: &[Entry] = &[
     ]),
     Entry::Optional(field("models", Shape::Objects(MODEL))),
     libraries(),
+];
+
+const PROVE_ITEM: &[Entry] = &[required("claim", Shape::Leaf("\"ClaimName\""))];
+
+const PROVE: &[Entry] = &[
+    PROGRAM_OR_PACKAGE,
+    required("items", Shape::ObjectsExample(PROVE_ITEM)),
 ];
 
 const CLAUSE: &[Entry] = &[required("name", Shape::Leaf("\"Clause\""))];
@@ -389,6 +433,7 @@ fn shape(
         }
         (WireFormat::CompileRequest, _) => COMPILE,
         (WireFormat::AnalyzeRequest, _) => ANALYZE,
+        (WireFormat::ProveRequest, _) => PROVE,
         (WireFormat::MonitorRequest, Family::Monitor) => MONITOR,
         (WireFormat::MonitorRequest, _) => MONITOR_RUN,
         _ => REPLAY,
@@ -404,6 +449,7 @@ fn token(name: &str) -> String {
     name.replace('~', "~0").replace('/', "~1")
 }
 
+#[implements("FR-1047-AC-7")]
 fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
     let base = format!("{base}/{}", token(field.name));
     match field.shape {
@@ -413,7 +459,7 @@ fn descend(field: &Field, raw: &RawValue, base: &str, out: &mut Vec<Missing>) {
                 collect(entries, &members, &base, out);
             }
         }
-        Shape::Objects(entries) => {
+        Shape::Objects(entries) | Shape::ObjectsExample(entries) => {
             if let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(raw.get()) {
                 for (index, item) in items.into_iter().enumerate() {
                     if let Some(members) = object(item) {
@@ -525,6 +571,9 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
         "/request",
         &mut missing,
     );
+    if family == Family::Prove && format == WireFormat::ProveRequest {
+        validate_prove(&request)?;
+    }
     if missing.is_empty() {
         return Ok(());
     }
@@ -556,6 +605,72 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
         return Ok(());
     }
     Err(missing_members(&missing, sentence))
+}
+
+/// FSpec FR-833 members that the shared analyze request does not carry.
+/// These are rejected before source or package files are read.
+#[implements("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
+fn validate_prove(request: &BTreeMap<String, &RawValue>) -> Result<()> {
+    let invalid = |member: String, reason: &str| RunCause::AnalyzeRequest {
+        member,
+        reason: reason.to_owned(),
+    };
+    if request.contains_key("program") && request.contains_key("package") {
+        return Err(invalid(
+            "/request/package".to_owned(),
+            "prove requires exactly one of program or package",
+        ));
+    }
+    let Some(items) = request.get("items") else {
+        return Err(invalid(
+            "/request/items".to_owned(),
+            "prove requires a non-empty items array",
+        ));
+    };
+    let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(items.get()) else {
+        return Err(invalid(
+            "/request/items".to_owned(),
+            "prove items must be an array",
+        ));
+    };
+    if items.is_empty() {
+        return Err(invalid(
+            "/request/items".to_owned(),
+            "prove requires a non-empty items array",
+        ));
+    }
+    for field in ["request_index", "extent", "candidates"] {
+        if request.contains_key(field) {
+            return Err(invalid(
+                format!("/request/{field}"),
+                "candidate selection is produced by the native prove lifecycle",
+            ));
+        }
+    }
+    for (index, raw) in items.into_iter().enumerate() {
+        let Some(item) = object(raw) else {
+            continue; // The typed request reader owns this malformed item.
+        };
+        if item.contains_key("simulation")
+            || item
+                .get("kind")
+                .is_some_and(|kind| kind.get() == "\"simulation\"")
+        {
+            return Err(invalid(
+                format!("/request/items/{index}/kind"),
+                "prove items select claims, not simulations",
+            ));
+        }
+        for field in ["request_index", "extent", "candidates"] {
+            if item.contains_key(field) {
+                return Err(invalid(
+                    format!("/request/items/{index}/{field}"),
+                    "candidate selection is produced by the native prove lifecycle",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the envelope carries a member beyond `format` and `request`, or
@@ -657,6 +772,9 @@ fn reading_error(
         (WireFormat::RunRequest, _) => run(),
         (WireFormat::CompileRequest, _) => compile(),
         (WireFormat::AnalyzeRequest, _) => {
+            serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
+        }
+        (WireFormat::ProveRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
         (WireFormat::MonitorRequest, _) => {
@@ -795,6 +913,7 @@ fn indent(depth: usize) -> String {
     "  ".repeat(depth)
 }
 
+#[implements("FR-1047-AC-7")]
 fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
     out.push_str("{\n");
     let fields: Vec<&Field> = entries
@@ -811,6 +930,14 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
         match field.shape {
             Shape::Object(inner) => write_object(inner, depth + 1, out),
             Shape::Objects(_) => out.push_str("[]"),
+            Shape::ObjectsExample(entries) => {
+                out.push_str("[\n");
+                out.push_str(&indent(depth + 2));
+                write_object(entries, depth + 2, out);
+                out.push('\n');
+                out.push_str(&indent(depth + 1));
+                out.push(']');
+            }
             Shape::Leaf(text) => {
                 let value: serde_json::Value =
                     serde_json::from_str(text).expect("a request example leaf is valid JSON text");
@@ -860,6 +987,7 @@ pub fn request_example(
         (WireFormat::RunRequest, None) => RUN,
         (WireFormat::CompileRequest, None) => COMPILE,
         (WireFormat::AnalyzeRequest, None) => ANALYZE,
+        (WireFormat::ProveRequest, None) => PROVE,
         (WireFormat::MonitorRequest, None) => MONITOR,
         (_, None) => REPLAY,
     };
@@ -879,6 +1007,40 @@ const NODE_OBLIGATION: &str = "{\"model\":null,\"node_id\":{\"ordinal\":0,\"pack
 mod tests {
     use super::is_missing_member;
 
+    #[test]
+    #[ix_trace_rs::trace("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
+    fn prove_preflight_requires_one_subject_and_nonempty_claim_items() {
+        use super::{admit, Family};
+        use fsl_foundation::Code;
+        for request in [
+            serde_json::json!({"items": [{"claim": "Safe"}]}),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "package": {"directory":"pkg"},
+                "items": [{"claim":"Safe"}]
+            }),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "items": []
+            }),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "items": [{"claim":"Safe","kind":"simulation"}]
+            }),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "items": [{"claim":"Safe","candidates":[]}]
+            }),
+        ] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "format":"native-prove/1", "request":request
+            }))
+            .unwrap();
+            let error = admit(Family::Prove, &bytes).expect_err("invalid prove shape is refused");
+            assert_eq!(error.code(), Code::InvalidRequest);
+        }
+    }
+
     /// Serde words an absent required member as `missing field`; this pins
     /// the wording `is_missing_member` classifies on.
     #[test]
@@ -895,5 +1057,69 @@ mod tests {
         assert!(!is_missing_member(&unknown));
         let wrong = serde_json::from_str::<Probe>(r#"{"needed":"x"}"#).unwrap_err();
         assert!(!is_missing_member(&wrong));
+    }
+
+    /// The public evidence example must bind against the package re-derived
+    /// from the source and model it names before reaching FR-1022's pending
+    /// capability result.
+    #[test]
+    #[ix_trace_rs::trace("FR-1047-AC-7")]
+    fn evidence_example_binds_to_its_rederived_counter_package() {
+        use crate::command::{ExportSelection, RequestOverrides, RunLimits};
+
+        let text =
+            super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();
+        let positions = ["\"models\":", "\"program\":", "\"export_evidence\":"].map(|member| {
+            text.find(member)
+                .expect("evidence example member is present")
+        });
+        assert!(
+            positions[0] < positions[1] && positions[1] < positions[2],
+            "evidence member order: {text}"
+        );
+        let models_start = positions[0];
+        let models_end = positions[1];
+        let model = &text[models_start..models_end];
+        let model_members = [
+            "\"models\": [",
+            "\"format\":",
+            "\"source\": {",
+            "\"file\":",
+            "\"authority\":",
+            "\"identity\":",
+            "\"document\":",
+            "\"formal_revision\":",
+        ];
+        let mut previous = 0;
+        for member in model_members {
+            let position = model[previous..]
+                .find(member)
+                .unwrap_or_else(|| panic!("evidence model member {member} missing: {model}"));
+            previous += position + member.len();
+        }
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("unit.native"),
+            include_str!("../../tests/fixtures/cli-contract/counter.native"),
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("counter.json"),
+            include_bytes!("../../tests/fixtures/cli-contract/counter.semantic-ir.json"),
+        )
+        .unwrap();
+        let path = directory.path().join("request.json");
+        std::fs::write(&path, text).unwrap();
+
+        let result = super::super::export_with_limits_and_overrides(
+            &path,
+            ExportSelection::Evidence,
+            RunLimits::default(),
+            &RequestOverrides::default(),
+        )
+        .unwrap();
+        let document = serde_json::to_value(result.outcome.unwrap()).unwrap();
+        assert_eq!(result.exit_code, 21, "{document}");
+        assert_eq!(document["diagnostics"][0]["cause"], "unimplemented-meaning");
     }
 }

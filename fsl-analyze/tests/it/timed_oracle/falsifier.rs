@@ -17,9 +17,13 @@
 //! ([`Lock::Frozen`]), and a temporal claim does not admit it
 //! ([`Lock::Excluded`]), since its stamps do not diverge.
 
-use filament_exact::{Integer, Meter, Rational};
+use std::cell::RefCell;
+
+use filament_exact::{Identifier, Integer, Meter, Rational, Value};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedState, TimedSystem};
+use fsl_eval::simulation::model::{
+    step_rewards, ModelSimState, ModelSystem, TimedState, TimedSystem,
+};
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, MeasureReading, TemporalLetters, TemporalOutcome,
     TemporalPosition, TimedTrace,
@@ -65,6 +69,14 @@ pub(super) struct Space {
     /// Operations with a one-point `delay` distribution: they fire that long
     /// after the state that enables them is entered.
     pub(super) fixed: Vec<(&'static str, Rational)>,
+    /// Operations with a `discrete` delay distribution of equally weighted
+    /// points (FSL FR-204): at each state an operation races at the points of
+    /// its support at which it is enabled, one drawn with equal weight, and
+    /// the least delay wins against the free operations, which fire at any
+    /// grid delay not past it. A point at which it is not enabled is outside
+    /// its window, and an operation with no point in its window does not
+    /// race. Where this is empty the walk is the one it always was.
+    pub(super) given: Vec<(&'static str, Vec<Rational>)>,
     /// The delays walked, in place of the grids.
     pub(super) delays: Option<Vec<Rational>>,
     /// The time past which no claim of the model reads a position: a
@@ -80,6 +92,7 @@ impl Space {
             lock,
             drawn: Vec::new(),
             fixed: Vec::new(),
+            given: Vec::new(),
             delays: None,
             horizon: None,
         }
@@ -96,6 +109,8 @@ const CLOSED_AFTER: i64 = 1000;
 pub(super) struct Behaviour {
     pub(super) states: Vec<ModelSimState>,
     pub(super) stamps: Vec<Rational>,
+    /// Declared rewards of each actual discrete step, in traversal order.
+    pub(super) rewards: Vec<Vec<(Identifier, Value)>>,
     idle: Option<Rational>,
 }
 
@@ -165,6 +180,7 @@ struct Walk<'w, 's, 'a, 'p> {
     space: &'w Space,
     grid: Vec<Rational>,
     payoff: &'w Payoff<'p>,
+    rewards: RefCell<Vec<Vec<(Identifier, Value)>>>,
 }
 
 impl Walk<'_, '_, '_, '_> {
@@ -177,6 +193,7 @@ impl Walk<'_, '_, '_, '_> {
         Extrema::one((self.payoff)(&Behaviour {
             states: states.to_vec(),
             stamps: stamps.to_vec(),
+            rewards: self.rewards.borrow().clone(),
             idle,
         }))
     }
@@ -205,6 +222,9 @@ impl Walk<'_, '_, '_, '_> {
         if states.len() > DEPTH {
             return None;
         }
+        if !self.space.given.is_empty() {
+            return self.from_given(state, states, stamps);
+        }
         let mut choices = Vec::new();
         let (mut stepped, mut forced) = (false, false);
         for delay in &self.grid {
@@ -212,7 +232,7 @@ impl Walk<'_, '_, '_, '_> {
                 break;
             };
             let steps = self.timed.steps(&delayed).expect("decided steps");
-            let mut by_operation: Vec<(String, Vec<TimedState>)> = Vec::new();
+            let mut by_operation: Vec<(String, Vec<_>)> = Vec::new();
             for (step, reached) in steps {
                 stepped = true;
                 let operation = step.operation().to_owned();
@@ -223,25 +243,20 @@ impl Walk<'_, '_, '_, '_> {
                     }
                 }
                 let drawn = self.space.drawn.iter().any(|n| named(&operation, n));
+                let rewards = step_rewards(self.timed, &delayed, step.transition())
+                    .expect("the concrete step's declared rewards");
                 match by_operation
                     .iter_mut()
                     .find(|(o, _)| drawn && *o == operation)
                 {
-                    Some((_, outcomes)) => outcomes.push(reached),
-                    None => by_operation.push((operation, vec![reached])),
+                    Some((_, outcomes)) => outcomes.push((reached, rewards)),
+                    None => by_operation.push((operation, vec![(reached, rewards)])),
                 }
             }
             for (_, outcomes) in by_operation {
                 let values: Vec<Option<Extrema>> = outcomes
                     .iter()
-                    .map(|reached| {
-                        states.push(reached.discrete().clone());
-                        stamps.push(stamps.last().expect("a position").add(delay));
-                        let value = self.from(reached, states, stamps);
-                        states.pop();
-                        stamps.pop();
-                        value
-                    })
+                    .map(|(reached, rewards)| self.after(reached, delay, rewards, states, stamps))
                     .collect();
                 if let Some(values) = values.into_iter().collect::<Option<Vec<_>>>() {
                     choices.push(Extrema::mean(&values));
@@ -275,6 +290,187 @@ impl Walk<'_, '_, '_, '_> {
     }
 }
 
+impl Walk<'_, '_, '_, '_> {
+    fn is_given(&self, operation: &str) -> bool {
+        self.space
+            .given
+            .iter()
+            .any(|(name, _)| named(operation, name))
+    }
+
+    /// The value after `reached` is entered `delay` after `stamps`' last stamp.
+    fn after(
+        &self,
+        reached: &TimedState,
+        delay: &Rational,
+        rewards: &[(Identifier, Value)],
+        states: &mut Vec<ModelSimState>,
+        stamps: &mut Vec<Rational>,
+    ) -> Option<Extrema> {
+        states.push(reached.discrete().clone());
+        stamps.push(stamps.last().expect("a position").add(delay));
+        self.rewards.borrow_mut().push(rewards.to_vec());
+        let value = self.from(reached, states, stamps);
+        self.rewards.borrow_mut().pop();
+        states.pop();
+        stamps.pop();
+        value
+    }
+
+    /// The extrema from `state` when some operations have given delays: the
+    /// draw of each given operation's conditioned window, then the race.
+    fn from_given(
+        &self,
+        state: &TimedState,
+        states: &mut Vec<ModelSimState>,
+        stamps: &mut Vec<Rational>,
+    ) -> Option<Extrema> {
+        // Each given operation's conditioned support: its points at which it
+        // is enabled, with the states it reaches there.
+        let mut racers = Vec::new();
+        for (name, support) in &self.space.given {
+            let mut window = Vec::new();
+            for point in support {
+                let Some(delayed) = self.timed.delay(state, point).expect("a decided delay") else {
+                    continue;
+                };
+                let reached: Vec<_> = self
+                    .timed
+                    .steps(&delayed)
+                    .expect("decided steps")
+                    .into_iter()
+                    .filter(|(step, _)| named(step.operation(), name))
+                    .map(|(step, reached)| {
+                        let rewards = step_rewards(self.timed, &delayed, step.transition())
+                            .expect("the concrete given step's declared rewards");
+                        (reached, rewards)
+                    })
+                    .collect();
+                if !reached.is_empty() {
+                    window.push((point.clone(), reached));
+                }
+            }
+            if !window.is_empty() {
+                racers.push(window);
+            }
+        }
+        // The free operations: each fires at a grid delay, not past `limit`.
+        let free = |limit: Option<&Rational>,
+                    states: &mut Vec<ModelSimState>,
+                    stamps: &mut Vec<Rational>|
+         -> (Vec<Option<Extrema>>, bool) {
+            let mut choices = Vec::new();
+            let mut stepped = false;
+            for delay in &self.grid {
+                if limit.is_some_and(|limit| delay > limit) {
+                    break;
+                }
+                let Some(delayed) = self.timed.delay(state, delay).expect("a decided delay") else {
+                    break;
+                };
+                let mut by_operation: Vec<(String, Vec<_>)> = Vec::new();
+                for (step, reached) in self.timed.steps(&delayed).expect("decided steps") {
+                    let operation = step.operation().to_owned();
+                    if self.is_given(&operation) {
+                        continue;
+                    }
+                    stepped = true;
+                    let drawn = self.space.drawn.iter().any(|n| named(&operation, n));
+                    let rewards = step_rewards(self.timed, &delayed, step.transition())
+                        .expect("the concrete free step's declared rewards");
+                    match by_operation
+                        .iter_mut()
+                        .find(|(o, _)| drawn && *o == operation)
+                    {
+                        Some((_, outcomes)) => outcomes.push((reached, rewards)),
+                        None => by_operation.push((operation, vec![(reached, rewards)])),
+                    }
+                }
+                for (_, outcomes) in by_operation {
+                    let values: Vec<Option<Extrema>> = outcomes
+                        .iter()
+                        .map(|(reached, rewards)| {
+                            self.after(reached, delay, rewards, states, stamps)
+                        })
+                        .collect();
+                    choices.push(
+                        values
+                            .into_iter()
+                            .collect::<Option<Vec<_>>>()
+                            .map(|values| Extrema::mean(&values)),
+                    );
+                }
+            }
+            (choices, stepped)
+        };
+        if racers.is_empty() {
+            let (mut choices, stepped) = free(None, states, stamps);
+            if self.space.lock == Lock::Frozen {
+                for delay in &self.grid {
+                    let Some(delayed) = self.timed.delay(state, delay).expect("a decided delay")
+                    else {
+                        break;
+                    };
+                    if self
+                        .timed
+                        .time_lock(&delayed, 64)
+                        .expect("a decided time lock")
+                        .is_some()
+                    {
+                        choices.push(Some(self.leaf(states, stamps, None)));
+                    }
+                }
+            }
+            let quiescent = self
+                .timed
+                .is_quiescent(state.discrete())
+                .expect("a decided state");
+            if quiescent {
+                for idle in &self.space.idle {
+                    choices.push(Some(self.leaf(states, stamps, Some(idle.clone()))));
+                }
+            }
+            if !quiescent && !stepped && self.space.lock == Lock::Frozen {
+                choices.push(Some(self.leaf(states, stamps, None)));
+            }
+            return Extrema::or(choices.into_iter().flatten());
+        }
+        // One draw per racer, equally weighted; the least delay wins.
+        let mut draws = Vec::new();
+        let mut index = vec![0_usize; racers.len()];
+        loop {
+            let least = racers
+                .iter()
+                .zip(&index)
+                .map(|(window, at)| &window[*at].0)
+                .min()
+                .expect("a racer")
+                .clone();
+            let mut choices: Vec<Option<Extrema>> = Vec::new();
+            for (window, at) in racers.iter().zip(&index) {
+                let (point, reached) = &window[*at];
+                if *point == least {
+                    for (reached, rewards) in reached {
+                        choices.push(self.after(reached, point, rewards, states, stamps));
+                    }
+                }
+            }
+            let (earlier, _) = free(Some(&least), states, stamps);
+            choices.extend(earlier);
+            draws.push(Extrema::or(choices.into_iter().flatten()));
+            let Some(advance) =
+                (0..racers.len()).find(|racer| index[*racer] + 1 < racers[*racer].len())
+            else {
+                break;
+            };
+            index[advance] += 1;
+            index[..advance].iter_mut().for_each(|at| *at = 0);
+        }
+        let draws = draws.into_iter().collect::<Option<Vec<_>>>()?;
+        Some(Extrema::mean(&draws))
+    }
+}
+
 /// The extrema of `payoff` over every grid.
 pub(super) fn extrema(
     system: &ModelSystem<'_>,
@@ -291,14 +487,21 @@ pub(super) fn extrema(
                 .clone()
                 .unwrap_or_else(|| (0..=space.bound * n).map(|k| ratio(k, n)).collect()),
             payoff,
+            rewards: RefCell::new(Vec::new()),
         };
-        Extrema::or(timed.initial().iter().filter_map(|initial| {
-            walk.from(
-                initial,
-                &mut vec![initial.discrete().clone()],
-                &mut vec![whole(0)],
-            )
-        }))
+        Extrema::or(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .iter()
+                .filter_map(|initial| {
+                    walk.from(
+                        initial,
+                        &mut vec![initial.discrete().clone()],
+                        &mut vec![whole(0)],
+                    )
+                }),
+        )
     }))
 }
 

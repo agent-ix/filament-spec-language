@@ -40,6 +40,52 @@ use super::*;
 )]
 mod tc235_k2;
 
+/// Assemble real authored units while preserving their explicit source references.
+fn assemble_units_with_models(
+    sources: &[(&str, &str)],
+    filename: &str,
+    inputs: &fsl_semantics::model::intake::PackageInput,
+) -> PackageDeclarations {
+    let units = sources
+        .iter()
+        .map(|(identity, text)| {
+            let parsed = fsl_cst::parse(
+                &fsl_cst::ParserContext::new(),
+                fsl_foundation::SourceIdentity::new("agent-ix", *identity),
+                filename,
+                text.as_bytes(),
+                fsl_cst::Limits::default(),
+            )
+            .expect("original unit parses");
+            assert!(parsed.diagnostics().is_empty());
+            (
+                parsed.source().reference().clone(),
+                fsl_forms::build_unit(&parsed).unwrap(),
+            )
+        })
+        .collect::<Vec<_>>();
+    let selections = units
+        .iter()
+        .map(|(_, unit)| unit.selections().models.as_slice())
+        .collect::<Vec<_>>();
+    let selected = fsl_semantics::model::intake::admit_units_with_cancel(
+        &selections,
+        inputs,
+        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap();
+    PackageDeclarations::assemble_units(
+        "pkg".into(),
+        units,
+        selected,
+        Vec::new(),
+        fsl_semantics::check::AssemblyLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap()
+}
+
 /// [`super::node_id`] for a test's one id.
 fn node_id(key: impl std::borrow::Borrow<NodeKey>) -> CheckedNodeId {
     fsl_semantics::check::wire_id::structural_id(key.borrow())
@@ -72,6 +118,7 @@ mod guarantee;
 mod hybrid;
 mod hyper_clause;
 mod identity_budget;
+mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
 mod let_binder;
@@ -103,6 +150,7 @@ mod protocol_occurrence;
 mod protocol_recursion;
 mod protocol_reference;
 mod protocol_requirements;
+mod protocol_round_trip;
 mod protocol_terminal;
 mod protocol_view;
 mod reachability;
@@ -1361,13 +1409,17 @@ fn written_nodes(package: &CheckedPackage) -> Vec<Value> {
         })
         .collect();
     write_index_segments(
-        &StructuralIds::default(),
-        &mut nodes,
-        &mut [],
-        &mut [],
-        &mut [],
-        &ForeignNodes::default(),
+        IndexSegmentInput {
+            ids: &StructuralIds::default(),
+            nodes: &mut nodes,
+            source_map: &mut [],
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut NoopEmitProbe,
+        None,
     )
     .expect("every operand is written");
     nodes
@@ -2236,6 +2288,14 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::ForeignDimensionOperand { .. }) => {
                 panic!("the fixture set declares no cross-package dimension equivalence")
             }
+            Err(
+                EmitRefusal::UseLocationLimit { .. }
+                | EmitRefusal::UseLocationAllocation { .. }
+                | EmitRefusal::UseLocationEntryAllocation { .. }
+                | EmitRefusal::UseLocationKeyAllocation { .. }
+                | EmitRefusal::UseLocationSizeOverflow { .. }
+                | EmitRefusal::UseLocationInvariant { .. },
+            ) => panic!("the fixture's consuming-use producer must remain available"),
             Err(EmitRefusal::Cancelled { .. }) => panic!("no handle was cancelled"),
             Err(EmitRefusal::StaleProtocolReference { .. }) => {
                 panic!("the fixture set holds no protocol reference")
@@ -3708,7 +3768,7 @@ fn an_unknown_model_type_refuses_at_the_assembler_and_a_missing_package_at_intak
 
     let missing = fsl_semantics::model::intake::admit_unit(
         &unit_selections(&fixture),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect_err("no domain package is supplied");
@@ -3858,6 +3918,54 @@ fn linked(name: &str, imports: Vec<crate::Import>) -> CheckedPackage {
     .expect("the intermediate package links")
 }
 
+/// Each package materializes its entire transitive selection/emission maps,
+/// so linking n packages retains O(n^2) map entries. This 256-link control
+/// exercises public construction and fresh emission, not a 100,000-link
+/// claim about that closure representation.
+#[trace("FR-640-AC-17", "FR-264-AC-7")]
+#[test]
+fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
+    const LINKS: usize = 256;
+    let graphs: Vec<_> = (0..=LINKS)
+        .map(|level| graph_of_named(&format!("test/chain-{level}"), vec![t_read_from_text()]))
+        .collect();
+    crate::term_scan::deep::on_small_stack(move || {
+        let mut graphs = graphs.into_iter();
+        let mut package = CheckedPackage::link(graphs.next().expect("the leaf graph"));
+        for (level, graph) in graphs.enumerate() {
+            assert!(package.remembered_emission().is_none());
+            let identity = lib(&format!("test/chain-{level}"));
+            let dependency = Arc::new(package);
+            package = CheckedPackage::link_with(
+                graph,
+                vec![crate::Import {
+                    identity: identity.clone(),
+                    package: Arc::clone(&dependency),
+                }],
+                ceiling(),
+            )
+            .expect("the fresh dependency emits during linking");
+            let linked = package
+                .dependency_emission(&identity)
+                .expect("link snapshot");
+            let remembered = dependency.remembered_emission().expect("link emitted it");
+            assert_eq!(linked.package().bytes(), remembered.package().bytes());
+            assert_eq!(package.dependency_selections().len(), level + 1);
+        }
+        assert!(package.remembered_emission().is_none());
+        let fresh = super::emit_checked(&package, ceiling()).expect("the fresh root emits");
+        let repeated = super::emit_checked_with_cancel(&package, &Cancel::new(), ceiling())
+            .expect("uncached emission keeps the same linked snapshots");
+        assert_eq!(fresh.package().bytes(), repeated.package().bytes());
+        assert_eq!(package.dependency_selections().len(), LINKS);
+        assert!(matches!(
+            super::emit_checked(&package, crate::EmitLimits::new(0)),
+            Err(EmitRefusal::OutputLimit(_))
+        ));
+        drop(package);
+    });
+}
+
 /// FSL's I2 read of `package`, a package with a dependency closure, admits
 /// it: `read_import_view` supplies IR's reader each directly selected package
 /// after recursively admitting its own dependencies (FSpec FR-322-AC-36).
@@ -3866,7 +3974,7 @@ fn read_linked(package: &CheckedPackage) {
     let mut evidence = read_evidence(&emission);
     crate::checked_v2::supply_closure(
         package,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         crate::V2ReadLimits::fixture(),
         ceiling(),
         &mut evidence,
@@ -4590,7 +4698,7 @@ fn an_inherited_operation_binds_its_declaring_types_anchor_and_frame() {
 /// ill-typed bodies (`1 + true`) -- refuses at check, at the undeclared
 /// names, rather than checking and emitting a package the protocol is
 /// silently missing from.
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn a_protocol_with_unchecked_garbage_content_refuses_at_check() {
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -4624,7 +4732,7 @@ fn a_protocol_with_unchecked_garbage_content_refuses_at_check() {
 /// `using` naming no profile, a `by` naming no role, two roles of one name)
 /// and a `relationship` naming an object type, which refuses as a wrong
 /// export (FR-218 "Relationships").
-#[trace("TC-513", "FR-114")]
+#[trace("TC-513")]
 #[test]
 fn a_valid_attempt_does_not_let_garbage_content_through() {
     let valid = attempt_frame_unit("", "Config::ConfigVersion::attemptUpdate", "");
@@ -4680,11 +4788,11 @@ fn a_valid_attempt_does_not_let_garbage_content_through() {
     }
 }
 
-/// FR-114 "Behavior" (SR-770 FND-004): the operation's anchor node gets
+/// "Behavior" (SR-770 FND-004): the operation's anchor node gets
 /// one `anchor` occurrence per clause or attempt naming it, ordinals in
 /// source order -- whichever is written first, the protocol's attempt or
 /// the `post` clause, gets ordinal 0.
-#[trace("TC-513", "FR-114", "FR-003-AC-9")]
+#[trace("TC-513", "FR-003-AC-9")]
 #[test]
 fn anchor_occurrence_ordinals_follow_source_order() {
     let protocol = attempt_frame_unit(
@@ -5168,8 +5276,10 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
     assert_eq!(flow_ms["scale"], "1/1000");
     models.insert(
         "acme/flow".to_owned(),
-        quire_canonical::to_vec(&flow, ceiling().canonical())
-            .expect("the flow model with a derived unit remains canonical"),
+        std::sync::Arc::new(
+            quire_canonical::to_vec(&flow, ceiling().canonical())
+                .expect("the flow model with a derived unit remains canonical"),
+        ),
     );
     let read_equivalence = |declaration: &str| {
         let source_time = if declaration.contains("~ Time by") {

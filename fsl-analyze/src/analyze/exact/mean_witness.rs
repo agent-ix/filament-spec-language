@@ -266,7 +266,14 @@ pub(super) fn refute(
         Ok(subsystem) => subsystem,
         Err(error) => return Some(document_failure(error, request.subject)),
     };
-    let initials = request.system.initial();
+    let initials = match request.system.try_initial() {
+        Ok(initials) => initials,
+        Err(stop) => {
+            return Some(EngineReport::Refused(
+                crate::analyze::items::native_construction(stop),
+            ))
+        }
+    };
     let [initial] = initials.as_slice() else {
         return None;
     };
@@ -298,10 +305,13 @@ pub(super) fn refute(
         checked,
         request.claim,
         request.system,
-        &witness,
-        &[],
+        ReplayWitness {
+            witness: &witness,
+            scheduler: &[],
+        },
         request.limits,
         request.subject,
+        request.cancel,
     ))
 }
 

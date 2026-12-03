@@ -7,8 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedBodyLocation, CheckedBodyLocationOrigin,
-    CheckedBodySemanticLocation, CheckedKeyOrdinal, CheckedNodeId, CheckedSemanticNodeV2,
-    CheckedTerm,
+    CheckedBodySemanticLocation, CheckedNodeId, CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -16,41 +15,11 @@ use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
-use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow, MAX_SAFE};
+use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow};
 use super::EmitRefusal;
 use crate::wire_form::{has_form, has_tag, WireForm, WireTag};
-
-impl Paths {
-    /// The relative form that leads from the path `previous` to `current`: the
-    /// steps up to their common prefix, then the child indices down. Costs the
-    /// encoded change.
-    fn delta(
-        &self,
-        mut previous: usize,
-        mut current: usize,
-    ) -> Option<(u64, Vec<CheckedKeyOrdinal>)> {
-        let mut up = 0_u64;
-        let mut down = Vec::new();
-        while previous != current {
-            let left = self.step(previous)?;
-            let right = self.step(current)?;
-            if left.depth >= right.depth {
-                previous = left.parent;
-                up = up.checked_add(1)?;
-            } else {
-                let index = u64::try_from(right.index).ok()?;
-                down.push(if index <= MAX_SAFE {
-                    CheckedKeyOrdinal::Safe(index)
-                } else {
-                    CheckedKeyOrdinal::BeyondSafe(index.to_string().into())
-                });
-                current = right.parent;
-            }
-        }
-        down.reverse();
-        Some((up, down))
-    }
-}
+#[cfg(test)]
+use filament_contract_model::CheckedKeyOrdinal;
 
 fn body(node: &CheckedSemanticNodeV2) -> Option<&CheckedTerm> {
     let CheckedTerm::Aggregate { members, .. } = &node.body else {
@@ -72,8 +41,18 @@ fn is_term(node: &CheckedSemanticNodeV2) -> bool {
                 "filament.op.control.let" | "filament.op.control.if" | "filament.op.control.case")))
 }
 
+/// The local nodes followed by FSpec FR-322's function-body location walk.
+#[implements("FSpec-FR-322-AC-539", "FSpec-FR-322-AC-540")]
+pub(crate) fn is_walk_node(node: &CheckedSemanticNodeV2) -> bool {
+    has_tag(node, WireTag::Expression)
+        || has_form(node, WireTag::Value, WireForm::RecordValue)
+        || has_form(node, WireTag::Value, WireForm::TupleValue)
+        || has_form(node, WireTag::Value, WireForm::OptionValue)
+}
+
 /// References encountered in stored member / ascending tuple order. Atomic
 /// values and parameters end a reach; composite values expose their children.
+#[implements("FSpec-FR-322-AC-540")]
 fn references<'a>(
     term: &'a CheckedTerm,
     nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2>,
@@ -88,11 +67,7 @@ fn references<'a>(
                     continue;
                 }
                 if let Some(node) = nodes.get(target) {
-                    if has_tag(node, WireTag::Expression)
-                        || has_form(node, WireTag::Value, WireForm::RecordValue)
-                        || has_form(node, WireTag::Value, WireForm::TupleValue)
-                        || has_form(node, WireTag::Value, WireForm::OptionValue)
-                    {
+                    if is_walk_node(node) {
                         found.push(*node);
                     }
                 }

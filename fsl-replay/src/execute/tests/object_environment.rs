@@ -507,7 +507,13 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     let named = request.object_environment().expect("the member");
     assert_eq!(named.identity(), &labels());
     assert_eq!(&read_object_environment(&named.to_value()).unwrap(), named);
-    let again = ReplayRequest::decode(request.to_wire(), ReplayLimits::default()).unwrap();
+    let again = ReplayRequest::decode(
+        request
+            .to_wire()
+            .expect("the request has an external replay target"),
+        ReplayLimits::default(),
+    )
+    .unwrap();
     assert_eq!(again, request);
 }
 
@@ -938,12 +944,7 @@ fn tc_1042_row_25_a_duplicate_key_precedes_a_dangling_argument() {
         },
         graph.node("n9"),
     );
-    let record = admission(
-        &failure,
-        false,
-        Code::InvalidRuntimeInput,
-        "conflicting-identity",
-    );
+    let record = admission(&failure, false, Code::DuplicateObject, "duplicate-identity");
     assert_eq!(record.fields.get("object").map(String::as_str), Some("a"));
 }
 

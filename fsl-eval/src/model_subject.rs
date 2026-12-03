@@ -23,6 +23,7 @@ use filament_exact::{Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::source::footprint::{FootprintRefusal, SymbolicLocation};
+use ix_trace_rs::implements;
 
 use crate::simulation::model::{ClauseOutcome, ModelSimState, ModelSimulationRequest};
 use crate::simulation::protocol::ResolvedMemory;
@@ -40,9 +41,10 @@ pub struct ModelSubject<'a> {
 
 /// FR-205 (ADR-027 PS-1): a protocol subject, a model subject together with
 /// one checked protocol clause of its package and the clause's bindings.
-pub struct ProtocolSubject<'a> {
+#[derive(Clone)]
+pub struct ProtocolSubjectData<Model> {
     /// The model subject the protocol's roles act on.
-    pub model: ModelSubject<'a>,
+    pub model: Model,
     /// The declared name of one protocol clause of the subject's package.
     pub protocol: String,
     /// The selected object for a reference-typed `over` parameter, by
@@ -59,6 +61,9 @@ pub struct ProtocolSubject<'a> {
     /// identity.
     pub memory: ResolvedMemory,
 }
+
+/// FR-205's protocol subject over the producer's model input.
+pub type ProtocolSubject<'a> = ProtocolSubjectData<ModelSubject<'a>>;
 
 /// One symbolic capacity's binding (FSpec FR-785): the name a queue's
 /// `symbolic(<name>)` capacity uses and its value.
@@ -97,9 +102,14 @@ pub struct ModelInstance {
 /// value for the position (QSL-1039).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AtomStop {
+    /// The operation canonical identity byte allowance or allocator stopped observation.
+    Encoding(crate::simulation::EncodingRefusal),
     /// The evaluation meter ran out, in the state's observation or in the
     /// evaluation (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// The clause produced a semantic incomplete result rather than a meter
+    /// denial (FR-090-AC-27).
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// The `holds` evaluation was refused, or completed no Boolean, with
     /// none undefined: for example an authored population bound exceeded
     /// (FR-380) or a population a snapshot does not list complete.
@@ -119,8 +129,10 @@ impl From<Incomplete> for AtomStop {
 
 /// The invariant a refused `holds` atom breaks where the atom may not be
 /// refused, named by the kind of outcome so that the diagnostic keeps it.
+#[implements("FR-090-AC-27")]
 pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
     match outcome {
+        ClauseOutcome::Allocation { .. } => "a-native-allocation-is-a-physical-stop",
         ClauseOutcome::KernelRefused(_) => "a-holds-atom-is-not-kernel-refused",
         ClauseOutcome::FamilyRefused(_) => "a-holds-atom-is-not-family-refused",
         ClauseOutcome::NotBoolean => "a-holds-atom-completes-a-boolean",
@@ -128,20 +140,34 @@ pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::Incomplete(_) => "a-holds-atom-refusal-is-a-refusal",
+        ClauseOutcome::FamilyIncomplete(_) => "a-holds-atom-is-semantically-incomplete",
     }
 }
 
 impl From<AtomStop> for LetterStop {
     /// A trace letter has no refusal, so a refused or unobservable atom is a
     /// fault of the letter.
+    #[implements("FR-090-AC-27")]
     fn from(stop: AtomStop) -> Self {
         match stop {
+            AtomStop::Encoding(error) => Self::Encoding(error),
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
+            AtomStop::Refused(outcome @ ClauseOutcome::Allocation { .. }) => {
+                Self::NativeConstruction(outcome)
+            }
             AtomStop::Refused(outcome) => Self::Fault(InternalFault::new(
                 "model-letters",
                 refused_invariant(&outcome),
             )),
+            AtomStop::Unobservable(ExpansionStop {
+                allocation_requested: Some(requested),
+                ..
+            }) => Self::NativeConstruction(ClauseOutcome::Allocation {
+                requested,
+                location: None,
+            }),
             AtomStop::Unobservable(stop) => Self::Fault(InternalFault::new(
                 "model-letters",
                 if stop.is_internal_failure() {

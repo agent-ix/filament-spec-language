@@ -31,6 +31,7 @@ use crate::spine::{
     SpineLimits, SuppliedObservation,
 };
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+use ix_trace_rs::implements;
 
 /// The observation a clause is evaluated at, of the clause's own kind. Each
 /// variant carries the exact bytes of one `filament.state.snapshot/v1` document.
@@ -128,6 +129,8 @@ pub enum ClauseRefusal {
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ClauseIncomplete {
+    /// A family reported semantic incomplete details rather than a meter denial.
+    Family(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// An accounting limit was exhausted during evaluation; the value names
     /// the counter that raises it.
     Accounting(CallIncomplete),
@@ -328,30 +331,35 @@ fn unreachable_disposition() -> ClauseEvaluation {
     })
 }
 
-fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
+#[implements("FR-491-AC-3")]
+fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
     let stage = disposition.stage();
     let category = disposition.category();
-    match disposition {
-        ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(value))) => {
-            ClauseEvaluation::Completed(value)
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Undefined { reason, .. }) => {
-            ClauseEvaluation::Undefined { reason }
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-            ClauseEvaluation::Incomplete(ClauseIncomplete::Accounting(incomplete))
-        }
-        ClauseDisposition::Evaluate(
-            CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_),
-        ) => ClauseEvaluation::Incomplete(ClauseIncomplete::Stopped {
-            code: "incomplete-relationship-correlation",
-        }),
-        ClauseDisposition::Evaluate(CallOutcome::Refused(refusal)) => {
-            let (crate::spine::CallRefusal::Record { code, .. }
-            | crate::spine::CallRefusal::Family { code, .. }) = &refusal;
-            coded(stage, category, code.code(), code.cause())
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Completed(_)) => unreachable_disposition(),
+    match &mut disposition {
+        ClauseDisposition::Evaluate(_) => match disposition
+            .take_evaluation()
+            .expect("matched evaluation disposition")
+        {
+            CallOutcome::Completed(CallValue::Boolean(value)) => ClauseEvaluation::Completed(value),
+            CallOutcome::Undefined { reason, .. } => ClauseEvaluation::Undefined { reason },
+            CallOutcome::Incomplete(incomplete) => {
+                ClauseEvaluation::Incomplete(ClauseIncomplete::Accounting(incomplete))
+            }
+            CallOutcome::FamilyIncomplete(cause) => {
+                ClauseEvaluation::Incomplete(ClauseIncomplete::Family(cause))
+            }
+            CallOutcome::RelationshipIncomplete(_) | CallOutcome::RelationshipLimit(_) => {
+                ClauseEvaluation::Incomplete(ClauseIncomplete::Stopped {
+                    code: "incomplete-relationship-correlation",
+                })
+            }
+            CallOutcome::Refused(refusal) => {
+                let (crate::spine::CallRefusal::Record { code, .. }
+                | crate::spine::CallRefusal::Family { code, .. }) = &refusal;
+                coded(stage, category, code.code(), code.cause())
+            }
+            CallOutcome::Completed(_) => unreachable_disposition(),
+        },
         ClauseDisposition::Compile(refusal) => coded(
             stage,
             category,
@@ -359,9 +367,11 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
             refusal.cause().unwrap_or(""),
         ),
         ClauseDisposition::MissingName { name } => {
-            ClauseEvaluation::Refused(ClauseRefusal::MissingClause { name })
+            ClauseEvaluation::Refused(ClauseRefusal::MissingClause {
+                name: std::mem::take(name),
+            })
         }
-        ClauseDisposition::PackageAdmission(failure) => match *failure {
+        ClauseDisposition::PackageAdmission(failure) => match failure.as_ref() {
             filament_eval::CallAdmissionFailure::Refused(admission) => coded(
                 stage,
                 category,
@@ -376,7 +386,7 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
             }
         },
         ClauseDisposition::Admit(AdmissionFailure::Refused(record)) => {
-            if is_wrong_observation(&record) {
+            if is_wrong_observation(record) {
                 ClauseEvaluation::Refused(ClauseRefusal::WrongObservation)
             } else {
                 coded(
@@ -391,7 +401,7 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
             failure: AdmissionFailure::Refused(record),
             ..
         } => {
-            if is_wrong_observation(&record) {
+            if is_wrong_observation(record) {
                 ClauseEvaluation::Refused(ClauseRefusal::WrongObservation)
             } else {
                 coded(
@@ -438,7 +448,9 @@ fn settle(disposition: ClauseDisposition) -> ClauseEvaluation {
                 coded(stage, category, code, "")
             }
         }
-        ClauseDisposition::UnknownLanguage { .. }
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }
         | ClauseDisposition::FrameViolation(_)

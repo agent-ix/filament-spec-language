@@ -250,13 +250,60 @@ fn receipt_binding_preserves_actual_source_outcome_and_model_truth() {
 }
 
 #[test]
+#[trace("FR-620-AC-17")]
+fn derived_global_conformance_requires_the_caller_invocation_before_running_items() {
+    let mut fixture = Fixture::new();
+    fixture.request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("invocation");
+
+    let outcome = analyze(
+        &fixture
+            .case
+            .json("missing-invocation.json", &fixture.request),
+    );
+    assert_eq!(
+        outcome.document["last_stage"],
+        Value::Null,
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["category"], "refusal",
+        "{}",
+        outcome.document
+    );
+    assert_eq!(
+        outcome.document["diagnostics"][0]["code"], "invalid-request",
+        "{}",
+        outcome.document
+    );
+    assert!(
+        outcome.document["diagnostics"][0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("caller-selected invocation DocumentRef"),
+        "{}",
+        outcome.document
+    );
+    assert!(
+        outcome.document["items"]
+            .as_array()
+            .is_none_or(Vec::is_empty),
+        "items must not run before invocation admission: {}",
+        outcome.document
+    );
+}
+
+#[test]
 #[trace(
     "FR-1046-AC-1",
     "FR-1046-AC-7",
     "FR-1046-AC-9",
-    "FR-1046-AC-12",
-    "FR-277"
+    "FR-1046-AC-12"
 )]
+
 fn a_deep_opaque_grant_uses_the_shared_arena_on_a_small_stack() {
     let mut fixture = Fixture::new();
     let prepare = |path: std::path::PathBuf| {

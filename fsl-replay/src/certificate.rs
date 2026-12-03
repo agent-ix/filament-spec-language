@@ -349,6 +349,7 @@ pub mod scc;
 pub mod simulation;
 pub mod smt;
 pub mod state_graph;
+pub mod subject;
 pub mod task_product;
 pub mod zone;
 pub mod zone_certificate;

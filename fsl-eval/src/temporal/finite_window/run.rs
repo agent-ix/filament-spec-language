@@ -3,6 +3,7 @@
 //! visits, charging the meter and reading the letters, then lift the formula
 //! over the possibility sets and classify the result.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::temporal::facts::ClauseFacts;
@@ -68,6 +69,7 @@ pub trait WindowCharge {
 /// Why a run stopped before it finished every activation.
 enum Stop {
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
     /// An `on each` guard that is undefined at a position.
     GuardUndefined(UndefinedEvaluation),
@@ -104,11 +106,17 @@ impl From<InternalFault> for Stop {
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::NativeConstruction(outcome) => {
+                Self::Refused(TemporalRefusal::NativeConstruction(outcome))
+            }
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),
+            LetterStop::Encoding(error) => Self::Refused(TemporalRefusal::Encoding(error)),
             LetterStop::Fault(internal) => Self::Refused(TemporalRefusal::Fault(internal)),
             // Every read of a letter goes through `Stop::at`, which knows
             // the position the refusal is returned at.
@@ -219,6 +227,7 @@ pub(super) enum Tail {
     GuardUndefined(UndefinedEvaluation),
     Undefined(UndefinedEvaluation, Option<FormulaNodeId>),
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     WindowLimit(WindowLimitReached),
 }
 
@@ -456,6 +465,7 @@ impl<'a, L: TemporalLetters> Run<'a, L> {
         let tail = match self.activations(&mut done) {
             Ok(()) => Tail::Done,
             Err(Stop::Incomplete(incomplete)) => Tail::Incomplete(incomplete),
+            Err(Stop::FamilyIncomplete(cause)) => Tail::FamilyIncomplete(cause),
             Err(Stop::WindowLimit(limit)) => Tail::WindowLimit(limit),
             Err(Stop::GuardUndefined(undefined)) => Tail::GuardUndefined(undefined),
             Err(Stop::Undefined(undefined, atom)) => Tail::Undefined(undefined, atom),
@@ -1387,6 +1397,11 @@ impl<L: TemporalLetters> Run<'_, L> {
                     Basis::Unavailable,
                     Vec::new(),
                 ),
+                Tail::FamilyIncomplete(cause) => (
+                    WindowVerdict::FamilyIncomplete(cause),
+                    Basis::Unavailable,
+                    Vec::new(),
+                ),
                 Tail::WindowLimit(limit) => (
                     WindowVerdict::WindowLimitReached(limit),
                     Basis::Unavailable,
@@ -1486,6 +1501,7 @@ impl<L: TemporalLetters> Run<'_, L> {
         };
         let assessment = match verdict {
             WindowVerdict::Incomplete(_)
+            | WindowVerdict::FamilyIncomplete(_)
             | WindowVerdict::WindowLimitReached(_)
             | WindowVerdict::ActivationIncomplete { .. } => Assessment::Failed,
             WindowVerdict::Holds

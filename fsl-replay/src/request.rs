@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-071 (ADR-013 O-26): the typed replay request.
 //!
-//! The request is exactly the O-25 packet's package reference, selection
-//! and replay-source members plus the FR-070 envelope's state environment,
-//! accounting limits and S1-to-S4 stage limits (ADR-013 O-26's "Public
-//! type" row) -- nothing else, and in particular no field, accessor or
+//! The request carries the O-25 packet's package reference, selection,
+//! replay-source members, and the independently selected function invocation
+//! references, plus the FR-070 envelope's state environment, accounting
+//! limits and S1-to-S4 stage limits (ADR-013 O-26's "Public type" row), and
+//! nothing else. In particular it has no field, accessor or
 //! constructor argument typed as a filesystem path, environment-variable
 //! name or search location: every recompilation input is reachable only by
 //! source lookup in [`ByteProvision`] (QC-1). This module performs no
 //! recompilation and no package recomputation -- that is #243's E9.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_exact::ScalarLimits;
 
@@ -18,10 +20,12 @@ use crate::bounds::{BoundExceeded, ReplayLimits};
 use crate::identity::{DeclaredDomain, DefinitionSourceRef, ProfileSelection, SourceRefWire};
 use crate::object_environment::ObjectEnvironmentRef;
 use crate::target::{
-    ReplayOverBinding, ReplayTarget, RequestTargetWire, TargetMember, TargetSelectionRefusal,
+    ModelSubjectTarget, ReplayOverBinding, ReplayTarget, ReplayTargetConversionRefusal,
+    RequestTargetWire, TargetMember, TargetSelectionRefusal,
 };
 use crate::witness::ReplaySource;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
+use fsl_foundation::witness::InvocationDocumentRef;
 use fsl_foundation::BackendId;
 use fsl_foundation::Code;
 use fsl_foundation::{AccountingSetting, Setting, SettingName};
@@ -65,6 +69,10 @@ pub(crate) const fn is_replay_wire_stage_setting(setting: Setting) -> bool {
             | Setting::ExportOutputBytes
             | Setting::ExportNodes
             | Setting::ExportWorkUnits
+            | Setting::ExportEvidenceMaxWallTime
+            | Setting::ExportEvidenceMaxMemory
+            | Setting::ExportEvidenceMaxOutput
+            | Setting::ExportEvidenceMaxArtifact
             | Setting::ExploreStates
             | Setting::ExploreTransitions
             | Setting::InspectMaxViewEntries
@@ -112,6 +120,10 @@ pub(crate) const REPLAY_WIRE_OMITTED_STAGE_LIMIT_NAMES: &[&str] = &[
     "export.output_bytes",
     "export.nodes",
     "export.work_units",
+    "export_evidence.max_wall_time",
+    "export_evidence.max_memory",
+    "export_evidence.max_output",
+    "export_evidence.max_artifact",
     "explore.states",
     "explore.transitions",
     "inspect.max_view_entries",
@@ -310,7 +322,7 @@ impl FromIterator<(Setting, u64)> for StageLimits {
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct ByteProvision {
     bytes: BTreeMap<(String, String), Vec<u8>>,
-    documents: Vec<Vec<u8>>,
+    documents: Vec<Arc<Vec<u8>>>,
 }
 
 /// FR-073-AC-2: never the entries' raw bytes -- only each entry's source and
@@ -339,7 +351,10 @@ impl ByteProvision {
         for (authority, identity, content) in entries {
             bytes.insert((authority, identity), content);
         }
-        let provision = Self { bytes, documents };
+        let provision = Self {
+            bytes,
+            documents: documents.into_iter().map(Arc::new).collect(),
+        };
         for (named_by, source) in named {
             if provision.get(source).is_none() {
                 return Err(ReplayRequestRefusal::IncompleteByteProvision {
@@ -363,7 +378,7 @@ impl ByteProvision {
     /// The domain package and state documents the provision carries, each
     /// identified by what it declares (QC-1).
     pub(crate) fn documents(&self) -> impl Iterator<Item = &[u8]> {
-        self.documents.iter().map(Vec::as_slice)
+        self.documents.iter().map(|bytes| bytes.as_slice())
     }
 
     /// The state documents among them, keyed by the reference each declares.
@@ -378,9 +393,13 @@ impl ByteProvision {
 
     /// The domain package documents among them: every document that is no
     /// state document.
-    pub(crate) fn package_documents(&self) -> impl Iterator<Item = &[u8]> {
+    pub(crate) fn package_documents(&self) -> impl Iterator<Item = Arc<Vec<u8>>> + '_ {
         self.documents()
-            .filter(|bytes| fsl_semantics::model::observation::document_reference(bytes).is_none())
+            .zip(&self.documents)
+            .filter(|(bytes, _)| {
+                fsl_semantics::model::observation::document_reference(bytes).is_none()
+            })
+            .map(|(_, bytes)| Arc::clone(bytes))
     }
 }
 
@@ -432,8 +451,11 @@ pub struct ReplayRequest {
     refinement_internals: Option<Vec<CheckedRefinementInternal>>,
     dependencies: Vec<DependencyEntry>,
     replay_target: Option<ReplayTarget>,
+    model_subject_target: Option<ModelSubjectTarget>,
     over: Option<ReplayOverBinding>,
     source: ReplaySource,
+    source_invocation: Option<InvocationDocumentRef>,
+    invocation: Option<InvocationDocumentRef>,
     /// The `validated-witness` certificate supplied with a hybrid replay.
     hybrid_certificate: Option<serde_json::Value>,
     profile_selections: Vec<ProfileSelection>,
@@ -519,6 +541,11 @@ impl ReplayRequest {
     pub fn replay_target(&self) -> Option<&ReplayTarget> {
         self.replay_target.as_ref()
     }
+
+    /// The typed internal model selector, absent for external FR-323 replay.
+    pub(crate) fn model_subject_target(&self) -> Option<&ModelSubjectTarget> {
+        self.model_subject_target.as_ref()
+    }
     /// The object selected for a temporal clause's `over` parameter, when
     /// this is an observed temporal replay request (FR-331).
     pub fn over(&self) -> Option<&ReplayOverBinding> {
@@ -582,6 +609,17 @@ impl ReplayRequest {
     pub fn declared_domains(&self) -> &[DeclaredDomain] {
         &self.declared_domains
     }
+    /// The invocation reference selected by the replay source. This remains
+    /// separate from the product request's selected invocation so source
+    /// metadata survives minimization and request round trips.
+    pub fn source_invocation(&self) -> Option<&InvocationDocumentRef> {
+        self.source_invocation.as_ref()
+    }
+    /// The exact function invocation document selected by the product replay
+    /// request. Decode requires it to equal the source-selected reference.
+    pub fn invocation(&self) -> Option<&InvocationDocumentRef> {
+        self.invocation.as_ref()
+    }
     /// The source-keyed byte provision. The only way to reach a
     /// recompilation input's bytes (FR-071-AC-2).
     pub fn byte_provision(&self) -> &ByteProvision {
@@ -634,6 +672,14 @@ pub struct ReplayRequestWire {
     /// The replay source: a witness transcript, canonical inputs, or a typed
     /// observed-temporal or hybrid counterexample (FR-331).
     pub source: ReplaySource,
+    /// The exact function invocation document selected by the replay request
+    /// (FSpec FR-323). It is required for every function target, including
+    /// ClaimFree, and forbidden for other target kinds.
+    pub invocation: Option<InvocationDocumentRef>,
+    /// The independently selected invocation identity carried by a
+    /// Witness/Input source; it must equal `invocation`. ClaimFree has no
+    /// source invocation member.
+    pub source_invocation: Option<InvocationDocumentRef>,
     /// The `validated-witness` certificate accompanying a hybrid replay (FSpec
     /// FR-652); a request of another source refuses it at `/replay/certificate`.
     pub certificate: Option<serde_json::Value>,
@@ -788,9 +834,40 @@ pub enum ReplayRequestRefusal {
         /// The supplied target member, when present.
         member: Option<TargetMember>,
     },
+    /// Function replay must carry matching, well-formed source and request
+    /// invocation document identities; other targets carry neither.
+    #[error("invalid_runtime_input/{cause} at {pointer}: function replay invocation identity is refused", cause = .cause.as_str())]
+    InvocationIdentity {
+        /// The exact member whose presence or value is refused.
+        pointer: &'static str,
+        /// The request member refusal category.
+        cause: InvocationIdentityCause,
+    },
     /// The encoded request exceeds the configured reader bound.
     #[error(transparent)]
     BoundExceeded(#[from] BoundExceeded),
+}
+
+/// Why a function invocation identity member is refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum InvocationIdentityCause {
+    /// A required invocation reference is absent.
+    Missing,
+    /// A reference is malformed or conflicts with the other selection.
+    Invalid,
+    /// A non-function target carries an invocation reference.
+    Unknown,
+}
+
+impl InvocationIdentityCause {
+    /// The stable catalog cause.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Missing => "missing-member",
+            Self::Invalid => "invalid-value",
+            Self::Unknown => "unknown-member",
+        }
+    }
 }
 
 /// A structural field condition in a raw replay package descriptor.
@@ -875,7 +952,7 @@ fn decode_target(wire: RequestTargetWire) -> Result<ReplayTarget, ReplayRequestR
                 owner,
                 occurrence_key: Some(key),
             },
-            other @ ReplayTarget::FrameOperation(_) => other,
+            other @ (ReplayTarget::FrameOperation(_) | ReplayTarget::ModelSubject(_)) => other,
         });
     }
     if arguments {
@@ -908,6 +985,7 @@ impl ReplayRequestRefusal {
             | Self::UnexpectedCertificate
             | Self::InvalidCertificateType
             | Self::UnexpectedModelGraphTarget { .. } => Code::InvalidRuntimeInput,
+            Self::InvocationIdentity { .. } => Code::InvalidRuntimeInput,
             Self::BoundExceeded(_) => Code::StageLimitExceeded,
         }
     }
@@ -927,6 +1005,7 @@ impl ReplayRequestRefusal {
             | Self::UnexpectedModelGraphTarget { .. } => Some("unknown-member"),
             Self::InvalidCertificateType => Some("invalid-value"),
             Self::IncompleteByteProvision { .. } => Some("missing-selection"),
+            Self::InvocationIdentity { cause, .. } => Some(cause.as_str()),
             _ => None,
         }
     }
@@ -950,6 +1029,7 @@ impl ReplayRequestRefusal {
             Self::UnexpectedModelGraphTarget { member } => {
                 Some(member.map_or("/replay", TargetMember::pointer))
             }
+            Self::InvocationIdentity { pointer, .. } => Some(pointer),
             _ => None,
         }
     }
@@ -960,6 +1040,7 @@ impl ReplayRequestRefusal {
 /// byte-provision entries' actual raw bytes among them -- never a
 /// caller-declared number a request could understate to launder an
 /// oversized byte provision past the bound (B3).
+#[implements("FR-071-AC-7")]
 fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
     let mut bytes = 0usize;
     let mut add = |length| bytes = bytes.saturating_add(length);
@@ -1011,6 +1092,15 @@ fn measured_encoded_bytes(wire: &ReplayRequestWire) -> usize {
     for declared in &wire.declared_domains {
         add(crate::witness::finite_bound_bytes(declared.bound()));
     }
+    for reference in [&wire.source_invocation, &wire.invocation]
+        .into_iter()
+        .flatten()
+    {
+        add(reference.authority.len());
+        add(reference.identity.len());
+        add(reference.revision_namespace.len());
+        add(reference.revision.len());
+    }
     add(wire.source.measured_bytes());
     if let Some(environment) = &wire.object_environment {
         let labels = environment.identity();
@@ -1052,11 +1142,51 @@ impl ReplayRequest {
         Self::decode_with(wire, limits, Provision::Documents)
     }
 
+    /// Decode the shared request members for an internal typed model replay.
+    /// This path is constructed in process and never decodes FR-323 JSON.
+    #[implements("FR-071-AC-34")]
+    pub(crate) fn decode_model_subject(
+        wire: ReplayRequestWire,
+        target: ModelSubjectTarget,
+        limits: ReplayLimits,
+        package_route: bool,
+    ) -> Result<Self, ReplayRequestRefusal> {
+        let expected_model =
+            fsl_package::ModelIdentity::new(target.model_root().package().to_owned());
+        if wire.obligation_identity.node() != target.model_root()
+            || wire.obligation_identity.model() != Some(&expected_model)
+            || wire.obligation_identity.ordinal() != 0
+        {
+            return Err(ReplayRequestRefusal::MissingReplayTarget);
+        }
+        Self::decode_with_target(
+            wire,
+            limits,
+            if package_route {
+                Provision::Documents
+            } else {
+                Provision::Sources
+            },
+            Some(target),
+        )
+    }
+
     #[ix_trace_rs::string_edge]
+    #[implements("FR-071-AC-33")]
     fn decode_with(
+        wire: ReplayRequestWire,
+        limits: ReplayLimits,
+        provision: Provision,
+    ) -> Result<Self, ReplayRequestRefusal> {
+        Self::decode_with_target(wire, limits, provision, None)
+    }
+
+    #[implements("FR-071-AC-33", "FR-071-AC-34")]
+    fn decode_with_target(
         mut wire: ReplayRequestWire,
         limits: ReplayLimits,
         provision: Provision,
+        model_subject_target: Option<ModelSubjectTarget>,
     ) -> Result<Self, ReplayRequestRefusal> {
         let encoded_input_bytes = measured_encoded_bytes(&wire);
         BoundExceeded::check(encoded_input_bytes, limits)?;
@@ -1073,7 +1203,18 @@ impl ReplayRequest {
             }
         }
         // FSpec FR-323 decode rule 1: before any byte-provision rule.
-        let (replay_target, over) = if matches!(
+        let (replay_target, over) = if model_subject_target.is_some() {
+            if wire.replay_target != RequestTargetWire::default()
+                || wire.invocation.is_some()
+                || wire.source_invocation.is_some()
+                || !matches!(&wire.source, ReplaySource::ModelTrace)
+            {
+                return Err(ReplayRequestRefusal::MissingReplayTarget);
+            }
+            (None, None)
+        } else if matches!(&wire.source, ReplaySource::ModelTrace) {
+            return Err(ReplayRequestRefusal::MissingReplayTarget);
+        } else if matches!(
             wire.source,
             ReplaySource::ModelGraph(_) | ReplaySource::ProtocolAnalysis(_)
         ) {
@@ -1112,6 +1253,70 @@ impl ReplayRequest {
             }
             (Some(replay_target), over)
         };
+        let function_target = replay_target
+            .as_ref()
+            .is_some_and(|target| target.member() == TargetMember::Function);
+        let source_selects_invocation = matches!(
+            &wire.source,
+            ReplaySource::Witness(_) | ReplaySource::Input(_)
+        );
+        if function_target {
+            if source_selects_invocation {
+                let Some(source) = wire.source_invocation.as_ref() else {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/source/invocation",
+                        cause: InvocationIdentityCause::Missing,
+                    });
+                };
+                if !source.is_named() {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/source/invocation",
+                        cause: InvocationIdentityCause::Invalid,
+                    });
+                }
+                let Some(request) = wire.invocation.as_ref() else {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/invocation",
+                        cause: InvocationIdentityCause::Missing,
+                    });
+                };
+                if !request.is_named() || request != source {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/invocation",
+                        cause: InvocationIdentityCause::Invalid,
+                    });
+                }
+            } else {
+                if wire.source_invocation.is_some() {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/source/invocation",
+                        cause: InvocationIdentityCause::Unknown,
+                    });
+                }
+                let Some(request) = wire.invocation.as_ref() else {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/invocation",
+                        cause: InvocationIdentityCause::Missing,
+                    });
+                };
+                if !request.is_named() {
+                    return Err(ReplayRequestRefusal::InvocationIdentity {
+                        pointer: "/replay/invocation",
+                        cause: InvocationIdentityCause::Invalid,
+                    });
+                }
+            }
+        } else if wire.source_invocation.is_some() {
+            return Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/source/invocation",
+                cause: InvocationIdentityCause::Unknown,
+            });
+        } else if wire.invocation.is_some() {
+            return Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Unknown,
+            });
+        }
         for selection in &wire.profile_selections {
             if !KNOWN_SEMANTIC_PROFILES.contains(&selection.profile()) {
                 return Err(ReplayRequestRefusal::UnknownSemanticProfile {
@@ -1191,8 +1396,11 @@ impl ReplayRequest {
             refinement_internals,
             dependencies,
             replay_target,
+            model_subject_target,
             over,
             source: wire.source,
+            source_invocation: wire.source_invocation,
+            invocation: wire.invocation,
             hybrid_certificate: wire.certificate,
             profile_selections: wire.profile_selections,
             obligation_identity: wire.obligation_identity.clone(),
@@ -1211,13 +1419,22 @@ impl ReplayRequest {
     /// This request's members, in wire-packet shape, for round-tripping
     /// through [`Self::decode`] (FR-071-AC-1's construct -> serialize ->
     /// read round trip).
-    pub fn to_wire(&self) -> ReplayRequestWire {
-        let mut replay_target: RequestTargetWire = self
-            .replay_target
-            .clone()
-            .map_or_else(RequestTargetWire::default, Into::into);
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ReplayTargetConversionRefusal::ModelSubject`] for an
+    /// internal typed model request, which has no FR-323 wire target.
+    #[implements("FR-071-AC-1", "FR-071-AC-34")]
+    pub fn to_wire(&self) -> Result<ReplayRequestWire, ReplayTargetConversionRefusal> {
+        if self.model_subject_target.is_some() {
+            return Err(ReplayTargetConversionRefusal::ModelSubject);
+        }
+        let mut replay_target = match self.replay_target.clone() {
+            Some(target) => RequestTargetWire::try_from(target)?,
+            None => RequestTargetWire::default(),
+        };
         replay_target.over = self.over.clone();
-        ReplayRequestWire {
+        Ok(ReplayRequestWire {
             package: self.package.clone(),
             profile_selections: self.profile_selections.clone(),
             dependencies: self
@@ -1235,6 +1452,8 @@ impl ReplayRequest {
                 .collect(),
             replay_target,
             source: self.source.clone(),
+            invocation: self.invocation.clone(),
+            source_invocation: self.source_invocation.clone(),
             certificate: self.hybrid_certificate.clone(),
             obligation_identity: self.obligation_identity.clone(),
             backend: self.backend.as_str().to_owned(),
@@ -1244,7 +1463,12 @@ impl ReplayRequest {
             supplied_limits: Some(self.supplied_limits),
             object_environment: self.object_environment.clone(),
             declared_domains: self.declared_domains.clone(),
-            documents: self.byte_provision.documents.clone(),
+            documents: self
+                .byte_provision
+                .documents
+                .iter()
+                .map(|bytes| bytes.as_ref().clone())
+                .collect(),
             byte_provision: self
                 .byte_provision
                 .bytes
@@ -1253,7 +1477,7 @@ impl ReplayRequest {
                     (authority.clone(), identity.clone(), bytes.clone())
                 })
                 .collect(),
-        }
+        })
     }
 }
 
@@ -1318,6 +1542,23 @@ mod tests {
         vec![fill; len]
     }
 
+    #[trace("NFR-141-AC-5")]
+    #[test]
+    fn package_documents_share_byte_provision_storage() {
+        let provision = ByteProvision::admit(
+            Vec::new(),
+            vec![b"{}".to_vec()],
+            std::iter::empty::<(String, &DefinitionSourceRef)>(),
+        )
+        .expect("a provision with no required source entries admits");
+
+        let package = provision
+            .package_documents()
+            .next()
+            .expect("a non-state document is a package document");
+        assert!(Arc::ptr_eq(&package, &provision.documents[0]));
+    }
+
     fn wire(stage_seed: u64) -> ReplayRequestWire {
         let source_bytes = source_bytes(0xAB, 64);
         ReplayRequestWire {
@@ -1348,6 +1589,8 @@ mod tests {
                 .expect("a fixture key"),
                 value: crate::witness::WitnessValue::Integer(42),
             }]),
+            invocation: Some(crate::test_invocation_ref()),
+            source_invocation: Some(crate::test_invocation_ref()),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(1), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
@@ -1359,6 +1602,118 @@ mod tests {
             byte_provision: vec![("registry".to_owned(), "pkg-a".to_owned(), source_bytes)],
             documents: vec![],
         }
+    }
+
+    #[trace("FR-071-AC-33", "FSpec-FR-323-AC-50")]
+    #[test]
+    fn function_source_and_request_invocation_references_must_match() {
+        let valid = ReplayRequest::decode(wire(1), crate::ReplayLimits::default())
+            .expect("a function request with the source-selected invocation identity decodes");
+        assert_eq!(valid.invocation(), Some(&crate::test_invocation_ref()));
+        assert_eq!(
+            valid.source_invocation(),
+            Some(&crate::test_invocation_ref())
+        );
+        let round_trip = valid.to_wire().expect("external request target converts");
+        assert_eq!(round_trip.invocation, Some(crate::test_invocation_ref()));
+        assert_eq!(
+            round_trip.source_invocation,
+            Some(crate::test_invocation_ref())
+        );
+
+        let mut missing_source = wire(1);
+        missing_source.source_invocation = None;
+        assert!(matches!(
+            ReplayRequest::decode(missing_source, crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/source/invocation",
+                cause: InvocationIdentityCause::Missing,
+            })
+        ));
+
+        let mut missing_request = wire(1);
+        missing_request.invocation = None;
+        assert!(matches!(
+            ReplayRequest::decode(missing_request, crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Missing,
+            })
+        ));
+
+        let mut malformed = wire(1);
+        malformed
+            .invocation
+            .as_mut()
+            .expect("function identity")
+            .revision_namespace
+            .clear();
+        assert!(matches!(
+            ReplayRequest::decode(malformed, crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Invalid,
+            })
+        ));
+
+        let mut malformed_source = wire(1);
+        malformed_source
+            .source_invocation
+            .as_mut()
+            .expect("source identity")
+            .revision_namespace
+            .clear();
+        assert!(matches!(
+            ReplayRequest::decode(malformed_source, crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/source/invocation",
+                cause: InvocationIdentityCause::Invalid,
+            })
+        ));
+
+        let mut substituted = wire(1);
+        substituted.invocation.as_mut().unwrap().revision = "other".to_owned();
+        assert!(matches!(
+            ReplayRequest::decode(substituted, crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Invalid,
+            })
+        ));
+
+        let mut non_function = wire(1);
+        non_function.replay_target = RequestTargetWire::frame_operation(frame_target());
+        non_function.invocation = None;
+        non_function.source_invocation = None;
+        assert!(
+            ReplayRequest::decode(non_function.clone(), crate::ReplayLimits::default()).is_ok()
+        );
+
+        let mut non_function_product_invocation = wire(1);
+        non_function_product_invocation.replay_target =
+            RequestTargetWire::frame_operation(frame_target());
+        non_function_product_invocation.source_invocation = None;
+        non_function_product_invocation.invocation = Some(crate::test_invocation_ref());
+        assert!(matches!(
+            ReplayRequest::decode(
+                non_function_product_invocation,
+                crate::ReplayLimits::default()
+            ),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/invocation",
+                cause: InvocationIdentityCause::Unknown,
+            })
+        ));
+
+        non_function.invocation = Some(crate::test_invocation_ref());
+        non_function.source_invocation = Some(crate::test_invocation_ref());
+        assert!(matches!(
+            ReplayRequest::decode(non_function, crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::InvocationIdentity {
+                pointer: "/replay/source/invocation",
+                cause: InvocationIdentityCause::Unknown,
+            })
+        ));
     }
 
     /// FR-071-AC-1 (TC-185): the request carries exactly the O-26 members
@@ -1382,8 +1737,11 @@ mod tests {
             )]
         );
 
-        let round_tripped =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let round_tripped = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(request, round_tripped);
         assert_eq!(
             round_tripped.profile_selections(),
@@ -1495,7 +1853,7 @@ mod tests {
             .map(|entry| entry.identity().as_str())
             .collect();
         assert_eq!(identities, ["test/b", "test/a"]);
-        let wire = request.to_wire();
+        let wire = request.to_wire().expect("external request target converts");
         assert_eq!(
             wire.dependencies,
             entries
@@ -1762,8 +2120,11 @@ mod tests {
             panic!("the wire's target is a function");
         };
         assert_eq!(function.segments().len(), 2);
-        let round_tripped =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let round_tripped = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(round_tripped.replay_target(), request.replay_target());
     }
 
@@ -1784,8 +2145,11 @@ mod tests {
         let target = request.replay_target().unwrap();
         assert_eq!(target.function_owner(), Some(&owner));
         assert_eq!(target.as_function(), Some(&function));
-        let again =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let again = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(again.replay_target(), request.replay_target());
         assert_eq!(
             again.replay_target().and_then(ReplayTarget::function_owner),
@@ -1842,11 +2206,16 @@ mod tests {
         };
         let mut wire = wire(1);
         wire.replay_target = RequestTargetWire::state_clause_over(clause_name(), binding.clone());
+        wire.invocation = None;
+        wire.source_invocation = None;
         let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.over(), Some(&binding));
 
-        let round_tripped =
-            ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+        let round_tripped = ReplayRequest::decode(
+            request.to_wire().expect("external request target converts"),
+            crate::ReplayLimits::default(),
+        )
+        .unwrap();
         assert_eq!(round_tripped.over(), Some(&binding));
     }
 
@@ -1886,10 +2255,7 @@ mod tests {
             wire(1).accounting_limits,
             Vec::new(),
             fsl_foundation::BackendId::new("test-backend".to_owned()),
-            crate::GraphEvidence::Witness {
-                paths: Vec::new(),
-                over: Vec::new(),
-            },
+            Vec::new(),
         )))
     }
 
@@ -1912,11 +2278,21 @@ mod tests {
         ];
         for target in targets {
             let mut wire = wire(1);
-            wire.replay_target = target.clone().into();
+            if target.member() != TargetMember::Function {
+                wire.invocation = None;
+                wire.source_invocation = None;
+            }
+            wire.replay_target = target
+                .clone()
+                .try_into()
+                .expect("the fixture replay target is external");
             let request = ReplayRequest::decode(wire, crate::ReplayLimits::default()).unwrap();
             assert_eq!(request.replay_target(), Some(&target));
-            let again =
-                ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+            let again = ReplayRequest::decode(
+                request.to_wire().expect("external request target converts"),
+                crate::ReplayLimits::default(),
+            )
+            .unwrap();
             assert_eq!(again.replay_target(), Some(&target));
         }
     }
@@ -1949,8 +2325,11 @@ mod tests {
                     .and_then(ReplayTarget::occurrence_key),
                 Some(&key)
             );
-            let again =
-                ReplayRequest::decode(request.to_wire(), crate::ReplayLimits::default()).unwrap();
+            let again = ReplayRequest::decode(
+                request.to_wire().expect("external request target converts"),
+                crate::ReplayLimits::default(),
+            )
+            .unwrap();
             assert_eq!(
                 again.replay_target().and_then(ReplayTarget::occurrence_key),
                 Some(&key)
@@ -1965,6 +2344,8 @@ mod tests {
         let mut request_wire = wire(1);
         request_wire.replay_target = RequestTargetWire::default();
         request_wire.source = model_graph_source();
+        request_wire.invocation = None;
+        request_wire.source_invocation = None;
         let request = ReplayRequest::decode(request_wire, crate::ReplayLimits::default()).unwrap();
         assert_eq!(request.replay_target(), None);
         assert!(matches!(request.source(), ReplaySource::ModelGraph(_)));
@@ -1980,6 +2361,8 @@ mod tests {
 
         let mut ordinary_without_target = wire(1);
         ordinary_without_target.replay_target = RequestTargetWire::default();
+        ordinary_without_target.invocation = None;
+        ordinary_without_target.source_invocation = None;
         assert_eq!(
             ReplayRequest::decode(ordinary_without_target, crate::ReplayLimits::default())
                 .unwrap_err(),
@@ -2213,6 +2596,108 @@ mod tests {
             ReplaySource::ModelGraph(_) => panic!("expected the Input arm"),
             ReplaySource::ProtocolAnalysis(_) => panic!("expected the Input arm"),
             ReplaySource::Hybrid(_) => panic!("expected the Input arm"),
+            ReplaySource::ModelTrace => panic!("expected the Input arm"),
         }
+    }
+
+    /// FSpec TC-523's direct typed route preserves the actual model-owned
+    /// obligation and occurrence; the external decoder still requires FR-323.
+    #[trace("FSpec-TC-523", "FR-071-AC-34", "FR-128-AC-19")]
+    #[test]
+    fn typed_model_subject_preserves_identity_and_rejects_wire_targets() {
+        let root = filament_exact::NodeKey::new(
+            "test/counter",
+            vec![
+                filament_exact::PathSegment::Text("model".to_owned()),
+                filament_exact::PathSegment::Text("model_root".to_owned()),
+            ],
+            0,
+        )
+        .expect("a model root");
+        let occurrence = OccurrenceKeyForTest::new(
+            root.clone(),
+            filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
+        );
+        let target = ModelSubjectTarget::from_occurrence(&occurrence)
+            .expect("generated model root occurrence selects a model subject");
+        let identity = ObligationIdentity::new(
+            root.clone(),
+            Some(fsl_package::ModelIdentity::new("test/counter")),
+            0,
+        );
+        let mut request_wire = wire(1);
+        request_wire.replay_target = RequestTargetWire::default();
+        request_wire.source = ReplaySource::ModelTrace;
+        request_wire.invocation = None;
+        request_wire.source_invocation = None;
+        request_wire.obligation_identity = identity.clone();
+
+        assert_eq!(
+            ReplayRequest::decode(request_wire.clone(), crate::ReplayLimits::default()),
+            Err(ReplayRequestRefusal::MissingReplayTarget),
+            "external FR-323 decoding must not accept the internal source"
+        );
+        let request = ReplayRequest::decode_model_subject(
+            request_wire,
+            target.clone(),
+            crate::ReplayLimits::default(),
+            false,
+        )
+        .expect("the typed internal request accepts no FR-323 target");
+        assert_eq!(request.model_subject_target(), Some(&target));
+        assert_eq!(request.obligation_identity(), identity);
+        assert!(matches!(
+            request.to_wire(),
+            Err(ReplayTargetConversionRefusal::ModelSubject)
+        ));
+
+        let mut packet = crate::WitnessPacket::<crate::NoPayload>::default();
+        packet.obligation_identity = Some(identity.clone());
+        packet.occurrence_key = Some(occurrence.clone());
+        packet.clause_node = Some(root);
+        packet.profile_selections = Some(Vec::new());
+        packet.source = Some(crate::EnvelopeSource::ModelTrace);
+        packet.trace_position = Some(None);
+        packet.backend = Some("en-1".to_owned());
+        packet.run_limits = Some(ScalarLimits {
+            integer_bits: 0,
+            decimal_digits: 0,
+            scale_expansion: 0,
+            text_input_bytes: 0,
+            text_scalars: 0,
+            normalized_scalars: 0,
+            unit_edges: 0,
+            value_occurrences: 0,
+            work_units: 0,
+            result_units: 0,
+        });
+        packet.declared_domains = Some(Vec::new());
+        packet.family_payload = Some(crate::NoPayload);
+        let envelope = crate::WitnessEnvelope::reconstruct_model_subject(
+            packet,
+            crate::ReplayLimits::default(),
+            target.clone(),
+        )
+        .expect("the typed model envelope has no FR-323 target");
+        assert_eq!(envelope.obligation_identity(), identity);
+        assert_eq!(envelope.occurrence_key(), &occurrence);
+        assert_eq!(envelope.model_subject_target(), Some(&target));
+        assert!(matches!(
+            envelope.replay_target(),
+            ReplayTarget::ModelSubject(actual) if actual == &target
+        ));
+        let (packet, packet_target) = envelope
+            .to_model_subject_packet()
+            .expect("typed model packet retains its selector");
+        assert_eq!(packet_target, target);
+        let round_trip = crate::WitnessEnvelope::reconstruct_model_subject(
+            packet,
+            crate::ReplayLimits::default(),
+            packet_target,
+        )
+        .expect("the typed packet round-trips with its selector");
+        assert_eq!(round_trip.obligation_identity(), identity);
+        assert_eq!(round_trip.occurrence_key(), &occurrence);
+        assert_eq!(round_trip.model_subject_target(), Some(&target));
     }
 }

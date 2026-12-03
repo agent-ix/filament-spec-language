@@ -25,6 +25,9 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
+use fsl_foundation::walk::drop_children;
+use ix_trace_rs::implements;
+
 use super::ledger::ObservedPosition;
 
 type Link = Option<Arc<Node>>;
@@ -34,6 +37,21 @@ struct Node {
     priority: u64,
     left: Link,
     right: Link,
+}
+
+impl Drop for Node {
+    /// A long path of nodes no other view shares drops from a heap stack;
+    /// a shared subtree only loses this reference.
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |node, out| {
+            for link in [node.left.take(), node.right.take()] {
+                if let Some(Ok(child)) = link.map(Arc::try_unwrap) {
+                    out.push(child);
+                }
+            }
+        });
+    }
 }
 
 /// The covered positions of one ledger binding (FR-502): an append-only
@@ -64,55 +82,85 @@ fn node(position: ObservedPosition, priority: u64, left: Link, right: Link) -> A
     })
 }
 
-/// The positions of `link` keyed below `at` and above it; `at`'s key is not
-/// held.
-fn split(link: Option<&Arc<Node>>, at: &ObservedPosition) -> (Link, Link) {
-    let Some(held) = link else {
-        return (None, None);
-    };
-    if key(&held.position) < key(at) {
-        let (below, above) = split(held.right.as_ref(), at);
-        let kept = node(
+/// Which link of a node a walk down the treap followed.
+#[derive(Clone, Copy)]
+enum Side {
+    Left,
+    Right,
+}
+
+/// A copy of `held` with the link on `side` replaced by `link` and the
+/// other link shared.
+fn relinked(held: &Node, side: Side, link: Link) -> Arc<Node> {
+    match side {
+        Side::Left => node(
+            held.position.clone(),
+            held.priority,
+            link,
+            held.right.clone(),
+        ),
+        Side::Right => node(
             held.position.clone(),
             held.priority,
             held.left.clone(),
-            below,
-        );
-        (Some(kept), above)
-    } else {
-        let (below, above) = split(held.left.as_ref(), at);
-        let kept = node(
-            held.position.clone(),
-            held.priority,
-            above,
-            held.right.clone(),
-        );
-        (below, Some(kept))
+            link,
+        ),
     }
 }
 
-/// `link` with `position`, which it does not hold, copying only the path to
-/// it.
-fn insert(link: Option<&Arc<Node>>, position: ObservedPosition, priority: u64) -> Arc<Node> {
-    match link {
-        None => node(position, priority, None, None),
-        Some(held) if priority > held.priority => {
-            let (left, right) = split(Some(held), &position);
-            node(position, priority, left, right)
+/// The positions of `link` keyed below `at` and above it; `at`'s key is not
+/// held. The walk down records the path, and the copies are built on the way
+/// back up, deepest first, on a heap stack.
+fn split(mut link: Option<&Arc<Node>>, at: &ObservedPosition) -> (Link, Link) {
+    let mut path = Vec::new();
+    while let Some(held) = link {
+        if key(&held.position) < key(at) {
+            path.push((held, Side::Right));
+            link = held.right.as_ref();
+        } else {
+            path.push((held, Side::Left));
+            link = held.left.as_ref();
         }
-        Some(held) if key(&position) < key(&held.position) => node(
-            held.position.clone(),
-            held.priority,
-            Some(insert(held.left.as_ref(), position, priority)),
-            held.right.clone(),
-        ),
-        Some(held) => node(
-            held.position.clone(),
-            held.priority,
-            held.left.clone(),
-            Some(insert(held.right.as_ref(), position, priority)),
-        ),
     }
+    let (mut below, mut above) = (None, None);
+    while let Some((held, side)) = path.pop() {
+        match side {
+            // `held` sorts below `at`: it keeps its left subtree and takes
+            // the lower part of its right one.
+            Side::Right => below = Some(relinked(held, Side::Right, below)),
+            // `held` sorts above `at`: it keeps its right subtree and takes
+            // the upper part of its left one.
+            Side::Left => above = Some(relinked(held, Side::Left, above)),
+        }
+    }
+    (below, above)
+}
+
+/// `link` with `position`, which it does not hold, copying only the path to
+/// it. The path is recorded on the way down and copied on the way up.
+fn insert(mut link: Option<&Arc<Node>>, position: ObservedPosition, priority: u64) -> Arc<Node> {
+    let mut path = Vec::new();
+    let mut inserted = loop {
+        match link {
+            None => break node(position, priority, None, None),
+            Some(held) if priority > held.priority => {
+                let (left, right) = split(Some(held), &position);
+                break node(position, priority, left, right);
+            }
+            Some(held) if key(&position) < key(&held.position) => {
+                path.push((held, Side::Left));
+                link = held.left.as_ref();
+            }
+            Some(held) => {
+                path.push((held, Side::Right));
+                link = held.right.as_ref();
+            }
+        }
+    };
+    while let Some((held, side)) = path.pop() {
+        inserted = relinked(held, side, Some(inserted));
+    }
+    inserted
 }
 
 impl CoveredList {
@@ -302,5 +350,208 @@ mod tests {
         assert_eq!(rebuilt, list);
         assert!(!rebuilt.shares(&list));
         assert!(list.clone().shares(&list));
+    }
+
+    const DEPTH: usize = 100_000;
+
+    fn on_small_stack(run: impl FnOnce() + Send + 'static) {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(run)
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack");
+    }
+
+    /// A treap whose shape is one right spine of `DEPTH` nodes: keys ascend
+    /// down the spine and priorities fall, so it is a valid treap. Built
+    /// from `Node` directly, deepest first, with no recursion.
+    fn right_spine() -> CoveredList {
+        let mut root = None;
+        for index in (0..DEPTH).rev() {
+            let priority = u64::try_from(DEPTH - index).expect("fits") + 1;
+            root = Some(node(at(&format!("p{index:06}"), 0), priority, None, root));
+        }
+        CoveredList { root, len: DEPTH }
+    }
+
+    /// TC-902: inserting at the bottom of a 100,000-deep path and splitting
+    /// along it copy the path from a heap stack on a 512 KiB stack, and the
+    /// copies and the original drop there too.
+    #[trace("FR-820-AC-1", "TC-902")]
+    #[test]
+    fn deep_insert_and_split_run_on_a_small_stack() {
+        on_small_stack(|| {
+            let list = right_spine();
+            let last = at("q", 0);
+            let deeper = insert(list.root.as_ref(), last.clone(), 0);
+            let grown = CoveredList {
+                root: Some(deeper),
+                len: DEPTH + 1,
+            };
+            assert!(grown.contains(&last));
+            assert!(!list.contains(&last));
+            assert_eq!(grown.iter().count(), DEPTH + 1);
+            assert_eq!(grown.iter().last(), Some(&last));
+
+            let (below, above) = split(list.root.as_ref(), &at("p050000", 0));
+            let below = CoveredList {
+                root: below,
+                len: 50_000,
+            };
+            let above = CoveredList {
+                root: above,
+                len: 50_000,
+            };
+            assert_eq!(below.iter().count(), 50_000);
+            assert_eq!(above.iter().count(), 50_000);
+            assert!(below
+                .iter()
+                .all(|position| position.identity.as_str() < "p050000"));
+            assert!(above
+                .iter()
+                .all(|position| position.identity.as_str() >= "p050000"));
+            drop((list, grown, below, above));
+        });
+    }
+
+    /// TC-902, FR-356-AC-8: a 1,000,000-node path drops from a heap stack on
+    /// a 512 KiB stack, and a subtree another view still holds survives the
+    /// drop of the view that shared it.
+    #[trace("FR-356-AC-8", "TC-902")]
+    #[test]
+    fn deep_path_drops_on_a_small_stack_and_shared_subtrees_survive() {
+        on_small_stack(|| {
+            let mut root = None;
+            for index in 0..1_000_000_u64 {
+                root = Some(node(at("p", index), index, root, None));
+            }
+            let shared = root.as_ref().and_then(|top| top.left.clone());
+            drop(root);
+            let shared = shared.expect("the path has a second node");
+            assert_eq!(shared.position.stamp, 999_998);
+            drop(shared);
+        });
+    }
+
+    /// The recursive [`split`] body replaced, kept as its oracle.
+    fn split_recursive(link: Option<&Arc<Node>>, at: &ObservedPosition) -> (Link, Link) {
+        let Some(held) = link else {
+            return (None, None);
+        };
+        if key(&held.position) < key(at) {
+            let (below, above) = split_recursive(held.right.as_ref(), at);
+            let kept = node(
+                held.position.clone(),
+                held.priority,
+                held.left.clone(),
+                below,
+            );
+            (Some(kept), above)
+        } else {
+            let (below, above) = split_recursive(held.left.as_ref(), at);
+            let kept = node(
+                held.position.clone(),
+                held.priority,
+                above,
+                held.right.clone(),
+            );
+            (below, Some(kept))
+        }
+    }
+
+    /// The recursive [`insert`] body replaced, kept as its oracle.
+    fn insert_recursive(
+        link: Option<&Arc<Node>>,
+        position: ObservedPosition,
+        priority: u64,
+    ) -> Arc<Node> {
+        match link {
+            None => node(position, priority, None, None),
+            Some(held) if priority > held.priority => {
+                let (left, right) = split_recursive(Some(held), &position);
+                node(position, priority, left, right)
+            }
+            Some(held) if key(&position) < key(&held.position) => node(
+                held.position.clone(),
+                held.priority,
+                Some(insert_recursive(held.left.as_ref(), position, priority)),
+                held.right.clone(),
+            ),
+            Some(held) => node(
+                held.position.clone(),
+                held.priority,
+                held.left.clone(),
+                Some(insert_recursive(held.right.as_ref(), position, priority)),
+            ),
+        }
+    }
+
+    /// A small treap's whole shape, keys and priorities as text.
+    fn shape(link: Option<&Arc<Node>>) -> String {
+        match link {
+            None => "-".to_owned(),
+            Some(held) => format!(
+                "({} {}:{}/{} {})",
+                shape(held.left.as_ref()),
+                held.position.identity,
+                held.position.stamp,
+                held.priority,
+                shape(held.right.as_ref())
+            ),
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    /// Inserting and splitting on the heap stack build the same treaps as
+    /// the recursive bodies: the same shape, keys and priorities after each
+    /// insert of a random sequence (priorities hashed, as the set draws
+    /// them, or random), and the same two halves when it is split at a
+    /// random key, held or not.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn insert_and_split_match_the_recursive_bodies() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut splits = 0;
+        for round in 0..400 {
+            let (mut walked, mut expected): (Link, Link) = (None, None);
+            let mut held = BTreeSet::new();
+            for _ in 0..1 + rng.below(40) {
+                let position = at(&format!("p{}", rng.below(30)), rng.below(3));
+                if !held.insert((position.identity.clone(), position.stamp)) {
+                    continue;
+                }
+                let priority = if round % 2 == 0 {
+                    priority_of(&position)
+                } else {
+                    rng.below(50)
+                };
+                walked = Some(insert(walked.as_ref(), position.clone(), priority));
+                expected = Some(insert_recursive(expected.as_ref(), position, priority));
+                assert_eq!(shape(walked.as_ref()), shape(expected.as_ref()));
+            }
+            for _ in 0..4 {
+                let cut = at(&format!("p{}", rng.below(32)), rng.below(4));
+                if held.contains(&(cut.identity.clone(), cut.stamp)) {
+                    continue;
+                }
+                let (below, above) = split(walked.as_ref(), &cut);
+                let (oracle_below, oracle_above) = split_recursive(expected.as_ref(), &cut);
+                assert_eq!(shape(below.as_ref()), shape(oracle_below.as_ref()));
+                assert_eq!(shape(above.as_ref()), shape(oracle_above.as_ref()));
+                splits += 1;
+            }
+        }
+        assert!(splits > 500, "the generator splits: {splits}");
     }
 }

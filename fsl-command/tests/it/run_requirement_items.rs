@@ -1725,6 +1725,67 @@ fn refusal(directory: &Path, requirements: Value) -> (Value, u8) {
 
 /// FR-960 "Inputs", FSL FR-621 "Node ids in an item": a claim a result wrote
 /// names its item when supplied back, and settles it on the named backend.
+#[trace("TC-2700", "FR-621-AC-31", "FR-960-AC-5")]
+#[test]
+fn an_unused_temporal_declaration_keeps_run_requirements_and_held_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({})));
+    let unit = SQ.replace(
+        "profile v = \"filament.value.complete/v1\";",
+        "profile v = \"filament.value.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+    ) + "\nrecord Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    std::fs::write(&path, request.to_string()).unwrap();
+    let selected =
+        command::run(&path, &Fr290).expect("the explicit clock permits complete emission");
+    let expected = entries(&documents(&selected).0);
+    assert!(!expected.is_empty());
+    assert!(expected
+        .iter()
+        .all(|item| item["record"]["result"] == "proved"));
+    request["request"].as_object_mut().unwrap().remove("clocks");
+    std::fs::write(&path, request.to_string()).unwrap();
+    let independent =
+        command::run(&path, &Fr290).expect("unused declaration does not refuse requirements");
+    assert_eq!(entries(&documents(&independent).0), expected);
+    request["request"]["call"]["requirements"] = json!({"items": [{
+        "claim": expected[0]["request"]["claim"], "backend": "value-checker"}]});
+    std::fs::write(&path, request.to_string()).unwrap();
+    let held = command::run(&path, &Fr290).expect("held selection uses the original full graph");
+    let actual = entries(&documents(&held).0);
+    assert_eq!(
+        actual[0]["request"]["claim"],
+        expected[0]["request"]["claim"]
+    );
+    assert_eq!(actual[0]["record"], expected[0]["record"]);
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    let call = request["request"]
+        .as_object_mut()
+        .unwrap()
+        .remove("call")
+        .unwrap();
+    request["request"]["items"] = json!({"selections": [{"call": call}, {"call": call}]});
+    std::fs::write(&path, request.to_string()).unwrap();
+    let batch =
+        command::run(&path, &Fr290).expect("shared compilation retains configured selections");
+    let batch = documents(&batch).0;
+    let items = batch["items"].as_array().expect("batch items");
+    assert_eq!(items.len(), 2, "{batch}");
+    for item in items {
+        let records = entries(&item["result"]);
+        assert_eq!(
+            records[0]["request"]["claim"],
+            actual[0]["request"]["claim"]
+        );
+        assert_eq!(records[0]["record"], actual[0]["record"]);
+    }
+}
+
+/// A result's held claim can be selected again with a named backend.
 #[trace("TC-2700", "FR-960-AC-5")]
 #[test]
 fn a_claim_written_by_a_result_names_its_item_when_supplied_back() {

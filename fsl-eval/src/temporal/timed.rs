@@ -39,6 +39,7 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Charge, ChargePoint, Incomplete, Integer, Meter, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TimedInterval;
+use ix_trace_rs::implements;
 
 use super::letters::{AtomReading, LetterStop, TemporalLetters, UndefinedCause};
 use super::outcome::{
@@ -191,6 +192,7 @@ impl Tri {
 /// Why evaluation stopped before a value.
 enum Stop {
     Incomplete(Incomplete),
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     Refused(TemporalRefusal),
 }
 
@@ -201,9 +203,15 @@ impl From<Incomplete> for Stop {
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::NativeConstruction(outcome) => {
+                Self::Refused(TemporalRefusal::NativeConstruction(outcome))
+            }
+            LetterStop::Encoding(error) => Self::Refused(TemporalRefusal::Encoding(error)),
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
+            LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),
             LetterStop::Fault(internal) => Self::Refused(TemporalRefusal::Fault(internal)),
             // A timed clause is read by letters that keep a refused
@@ -616,6 +624,9 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
             Err(Stop::Incomplete(incomplete)) => {
                 return Ok(TemporalOutcome::Incomplete(incomplete));
             }
+            Err(Stop::FamilyIncomplete(cause)) => {
+                return Ok(TemporalOutcome::FamilyIncomplete(cause));
+            }
             Err(Stop::Refused(refusal)) => return Err(refusal),
         },
     };
@@ -663,6 +674,7 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
             (Tri::Unknown, None, None) => TemporalOutcome::Pending,
         }),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
+        Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
         Err(Stop::Refused(refusal)) => Err(refusal),
     }
 }

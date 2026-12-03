@@ -240,11 +240,80 @@ mod tests {
     }
 
     fn tag(repository: &Path, name: &str) -> String {
+        tag_at(repository, name, "HEAD")
+    }
+
+    fn tag_at(repository: &Path, name: &str, revision: &str) -> String {
         git_ok(
             repository,
-            &["tag", "--annotate", "--message", "fixture", name, "HEAD"],
+            &["tag", "--annotate", "--message", "fixture", name, revision],
         );
         resolve_tag(repository, name).expect("tag commit")
+    }
+
+    fn workspace_repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives under the workspace root")
+            .to_path_buf()
+    }
+
+    fn workspace_main_revision(repository: &Path) -> String {
+        let output = git_ok(
+            repository,
+            &["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
+    fn current_release_repository(root: &Path) -> (PathBuf, String) {
+        let source = workspace_repository();
+        let main_revision = workspace_main_revision(&source);
+        let tags = git_ok(&source, &["tag", "--list", "v*", "--sort=-version:refname"]);
+        if let Some(tag) = String::from_utf8_lossy(&tags.stdout)
+            .lines()
+            .map(str::trim)
+            .find(|tag| !matches!(*tag, "v0.1.0" | "v0.2.0"))
+        {
+            return (source, tag.to_owned());
+        }
+
+        // Before the first non-retired release tag exists, NFR-018 defines the
+        // current-release check at the scratch tag created by AC-3. Keep that
+        // tag in a temporary clone, never in the working repository.
+        let repository = root.join("current-release");
+        let output = Command::new("git")
+            .args([
+                "clone",
+                "--no-local",
+                "--",
+                source.to_str().unwrap(),
+                repository.to_str().unwrap(),
+            ])
+            .stdin(Stdio::null())
+            .output()
+            .expect("clone current workspace for the scratch release tag");
+        assert!(
+            output.status.success(),
+            "scratch release clone failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        git_ok(
+            &repository,
+            &["fetch", "--no-tags", "origin", &main_revision],
+        );
+        git_ok(&repository, &["config", "user.name", "QSL test"]);
+        git_ok(
+            &repository,
+            &["config", "user.email", "qsl-test@example.invalid"],
+        );
+        let tag_name = "v2097.0.0";
+        let commit = tag_at(&repository, tag_name, &main_revision);
+        assert!(
+            !commit.is_empty(),
+            "scratch release tag resolves to a commit"
+        );
+        (repository, tag_name.to_owned())
     }
 
     fn assert_no_tag(repository: &Path, name: &str) {
@@ -254,12 +323,120 @@ mod tests {
         assert!(!output.status.success(), "unexpected tag {tag_ref}");
     }
 
+    const RELEASE_TEST_REPOSITORY_ENV: &str = "FSL_RELEASE_TEST_REPOSITORY";
+
+    fn run_release_test_child(test_name: &str, repository: &Path, root: &Path) -> Output {
+        let home = root.join("clean-home");
+        let cargo_home = root.join("clean-cargo-home");
+        std::fs::create_dir(&home).expect("clean HOME");
+        std::fs::create_dir(&cargo_home).expect("clean CARGO_HOME");
+
+        Command::new(std::env::current_exe().expect("release test binary"))
+            .args(["--exact", test_name, "--ignored", "--nocapture"])
+            .current_dir(repository)
+            .env("HOME", &home)
+            .env("CARGO_HOME", &cargo_home)
+            .env("TMPDIR", root)
+            .env(RELEASE_TEST_REPOSITORY_ENV, repository)
+            .stdin(Stdio::null())
+            .output()
+            .expect("run release test with isolated Cargo and home directories")
+    }
+
+    fn release_test_repository() -> PathBuf {
+        PathBuf::from(
+            std::env::var_os(RELEASE_TEST_REPOSITORY_ENV)
+                .expect("release test child repository path"),
+        )
+    }
+
+    fn assert_clean_release_test_environment() {
+        let home = PathBuf::from(std::env::var_os("HOME").expect("isolated HOME"));
+        let cargo_home =
+            PathBuf::from(std::env::var_os("CARGO_HOME").expect("isolated CARGO_HOME"));
+        assert!(home.is_dir(), "isolated HOME must exist");
+        assert!(cargo_home.is_dir(), "isolated CARGO_HOME must exist");
+        for config in [
+            home.join(".cargo/config"),
+            home.join(".cargo/config.toml"),
+            cargo_home.join("config"),
+            cargo_home.join("config.toml"),
+        ] {
+            assert!(
+                !config.exists(),
+                "release test child must not inherit Cargo config at {}",
+                config.display()
+            );
+        }
+    }
+
+    fn assert_child_test_passed(output: &Output, test_name: &str) {
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let expected = format!("test {test_name} ... ok");
+        assert!(
+            stdout.lines().any(|line| line.trim() == expected),
+            "child did not run the named test exactly: expected {expected:?}; stdout:\n{stdout}"
+        );
+    }
+
     #[test]
     #[trace("TC-1399", "NFR-018-AC-1")]
     fn release_check_builds_the_tagged_commit_without_running_examples() {
         let root = clean_clone::test_tempdir();
         let repository = scratch_repo(root.path(), BASE_MANIFEST, BASE_LOCK);
-        let commit = tag(&repository, "v9.9.9");
+        tag(&repository, "v9.9.9");
+
+        let output = run_release_test_child(
+            "release::tests::release_check_runs_with_a_clean_home_child",
+            &repository,
+            root.path(),
+        );
+
+        assert!(
+            output.status.success(),
+            "release-check child failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_child_test_passed(
+            &output,
+            "release::tests::release_check_runs_with_a_clean_home_child",
+        );
+    }
+
+    #[test]
+    #[ignore = "QSL-2097: scheduled release measurement; runs a fresh locked build of the current release"]
+    #[trace("TC-1399", "NFR-018-M-1")]
+    fn current_release_tag_has_no_failed_release_check_steps() {
+        let root = clean_clone::test_tempdir();
+        let (repository, tag) = current_release_repository(root.path());
+
+        let outcome = release_check(&repository, &tag);
+
+        assert_eq!(outcome.code, 0, "{}", outcome.stdout);
+        for evidence in [
+            "step 1 (clone and reject ambient Cargo configuration): passed",
+            "step 2 (create empty Cargo home and target): passed",
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (documented examples): skipped for release check",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                outcome.stdout.contains(evidence),
+                "missing {evidence}: {}",
+                outcome.stdout
+            );
+        }
+    }
+
+    #[test]
+    #[ignore = "launched by tests::release_check_builds_the_tagged_commit_without_running_examples"]
+    #[trace("TC-1399", "NFR-018-AC-1")]
+    fn release_check_runs_with_a_clean_home_child() {
+        assert_clean_release_test_environment();
+        let repository = release_test_repository();
+        let commit = resolve_tag(&repository, "v9.9.9").expect("fixture tag commit");
 
         let outcome = release_check(&repository, "v9.9.9");
 
@@ -396,7 +573,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1399", "NFR-018-AC-3")]
+    #[trace("TC-1399", "NFR-018-AC-3", "NFR-018-M-2")]
     fn failed_clean_clone_gate_does_not_create_a_release_tag() {
         let root = clean_clone::test_tempdir();
         let outside = root.path().join("outside");
@@ -457,6 +634,36 @@ mod tests {
         );
         let expected = resolve_commit(&repository, "HEAD").expect("fixture commit");
 
+        let output = run_release_test_child(
+            "release::tests::tag_release_runs_with_a_clean_home_child",
+            &repository,
+            root.path(),
+        );
+
+        assert!(
+            output.status.success(),
+            "tag-release child failed:\n{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_child_test_passed(
+            &output,
+            "release::tests::tag_release_runs_with_a_clean_home_child",
+        );
+        let tag_object = git_ok(&repository, &["cat-file", "-t", "refs/tags/v9.9.9"]);
+        assert_eq!(String::from_utf8_lossy(&tag_object.stdout).trim(), "tag");
+        let target = resolve_tag(&repository, "v9.9.9").expect("release tag target");
+        assert_eq!(target, expected);
+    }
+
+    #[test]
+    #[ignore = "launched by tests::production_tag_release_runs_full_gate_before_creating_annotated_tag"]
+    #[trace("TC-1399", "NFR-018-AC-3")]
+    fn tag_release_runs_with_a_clean_home_child() {
+        assert_clean_release_test_environment();
+        let repository = release_test_repository();
+        let expected = resolve_commit(&repository, "HEAD").expect("fixture commit");
+
         let outcome = tag_release(&repository, "v9.9.9");
 
         assert_eq!(outcome.code, 0, "{}", outcome.stdout);
@@ -479,8 +686,6 @@ mod tests {
             "{}",
             outcome.stdout
         );
-        let tag_object = git_ok(&repository, &["cat-file", "-t", "refs/tags/v9.9.9"]);
-        assert_eq!(String::from_utf8_lossy(&tag_object.stdout).trim(), "tag");
         let target = resolve_tag(&repository, "v9.9.9").expect("release tag target");
         assert_eq!(target, expected);
     }

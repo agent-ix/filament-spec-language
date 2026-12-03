@@ -29,6 +29,7 @@ mod statistical_witness_support;
 mod timed_world;
 mod ue6_exact;
 mod ue6_statistical;
+mod undefined_draw_refutation;
 mod units;
 
 mod bounded_closure;
@@ -49,9 +50,10 @@ mod exact_route;
 mod exact_vs_statistical;
 mod external_oracle;
 mod external_oracle_rows;
+mod fair_exact_value_budget;
 mod false_claim_probability;
-mod false_claim_witnesses;
 mod false_claim_profiles;
+mod false_claim_witnesses;
 mod finite_hyper_request;
 mod hyper_closed;
 mod hyper_lowering;
@@ -84,6 +86,7 @@ mod producer_subject_shape;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod reward_evaluator_port;
+mod stack_safe_exact;
 mod state_probabilistic_replay;
 mod statistical_coverage;
 mod statistical_fr192;

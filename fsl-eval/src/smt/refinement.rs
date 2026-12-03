@@ -370,19 +370,19 @@ fn agree(later: &FieldTerms, earlier: &FieldTerms) -> Term {
 }
 
 /// The terms a mapping row's value gives a field of `optional` presence.
-fn field_terms(sym: Sym, optional: bool) -> Option<FieldTerms> {
-    match sym {
+fn field_terms(mut sym: Sym, optional: bool) -> Option<FieldTerms> {
+    match &mut sym {
         Sym::Option { present, value } => {
-            let (Sym::Bool(value) | Sym::Int(value)) = *value else {
+            let (Sym::Bool(value) | Sym::Int(value)) = &mut **value else {
                 return None;
             };
-            optional.then_some(FieldTerms {
-                value,
-                present: Some(present),
+            optional.then(|| FieldTerms {
+                value: value.take(),
+                present: Some(present.take()),
             })
         }
         Sym::Bool(value) | Sym::Int(value) => Some(FieldTerms {
-            value,
+            value: value.take(),
             present: optional.then(|| Term::literal(true)),
         }),
         Sym::Object(_) => None,

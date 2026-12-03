@@ -267,7 +267,7 @@ fn check_graph_with_s3_input_limit(
 /// FR-322-AC-294: the emitter joins each explicit clock selection to one
 /// checked source locus and writes the selected typed clock beside the exact
 /// emitted declaration id. The clock name comes from the checked clause.
-#[trace("TC-134", "FR-322-AC-294")]
+#[trace("TC-134", "FSpec-FR-322-AC-294")]
 #[test]
 fn event_position_binding_uses_the_exact_checked_selection() {
     let compiled = compile(&unit(
@@ -294,7 +294,7 @@ fn event_position_binding_uses_the_exact_checked_selection() {
 /// FR-322-AC-344, FR-322-AC-361: two structurally equal clauses share one
 /// node with two `claim` occurrences, and the package carries one binding row
 /// and one name row per occurrence ordinal, each name the clause's own.
-#[trace("TC-233", "FR-322-AC-344", "FR-322-AC-361")]
+#[trace("TC-233", "FSpec-FR-322-AC-344", "FSpec-FR-322-AC-361")]
 #[test]
 fn a_shared_clause_node_carries_one_binding_and_one_name_per_occurrence() {
     let body = "eventually[0,1] holds(true)";
@@ -341,7 +341,7 @@ fn a_shared_clause_node_carries_one_binding_and_one_name_per_occurrence() {
 
 /// FR-322-AC-343, FR-322-AC-345: a clause's name is no part of its identity,
 /// and the name rows are present exactly when the graph holds a clause.
-#[trace("TC-233", "FR-322-AC-343", "FR-322-AC-345")]
+#[trace("TC-233", "FSpec-FR-322-AC-343", "FSpec-FR-322-AC-345")]
 #[test]
 fn names_follow_clauses_and_never_enter_node_identity() {
     let body = "eventually[0,1] holds(true)";
@@ -496,7 +496,7 @@ fn three_temporal_bindings_observe_s3_input_byte_bounds() {
 
 /// FR-322-AC-294: the compatibility entry point cannot invent a selection
 /// for a profile whose checked declarations require clock configuration.
-#[trace("TC-134", "TC-138", "FR-322-AC-294", "FR-050-AC-2")]
+#[trace("TC-134", "TC-138", "FSpec-FR-322-AC-294", "FR-050-AC-2")]
 #[test]
 fn configured_temporal_clause_without_selection_refuses_emission() {
     let source_text = unit(
@@ -561,13 +561,167 @@ fn configured_temporal_clause_without_selection_refuses_emission() {
     ));
 }
 
+#[trace("FR-621-AC-31", "FR-277-AC-16")]
+#[test]
+fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration() {
+    let source_text = unit(
+        EVENT,
+        &format!(
+            "{}{}\n\
+             temporal Independent using u over (c: Config::ConfigVersion) clock \"model-steps\" on origin {{ always holds(c.versionNumber >= 0) }}\n\
+             possible Reach using v over (c: Config::ConfigVersion) {{ true }}\n\
+             hyper Pair using u over behaviours (c: Config::ConfigVersion) forall trace a of Config forall trace b of Config \
+             {{ always holds(c.versionNumber @ a = c.versionNumber @ b) }}\n\
+             function Twice using v(x: Int[0, 2]): Int[0, 4] pure {{ x + x }}\n",
+            declared("First", "eventually[0,1] holds(c.versionNumber = 2)"),
+            declared("Second", "always[0,1] holds(c.versionNumber >= 0)")
+        ),
+    )
+    .replace("model Config =", "profile u = \"filament.temporal.infinite-trace/v1\";\nmodel Config =");
+    let graph = check_graph(&source_text);
+    let declarations: Vec<_> = graph
+        .temporal_clauses()
+        .iter()
+        .filter(|node| fixture_clock(node.clause().profile()).is_some())
+        .map(|node| node.identity())
+        .collect();
+    let selections: Vec<_> = graph
+        .temporal_clauses()
+        .iter()
+        .filter_map(|node| {
+            Some(crate::TemporalClockSelection::new(
+                graph.source().clone(),
+                node.clause().span(),
+                fixture_clock(node.clause().profile())?,
+            ))
+        })
+        .collect();
+    let package = CheckedPackage::link(graph);
+    let ordinary_refusal =
+        crate::emit_checked_with_temporal_selections(&package, &[], crate::EmitLimits::fixture())
+            .expect_err("ordinary emission still requires every configured clock selection");
+    let partial =
+        match crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::fixture()) {
+            crate::AnalysisEmission::GraphOnly { graph, refusal } => {
+                assert_eq!(
+                    refusal, ordinary_refusal,
+                    "the original cause, declaration and source span are retained"
+                );
+                assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
+                assert_eq!(refusal.cause(), Some("missing-selection"));
+                graph
+            }
+            _ => panic!("the complete graph is retained without emitting package bytes"),
+        };
+    for declaration in declarations {
+        assert!(partial.unavailable().contains_key(&declaration));
+    }
+    let emission = crate::emit_checked_with_temporal_selections(
+        &package,
+        &selections,
+        crate::EmitLimits::fixture(),
+    )
+    .expect("all explicit clock configurations permit ordinary emission");
+    let complete =
+        fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+            .expect("full graph");
+    assert_eq!(
+        partial.graph().keys(),
+        complete.keys(),
+        "no node is removed, reindexed or assigned an earlier requirement ordinal"
+    );
+    let admitted = crate::checked_v2::read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence(&wire(&emission)),
+    )
+    .expect("the complete package is strictly admitted")
+    .into_value()
+    .admitted;
+    let mut available = 0;
+    let mut unavailable = 0;
+    for root in crate::clause_roots(&admitted).expect("temporal roots") {
+        match partial.identity(crate::EmissionIdentityKind::Temporal, root.occurrence()) {
+            Ok(Some(identity)) => {
+                assert_eq!(identity.over(), root.over());
+                available += 1;
+            }
+            Err(refusal) => {
+                assert!(matches!(
+                    refusal,
+                    crate::EmitRefusal::MissingTemporalClockSelection { .. }
+                ));
+                unavailable += 1;
+            }
+            Ok(None) => panic!("an exact emitted temporal declaration must be found"),
+        }
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::StateGraph, root.occurrence())
+            .unwrap()
+            .is_none());
+    }
+    assert_eq!((available, unavailable), (1, 2));
+    let roots = crate::state_graph_roots(&admitted).expect("state-graph roots");
+    assert_eq!(roots.len(), 1);
+    for root in roots {
+        let identity = partial
+            .identity(crate::EmissionIdentityKind::StateGraph, root.occurrence())
+            .unwrap()
+            .expect("retained state-graph root");
+        assert_eq!(identity.over(), root.over());
+        let unknown = filament_semantic_value::provenance::OccurrenceKey::new(
+            root.occurrence().node().clone(),
+            Origin::new(filament_exact::Role::new("claim"), u64::MAX),
+        );
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::StateGraph, &unknown)
+            .unwrap()
+            .is_none());
+        let wrong_role = filament_semantic_value::provenance::OccurrenceKey::new(
+            root.occurrence().node().clone(),
+            Origin::new(filament_exact::Role::new("expression"), 0),
+        );
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::StateGraph, &wrong_role)
+            .unwrap()
+            .is_none());
+    }
+    let hyper = crate::hyper_roots(&admitted).expect("hyper roots");
+    assert_eq!(hyper.len(), 1);
+    for root in hyper {
+        assert!(partial
+            .identity(crate::EmissionIdentityKind::Hyper, root.occurrence())
+            .unwrap()
+            .is_some());
+    }
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    assert!(matches!(
+        crate::emit_checked_for_analysis_with_cancel(
+            &package,
+            &[],
+            &cancel,
+            crate::EmitLimits::fixture()
+        ),
+        crate::AnalysisEmission::Refused(crate::EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Requested
+        })
+    ));
+    assert!(matches!(
+        crate::emit_checked_for_analysis(&package, &[], crate::EmitLimits::new(1)),
+        crate::AnalysisEmission::Refused(crate::EmitRefusal::OutputLimit(_))
+    ));
+    assert_graph_only_identity_budget(&package, &source_text, &partial);
+}
+
 /// FR-322-AC-294: configuration shape is checked against the selected law,
 /// and selections cannot be duplicated or moved to a different source locus.
 #[trace(
     "TC-134",
     "TC-138",
     "TC-1308",
-    "FR-322-AC-294",
+    "FSpec-FR-322-AC-294",
     "FR-513-AC-9",
     "FR-050-AC-2"
 )]
@@ -2435,7 +2589,7 @@ fn the_requirement_node_is_the_clause_node_and_changes_with_the_captures() {
 /// units both select the model, the clause row's `source_unit` is the unit
 /// that declares the clause, whichever of the two it is, never the other
 /// unit that selects the same model.
-#[trace("FR-322-AC-359")]
+#[trace("FSpec-FR-322-AC-359")]
 #[test]
 fn a_clause_row_names_the_unit_that_declares_the_clause() {
     let clause = declared("Bound", "eventually[0,1] holds(true)");
@@ -2489,10 +2643,9 @@ fn a_clause_row_names_the_unit_that_declares_the_clause() {
     }
 }
 
-/// FSpec FR-322 "Formula intervals": an unbounded operator contributes no
+/// FSpec "Formula intervals": an unbounded operator contributes no
 /// interval operand, a bounded one holds its canonical text right after the
 /// operator name.
-#[trace("FR-322")]
 #[test]
 fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text() {
     let compiled = compile(&unit(INFINITE, &declared("Free", EVENTUALLY_TWO)));
@@ -2511,5 +2664,174 @@ fn an_unbounded_operator_has_no_interval_operand_and_a_bounded_one_has_its_text(
     assert!(
         bounded.iter().any(|path| path.contains("\"steps:0..2\"")),
         "{bounded:?}"
+    );
+}
+
+fn assert_graph_only_identity_budget(
+    package: &CheckedPackage,
+    source_text: &str,
+    expected: &crate::EmissionGraph,
+) {
+    use fsl_foundation::Setting;
+    #[derive(Default)]
+    struct Spend {
+        checkpoints: [(u64, u64); 2],
+        seen: usize,
+        cancel_on_producer: Option<filament_exact::Cancel>,
+    }
+    impl EmitProbe for Spend {
+        fn event(&mut self, _: EmitProbeEvent<'_>) {}
+        fn use_location_spend(&mut self, work: u64, storage: u64) {
+            self.checkpoints[self.seen] = (work, storage);
+            self.seen += 1;
+            if let Some(cancel) = self.cancel_on_producer.take() {
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+            }
+        }
+    }
+    let cancel = filament_exact::Cancel::new();
+    let run =
+        |package: &CheckedPackage, limits, spend: &mut Spend, cancel: &filament_exact::Cancel| {
+            let mut retained = AnalysisGraphCapture::default();
+            let graph = package.graph();
+            let result = emit_package_nodes(
+                package,
+                |location| graph.region(location),
+                |_| None,
+                cancel,
+                &ir_decodes,
+                &[],
+                limits,
+                false,
+                Some(&mut retained),
+                spend,
+            );
+            (result, retained)
+        };
+    let mut measured = Spend::default();
+    let (result, retained) = run(package, EmitLimits::fixture(), &mut measured, &cancel);
+    assert!(matches!(
+        result,
+        Err(EmitRefusal::MissingTemporalClockSelection { .. })
+    ));
+    assert_eq!(
+        retained.graph.unwrap().graph().keys(),
+        expected.graph().keys()
+    );
+    assert_eq!(measured.seen, 2);
+    let (before, total) = (measured.checkpoints[0], measured.checkpoints[1]);
+    assert!(before.0 > 0 && before.1 > 0);
+    assert!(
+        total.0 > before.0 && total.1 > before.1,
+        "index work/storage adds to the same already-spent producer ledger"
+    );
+    let exact = EmitLimits::fixture().with_use_location_limits(total.0, total.1);
+    let mut exact_spend = Spend::default();
+    let (result, retained) = run(package, exact, &mut exact_spend, &cancel);
+    assert!(matches!(
+        result,
+        Err(EmitRefusal::MissingTemporalClockSelection { .. })
+    ));
+    let actual = retained.graph.unwrap();
+    assert_eq!(actual.graph().keys(), expected.graph().keys());
+    assert_eq!(actual.unavailable(), expected.unavailable());
+    assert_eq!(exact_spend.checkpoints[1], total);
+    let delta = (total.0 - before.0, total.1 - before.1);
+    for (setting, work, storage, bound) in [
+        (
+            Setting::EmitUseLocationWorkUnits,
+            total.0 - 1,
+            total.1,
+            total.0 - 1,
+        ),
+        (
+            Setting::EmitUseLocationStorage,
+            total.0,
+            total.1 - 1,
+            total.1 - 1,
+        ),
+        (
+            Setting::EmitUseLocationWorkUnits,
+            before.0.max(delta.0),
+            total.1,
+            before.0.max(delta.0),
+        ),
+        (
+            Setting::EmitUseLocationStorage,
+            total.0,
+            before.1.max(delta.1),
+            before.1.max(delta.1),
+        ),
+    ] {
+        let limits = EmitLimits::fixture().with_use_location_limits(work, storage);
+        let mut spend = Spend::default();
+        let (result, retained) = run(package, limits, &mut spend, &cancel);
+        let refusal = result.expect_err("combined producer/index limit refuses");
+        let diagnostic = refusal.limit().expect("original typed resource cause");
+        assert_eq!(diagnostic.setting(), setting);
+        assert_eq!(diagnostic.configured_bound(), bound);
+        assert!(diagnostic.actual() > u128::from(bound));
+        assert_eq!(spend.seen, 2, "denial occurs in the index phase");
+        assert_eq!(spend.checkpoints[0], before);
+        assert!(spend.checkpoints[1].0 <= work && spend.checkpoints[1].1 <= storage);
+        assert!(
+            retained.graph.is_none(),
+            "no partial identity graph escapes"
+        );
+        assert!(matches!(
+            refusal,
+            EmitRefusal::UseLocationLimit {
+                locus: fsl_semantics::check::SourceUseLocus::CanonicalNode(_),
+                ..
+            }
+        ));
+        assert!(
+            matches!(crate::emit_checked_for_analysis(package, &[], limits),
+            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { limit, .. })
+                if limit.setting() == setting && limit.configured_bound() == bound)
+        );
+    }
+    for (work, storage) in [(0, total.1), (total.0, 0)] {
+        assert!(matches!(
+            crate::emit_checked_for_analysis(
+                package,
+                &[],
+                EmitLimits::fixture().with_use_location_limits(work, storage)
+            ),
+            crate::AnalysisEmission::Refused(EmitRefusal::UseLocationLimit { .. })
+        ));
+    }
+    let extra = CheckedPackage::link(check_graph(&format!(
+        "{source_text}\n{}",
+        declared("Third", "always[0,1] holds(c.versionNumber = 1)")
+    )));
+    let mut extra_spend = Spend::default();
+    let (_, retained) = run(&extra, EmitLimits::fixture(), &mut extra_spend, &cancel);
+    assert!(retained.graph.is_some());
+    let extra_delta = (
+        extra_spend.checkpoints[1].0 - extra_spend.checkpoints[0].0,
+        extra_spend.checkpoints[1].1 - extra_spend.checkpoints[0].1,
+    );
+    assert!(
+        extra_delta.0 > delta.0 && extra_delta.1 > delta.1,
+        "additional genuine declarations increase accounted index costs"
+    );
+    let cancellation = filament_exact::Cancel::new();
+    let mut spent = Spend {
+        cancel_on_producer: Some(cancellation.clone()),
+        ..Spend::default()
+    };
+    let (result, retained) = run(package, EmitLimits::fixture(), &mut spent, &cancellation);
+    assert!(matches!(
+        result,
+        Err(EmitRefusal::Cancelled {
+            cause: filament_exact::CancelCause::Deadline
+        })
+    ));
+    assert!(retained.graph.is_none());
+    assert_eq!(spent.seen, 2);
+    assert_eq!(
+        spent.checkpoints[0], spent.checkpoints[1],
+        "cancelled before the first unpaid index operation"
     );
 }

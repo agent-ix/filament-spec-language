@@ -116,6 +116,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             clause,
             letters: &letters,
         },
+        Some(&claim),
         UNLIMITED,
     );
     request.temporal_clock_selections = &temporal_clock_selections;
@@ -210,7 +211,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let evidence = vec![evidence];
     let second_node = &package.graph().temporal_clauses()[1];
     let second_item = ClaimItem {
@@ -232,12 +234,14 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     };
     let second_temporal_clock_selections = fsl_replay::RequestClocks::model_selections(&package)
         .expect("the model temporal declarations have valid clock selections");
+    let second_claim = fsl_replay::node_occurrence(second_clause_node);
     let mut second_request = world.request_in(
         &package,
         ModelCheckItem::Clause {
             clause: second_clause_node.clause(),
             letters: &second_letters,
         },
+        Some(&second_claim),
         UNLIMITED,
     );
     second_request.temporal_clock_selections = &second_temporal_clock_selections;
@@ -254,7 +258,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         universes: bound_request
             .certificate_request()
             .subject
-            .simulation
+            .binding
             .universes
             .clone(),
     };
@@ -282,6 +286,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         engines: &engines,
         limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         certification: Default::default(),
+        invocation: None,
     };
     let base_run = settle_run_with_temporal_smt_outcomes(
         make_run(),
@@ -320,7 +325,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         ],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
@@ -344,7 +350,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
@@ -373,6 +380,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             clause: clause_node.clause(),
             letters: &unknown_letters,
         },
+        Some(&claim),
         UNLIMITED,
     );
     unknown_request.temporal_clock_selections = &temporal_clock_selections;
@@ -388,7 +396,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Vec::new(),
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
@@ -424,6 +433,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         engines: &engines,
         limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
         certification: Default::default(),
+        invocation: None,
     };
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
@@ -473,7 +483,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &cancel,
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
@@ -515,7 +526,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &cancel,
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
@@ -574,7 +586,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &cancel,
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
@@ -618,7 +631,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
@@ -645,7 +659,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
@@ -680,7 +695,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &cancel,
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
@@ -734,7 +750,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &cancel,
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
@@ -793,7 +810,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Vec::new(),
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let settled = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
@@ -855,7 +873,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Vec::new(),
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let absent_evidence = [absent_evidence];
     let settled = settle_run_with_temporal_smt_outcomes(
         make_run(),
@@ -903,7 +922,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let rejected = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
@@ -960,7 +980,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &cancel,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let agreement = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,

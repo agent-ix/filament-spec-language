@@ -641,27 +641,29 @@ fn parse_with_declaration_recovery(
                 ));
             }
             Outcome::No(failure) => {
-                if let Some((forest, recovered, span)) = recover_at_protocol_delimiter(
-                    grammar,
-                    reserved_words,
-                    &tokens,
-                    limits,
-                    cancel,
-                    failure.position,
-                ) {
+                if let Some((forest, recovered, recovery_span, declaration_span)) =
+                    recover_at_protocol_delimiter(
+                        grammar,
+                        reserved_words,
+                        &tokens,
+                        limits,
+                        cancel,
+                        failure.position,
+                    )
+                {
                     if scanned.len().saturating_add(diagnostics.len()) < limits.diagnostics {
                         diagnostics.push(*super::diagnostic::error(
                             source,
                             CompleteCode::InvalidSyntax,
                             CompleteCause::UnexpectedToken,
                             Phase::Parse,
-                            span.start,
-                            span.end,
+                            declaration_span.start,
+                            declaration_span.end,
                             "expected `}` before the next protocol declaration",
                         ));
                     } else {
                         omitted_count = omitted_count.saturating_add(1);
-                        first_omitted_span.get_or_insert(span);
+                        first_omitted_span.get_or_insert(declaration_span);
                     }
                     append_omitted_diagnostic(
                         source,
@@ -675,7 +677,7 @@ fn parse_with_declaration_recovery(
                         limits.diagnostics,
                         Recovery {
                             kind: RecoveryKind::Insert,
-                            span,
+                            span: recovery_span,
                             expected: "}".into(),
                         },
                     );
@@ -1322,7 +1324,7 @@ fn recover_at_protocol_delimiter(
     limits: Limits,
     cancel: &Cancel,
     failure_position: usize,
-) -> Option<(Forest, Vec<Significant>, Span)> {
+) -> Option<(Forest, Vec<Significant>, Span, Span)> {
     let is_protocol = |token: &Significant| token.kind == Some(Kind::Protocol);
     let next = significant
         .iter()
@@ -1372,9 +1374,13 @@ fn recover_at_protocol_delimiter(
         return None;
     }
     let position = significant.get(next)?.span.start;
-    let span = Span {
+    let recovery_span = Span {
         start: position,
         end: position,
+    };
+    let declaration_span = Span {
+        start: significant.get(owner)?.span.start,
+        end: significant.get(next.checked_sub(1)?)?.span.end,
     };
     let mut recovered = significant.to_vec();
     for _ in 0..depth {
@@ -1382,7 +1388,7 @@ fn recover_at_protocol_delimiter(
             next,
             Significant {
                 kind: Some(Kind::CloseBrace),
-                span,
+                span: recovery_span,
                 spelling: "}".into(),
             },
         );
@@ -1391,7 +1397,12 @@ fn recover_at_protocol_delimiter(
     let Outcome::Match(_) = engine.production(Production::CompleteUnit, 0) else {
         return None;
     };
-    Some((engine.into_forest()?, recovered, span))
+    Some((
+        engine.into_forest()?,
+        recovered,
+        recovery_span,
+        declaration_span,
+    ))
 }
 
 fn selection_prelude_nodes(

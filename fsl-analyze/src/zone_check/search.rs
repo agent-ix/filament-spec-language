@@ -44,7 +44,7 @@ use fsl_eval::simulation::model::{
     UndecidedReading,
 };
 use fsl_eval::simulation::{
-    NotSimulated, Permutation, RequiresBound, SymmetryGroup, TransitionSystem,
+    ExpansionStop, NotSimulated, Permutation, RequiresBound, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::{ReductionKind, Setting};
@@ -649,6 +649,9 @@ pub fn concretise_timed_state_graph_path(
 /// Why EN-6 does not take the request.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ZoneCheckRefusal {
+    /// The original native constructor stopped before a value existed.
+    #[error("native construction stopped: {0:?}")]
+    NativeConstruction(ExpansionStop),
     /// A state-graph-only exploration stopped before its graph was complete.
     #[error("the zone graph exploration stopped: {0:?}")]
     Stopped(ZoneStop),
@@ -703,6 +706,12 @@ pub enum ZoneCheckRefusal {
     Fault(&'static str),
 }
 
+impl From<ExpansionStop> for ZoneCheckRefusal {
+    fn from(stop: ExpansionStop) -> Self {
+        Self::NativeConstruction(stop)
+    }
+}
+
 /// The timed outcome layer's classification as an EN-6 run states it.
 impl From<TimedVacuity> for ZoneUndecided {
     fn from(vacuity: TimedVacuity) -> Self {
@@ -755,6 +764,12 @@ pub(super) enum Halt {
 impl From<ZoneCheckRefusal> for Halt {
     fn from(refusal: ZoneCheckRefusal) -> Self {
         Self::Refusal(refusal)
+    }
+}
+
+impl From<ExpansionStop> for Halt {
+    fn from(stop: ExpansionStop) -> Self {
+        Self::Refusal(stop.into())
     }
 }
 
@@ -855,7 +870,7 @@ pub fn check_timed_model<S: Clone>(
     let plans = match request.item {
         ZoneCheckItem::Clause { clause, .. } => {
             let over = system.claim_instances(&clause.over().1);
-            let started = claim_start(request.subject.initial().len(), over);
+            let started = claim_start(request.subject.initial()?.len(), over);
             let instances = match started.map_err(not_simulated)? {
                 Ok(instances) => instances.as_slice().to_vec(),
                 Err(vacuity) => {
@@ -1742,7 +1757,10 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     }
 
     pub(super) fn search(&mut self) -> Result<Searched, Halt> {
-        let initial = self.timed.initial();
+        let initial = self
+            .timed
+            .initial()
+            .map_err(|stop| Halt::from(ZoneCheckRefusal::NativeConstruction(stop)))?;
         if initial.is_empty() {
             return Err(self.undecided(TimedVacuity::NoInitialState.into()));
         }
@@ -2133,6 +2151,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// whose expansion evaluated a guard undefined settles nothing from its
     /// steps (ADR-018 UE-6): the search is undecided unless the route
     /// refutes it first through [`Self::undefined_of`].
+    #[implements("FR-239-AC-15")]
     pub(super) fn steps_for(&mut self, state: &ModelSimState) -> Result<Vec<GuardedStep>, Halt> {
         let expanded = self.expanded_steps(state)?;
         match expanded.undefined {
@@ -2148,7 +2167,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             // every route, and nothing is settled from its steps.
             None => match expanded.refused {
                 Some(finding) => Err(self.undecided(ZoneUndecided::UndecidedSuccessor(
-                    TimedStop::Undefined(Box::new(finding)),
+                    self.timed.refused_stop(finding),
                 ))),
                 None => Ok(expanded.steps),
             },
@@ -3461,6 +3480,9 @@ fn zero_stamp() -> Rational {
 /// extent that could not be classified.
 pub(super) fn not_simulated(refusal: NotSimulated) -> ZoneCheckRefusal {
     match refusal {
+        NotSimulated::KeyEncoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            requested,
+        }) => ZoneCheckRefusal::NativeConstruction(ExpansionStop::allocation(requested)),
         NotSimulated::RequiresBound(roots) => ZoneCheckRefusal::RequiresBound(roots),
         NotSimulated::Extent(failure) => ZoneCheckRefusal::Extent(Box::new(failure)),
         _ => ZoneCheckRefusal::Fault("bounds-precheck-returns-only-requires-bound-or-extent"),

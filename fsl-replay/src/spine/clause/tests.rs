@@ -1051,7 +1051,7 @@ fn run_clause_refuses_an_unresolved_reference_argument() {
     assert_eq!(report.disposition.stage(), ClauseRunStage::Admit);
     match report.disposition {
         ClauseDisposition::Admit(fsl_semantics::model::observation::AdmissionFailure::Refused(
-            record,
+            ref record,
         )) => {
             assert_eq!(
                 record.catalog.code(),
@@ -1276,7 +1276,7 @@ fn run_clause_reports_missing_import_when_no_package_bytes_are_supplied() {
     });
     // No snapshot bytes are inserted either: the request never gets past
     // compile, so nothing would be read even if a snapshot were named.
-    request.packages = BTreeMap::new();
+    request.packages = fsl_semantics::model::intake::PackageInput::new();
     let report = run_clause(request).unwrap();
     match &report.disposition {
         ClauseDisposition::Compile(refusal) => {
@@ -1396,7 +1396,7 @@ fn run_clause_reports_the_document_order_first_unknown_member_not_the_alphabetic
     let report = run_clause(request).expect("a well-formed request always reports");
     match report.disposition {
         ClauseDisposition::SnapshotAdmission {
-            failure: super::AdmissionFailure::Refused(record),
+            failure: super::AdmissionFailure::Refused(ref record),
             ..
         } => {
             assert_eq!(record.catalog.cause(), "unknown-member");
@@ -3628,7 +3628,7 @@ mod extracted {
 
         let (mut missing, _) = no_cycle_request(&[("a", None)]);
         missing.source = ClauseRunSource::Extracted(extracted());
-        missing.packages = BTreeMap::new();
+        missing.packages = fsl_semantics::model::intake::PackageInput::new();
         let report = run_clause(missing).expect("a well-formed request always reports");
         assert_eq!(report.disposition.stage(), ClauseRunStage::Compile);
     }
@@ -5389,7 +5389,7 @@ fn a_function_claim_argument_beyond_its_unit_bound_refuses() {
         "{within:?}"
     );
     let beyond = evaluate("4");
-    let ClauseDisposition::ArgumentRefusal(refusal) = beyond else {
+    let ClauseDisposition::ArgumentRefusal(ref refusal) = beyond else {
         panic!("4 ms refuses before the call: {beyond:?}");
     };
     assert_eq!(refusal.code(), fsl_foundation::Code::InvalidRuntimeInput);

@@ -15,12 +15,17 @@ use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Rational, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::source::{ClockId, Written};
 use fsl_semantics::CheckedGraph;
 use fsl_semantics::CheckedNode;
+use std::marker::PhantomData;
 
 use super::evaluate::Machine;
 use super::{CallFailure, ClauseSetup, Meter};
+
+#[cfg(feature = "test-support")]
+pub mod oracle;
 
 /// Where one slot of a written collection comes from.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -148,6 +153,8 @@ struct Walk<'w, 'a, 'm> {
 impl Walk<'_, '_, '_> {
     /// `node`'s value on the current frame.
     fn value(&mut self, node: CheckedNode<'_>) -> Result<Value, Short> {
+        #[cfg(feature = "test-support")]
+        oracle::note(&node, &self.frame);
         let graph = self.graph;
         let reads: std::collections::BTreeMap<_, _> = self
             .setup
@@ -174,105 +181,28 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The occurrences of the collection `node`, checked as `written`.
-    fn occurrences(
+    ///
+    /// The written record and the expression nest together; the walk runs
+    /// on [`fold`]'s heap stack, entering each operand collection in the
+    /// order the record lists it and evaluating a filter's predicate or a
+    /// map's body for each occurrence once the operand's occurrences are
+    /// known.
+    fn occurrences<'x, 'n>(
         &mut self,
-        written: &Written,
-        node: CheckedNode<'_>,
+        written: &'x Written,
+        node: CheckedNode<'n>,
     ) -> Result<Vec<Occurrence>, Short> {
-        let shape = || Short::Fault("collection-write-shape");
-        match (written, node.kind()) {
-            (Written::Field { pre: false, .. }, _) => Err(Short::PostState),
-            (Written::Field { field, pre: true }, _) => {
-                let Value::Collection(collection) = self.value(node)? else {
-                    return Err(shape());
-                };
-                Ok(collection
-                    .elements()
-                    .iter()
-                    .enumerate()
-                    .map(|(slot, element)| {
-                        (
-                            element.clone(),
-                            Provenance::Carried {
-                                field: field.clone(),
-                                slot,
-                            },
-                        )
-                    })
-                    .collect())
-            }
-            (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) => {
-                if occurrences.len() != elements.len() {
-                    return Err(shape());
-                }
-                occurrences
-                    .iter()
-                    .zip(elements)
-                    .map(|(written, element)| self.element(written, node.at(*element)))
-                    .collect()
-            }
-            (Written::Flatten(inner), NodeKind::Flatten(operand)) => {
-                let operand = node.at(*operand);
-                let (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) =
-                    (&**inner, operand.kind())
-                else {
-                    return Err(shape());
-                };
-                if occurrences.len() != elements.len() {
-                    return Err(shape());
-                }
-                let mut flat = Vec::new();
-                for (written, element) in occurrences.iter().zip(elements) {
-                    flat.extend(self.occurrences(written, operand.at(*element))?);
-                }
-                Ok(flat)
-            }
-            (Written::Convert(inner), NodeKind::ConvertCollection { operand, .. }) => {
-                self.occurrences(inner, node.at(*operand))
-            }
-            (
-                Written::Filter(source),
-                NodeKind::Query {
-                    visit: Visit::Filter,
-                    slot,
-                    source: from,
-                    body,
-                    ..
-                },
-            ) => {
-                let mut kept = Vec::new();
-                for (value, provenance) in self.occurrences(source, node.at(*from))? {
-                    if matches!(
-                        self.bound(*slot, value.clone(), |walk| walk.value(node.at(*body)))?,
-                        Value::Boolean(true)
-                    ) {
-                        kept.push((value, provenance));
-                    }
-                }
-                Ok(kept)
-            }
-            (
-                Written::Map { source, body },
-                NodeKind::Query {
-                    visit: Visit::Map,
-                    slot,
-                    source: from,
-                    body: mapped,
-                    ..
-                },
-            ) => {
-                let mut out = Vec::new();
-                for (value, provenance) in self.occurrences(source, node.at(*from))? {
-                    self.carried.push((*slot, provenance));
-                    let element =
-                        self.bound(*slot, value, |walk| walk.element(body, node.at(*mapped)));
-                    self.carried.pop();
-                    out.push(element?);
-                }
-                Ok(out)
-            }
-            _ => Err(shape()),
+        #[cfg(feature = "test-support")]
+        if oracle::is_recursive() {
+            return self.occurrences_recursive(written, node);
         }
+        fold(
+            &mut Occurrences {
+                walk: self,
+                nodes: PhantomData,
+            },
+            (written, node),
+        )
     }
 
     /// The one occurrence the element `node`, checked as `written`, is.
@@ -317,5 +247,175 @@ impl Walk<'_, '_, '_> {
             *held = previous;
         }
         result
+    }
+}
+
+/// What an open operand of [`Walk::occurrences`] does once its operands'
+/// occurrences are known.
+enum Then<'x, 'n> {
+    /// Concatenate the operands' occurrences, in order.
+    Flatten,
+    /// Pass the one operand's occurrences on.
+    Convert,
+    /// Keep each occurrence whose element satisfies `body` with `slot`
+    /// bound to it.
+    Filter { slot: usize, body: CheckedNode<'n> },
+    /// Write `body`, checked as `written`, for each occurrence, with `slot`
+    /// bound to it and carrying its provenance.
+    Map {
+        slot: usize,
+        written: &'x Written,
+        body: CheckedNode<'n>,
+    },
+}
+
+/// [`Walk::occurrences`] as a [`Fold`] over the written record beside its
+/// expression.
+struct Occurrences<'s, 'w, 'a, 'm, 'x, 'n> {
+    walk: &'s mut Walk<'w, 'a, 'm>,
+    nodes: PhantomData<(&'x Written, CheckedNode<'n>)>,
+}
+
+impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
+    type Node = (&'x Written, CheckedNode<'n>);
+    type Frame = Then<'x, 'n>;
+    type Out = Vec<Occurrence>;
+    type Err = Short;
+
+    fn enter(
+        &mut self,
+        (written, node): Self::Node,
+        kids: &mut Kids<'_, '_, Self::Node>,
+    ) -> Result<Entered<Self::Frame, Self::Out>, Short> {
+        let shape = || Short::Fault("collection-write-shape");
+        match (written, node.kind()) {
+            (Written::Field { pre: false, .. }, _) => Err(Short::PostState),
+            (Written::Field { field, pre: true }, _) => {
+                let Value::Collection(collection) = self.walk.value(node)? else {
+                    return Err(shape());
+                };
+                Ok(Entered::Done(
+                    collection
+                        .elements()
+                        .iter()
+                        .enumerate()
+                        .map(|(slot, element)| {
+                            (
+                                element.clone(),
+                                Provenance::Carried {
+                                    field: field.clone(),
+                                    slot,
+                                },
+                            )
+                        })
+                        .collect(),
+                ))
+            }
+            (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) => {
+                if occurrences.len() != elements.len() {
+                    return Err(shape());
+                }
+                occurrences
+                    .iter()
+                    .zip(elements)
+                    .map(|(written, element)| self.walk.element(written, node.at(*element)))
+                    .collect::<Result<_, _>>()
+                    .map(Entered::Done)
+            }
+            (Written::Flatten(inner), NodeKind::Flatten(operand)) => {
+                let operand = node.at(*operand);
+                let (Written::Literal { occurrences, .. }, NodeKind::Collection { elements, .. }) =
+                    (&**inner, operand.kind())
+                else {
+                    return Err(shape());
+                };
+                if occurrences.len() != elements.len() {
+                    return Err(shape());
+                }
+                kids.extend(
+                    occurrences
+                        .iter()
+                        .zip(elements)
+                        .map(|(written, element)| (written, operand.at(*element))),
+                );
+                Ok(Entered::Open(Then::Flatten))
+            }
+            (Written::Convert(inner), NodeKind::ConvertCollection { operand, .. }) => {
+                kids.push((&**inner, node.at(*operand)));
+                Ok(Entered::Open(Then::Convert))
+            }
+            (
+                Written::Filter(source),
+                NodeKind::Query {
+                    visit: Visit::Filter,
+                    slot,
+                    source: from,
+                    body,
+                    ..
+                },
+            ) => {
+                kids.push((&**source, node.at(*from)));
+                Ok(Entered::Open(Then::Filter {
+                    slot: *slot,
+                    body: node.at(*body),
+                }))
+            }
+            (
+                Written::Map { source, body },
+                NodeKind::Query {
+                    visit: Visit::Map,
+                    slot,
+                    source: from,
+                    body: mapped,
+                    ..
+                },
+            ) => {
+                kids.push((&**source, node.at(*from)));
+                Ok(Entered::Open(Then::Map {
+                    slot: *slot,
+                    written: body,
+                    body: node.at(*mapped),
+                }))
+            }
+            _ => Err(shape()),
+        }
+    }
+
+    fn exit(&mut self, then: Self::Frame, kids: &mut [Self::Out]) -> Result<Self::Out, Short> {
+        match then {
+            Then::Flatten => Ok(kids.iter_mut().flat_map(core::mem::take).collect()),
+            Then::Convert => Ok(kids.first_mut().map(core::mem::take).unwrap_or_default()),
+            Then::Filter { slot, body } => {
+                let source = kids.first_mut().map(core::mem::take).unwrap_or_default();
+                let mut kept = Vec::new();
+                for (value, provenance) in source {
+                    if matches!(
+                        self.walk
+                            .bound(slot, value.clone(), |walk| walk.value(body))?,
+                        Value::Boolean(true)
+                    ) {
+                        kept.push((value, provenance));
+                    }
+                }
+                Ok(kept)
+            }
+            Then::Map {
+                slot,
+                written,
+                body,
+            } => {
+                let source = kids.first_mut().map(core::mem::take).unwrap_or_default();
+                let mut out = Vec::new();
+                for (value, provenance) in source {
+                    self.walk.carried.push((slot, provenance));
+                    let element = self
+                        .walk
+                        .bound(slot, value, |walk| walk.element(written, body));
+                    self.walk.carried.pop();
+                    out.push(element?);
+                }
+                Ok(out)
+            }
+        }
     }
 }

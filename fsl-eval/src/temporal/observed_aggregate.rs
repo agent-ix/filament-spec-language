@@ -55,6 +55,24 @@ pub(super) fn read(
 ) -> Result<Reading, LetterStop> {
     let (body, slots) = expression;
     let evaluation = evaluate_expression(package, &Expression { body, slots }, bindings, meter)?;
+    reading(evaluation, refusal)
+}
+
+/// Preserve the same whole outcome for source and admitted-package expressions.
+#[implements("FR-063-AC-7", "FR-531-AC-76")]
+pub(super) fn reading(
+    evaluation: filament_eval::Evaluation,
+    refusal: &mut Option<filament_eval::Evaluation>,
+) -> Result<Reading, LetterStop> {
+    if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+        let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+            cause.as_ref(),
+            evaluation.location.as_ref(),
+        );
+        if outcome.allocation_stop().is_some() {
+            return Err(LetterStop::NativeConstruction(outcome));
+        }
+    }
     if matches!(
         evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Refused(_))
@@ -71,6 +89,9 @@ pub(super) fn read(
         FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
             Err(LetterStop::Incomplete(incomplete))
         }
+        FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => Err(
+            LetterStop::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause.as_ref())),
+        ),
         FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) => Ok(Reading::Undefined(
             UndefinedCause::Family(cause.undefined_record()),
         )),

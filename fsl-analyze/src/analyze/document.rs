@@ -19,6 +19,8 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::model_subject::CapacityBinding;
+use fsl_eval::simulation::protocol::{capacity_value, CapacityRefusal};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
@@ -43,7 +45,9 @@ use super::{
 pub use crate::model_check::smt::{SolverStatus, TemporalSmtOutcomeEvidence};
 use fsl_eval::simulation::model::PopulationUniverse;
 
+mod admitted;
 pub mod effect_decision;
+pub use admitted::{AdmittedAnalyze, AnalyzeSelection};
 
 /// The request document format FR-620 reads.
 pub const REQUEST_FORMAT: &str = fsl_foundation::wire_format::WireFormat::AnalyzeRequest.as_str();
@@ -252,7 +256,65 @@ pub struct ProtocolSelection {
     pub capacities: BTreeMap<String, String>,
 }
 
+/// The existing member diagnostic or a typed refusal of a capacity entry.
+pub(super) enum ProtocolBindingRefusal {
+    /// Preserve an established binding-member diagnostic.
+    Member(&'static str),
+    /// Preserve the original capacity entry and its typed cause.
+    Capacity(CapacityRefusal),
+}
+
+impl ProtocolBindingRefusal {
+    /// Keep binding admission outside exploration and name its capacity entry.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    pub(super) fn settled(self, index: RequestIndex, claim: &str) -> ResolvedItem {
+        let refusal = match self {
+            Self::Member(member) => return invalid_value(index, claim, member),
+            Self::Capacity(refusal) => refusal,
+        };
+        let mut detail = Map::new();
+        detail.insert("member".to_owned(), json!("capacities"));
+        let capacity = match &refusal {
+            CapacityRefusal::UnknownName { name }
+            | CapacityRefusal::InvalidValue { name, .. }
+            | CapacityRefusal::Duplicate { name }
+            | CapacityRefusal::Missing { name } => name,
+        };
+        detail.insert("capacity".to_owned(), json!(capacity));
+        if let CapacityRefusal::InvalidValue { value, .. } = &refusal {
+            detail.insert("value".to_owned(), json!(value));
+        }
+        ResolvedItem::Settled {
+            claim_name: Some(claim.to_owned()),
+            record: Box::new(
+                TerminalRecord::disposition_declined(
+                    index,
+                    fsl_replay::ProofRefusalCause::InvalidInput,
+                    fsl_replay::DeclineCode::Fsl(refusal.code()),
+                    CatalogCode::new(refusal.code().as_str(), refusal.cause()),
+                )
+                .with_diagnostic_detail(detail),
+            ),
+        }
+    }
+}
+
 impl ProtocolSelection {
+    /// Parse the protocol subject's capacity entries through their shared
+    /// canonical decimal validator, retaining the offending name and text.
+    #[implements("FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+    pub(super) fn capacity_bindings(&self) -> Result<Vec<CapacityBinding>, CapacityRefusal> {
+        self.capacities
+            .iter()
+            .map(|(name, text)| {
+                capacity_value(name, text).map(|value| CapacityBinding {
+                    name: name.clone(),
+                    value,
+                })
+            })
+            .collect()
+    }
+
     /// Checks that every supplied Quire identity is present and unambiguous.
     /// Classification semantics stay with PLAT-1864 and are not recomputed.
     #[implements("FR-1050-AC-9")]
@@ -326,15 +388,18 @@ impl ProtocolSelection {
         Ok(())
     }
 
-    /// The binding this selection states, over the request's `memory`; `None`
-    /// when a capacity is no decimal count.
-    #[implements("FR-1050-AC-8")]
+    /// The binding this selection states, over the request's `memory`.
+    ///
+    /// # Errors
+    /// Retains capacity-entry refusals and established member diagnostics.
+    #[implements("FR-1050-AC-8", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
     pub(super) fn binding(
         &self,
         package: &CheckedPackage,
         memory: &[fsl_eval::simulation::protocol::MemorySelection],
-    ) -> Option<super::request::ProtocolBinding> {
-        self.validate_quire_assignments().ok()?;
+    ) -> Result<super::request::ProtocolBinding, ProtocolBindingRefusal> {
+        self.validate_quire_assignments()
+            .map_err(|_| ProtocolBindingRefusal::Member("capacities"))?;
         // The selections naming this protocol's `parallel`s; another protocol's
         // change nothing here (FR-1033 "Reading `memory`").
         let memory: Vec<_> = memory
@@ -344,15 +409,8 @@ impl ProtocolSelection {
             .collect();
         let memory = memory.as_slice();
         let capacities = self
-            .capacities
-            .iter()
-            .map(|(name, value)| {
-                Some(fsl_eval::model_subject::CapacityBinding {
-                    name: name.clone(),
-                    value: value.parse().ok()?,
-                })
-            })
-            .collect::<Option<Vec<_>>>()?;
+            .capacity_bindings()
+            .map_err(ProtocolBindingRefusal::Capacity)?;
         let effective = package
             .graph()
             .protocol(&self.protocol)
@@ -367,7 +425,7 @@ impl ProtocolSelection {
                     .collect()
             })
             .unwrap_or_default();
-        Some(super::request::ProtocolBinding {
+        Ok(super::request::ProtocolBinding {
             protocol: self.protocol.clone(),
             over: self.over.as_ref().map(|over| {
                 (
@@ -599,6 +657,15 @@ impl SubjectSelection {
                 .map(|(population, (keys, _))| PopulationUniverse { population, keys })
                 .collect(),
         })
+    }
+
+    /// Encode this admitted subject selection using the same projection as request items.
+    ///
+    /// # Errors
+    /// Returns the canonical encoder's refusal or the caller's byte limit.
+    #[implements("FR-620-AC-19")]
+    pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, quire_canonical::Error> {
+        quire_canonical::to_vec(&self.wire(), quire_canonical::Limits::new(max_bytes))
     }
 
     fn wire(&self) -> Value {
@@ -947,21 +1014,21 @@ pub struct TemporalLimitsSelection {
 }
 
 impl TemporalLimitsSelection {
-    /// Whether a weak-memory bound (FR-225) is set, which only a run over a
-    /// protocol subject reads.
-    fn sets_memory_limits(&self) -> bool {
-        self.max_store_buffer.is_some() || self.max_messages.is_some()
+    /// Whether a protocol product bound (FR-225, FSpec FR-428) is set,
+    /// which only a run over a protocol subject reads.
+    #[implements("FR-1048-AC-5")]
+    fn sets_protocol_limits(&self) -> bool {
+        self.max_store_buffer.is_some()
+            || self.max_messages.is_some()
+            || self.max_live_instances.is_some()
     }
 
     /// Whether a limit no explicit-state EN-1 run reads is set.
+    #[implements("FR-1048-AC-5")]
     fn sets_other_engine_limits(&self) -> bool {
-        [
-            self.max_live_instances,
-            self.max_solver_steps,
-            self.max_solver_time,
-        ]
-        .iter()
-        .any(Option::is_some)
+        [self.max_solver_steps, self.max_solver_time]
+            .iter()
+            .any(Option::is_some)
     }
 }
 
@@ -1218,8 +1285,14 @@ impl TryFrom<ItemSelectionWire> for ItemSelection {
 impl ItemSelection {
     /// Whether the item carries a member whose in-process route `analyze`
     /// does not build yet, so the item settles `unsupported` on its own.
+    #[implements("FR-1048-AC-5")]
     fn unrouted(&self) -> bool {
         self.unrouted_routing_options(false, false)
+            || self.temporal.as_ref().is_some_and(|temporal| {
+                temporal
+                    .limits
+                    .is_some_and(|limits| limits.max_live_instances.is_some())
+            })
     }
 
     /// [`Self::unrouted`] for an item whose `options` are negotiated against
@@ -1242,8 +1315,14 @@ impl ItemSelection {
     /// state-graph claim reads (FR-628). Its backend options are negotiated
     /// against the candidates' published values, as for other temporal
     /// claims (FR-243).
+    #[implements("FR-1048-AC-5")]
     fn unrouted_beyond_sampling(&self) -> bool {
         self.unrouted_members(true)
+            || self.temporal.as_ref().is_some_and(|temporal| {
+                temporal
+                    .limits
+                    .is_some_and(|limits| limits.max_live_instances.is_some())
+            })
     }
 
     fn unrouted_members(&self, options_negotiated: bool) -> bool {
@@ -2158,8 +2237,9 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
-    PendingPackageFamily,
+    settle_package_call, settle_package_run, settle_prove_package_run,
+    with_admitted_package_analyze, with_admitted_package_prove, PackageRun, PackageRunError,
+    PendingFamily, PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -2296,6 +2376,8 @@ fn resolve_one(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+#[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2523,12 +2605,19 @@ fn resolve_one_at_occurrence(
         None
     };
     if applies {
+        let published_options = backend_options
+            .iter()
+            .filter(|(key, _)| {
+                !protocol_analysis_kind || !matches!(key.as_str(), "role_knowledge" | "environment")
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             registry,
             named.as_ref(),
-            &backend_options,
+            &published_options,
         ) {
             return refused;
         }
@@ -2660,8 +2749,8 @@ fn resolve_one_at_occurrence(
         match (owner, own_subject.protocol.as_ref()) {
             (Some(owner), Some(selected)) if selected.protocol == owner.name => {
                 match selected.binding(package, &own_subject.memory) {
-                    Some(binding) => Some(binding),
-                    None => return invalid_value(index, name, "capacities"),
+                    Ok(binding) => Some(binding),
+                    Err(refusal) => return refusal.settled(index, name),
                 }
             }
             // FR-896-AC-10: the deadlock-freedom item declines without a subject.protocol.
@@ -2684,8 +2773,8 @@ fn resolve_one_at_occurrence(
     {
         match own_subject.protocol.as_ref() {
             Some(selected) => match selected.binding(package, &own_subject.memory) {
-                Some(binding) => Some(binding),
-                None => return invalid_value(index, name, "capacities"),
+                Ok(binding) => Some(binding),
+                Err(refusal) => return refusal.settled(index, name),
             },
             None => None,
         }
@@ -2825,7 +2914,7 @@ fn resolve_one_at_occurrence(
             || (!protocol_bound
                 && temporal
                     .limits
-                    .is_some_and(|limits| limits.sets_memory_limits()))
+                    .is_some_and(|limits| limits.sets_protocol_limits()))
             || !own_subject.same_model(subject)),
         subject: own_subject,
     }))
@@ -3106,6 +3195,7 @@ fn resolve_schedule_claim(
 
 /// A request member the item cannot read: the item settles `declined`
 /// `invalid-input` `invalid_runtime_input`/`invalid-value` naming `member`.
+#[implements("FR-636-AC-9")]
 fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem {
     let mut detail = Map::new();
     detail.insert("member".to_owned(), json!(member));
@@ -3125,6 +3215,9 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
 
 /// A required protocol-analysis request member was absent.
 /// The protocol-analysis members admitted identically by both intake routes.
+#[implements("FR-636-AC-8")]
+#[implements("FR-636-AC-9")]
+#[implements("FR-636-AC-10")]
 fn protocol_analysis_selection(
     index: RequestIndex,
     name: &str,
@@ -3187,6 +3280,43 @@ fn protocol_analysis_selection(
     if kind == Capability::LocalProjection && role.is_none() {
         return Err(invalid_member(index, name, "options.role"));
     }
+    let mut facts = [None, None];
+    for (at, key) in ["role_knowledge", "environment"].into_iter().enumerate() {
+        let member = format!("options.{key}");
+        let encoded = selection
+            .options
+            .as_ref()
+            .and_then(|options| options.get(key));
+        if kind == Capability::LocalProjection {
+            if encoded.is_some() {
+                return Err(invalid_member_cause(index, name, &member, "unknown-member"));
+            }
+            continue;
+        }
+        let encoded = encoded.ok_or_else(|| invalid_member(index, name, &member))?;
+        let decoded: Option<Vec<String>> = serde_json::from_str(encoded)
+            .map_err(|_| invalid_member_cause(index, name, &member, "invalid-value"))?;
+        facts[at] = Some(match decoded {
+            None => None,
+            Some(values) => {
+                let count = values.len();
+                let unique: std::collections::BTreeSet<_> = values.into_iter().collect();
+                if unique.len() != count {
+                    return Err(invalid_member_cause(index, name, &member, "invalid-value"));
+                }
+                Some(unique)
+            }
+        });
+    }
+    for (key, facts) in ["role_knowledge", "environment"].into_iter().zip(&facts) {
+        if facts
+            .as_ref()
+            .and_then(Option::as_ref)
+            .is_some_and(|set| !set.is_empty())
+        {
+            return Err(invalid_value(index, name, &format!("options.{key}")));
+        }
+    }
     Ok(ProtocolAnalysisSelection {
         profile,
         max_depth,
@@ -3195,7 +3325,8 @@ fn protocol_analysis_selection(
         assessed_root: selection.assessed_root.clone(),
         assessed_root_draft,
         protocol: None,
-        premises: selection.premises.clone(),
+        role_knowledge: facts[0].take(),
+        environment: facts[1].take(),
     })
 }
 
@@ -3203,6 +3334,7 @@ fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem
     invalid_member_cause(index, name, member, "missing-member")
 }
 
+#[implements("FR-636-AC-9", "FR-636-AC-10")]
 fn invalid_member_cause(
     index: RequestIndex,
     name: &str,
@@ -3224,6 +3356,7 @@ fn invalid_member_cause(
 /// FSL FR-1033 and FR-730: a protocol freedom or loop-proof item whose
 /// `claim` names the scoped control path is decided over that protocol.
 /// `None` when the selection names no eligible control.
+#[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
 fn resolve_protocol_freedom(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -3294,8 +3427,9 @@ fn resolve_protocol_freedom(
     if selected.protocol != owner {
         return Some(unknown_claim(index, name));
     }
-    let Some(binding) = selected.binding(package, &own_subject.memory) else {
-        return Some(invalid_value(index, name, "capacities"));
+    let binding = match selected.binding(package, &own_subject.memory) {
+        Ok(binding) => binding,
+        Err(refusal) => return Some(refusal.settled(index, name)),
     };
     let Some(node) = checked.node() else {
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
@@ -3360,7 +3494,8 @@ fn resolve_protocol_freedom(
         claim_name: name.to_owned(),
         candidates,
         subject: own_subject.clone(),
-        unrouted: selection.unrouted() || !own_subject.same_model(subject),
+        unrouted: selection.unrouted_routing_options(false, false)
+            || !own_subject.same_model(subject),
     })))
 }
 
@@ -3537,6 +3672,7 @@ fn temporal_item(
 /// The temporal form an item's `selection` sets: its item kind and each
 /// limit it sets over the published default, with no fairness, which the
 /// claim's clause resolves.
+#[implements("FR-1048-AC-5")]
 fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
     let mut item = TemporalItem {
         item_kind: selection
@@ -3602,6 +3738,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         item.max_clocks = limits.max_clocks;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
+        item.max_live_instances = limits.max_live_instances.map(NonZeroU64::get);
         set(limits.max_witness_set, &mut item.limits.max_witness_set);
         set(
             limits.max_relation_tuples,
@@ -4012,7 +4149,7 @@ fn protocol_derived_items(
     let Some(binding) = subject
         .protocol
         .as_ref()
-        .and_then(|selected| selected.binding(package, &subject.memory))
+        .and_then(|selected| selected.binding(package, &subject.memory).ok())
     else {
         return Vec::new();
     };
@@ -4375,6 +4512,8 @@ pub struct AnalyzeRun<'a> {
     pub limits: AnalyzeLimits,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// Caller-selected function invocation identity for generated replay.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     /// The items as the caller stated them, in request order: the run
     /// refuses an item that states a limit the caller also set (FR-255
     /// "Caller limits and item limits"). Empty states no item members.
@@ -4384,10 +4523,16 @@ pub struct AnalyzeRun<'a> {
 /// Why no FR-621 document could be written.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeDocumentError {
+    /// Original native physical failure, retaining its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
     Refused(#[from] super::AnalyzeRefusal),
+    /// The actual runtime's reference catalog or output policy refused.
+    #[error(transparent)]
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// An internal fault stopped the run.
     #[error("the analyze run faulted")]
     Fault,
@@ -4525,6 +4670,33 @@ pub struct RegistryEntry {
 }
 
 impl RegistryEntry {
+    /// Read the closed native registry entry and its nonempty tool labels.
+    ///
+    /// # Errors
+    /// Returns the original member/type refusal or a tool-label refusal.
+    #[implements("FR-621-AC-34")]
+    pub fn read(value: &Value) -> Result<Self, serde_json::Error> {
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Tool {
+            name: String,
+            version: String,
+        }
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Entry {
+            backend: String,
+            tool: Tool,
+        }
+        let entry: Entry = serde_json::from_value(value.clone())?;
+        let tool = super::BackendTool::new(entry.tool.name, entry.tool.version)
+            .map_err(<serde_json::Error as serde::de::Error>::custom)?;
+        Ok(Self {
+            backend: BackendId::new(entry.backend),
+            tool,
+        })
+    }
+
     /// The entry's `{backend, tool}` wire spelling.
     pub fn wire(&self) -> Value {
         json!({"backend": self.backend.as_str(),
@@ -4546,6 +4718,8 @@ pub struct SettledRun {
     pub registry: Vec<RegistryEntry>,
     /// The FR-621 document.
     pub document: Value,
+    /// The owning outcome category, retained before JSON encoding.
+    pub category: Category,
     /// The most severe item's FR-285 exit code; 0 with no item.
     pub exit_code: u8,
 }
@@ -4570,7 +4744,18 @@ pub fn settle_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, &[])
+    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Analyze)
+}
+
+/// [`settle_run`] with the `prove` operation identity and its shared
+/// `aggregate`/`registry` outcome members.
+#[implements("FSpec-FR-833-AC-1")]
+pub fn settle_prove_run(
+    run: AnalyzeRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Prove)
 }
 
 /// [`settle_run`] with cvc5 temporal SMT outcomes supplied by request index.
@@ -4584,12 +4769,97 @@ pub fn settle_run(
 /// multiple Z3 runs for one item, names a tool other than `z3`, or the FR-290
 /// table refuses a run.
 #[implements("FR-290-AC-16")]
+#[implements("FR-620-AC-17")]
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
     evidence: &[TemporalSmtOutcomeEvidence],
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        evidence,
+        fsl_replay::Operation::Analyze,
+    )
+}
+
+#[implements("FR-620-AC-18")]
+fn settle_run_for_operation<'a>(
+    run: AnalyzeRun<'a>,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    evidence: &'a [TemporalSmtOutcomeEvidence],
+    operation: fsl_replay::Operation,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    with_settlement(
+        run,
+        negotiate,
+        cancel,
+        evidence,
+        operation,
+        |_, _, _, _, _, execute| execute(),
+    )?
+}
+
+/// Visit an admitted and negotiated source analyze operation before any engine runs.
+///
+/// `registry` is the registry used to resolve `run.items`. The callback owns a
+/// one-shot execution continuation; its output may retain a caller's own typed error.
+/// The borrowed original operation remains alive through the callback.
+///
+/// # Errors
+/// Returns the original admission or negotiation refusal before visiting the operation.
+#[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-620-AC-17")]
+pub fn with_admitted_analyze<'a, R>(
+    run: AnalyzeRun<'a>,
+    registry: &'a Registry,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    visit: impl FnOnce(AdmittedAnalyze<'_, AnalyzeDocumentError>) -> R,
+) -> Result<R, AnalyzeDocumentError> {
+    with_settlement(
+        run,
+        negotiate,
+        cancel,
+        &[],
+        fsl_replay::Operation::Analyze,
+        |selected, requests, claim_names, routes, emission, execute| {
+            visit(AdmittedAnalyze::new(
+                registry,
+                emission,
+                selected,
+                requests,
+                claim_names,
+                routes,
+                execute,
+            ))
+        },
+    )
+}
+
+#[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-19")]
+#[implements("FR-286-AC-40", "FR-940-AC-61")]
+#[implements("FR-620-AC-17")]
+fn with_settlement<'a, R>(
+    run: AnalyzeRun<'a>,
+    negotiate: &dyn Negotiate,
+    cancel: &'a Cancel,
+    evidence: &'a [TemporalSmtOutcomeEvidence],
+    operation: fsl_replay::Operation,
+    visit: impl FnOnce(
+        Vec<(RequestIndex, BackendId)>,
+        Vec<Value>,
+        Vec<String>,
+        BTreeMap<RequestIndex, super::ItemRoute>,
+        Option<&fsl_package::Emission>,
+        Box<dyn FnOnce() -> Result<SettledRun, AnalyzeDocumentError> + '_>,
+    ) -> R,
+) -> Result<R, AnalyzeDocumentError> {
     let AnalyzeRun {
         package,
         binding,
@@ -4599,13 +4869,68 @@ pub fn settle_run_with_temporal_smt_outcomes(
         limits,
         certification,
         selections,
+        invocation,
     } = run;
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::Refused)?;
     refuse_clock_claim_items(package, &items)?;
-    let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    let source_read = crate::provider::read_package_with_graph(
+        package,
+        binding.packages,
+        limits.emit,
+        limits.read,
+        &super::clause_item::clock_selections(package, &provision),
+    );
+    let source_read = match source_read {
+        (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
+            return Err(AnalyzeDocumentError::Refused(
+                super::AnalyzeRefusal::Package(refusal),
+            ));
+        }
+        (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
+            return Err(AnalyzeDocumentError::Refused(
+                super::AnalyzeRefusal::HostAllocationFailed(failure),
+            ));
+        }
+        read => read,
+    };
+    // Reduction admission and later settlement share the original prepared
+    // owners and native-join allowance, after the native package admission.
+    let mut analysis = super::RunInput::source(package);
+    analysis.invocation = invocation.clone();
+    analysis.model = analysis.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        super::reference_output::identity_limits(&limits),
+    );
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
+        })?;
+    let requires_function_invocation = items.iter().any(|item| match item {
+        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    });
+    if requires_function_invocation {
+        match invocation.as_ref() {
+            None => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationRequired,
+                ));
+            }
+            Some(reference) if !reference.is_named() => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationInvalid,
+                ));
+            }
+            _ => {}
+        }
+    }
     let Negotiation {
         components,
         gates,
@@ -4618,7 +4943,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         items,
         negotiate,
         &ItemReads {
-            admit: &|item| admit_reductions(&source_input, &binding, &limits, item),
+            admit: &|item| admit_reductions(&analysis.model, &binding, &limits, item),
             owner: &|claim| {
                 package
                     .graph()
@@ -4685,6 +5010,20 @@ pub fn settle_run_with_temporal_smt_outcomes(
             }
         }
     }
+    let selected = negotiated
+        .iter()
+        .filter_map(|item| {
+            item.disposition
+                .target()
+                .map(|target| (item.item.request_index, target.id().clone()))
+        })
+        .collect();
+    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let claim_names = echoes
+        .values()
+        .map(|echo| echo.claim_name.clone())
+        .collect();
+    let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     // FR-1044: each component item runs over the checked package of its
     // component, a dependency of the request's package.
     let components = components
@@ -4697,320 +5036,368 @@ pub fn settle_run_with_temporal_smt_outcomes(
                 .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    let mut outcome = super::request::analyze_bound(
-        super::RunInput::source(package),
-        &binding,
-        &provision,
-        &negotiated,
+    let negotiated = &negotiated;
+    let binding = &binding;
+    let provision = &provision;
+    super::request::with_analyze_bound(
+        analysis,
+        binding,
+        provision,
+        negotiated,
         &components,
         super::request::AnalyzeExecution {
             engines,
             limits: &limits,
             cancel,
             certification,
+            source_read: Some(source_read),
+        },
+        |emission, source_input, analyze| {
+            let execute = Box::new(move || {
+                let mut outcome = analyze().map_err(analysis_failure)?.into_value();
+                // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
+                // and prepare every replacement before changing any analyzer record.
+                let mut replacements = BTreeMap::new();
+                let mut checker_updates = BTreeSet::new();
+                for (index, evidence) in indexed_evidence {
+                    let matching_items: Vec<_> = negotiated
+                        .iter()
+                        .filter(|item| item.item.request_index == index)
+                        .collect();
+                    let [matching_item] = matching_items.as_slice() else {
+                        if matching_items.len() > 1 {
+                            return Err(TemporalSmtOutcomeRefusal::AmbiguousRequestIndex {
+                                request_index: index,
+                            }
+                            .into());
+                        }
+                        return Err(TemporalSmtOutcomeRefusal::UnknownRequestIndex {
+                            request_index: index,
+                        }
+                        .into());
+                    };
+                    if matching_item.item.kind != Capability::TemporalSatisfaction {
+                        return Err(TemporalSmtOutcomeRefusal::NotTemporalRequest {
+                            request_index: index,
+                        }
+                        .into());
+                    }
+                    if evidence.cross_check_runs().len() > 1 {
+                        return Err(TemporalSmtOutcomeRefusal::MultipleCrossCheckRuns {
+                            request_index: index,
+                        }
+                        .into());
+                    }
+                    if settled.contains_key(&index)
+                        || unrouted_items.contains(&index)
+                        || matching_item.item.claim != *evidence.claim()
+                        || matching_item.disposition.target().map(|target| target.id())
+                            != Some(evidence.backend())
+                    {
+                        return Err(AnalyzeDocumentError::Fault);
+                    }
+                    let ItemForm::Temporal(temporal) = matching_item
+                        .item
+                        .form
+                        .as_ref()
+                        .ok_or(AnalyzeDocumentError::Fault)?
+                    else {
+                        return Err(TemporalSmtOutcomeRefusal::NotTemporalRequest {
+                            request_index: index,
+                        }
+                        .into());
+                    };
+                    let clock_selections = super::clause_item::clock_selections(package, provision);
+                    let encoding = temporal.smt_encoding.unwrap_or_default();
+                    if evidence.item_kind() != temporal.item_kind
+                        || evidence.temporal_clock_selections() != clock_selections
+                        || evidence.smt_encoding() != &encoding
+                    {
+                        return Err(AnalyzeDocumentError::Fault);
+                    }
+                    let subject = fsl_eval::model_subject::ModelSubject {
+                        simulation: super::request::simulation(&source_input, binding, &limits),
+                        proof_bounds: temporal.proof_bounds.clone(),
+                    };
+                    if fsl_replay::SubjectIdentity::of(&subject) != *evidence.subject() {
+                        return Err(AnalyzeDocumentError::Fault);
+                    }
+                    let base_record = outcome
+                        .records
+                        .iter()
+                        .find(|record| record.request_index() == index)
+                        .ok_or(AnalyzeDocumentError::Fault)?;
+                    if outcome
+                        .records
+                        .iter()
+                        .filter(|record| record.request_index() == index)
+                        .count()
+                        != 1
+                        || outcome
+                            .details
+                            .iter()
+                            .filter(|detail| detail.request_index == index)
+                            .count()
+                            != 1
+                    {
+                        return Err(AnalyzeDocumentError::Fault);
+                    }
+
+                    let mut record = if let Some(settlement) = evidence.settlement() {
+                        if settlement.cross_check().is_some() {
+                            return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
+                                request_index: index,
+                            }
+                            .into());
+                        }
+                        if settlement.checker() == Some(fsl_replay::CertificateChecker::SmtProof) {
+                            let clause_node = package
+                                .graph()
+                                .temporal_clauses()
+                                .iter()
+                                .find(|node| {
+                                    node.identity() == *matching_item.item.claim.node()
+                                        && node.claim() == matching_item.item.claim.origin()
+                                })
+                                .ok_or(AnalyzeDocumentError::Fault)?;
+                            let expected_digests = match settlement.value() {
+                                TerminalValue::Proved {
+                                    basis: fsl_replay::ProofBasis::BoundedComplete { depth },
+                                    certification: fsl_replay::Certification::Certified,
+                                } => {
+                                    vec![fsl_replay::smt_query_digest(
+                                        &fsl_replay::encode_temporal_smt_query(
+                                            &subject,
+                                            clause_node.clause(),
+                                            fsl_replay::SmtQueryKind::Unrolling { depth: *depth },
+                                            &encoding,
+                                        )
+                                        .map_err(|_| AnalyzeDocumentError::Fault)?,
+                                    )]
+                                }
+                                TerminalValue::Proved {
+                                    basis: fsl_replay::ProofBasis::Inductive { depth },
+                                    certification: fsl_replay::Certification::Certified,
+                                } => vec![
+                                    fsl_replay::smt_query_digest(
+                                        &fsl_replay::encode_temporal_smt_query(
+                                            &subject,
+                                            clause_node.clause(),
+                                            fsl_replay::SmtQueryKind::InductionBase {
+                                                depth: *depth,
+                                            },
+                                            &encoding,
+                                        )
+                                        .map_err(|_| AnalyzeDocumentError::Fault)?,
+                                    ),
+                                    fsl_replay::smt_query_digest(
+                                        &fsl_replay::encode_temporal_smt_query(
+                                            &subject,
+                                            clause_node.clause(),
+                                            fsl_replay::SmtQueryKind::InductionStep {
+                                                depth: *depth,
+                                            },
+                                            &encoding,
+                                        )
+                                        .map_err(|_| AnalyzeDocumentError::Fault)?,
+                                    ),
+                                ],
+                                _ => {
+                                    return Err(
+                                        TemporalSmtOutcomeRefusal::InvalidProofSettlement {
+                                            request_index: index,
+                                        }
+                                        .into(),
+                                    );
+                                }
+                            };
+                            if settlement.query_digests() != Some(expected_digests.as_slice()) {
+                                return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
+                                    request_index: index,
+                                }
+                                .into());
+                            }
+                            checker_updates.insert(index);
+                        } else if settlement.query_digests().is_some() {
+                            return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
+                                request_index: index,
+                            }
+                            .into());
+                        }
+                        fsl_replay::TerminalRecord::from_smt_settlement(
+                            index,
+                            evidence.backend().clone(),
+                            settlement,
+                        )
+                        .map_err(|refused| {
+                            TemporalSmtOutcomeRefusal::CrossCheckRefused {
+                                request_index: index,
+                                refusal: refused.refusal,
+                            }
+                        })?
+                    } else {
+                        match evidence.non_proof_status() {
+                            Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
+                                fsl_replay::TerminalRecord::inconclusive(
+                                    index,
+                                    evidence.backend().clone(),
+                                    InconclusiveCause::SolverInconclusive {
+                                        trace: None,
+                                        replay: None,
+                                    },
+                                )
+                            }
+                            Some(SolverStatus::Sat) => {
+                                let has_reproduced_counterexample =
+                                    outcome.counterexamples.iter().any(|counterexample| {
+                                        counterexample.request_index == index
+                                            && counterexample.backend == *evidence.backend()
+                                    });
+                                if base_record.value() != &TerminalValue::Refuted
+                                    || !has_reproduced_counterexample
+                                {
+                                    return Err(
+                                        TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                            request_index: index,
+                                            status: SolverStatus::Sat,
+                                        }
+                                        .into(),
+                                    );
+                                }
+                                base_record.clone()
+                            }
+                            Some(SolverStatus::Unsat) => {
+                                return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
+                                    request_index: index,
+                                    status: SolverStatus::Unsat,
+                                }
+                                .into());
+                            }
+                            Some(
+                                SolverStatus::MissingTool
+                                | SolverStatus::StoppedAtInputLimit
+                                | SolverStatus::StoppedAtWallClockLimit
+                                | SolverStatus::StoppedAtOutputLimit
+                                | SolverStatus::MalformedResponse
+                                | SolverStatus::ProcessFailed
+                                | SolverStatus::Cancelled,
+                            )
+                            | None => base_record.clone(),
+                        }
+                    };
+                    let run = evidence
+                        .cross_check_runs()
+                        .first()
+                        .cloned()
+                        .unwrap_or_else(|| CrossCheckRun::Absent {
+                            tool: SmtCrossCheckTool::Z3.name().to_owned(),
+                        });
+                    record = record.with_cross_check(run).map_err(|refused| {
+                        if let Some(status) = evidence.non_proof_status() {
+                            TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
+                                request_index: index,
+                                status,
+                                refusal: refused.refusal,
+                            }
+                        } else {
+                            TemporalSmtOutcomeRefusal::CrossCheckRefused {
+                                request_index: index,
+                                refusal: refused.refusal,
+                            }
+                        }
+                    })?;
+                    replacements.insert(index, record);
+                }
+
+                for (index, replacement) in replacements {
+                    let record = outcome
+                        .records
+                        .iter_mut()
+                        .find(|record| record.request_index() == index)
+                        .ok_or_else(|| AnalyzeDocumentError::Fault)?;
+                    *record = replacement;
+                    if checker_updates.contains(&index) {
+                        let detail = outcome
+                            .details
+                            .iter_mut()
+                            .find(|detail| detail.request_index == index)
+                            .ok_or_else(|| AnalyzeDocumentError::Fault)?;
+                        detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
+                    }
+                }
+                gate_compositions(&mut outcome.records, &gates);
+                let (targets, routes) = negotiated_routes(negotiated, &unrouted_items, engines);
+                // FR-634: each simulation item's document at its request index; it
+                // settles no claim, so it is no aggregate gap, and its category ranks
+                // in the exit code.
+                let mut simulated = Vec::new();
+                for item in &simulations {
+                    match super::simulation_item::simulate(
+                        &source_input,
+                        binding,
+                        &limits,
+                        item,
+                        cancel,
+                    ) {
+                        Ok(written) => simulated.push(written),
+                        Err(super::simulation_item::SimulationFault::NativeConstruction(
+                            outcome,
+                        )) => {
+                            return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                        }
+                        Err(super::simulation_item::SimulationFault::Binding(failure)) => {
+                            return Err(AnalyzeDocumentError::Refused(
+                                super::AnalyzeRefusal::Binding(failure),
+                            ));
+                        }
+                        Err(super::simulation_item::SimulationFault::ReferenceOutput(cause)) => {
+                            return Err(AnalyzeDocumentError::ReferenceOutput(cause));
+                        }
+                        Err(super::simulation_item::SimulationFault::Fault) => {
+                            return Err(AnalyzeDocumentError::Fault);
+                        }
+                    }
+                }
+                write_run(
+                    SettledParts {
+                        records: outcome.records,
+                        counterexamples: outcome.counterexamples,
+                        details: outcome.details,
+                        protocol_conformance: outcome.protocol_conformance,
+                        graphs: outcome.graphs,
+                    },
+                    &settled,
+                    &echoes,
+                    &targets,
+                    &routes,
+                    &simulated,
+                    engines,
+                    operation,
+                )
+            });
+            visit(
+                selected,
+                requests,
+                claim_names,
+                admitted_routes,
+                emission,
+                execute,
+            )
         },
     )
-    .map_err(|failure| match failure {
+    .map_err(analysis_failure)
+}
+
+#[implements("FR-620-AC-21")]
+fn analysis_failure(
+    failure: fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+) -> AnalyzeDocumentError {
+    match failure {
         fsl_foundation::diagnostic::StageFailure::Refused(refusal) => {
             AnalyzeDocumentError::Refused(refusal)
         }
         _ => AnalyzeDocumentError::Fault,
-    })?
-    .into_value();
-    // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
-    // and prepare every replacement before changing any analyzer record.
-    let mut replacements = BTreeMap::new();
-    let mut checker_updates = BTreeSet::new();
-    for (index, evidence) in indexed_evidence {
-        let matching_items: Vec<_> = negotiated
-            .iter()
-            .filter(|item| item.item.request_index == index)
-            .collect();
-        let [matching_item] = matching_items.as_slice() else {
-            if matching_items.len() > 1 {
-                return Err(TemporalSmtOutcomeRefusal::AmbiguousRequestIndex {
-                    request_index: index,
-                }
-                .into());
-            }
-            return Err(TemporalSmtOutcomeRefusal::UnknownRequestIndex {
-                request_index: index,
-            }
-            .into());
-        };
-        if matching_item.item.kind != Capability::TemporalSatisfaction {
-            return Err(TemporalSmtOutcomeRefusal::NotTemporalRequest {
-                request_index: index,
-            }
-            .into());
-        }
-        if evidence.cross_check_runs().len() > 1 {
-            return Err(TemporalSmtOutcomeRefusal::MultipleCrossCheckRuns {
-                request_index: index,
-            }
-            .into());
-        }
-        if settled.contains_key(&index)
-            || unrouted_items.contains(&index)
-            || matching_item.item.claim != *evidence.claim()
-            || matching_item.disposition.target().map(|target| target.id())
-                != Some(evidence.backend())
-        {
-            return Err(AnalyzeDocumentError::Fault);
-        }
-        let ItemForm::Temporal(temporal) = matching_item
-            .item
-            .form
-            .as_ref()
-            .ok_or(AnalyzeDocumentError::Fault)?
-        else {
-            return Err(TemporalSmtOutcomeRefusal::NotTemporalRequest {
-                request_index: index,
-            }
-            .into());
-        };
-        let clock_selections = super::clause_item::clock_selections(package, &provision);
-        let encoding = temporal.smt_encoding.unwrap_or_default();
-        if evidence.item_kind() != temporal.item_kind
-            || evidence.temporal_clock_selections() != clock_selections
-            || evidence.smt_encoding() != &encoding
-        {
-            return Err(AnalyzeDocumentError::Fault);
-        }
-        let subject = fsl_eval::model_subject::ModelSubject {
-            simulation: super::request::simulation(&source_input, &binding, &limits),
-            proof_bounds: temporal.proof_bounds.clone(),
-        };
-        if fsl_replay::SubjectIdentity::of(&subject) != *evidence.subject() {
-            return Err(AnalyzeDocumentError::Fault);
-        }
-        let base_record = outcome
-            .records
-            .iter()
-            .find(|record| record.request_index() == index)
-            .ok_or(AnalyzeDocumentError::Fault)?;
-        if outcome
-            .records
-            .iter()
-            .filter(|record| record.request_index() == index)
-            .count()
-            != 1
-            || outcome
-                .details
-                .iter()
-                .filter(|detail| detail.request_index == index)
-                .count()
-                != 1
-        {
-            return Err(AnalyzeDocumentError::Fault);
-        }
-
-        let mut record = if let Some(settlement) = evidence.settlement() {
-            if settlement.cross_check().is_some() {
-                return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
-                    request_index: index,
-                }
-                .into());
-            }
-            if settlement.checker() == Some(fsl_replay::CertificateChecker::SmtProof) {
-                let clause_node = package
-                    .graph()
-                    .temporal_clauses()
-                    .iter()
-                    .find(|node| {
-                        node.identity() == *matching_item.item.claim.node()
-                            && node.claim() == matching_item.item.claim.origin()
-                    })
-                    .ok_or(AnalyzeDocumentError::Fault)?;
-                let expected_digests = match settlement.value() {
-                    TerminalValue::Proved {
-                        basis: fsl_replay::ProofBasis::BoundedComplete { depth },
-                        certification: fsl_replay::Certification::Certified,
-                    } => {
-                        vec![fsl_replay::smt_query_digest(
-                            &fsl_replay::encode_temporal_smt_query(
-                                &subject,
-                                clause_node.clause(),
-                                fsl_replay::SmtQueryKind::Unrolling { depth: *depth },
-                                &encoding,
-                            )
-                            .map_err(|_| AnalyzeDocumentError::Fault)?,
-                        )]
-                    }
-                    TerminalValue::Proved {
-                        basis: fsl_replay::ProofBasis::Inductive { depth },
-                        certification: fsl_replay::Certification::Certified,
-                    } => vec![
-                        fsl_replay::smt_query_digest(
-                            &fsl_replay::encode_temporal_smt_query(
-                                &subject,
-                                clause_node.clause(),
-                                fsl_replay::SmtQueryKind::InductionBase { depth: *depth },
-                                &encoding,
-                            )
-                            .map_err(|_| AnalyzeDocumentError::Fault)?,
-                        ),
-                        fsl_replay::smt_query_digest(
-                            &fsl_replay::encode_temporal_smt_query(
-                                &subject,
-                                clause_node.clause(),
-                                fsl_replay::SmtQueryKind::InductionStep { depth: *depth },
-                                &encoding,
-                            )
-                            .map_err(|_| AnalyzeDocumentError::Fault)?,
-                        ),
-                    ],
-                    _ => {
-                        return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
-                            request_index: index,
-                        }
-                        .into());
-                    }
-                };
-                if settlement.query_digests() != Some(expected_digests.as_slice()) {
-                    return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
-                        request_index: index,
-                    }
-                    .into());
-                }
-                checker_updates.insert(index);
-            } else if settlement.query_digests().is_some() {
-                return Err(TemporalSmtOutcomeRefusal::InvalidProofSettlement {
-                    request_index: index,
-                }
-                .into());
-            }
-            fsl_replay::TerminalRecord::from_smt_settlement(
-                index,
-                evidence.backend().clone(),
-                settlement,
-            )
-            .map_err(|refused| TemporalSmtOutcomeRefusal::CrossCheckRefused {
-                request_index: index,
-                refusal: refused.refusal,
-            })?
-        } else {
-            match evidence.non_proof_status() {
-                Some(SolverStatus::Unknown | SolverStatus::StoppedAtMemoryLimit) => {
-                    fsl_replay::TerminalRecord::inconclusive(
-                        index,
-                        evidence.backend().clone(),
-                        InconclusiveCause::SolverInconclusive {
-                            trace: None,
-                            replay: None,
-                        },
-                    )
-                }
-                Some(SolverStatus::Sat) => {
-                    let has_reproduced_counterexample =
-                        outcome.counterexamples.iter().any(|counterexample| {
-                            counterexample.request_index == index
-                                && counterexample.backend == *evidence.backend()
-                        });
-                    if base_record.value() != &TerminalValue::Refuted
-                        || !has_reproduced_counterexample
-                    {
-                        return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
-                            request_index: index,
-                            status: SolverStatus::Sat,
-                        }
-                        .into());
-                    }
-                    base_record.clone()
-                }
-                Some(SolverStatus::Unsat) => {
-                    return Err(TemporalSmtOutcomeRefusal::NonProofPrimaryMismatch {
-                        request_index: index,
-                        status: SolverStatus::Unsat,
-                    }
-                    .into());
-                }
-                Some(
-                    SolverStatus::MissingTool
-                    | SolverStatus::StoppedAtInputLimit
-                    | SolverStatus::StoppedAtWallClockLimit
-                    | SolverStatus::StoppedAtOutputLimit
-                    | SolverStatus::MalformedResponse
-                    | SolverStatus::ProcessFailed
-                    | SolverStatus::Cancelled,
-                )
-                | None => base_record.clone(),
-            }
-        };
-        let run = evidence
-            .cross_check_runs()
-            .first()
-            .cloned()
-            .unwrap_or_else(|| CrossCheckRun::Absent {
-                tool: SmtCrossCheckTool::Z3.name().to_owned(),
-            });
-        record = record.with_cross_check(run).map_err(|refused| {
-            if let Some(status) = evidence.non_proof_status() {
-                TemporalSmtOutcomeRefusal::NonProofCrossCheckRefused {
-                    request_index: index,
-                    status,
-                    refusal: refused.refusal,
-                }
-            } else {
-                TemporalSmtOutcomeRefusal::CrossCheckRefused {
-                    request_index: index,
-                    refusal: refused.refusal,
-                }
-            }
-        })?;
-        replacements.insert(index, record);
     }
-
-    for (index, replacement) in replacements {
-        let record = outcome
-            .records
-            .iter_mut()
-            .find(|record| record.request_index() == index)
-            .ok_or_else(|| AnalyzeDocumentError::Fault)?;
-        *record = replacement;
-        if checker_updates.contains(&index) {
-            let detail = outcome
-                .details
-                .iter_mut()
-                .find(|detail| detail.request_index == index)
-                .ok_or_else(|| AnalyzeDocumentError::Fault)?;
-            detail.checker = Some(fsl_replay::CertificateChecker::SmtProof);
-        }
-    }
-    gate_compositions(&mut outcome.records, &gates);
-    let (targets, routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
-    // FR-634: each simulation item's document at its request index; it
-    // settles no claim, so it is no aggregate gap, and its category ranks
-    // in the exit code.
-    let mut simulated = Vec::new();
-    for item in &simulations {
-        match super::simulation_item::simulate(&source_input, &binding, &limits, item, cancel) {
-            Ok(written) => simulated.push(written),
-            Err(super::simulation_item::SimulationFault::Binding(failure)) => {
-                return Err(AnalyzeDocumentError::Refused(
-                    super::AnalyzeRefusal::Binding(failure),
-                ));
-            }
-            Err(super::simulation_item::SimulationFault::Fault) => {
-                return Err(AnalyzeDocumentError::Fault);
-            }
-        }
-    }
-    write_run(
-        SettledParts {
-            records: outcome.records,
-            counterexamples: outcome.counterexamples,
-            details: outcome.details,
-            protocol_conformance: outcome.protocol_conformance,
-            graphs: outcome.graphs,
-        },
-        &settled,
-        &echoes,
-        &targets,
-        &routes,
-        &simulated,
-        engines,
-    )
 }
 
 /// FR-1044, FSpec FR-331 "Result entries": the producer's proof guard. A
@@ -5412,6 +5799,13 @@ struct SettledParts {
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
+#[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
+#[implements("FSpec-FR-833-AC-1")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The single owning writer receives the existing settled, evidence and route contexts directly."
+)]
+#[implements("FR-621-AC-36")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5420,17 +5814,33 @@ fn write_run(
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
     simulated: &[(Value, Category)],
     engines: &Engines,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);
+    let entered_stage = records
+        .iter()
+        .map(|record| {
+            super::item_stage(
+                record,
+                &outcome.counterexamples,
+                routes.get(&record.request_index()).copied(),
+            )
+        })
+        .max_by_key(|stage| super::stage_rank(*stage))
+        .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let mut category = base.category();
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    document["operation"] =
+        serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
+    let mut unavailable = BTreeSet::new();
     let mut gaps = Vec::new();
-    for (record, mut written) in records.iter().zip(written) {
+    for (record, mut written) in records.iter_mut().zip(written) {
         let index = record.request_index();
         if let Some(bytes) = record.exact_certificate_document() {
             if let Ok(document) = serde_json::from_slice::<Value>(bytes) {
@@ -5468,15 +5878,6 @@ fn write_run(
         };
         let required = echo.is_none_or(|echo| echo.required);
         let disposed = record.settled_by_disposition();
-        if required
-            && !matches!(
-                record.value(),
-                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
-            )
-        {
-            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
-                "result": written["result"].as_str().unwrap_or("invalid-request")}));
-        }
         let replay_was_published = outcome
             .protocol_conformance
             .get(&index)
@@ -5522,15 +5923,75 @@ fn write_run(
                 smt_cross_check_disagreement: smt_cross_check_disagreement_note(record),
             },
         );
-        hold_item(&mut item, &outcome.graphs, echo)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, echo) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            *record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(record, item["claim_name"].clone())?;
+            unavailable.insert(index);
+        }
+        if required
+            && !matches!(
+                record.value(),
+                TerminalValue::Proved { .. } | TerminalValue::Measured(_)
+            )
+        {
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+        }
         items.push(item);
     }
-    for (written, _) in simulated {
+    let mut simulated_categories = Vec::with_capacity(simulated.len());
+    for (written, category) in simulated {
         let mut item = written.clone();
-        hold_item(&mut item, &outcome.graphs, None)?;
+        if let Err(error) = hold_item(&mut item, &outcome.graphs, None) {
+            let AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(cause)) = error else {
+                return Err(error);
+            };
+            let index = item["request_index"]
+                .as_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .map(RequestIndex::new)
+                .ok_or(AnalyzeDocumentError::Fault)?;
+            let record = unavailable_graph_record(index, &cause)?;
+            item = unavailable_graph_item(&record, item["claim_name"].clone())?;
+            gaps.push(json!({"request_index": index.get(), "reason": "not-proved",
+                "result": item["record"]["result"].as_str().unwrap_or("invalid-request")}));
+            unavailable.insert(index);
+            records.push(record);
+        } else {
+            simulated_categories.push(*category);
+        }
         items.push(item);
     }
+    records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    if operation == fsl_replay::Operation::Prove {
+        project_prove_results(&mut items)?;
+    }
+    let counterexamples: Vec<_> = outcome
+        .counterexamples
+        .into_iter()
+        .filter(|found| !unavailable.contains(&found.request_index))
+        .collect();
+    if !unavailable.is_empty() {
+        let routes = routes
+            .iter()
+            .filter(|(index, _)| !unavailable.contains(index))
+            .map(|(index, route)| (*index, *route))
+            .collect();
+        let base = super::analyze_document_routed(&records, &counterexamples, &routes)
+            .map_err(|_| AnalyzeDocumentError::Fault)?;
+        category = base.category();
+        document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+        document["operation"] =
+            serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
+        if document["category"] != "internal-failure" {
+            document["last_stage"] =
+                serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
+        }
+    }
     document["items"] = Value::Array(items.clone());
     document["aggregate"] = json!({
         "status": if gaps.is_empty() { "complete" } else { "incomplete" },
@@ -5553,17 +6014,107 @@ fn write_run(
         records
             .iter()
             .map(|record| record.value().category().exit_code())
-            .chain(simulated.iter().map(|(_, category)| category.exit_code())),
+            .chain(
+                simulated_categories
+                    .iter()
+                    .map(|category| category.exit_code()),
+            ),
     )
     .unwrap_or(0);
+    if operation == fsl_replay::Operation::Prove {
+        document = fsl_replay::OutcomeDocumentRead::prove(document)
+            .map_err(|_| AnalyzeDocumentError::Fault)?
+            .as_json();
+    }
     Ok(SettledRun {
         records,
-        counterexamples: outcome.counterexamples,
+        counterexamples,
         items,
         registry,
         document,
+        category,
         exit_code,
     })
+}
+
+/// FR-833's prove result item exposes a result-settled terminal label at the
+/// item level while keeping its complete FR-331 accounting record nested.
+/// A disposition has no terminal result and therefore receives no such label.
+#[implements("FSpec-FR-833-AC-1")]
+fn project_prove_results(items: &mut [Value]) -> Result<(), AnalyzeDocumentError> {
+    for item in items {
+        let Some(record) = item.get("record").and_then(Value::as_object) else {
+            return Err(AnalyzeDocumentError::Fault);
+        };
+        match record.get("settled_by").and_then(Value::as_str) {
+            Some("result") => {
+                let Some(result) = record.get("result") else {
+                    return Err(AnalyzeDocumentError::Fault);
+                };
+                item["result"] = result.clone();
+            }
+            Some("disposition") => {
+                item.as_object_mut()
+                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .remove("result");
+            }
+            _ => return Err(AnalyzeDocumentError::Fault),
+        }
+    }
+    Ok(())
+}
+
+/// Keep the emitter's typed stop on the item whose ids need its graph.
+#[implements("FR-621-AC-30", "FR-621-AC-32")]
+fn unavailable_graph_record(
+    index: RequestIndex,
+    cause: &super::GraphUnavailable,
+) -> Result<TerminalRecord, AnalyzeDocumentError> {
+    if matches!(cause, super::GraphUnavailable::EmitRefused(refusal) if refusal.cause().is_none()) {
+        return Err(HeldIdentityError::NoGraph(cause.clone()).into());
+    }
+    let reason = match cause {
+        super::GraphUnavailable::EmitRefused(refusal) => refusal.to_string(),
+        super::GraphUnavailable::NotEmitted => {
+            "the package has no complete emitted node graph".to_owned()
+        }
+        super::GraphUnavailable::Unreadable(reason) => reason.clone(),
+    };
+    Ok(TerminalRecord::disposition_unavailable_graph(
+        index,
+        cause.code(),
+        CatalogCode::new(
+            cause.code().as_str(),
+            cause.cause().unwrap_or("invalid-value"),
+        ),
+        Map::from_iter([("reason".to_owned(), json!(reason))]),
+    ))
+}
+
+/// A graph stop carries no request locus or evidence requiring that graph.
+#[implements("FR-621-AC-30")]
+fn unavailable_graph_item(
+    record: &TerminalRecord,
+    claim_name: Value,
+) -> Result<Value, AnalyzeDocumentError> {
+    let base = super::analyze_document_routed(std::slice::from_ref(record), &[], &BTreeMap::new())
+        .map_err(|_| AnalyzeDocumentError::Fault)?;
+    let document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    Ok(item_document(
+        document["items"][0].clone(),
+        ItemMembers {
+            claim_name: claim_name.as_str().map(str::to_owned),
+            request: None,
+            identity: None,
+            target: None,
+            detail: None,
+            scoped: false,
+            axes: OutcomeAxes::of_record(record.value(), true),
+            producer: None,
+            disposed: true,
+            smt_cross_check_disagreement: None,
+        },
+    ))
 }
 
 /// Whether an item of `kind` has an activation scope, so it carries
@@ -5614,6 +6165,7 @@ fn refuse_clock_claim_items(
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,
@@ -5623,6 +6175,10 @@ fn hold_item(
     if let (Some(identity), Value::Object(members)) = (dependency, &mut *item) {
         members.insert("package".to_owned(), identity.into());
     }
+    let model = echo
+        .and_then(|echo| echo.identity.as_ref())
+        .and_then(|identity| identity["model"].as_str());
+    held_identity::complete_identity_models(item, model);
     if !held_identity::needs_hold(item) {
         return Ok(());
     }
@@ -5635,20 +6191,26 @@ fn hold_item(
     }
     .as_ref()
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
+    if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
+        held_identity::ensure_available(item, unavailable)?;
+    }
     // FSpec FR-322 "Scope": a composition item over the request's own
     // package writes the ids of a component slot in the component's graph
     // (FR-621 "Node ids in an item").
     let scope = echo
         .filter(|_| dependency.is_none() && item["request"]["kind"] == "composition")
-        .map(|echo| held_identity::ComponentScope {
-            components: &echo.components,
-            graphs: &graphs.dependencies,
-        });
-    let model = echo
-        .and_then(|echo| echo.identity.as_ref())
-        .and_then(|identity| identity["model"].as_str())
-        .map(str::to_owned);
-    *item = held_identity::hold(item, graph, scope.as_ref(), model.as_deref())?;
+        .map(|echo| -> Result<_, held_identity::HeldIdentityError> {
+            Ok(held_identity::ComponentScope {
+                components: &echo.components,
+                assumptions: serde_json::from_value(echo.request["assumptions"].clone()).map_err(
+                    |error| held_identity::HeldIdentityError::NotInGraph(error.to_string()),
+                )?,
+                graphs: &graphs.dependencies,
+                unavailable: Some(&graphs.unavailable_nodes),
+            })
+        })
+        .transpose()?;
+    *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }
 
@@ -6113,6 +6675,25 @@ fn item_document(written: Value, members: ItemMembers) -> Value {
         item.insert("counterpart".to_owned(), counterpart);
     }
     Value::Object(item)
+}
+
+#[cfg(test)]
+mod graph_failure_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-621-AC-32")]
+    #[test]
+    fn a_cause_less_emission_failure_keeps_its_original_typed_representation() {
+        let cause = super::super::GraphUnavailable::EmitRefused(Box::new(
+            fsl_package::EmitRefusal::SourceMapInvariant,
+        ));
+        let error = unavailable_graph_record(RequestIndex::new(0), &cause)
+            .expect_err("there is no published item catalog cause to invent");
+        assert!(
+            matches!(error, AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(original)) if original == cause)
+        );
+    }
 }
 
 #[cfg(test)]

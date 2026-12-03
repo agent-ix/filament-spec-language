@@ -57,8 +57,10 @@ item carry its verdict, witness or counterexample and certificate.
   records and claims without `over`.
 - `counterexample` for a refuted `always possible` claim: a path to a state
   from which no goal state is reachable; for a refuted `unique path` claim:
-  two distinct paths. A `possible` proof carries its witness path and the
-  sampled witnesses in the record's evidence, each replayed (FR-170).
+  two distinct paths. A `possible` proof carries its witness paths in the
+  record's evidence, an initial state's path being phase 0's witness with its
+  `sampled` source when phase 0 found one (FSpec FR-393 `WitnessSource`); each
+  is replayed (FR-170).
 
 ## Behavior
 

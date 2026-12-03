@@ -225,10 +225,10 @@ fn fairness_source_package_equality(claim: &str) {
 }
 
 /// A fair every-scheduler eventual claim is refuted by a randomized fair
-/// witness whose evidence replays with source and package parity (FR-200,
+/// witness whose evidence replays with source and package parity (
 /// FR-413). The fair maximum is 99/100 (two `send_a` attempts), so the
 /// refuted bound is 98/100.
-#[trace("TC-2958", "FR-741-AC-3", "FR-203-AC-8", "FR-200", "FR-940-AC-44")]
+#[trace("TC-2958", "FR-741-AC-3", "FR-203-AC-8", "FR-940-AC-44")]
 #[test]
 fn a_fair_every_scheduler_refutation_replays_with_source_package_parity() {
     let claim = TOO_LIKELY
@@ -400,6 +400,7 @@ fn source_enum_scheduler_evidence_encodes_with_the_package_member_index() {
             engines: &engines,
             limits,
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),

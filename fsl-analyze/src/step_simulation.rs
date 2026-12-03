@@ -14,7 +14,6 @@
 //! half `refuted` only through FR-145's replay.
 
 use filament_exact::{Cancel, NodeKey};
-use fsl_eval::smt::RefinementCertificateRequest;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
     certify_step_records, settle_step_records, CertificateCheckLimits, RefinementSmtCertificate,
@@ -42,7 +41,7 @@ pub type InitialReplayFn<'a> =
 /// A refinement's per-step simulation records, settled from the SMT backend.
 pub struct StepSimulationItem<'a> {
     /// The refinement and its two subjects, for FR-315's queries.
-    pub request: &'a RefinementCertificateRequest<'a>,
+    pub request: &'a fsl_replay::RefinementSmtRequest<'a>,
     /// The backend that decided the records.
     pub backend: BackendId,
     /// The `Initial` record's result, then each step row's in declaration order.
@@ -72,6 +71,8 @@ pub struct StepSimulationRecords {
 /// Why the records could not be settled.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StepSimulationRefusal {
+    /// The original native certificate query construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The request names no refinement of its package, or one that writes
     /// no per-step simulation record (a hidden field, a history field or an
     /// `any` row: FR-146).
@@ -165,8 +166,10 @@ pub fn settle_step_simulations(
         rows,
         &certificate_limits,
         cancel,
-    );
-    let settled = settle_step_records(&verdicts, &certification, &hypotheses, replay_initial);
+    )
+    .map_err(StepSimulationRefusal::NativeConstruction)?;
+    let settled = settle_step_records(&verdicts, &certification, &hypotheses, replay_initial)
+        .map_err(StepSimulationRefusal::NativeConstruction)?;
     Ok(StepSimulationRecords {
         records: settled
             .records

@@ -23,13 +23,18 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 
 /// A stop with `cause`.
 pub(super) const fn stop(cause: filament_semantic_value::catalog::CatalogCode) -> ExpansionStop {
-    ExpansionStop { cause, limit: None }
+    ExpansionStop {
+        allocation_requested: None,
+        cause,
+        limit: None,
+    }
 }
 
 /// `resource_exhausted`/`insufficient-next-charge` naming the budget `limit`
 /// that ran out.
 pub(super) const fn exhausted(limit: ExpansionLimit) -> ExpansionStop {
     ExpansionStop {
+        allocation_requested: None,
         cause: EXHAUSTED,
         limit: Some(limit),
     }
@@ -258,6 +263,9 @@ pub(super) struct Walk<'s, 'a> {
     /// derived", FSpec FR-322 `CW-05`); `None` outside a timed expansion.
     pub(super) post_presence: Option<PostPresence<'s>>,
     pub(super) candidate_visitor: Option<&'s dyn CandidateVisitor>,
+    /// Timed guard clauses deferred to the timed relation for a native plan
+    /// walk; their data and clock predicates are evaluated together there.
+    pub(super) omitted_preconditions: Option<BTreeSet<filament_exact::NodeKey>>,
     pub(super) visitor_stopped: std::cell::Cell<bool>,
     pub(super) retained_occurrences: std::cell::RefCell<filament_exact::Integer>,
 }
@@ -297,7 +305,7 @@ impl<'s, 'a> Walk<'s, 'a> {
         &self,
         value_type: &filament_exact::ValueType,
         objects: &[ObjectReference],
-    ) -> Option<super::domain::Domain> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
         self.system
             .value_domain_with_clock_selectors(value_type, objects, self.clock_selectors)
     }
@@ -307,7 +315,7 @@ impl<'s, 'a> Walk<'s, 'a> {
         type_key: &DeclarationKey,
         field: &fsl_semantics::model::state::StateField,
         objects: &[ObjectReference],
-    ) -> Option<super::domain::Domain> {
+    ) -> Result<Option<super::domain::Domain>, ExpansionStop> {
         self.system.field_domain_with_clock_selectors(
             type_key,
             field,
@@ -593,6 +601,7 @@ pub(super) fn walk_of<'s, 'a>(
         clock_selectors: None,
         post_presence: None,
         candidate_visitor: None,
+        omitted_preconditions: None,
         visitor_stopped: std::cell::Cell::new(false),
         retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
     })
@@ -601,11 +610,12 @@ pub(super) fn walk_of<'s, 'a>(
 /// A source-plan walk does not retain the full node's invocation product.
 /// It sorts only one invocation's accounted outcomes before advancing.
 /// Operation order is supplied by admitted declarations.
-#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-13", "FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
 pub(super) fn visit_plan_candidates(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     operations: &[(EffectiveId, String)],
+    timed_guards: Option<&[(EffectiveId, String, String)]>,
     cancel: Option<&filament_exact::Cancel>,
     visitor: &mut dyn for<'event> FnMut(
         super::NativeCandidateEvent<'event>,
@@ -615,6 +625,25 @@ pub(super) fn visit_plan_candidates(
     let mut walk = walk_of(system, state, None)?;
     walk.cancel = system.evaluation_cancel(cancel);
     walk.candidate_visitor = Some(&visitor);
+    walk.omitted_preconditions = timed_guards.map(|timed| {
+        let matched = system
+            .clauses
+            .preconditions
+            .iter()
+            .filter(|clause| {
+                timed.iter().any(|(declaring, operation, name)| {
+                    name == &clause.name
+                        && clause.operation.as_ref().is_some_and(
+                            |(clause_declaring, clause_operation)| {
+                                clause_declaring == declaring && clause_operation == operation
+                            },
+                        )
+                })
+            })
+            .map(|clause| clause.identity.clone())
+            .collect::<BTreeSet<_>>();
+        matched
+    });
     let mut budget = CandidateCount::visiting(cancel, system);
     for (declaring, name) in operations {
         match frames::visit_operation(&walk, declaring, name, &mut budget) {

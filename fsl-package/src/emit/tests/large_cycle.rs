@@ -8,6 +8,7 @@ use filament_semantic_value::checking::CheckMode;
 #[trace("FR-383-AC-25")]
 #[test]
 fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
+    let _heavy = crate::heavy_test::heavy_test();
     const RECORDS: usize = 50_000;
     let names: Vec<String> = (0..RECORDS).map(|index| format!("Node{index}")).collect();
     let keys: Vec<NodeKey> = names

@@ -6,6 +6,8 @@
 //! (`execute::replay_state_clause`) both call [`derive_separating_witness`],
 //! so producer and replay derive the record the same way.
 
+use ix_trace_rs::implements;
+
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
@@ -128,35 +130,39 @@ pub fn derive_state_clause_witness(
 }
 
 fn classify_clause_outcome(
-    disposition: ClauseDisposition,
+    mut disposition: ClauseDisposition,
     witness: Option<SeparatingWitnessRecord>,
     stopped_call: Option<ExpressionLocation>,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    match disposition {
-        ClauseDisposition::Admit(failure)
-        | ClauseDisposition::SnapshotAdmission { failure, .. } => {
-            Err(DerivationRefusal::Replay(ReplayRefusal::Admission(failure)))
+    match &mut disposition {
+        ClauseDisposition::Admit(_) | ClauseDisposition::SnapshotAdmission { .. } => {
+            Err(DerivationRefusal::Replay(ReplayRefusal::Admission(
+                disposition
+                    .take_admission()
+                    .expect("matched admission disposition"),
+            )))
         }
-        ClauseDisposition::EvaluateFault(fault) => Err(DerivationRefusal::Fault(fault)),
-        ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(false))) => {
-            Ok(witness)
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true))) => {
-            Err(DerivationRefusal::NotRefuted)
-        }
-        ClauseDisposition::Evaluate(CallOutcome::Completed(_)) => Err(DerivationRefusal::Fault(
-            InternalFault::new("replay", "state-clause-completes-a-boolean"),
+        ClauseDisposition::EvaluateFault(_) => Err(DerivationRefusal::Fault(
+            disposition.take_fault().expect("matched fault disposition"),
         )),
-        ClauseDisposition::Evaluate(CallOutcome::Refused(refusal)) => {
-            Err(DerivationRefusal::Refused(separation_refusal(refusal)))
-        }
-        ClauseDisposition::Evaluate(
+        ClauseDisposition::Evaluate(_) => match disposition
+            .take_evaluation()
+            .expect("matched evaluation disposition")
+        {
+            CallOutcome::Completed(CallValue::Boolean(false)) => Ok(witness),
+            CallOutcome::Completed(CallValue::Boolean(true)) => Err(DerivationRefusal::NotRefuted),
+            CallOutcome::Completed(_) => Err(DerivationRefusal::Fault(InternalFault::new(
+                "replay",
+                "state-clause-completes-a-boolean",
+            ))),
+            CallOutcome::Refused(refusal) => {
+                Err(DerivationRefusal::Refused(separation_refusal(refusal)))
+            }
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
-            | CallOutcome::RelationshipLimit(_),
-        ) => Err(DerivationRefusal::Exhausted),
-        ClauseDisposition::Evaluate(CallOutcome::Undefined { reason, location }) => location
-            .map_or_else(
+            | CallOutcome::RelationshipLimit(_) => Err(DerivationRefusal::Exhausted),
+            CallOutcome::Undefined { reason, location } => location.map_or_else(
                 || {
                     Err(DerivationRefusal::Fault(InternalFault::new(
                         "replay",
@@ -173,11 +179,14 @@ fn classify_clause_outcome(
                     })
                 },
             ),
+        },
         ClauseDisposition::MissingName { .. } => Err(DerivationRefusal::Fault(InternalFault::new(
             "replay",
             "state-clause-resolved-by-name",
         ))),
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::NotAPredicate { .. }
@@ -515,8 +524,10 @@ pub(crate) fn decisive_stop<'e>(
     }
 }
 
-/// The same decision walk over the admitted evaluator projection. Locations
-/// are the projection's actual checker paths, including repeated visits.
+/// The same decision walk over the admitted evaluator projection. Runtime
+/// decisions use actual operand positions; quantifier stops retain their
+/// admitted source locations.
+#[implements("FR-531-AC-71", "FR-265-AC-3")]
 pub(crate) fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,
@@ -525,10 +536,19 @@ pub(crate) fn decisive_package_stop<'e>(
     let mut node = projection.root();
     loop {
         let kind = projection.kind(node).ok_or_else(fault)?;
-        let location = projection.location(node).ok_or_else(fault)?;
-        match decisive_step(kind, || evaluation.decision(location).ok_or_else(fault))? {
+        match decisive_step(kind, || {
+            if let Some(location) = projection.location(node) {
+                evaluation.decision(location).ok_or_else(fault)
+            } else {
+                let position = projection.runtime_position(node).ok_or_else(fault)?;
+                evaluation.runtime_decision(position).ok_or_else(fault)
+            }
+        })? {
             DecisiveStep::Child(next) => node = *next,
-            DecisiveStep::Quantifier => return Ok(evaluation.stop(location)),
+            DecisiveStep::Quantifier => {
+                let location = projection.location(node).ok_or_else(fault)?;
+                return Ok(evaluation.stop(location));
+            }
             DecisiveStep::End => return Ok(None),
         }
     }

@@ -25,7 +25,7 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::intake::{admit, package_input, read_records, PackageInput};
-use ix_trace_rs::trace;
+use ix_trace_rs::{implements, trace};
 use serde_json::Value;
 
 use crate::fspec_standard::is_ticket_key;
@@ -479,7 +479,10 @@ fn declared_packages<'a>(
             continue;
         };
         for (identity, document) in one {
-            declared.entry(identity).or_default().insert(document);
+            declared
+                .entry(identity)
+                .or_default()
+                .insert(document.as_ref().clone());
         }
     }
     declared
@@ -523,7 +526,7 @@ fn inputs_for(source: &str, declared: &BTreeMap<String, BTreeSet<Vec<u8>>>) -> V
                     .flat_map(|input| {
                         documents.iter().map(|document| {
                             let mut input = input.clone();
-                            input.insert(identity.clone(), document.clone());
+                            input.insert(identity.clone(), std::sync::Arc::new(document.clone()));
                             input
                         })
                     })
@@ -761,6 +764,12 @@ fn try_compile_plan_root(
 ) -> Result<Value, Refusal> {
     let identity = SourceIdentity::new("catalog-source", name);
     let package_name = LibraryName::new("catalog-source").expect("package name");
+    let mut limits = SpineLimits::default();
+    // This generated plan graph exceeds the default while the strict reader
+    // exhaustively walks each root to prove no use-location application is
+    // uncovered. Give this handoff a bounded allowance; other cases keep the
+    // default.
+    limits.imports.work = 10_000_000;
     let root = emit_plan_root(
         &PlanRootRequest {
             source: &identity,
@@ -768,7 +777,7 @@ fn try_compile_plan_root(
             bytes: source.as_bytes(),
             packages: inputs,
             package_name: &package_name,
-            limits: SpineLimits::default(),
+            limits,
             clause,
             target,
             settings: &TimingObligationSettings::default(),
@@ -783,7 +792,10 @@ fn try_compile_plan_root(
     let mut evidence = emission.evidence().clone();
     for (identity, document) in inputs {
         evidence
-            .insert_domain_package_document(identity.as_str(), document.clone())
+            .insert_domain_package_document(
+                identity.as_str(),
+                document.as_ref().clone().into_boxed_slice(),
+            )
             .map_err(|error| Refusal::new("select", error))?;
     }
     let limits = CheckedPackageReadLimits {
@@ -805,7 +817,11 @@ fn try_compile_plan_root(
 /// Compiles and reads a case's source over the domain packages it selects,
 /// with what its request supplies.
 fn try_compile_case(case: &Case) -> Result<Value, Refusal> {
-    let inputs = pool_with(case.documents);
+    let inputs = if case.supplies.monitor_plan.is_some() {
+        pool_of(case.documents.iter().copied())
+    } else {
+        pool_with(case.documents)
+    };
     try_compile_supplied(case.name, case.source, &inputs, case.supplies)
 }
 
@@ -909,7 +925,7 @@ fn monitor_plan_source_handoff_has_one_root_and_four_entry_functions() {
         .iter()
         .find(|case| case.name == "monitor-plan")
         .unwrap();
-    let inputs = pool_with(case.documents);
+    let inputs = pool_of(case.documents.iter().copied());
     let package = try_compile_supplied_inspecting(
         case.name,
         case.source,
@@ -1213,6 +1229,15 @@ const FEATURES: &[&str] = &[
     "float-sequence-equality",
 ];
 
+const INTENTIONALLY_NO_PRODUCER_OPERATIONS: &[&str] = &["filament.op.claim.clause"];
+const INTENTIONALLY_NO_PRODUCER_FORMS: &[&str] = &[
+    "correspondence/binding_role",
+    "correspondence/profile_correspondence",
+    "correspondence/source_locus",
+    "value/collection_value",
+];
+const STATE_SNAPSHOT_FORM: &str = "state/snapshot";
+
 macro_rules! probe_source {
     ($name:literal) => {
         include_str!(concat!("../../cases/catalog-source/", $name, ".native"))
@@ -1252,6 +1277,15 @@ macro_rules! float_composite_equality {
 /// without the item; entries with `Expect::Unprobed` have none and are guarded
 /// by the corpus sweep only.
 const UNPRODUCED: &[Unproduced] = &[
+    Unproduced {
+        id: "value/map_value",
+        keys: &["QSL-2806"],
+        probe: Probe {
+            source: "",
+            detect: Detect::Form("value/map_value"),
+            expect: Expect::Unprobed,
+        },
+    },
     Unproduced {
         id: "filament.op.collection.index",
         keys: &["IR-1491"],
@@ -1347,24 +1381,6 @@ const UNPRODUCED: &[Unproduced] = &[
         },
     },
     Unproduced {
-        id: "filament.op.claim.clause",
-        keys: &["QSL-3048"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Operation("filament.op.claim.clause"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "state/snapshot",
-        keys: &["QSL-3048"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("state/snapshot"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
         id: "temporal/activation",
         keys: &["QSL-3049"],
         probe: Probe {
@@ -1438,33 +1454,6 @@ const UNPRODUCED: &[Unproduced] = &[
         },
     },
     Unproduced {
-        id: "correspondence/binding_role",
-        keys: &["QSL-3052"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("correspondence/binding_role"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "correspondence/profile_correspondence",
-        keys: &["QSL-3052"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("correspondence/profile_correspondence"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "correspondence/source_locus",
-        keys: &["QSL-3052"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("correspondence/source_locus"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
         id: "model/model_import",
         keys: &["QSL-3053"],
         probe: Probe {
@@ -1479,15 +1468,6 @@ const UNPRODUCED: &[Unproduced] = &[
         probe: Probe {
             source: "",
             detect: Detect::Form("composite_type/alias"),
-            expect: Expect::Unprobed,
-        },
-    },
-    Unproduced {
-        id: "value/collection_value",
-        keys: &["QSL-3055"],
-        probe: Probe {
-            source: "",
-            detect: Detect::Form("value/collection_value"),
             expect: Expect::Unprobed,
         },
     },
@@ -1626,13 +1606,35 @@ fn model_unit_forms_are_emitted_from_source_and_strictly_admitted() {
     assert_eq!(model_unit_produced_forms().len(), 6);
 }
 
-/// Every item the unproduced list accounts for: each catalog operation
-/// identity, each node form and each of `FEATURES`.
+/// Operations and node forms required from complete-V1 source, plus `FEATURES`.
+#[implements("FR-350-AC-24")]
 fn published() -> BTreeSet<String> {
-    let mut published = catalog_identities();
-    published.extend(node_forms());
+    let mut published = source_coverage_operations();
+    published.extend(source_coverage_node_forms());
     published.extend(FEATURES.iter().map(|feature| (*feature).to_owned()));
     published
+}
+
+/// Operation identities without a complete-V1 source mapping are outside the
+/// source-coverage set. Remove a classification here when FSpec adds a mapping.
+#[implements("FR-350-AC-24")]
+fn source_coverage_operations() -> BTreeSet<String> {
+    catalog_identities()
+        .into_iter()
+        .filter(|identity| !INTENTIONALLY_NO_PRODUCER_OPERATIONS.contains(&identity.as_str()))
+        .collect()
+}
+
+/// Node forms without a complete-V1 source mapping are outside the
+/// source-coverage set. The full reader vocabulary remains in `node_forms`.
+#[implements("FR-350-AC-24")]
+fn source_coverage_node_forms() -> BTreeSet<String> {
+    node_forms()
+        .into_iter()
+        .filter(|form| {
+            !INTENTIONALLY_NO_PRODUCER_FORMS.contains(&form.as_str()) && form != STATE_SNAPSHOT_FORM
+        })
+        .collect()
 }
 
 /// Every FR-322 node form as `tag/form`: the strict reader's closed
@@ -1780,7 +1782,7 @@ fn corpus_packages() -> &'static [(String, Value)] {
 
 /// A wrong expected operation is rejected after compiling real source.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn a_wrong_expected_operation_names_the_source_case_and_identity() {
     let case = Case {
         name: "altered-boolean-expectation",
@@ -1812,35 +1814,62 @@ fn assert_catalog_has_sources(catalog: &BTreeSet<String>) {
 /// Every catalog operation is emitted by a checked-in source case or is owned
 /// by an unproduced entry with a ticket key.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
-fn every_catalog_operation_has_a_source() {
-    assert_catalog_has_sources(&catalog_identities());
+#[trace("FR-350-AC-24", "FSpec-FR-322-AC-567")]
+fn every_source_mapped_operation_has_a_case_or_registry_entry() {
+    assert_catalog_has_sources(&source_coverage_operations());
 }
 
-/// The same, with every case admitted by the strict reader and holding
-/// exactly the operations and forms it declares.
+/// Every source-mapped catalog operation has a producer or a keyed entry, and
+/// every checked-in case remains admitted by the strict package reader.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
-fn every_catalog_operation_has_a_source_and_is_admitted() {
+#[trace("FR-350-AC-24", "FSpec-FR-322-AC-567")]
+fn source_mapped_operations_have_cases_and_all_cases_are_admitted() {
     let catalog = catalog_identities();
     for (case, package) in compiled_cases() {
         assert_producers(case, &catalog, package);
     }
-    assert_catalog_has_sources(&catalog);
+    assert_catalog_has_sources(&source_coverage_operations());
 }
 
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
-fn every_node_form_has_a_source() {
-    let gaps = without_source(&node_forms());
+#[trace("FR-350-AC-24", "FSpec-FR-322-AC-567")]
+fn every_source_mapped_node_form_has_a_case_or_registry_entry() {
+    let gaps = without_source(&source_coverage_node_forms());
     assert!(
         gaps.is_empty(),
-        "FR-322 node forms with neither a source case nor an unproduced entry: {gaps:?}"
+        "source-mapped FR-322 node forms with neither a source case nor an unproduced entry: {gaps:?}"
     );
 }
 
+/// The reader retains excluded forms even though native-source qualification
+/// omits them from its producer registry.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FR-350-AC-24", "FSpec-FR-322-AC-567")]
+fn excluded_forms_remain_in_the_reader_vocabulary_but_outside_coverage() {
+    let no_producer_operations = source_coverage_operations();
+    let no_producer_forms = source_coverage_node_forms();
+    for identity in INTENTIONALLY_NO_PRODUCER_OPERATIONS {
+        assert!(catalog_identities().contains(*identity));
+        assert!(!no_producer_operations.contains(*identity));
+        assert!(!published().contains(*identity));
+    }
+    for form in INTENTIONALLY_NO_PRODUCER_FORMS
+        .iter()
+        .copied()
+        .chain(std::iter::once(STATE_SNAPSHOT_FORM))
+    {
+        assert!(
+            node_forms().contains(form),
+            "reader vocabulary contains {form}"
+        );
+        assert!(!no_producer_forms.contains(form));
+        assert!(!published().contains(form));
+        assert!(UNPRODUCED.iter().all(|entry| entry.id != form));
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-322")]
 fn emitted_packages_are_admitted() {
     for case in CASES {
         try_compile_case(case).unwrap_or_else(|refusal| {
@@ -1852,7 +1881,7 @@ fn emitted_packages_are_admitted() {
 /// A fake catalog entry in a test copy of the catalog fails the real check,
 /// and the failure names the entry.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn a_fake_catalog_entry_makes_the_catalog_check_fail_naming_it() {
     let mut catalog = catalog_identities();
     let fake = "filament.op.conformance.nonexistent".to_owned();
@@ -1869,7 +1898,7 @@ fn a_fake_catalog_entry_makes_the_catalog_check_fail_naming_it() {
 /// Operation bodies are emitted from source, so QSL-1899 is not an unproduced
 /// entry.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn operation_bodies_are_emitted_from_source() {
     let (_, package) = compiled_cases()
         .iter()
@@ -1893,7 +1922,7 @@ fn operation_bodies_are_emitted_from_source() {
 /// admission is unchanged, and it does not emit the item. A change fails the
 /// entry by id.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn listed_entries_are_still_unproduced() {
     let changed: Vec<_> = UNPRODUCED
         .iter()
@@ -1908,7 +1937,6 @@ fn listed_entries_are_still_unproduced() {
 /// An unprobed entry carries no source, and every other entry has the source
 /// its expectation is judged on.
 #[test]
-#[trace("FR-350")]
 fn a_probe_has_a_source_exactly_when_it_is_judged() {
     for entry in UNPRODUCED {
         match &entry.probe.expect {
@@ -1930,7 +1958,7 @@ fn a_probe_has_a_source_exactly_when_it_is_judged() {
 /// `corpus_packages` admits emits a listed operation or form, whether or not it
 /// is one of the cases.
 #[test]
-#[trace("FR-350", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 fn no_source_emits_a_listed_id() {
     let hits: Vec<_> = corpus_packages()
         .iter()
@@ -2077,13 +2105,13 @@ fn the_unproduced_list_shrinks_only_by_a_covering_case() {
 #[trace("TC-3218", "FR-350-AC-25")]
 fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
     const OPERATION: &str = "filament.op.collection.index";
-    const FORM: &str = "value/collection_value";
+    const MAP_VALUE: &str = "value/map_value";
     let published = published();
     let produced = produced();
     let failures = |list: &[Unproduced]| run_list(list, &published, &produced, false).failures;
 
     assert_eq!(failures(UNPRODUCED), []);
-    for removed in [OPERATION, FORM].iter().chain(FEATURES) {
+    for removed in [OPERATION, MAP_VALUE].iter().chain(FEATURES) {
         assert_eq!(
             failures(&list_without(removed)),
             [ListFailure::Unlisted((*removed).to_owned())]
@@ -2106,9 +2134,9 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         [&[""], &["IR-"], &["ir-1491"], &["cd0c8ef67e5d"]];
     for keys in malformed {
         assert_eq!(
-            failures(&list_rekeyed(FORM, keys)),
+            failures(&list_rekeyed(OPERATION, keys)),
             [ListFailure::BadKey {
-                id: FORM,
+                id: OPERATION,
                 key: Some(keys[0])
             }]
         );
@@ -2163,7 +2191,6 @@ fn a_listed_entry_is_summarised_and_fails_only_full_qualification() {
 /// Two different documents declaring one identity leave it unsupplied, in
 /// either order; a repeated document supplies it once.
 #[test]
-#[trace("FR-350")]
 fn an_identity_two_documents_declare_is_not_pooled() {
     let plain: &[u8] = include_bytes!("../../../tests/fixtures/spine-model.semantic-ir.json");
     let related: &[u8] =
@@ -2173,7 +2200,7 @@ fn an_identity_two_documents_declare_is_not_pooled() {
     for alone in [plain, related] {
         let pool = pool_of([alone, alone]);
         assert_eq!(pool.keys().collect::<Vec<_>>(), ["acme/orders"]);
-        assert_eq!(pool["acme/orders"], alone);
+        assert_eq!(pool["acme/orders"].as_slice(), alone);
     }
     assert!(pool_of([plain, related]).is_empty());
     assert!(pool_of([related, plain, plain]).is_empty());
@@ -2182,7 +2209,6 @@ fn an_identity_two_documents_declare_is_not_pooled() {
 
 /// The named unproduced owners are all listed with their keys.
 #[test]
-#[trace("FR-350")]
 fn the_named_unproduced_owners_are_listed_with_their_keys() {
     let keyed = |id: &str| {
         UNPRODUCED
@@ -2197,11 +2223,10 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
 
 /// Only the filed tickets own an unproduced entry.
 #[test]
-#[trace("FR-350")]
+#[trace("FR-350-AC-25")]
 fn listed_keys_are_among_the_filed_set() {
     const FILED: &[&str] = &[
-        "IR-1320", "IR-1491", "QSL-3047", "QSL-3048", "QSL-3049", "QSL-3051", "QSL-3052",
-        "QSL-3053", "QSL-3054", "QSL-3055", "STD-654",
+        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054", "STD-654",
     ];
     let outside: Vec<_> = UNPRODUCED
         .iter()

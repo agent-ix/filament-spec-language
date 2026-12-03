@@ -528,6 +528,42 @@ fn braking2_slows_and_recent_emit_initial_entries_resets_activation_and_fairness
     );
 }
 
+/// FR-531-AC-65: a checked hybrid `Each` guard and capture retain distinct
+/// consuming-use roots through strict I2 admission.
+#[trace("FR-531-AC-65")]
+#[test]
+fn hybrid_each_guard_and_capture_use_location_slots_are_admitted() {
+    use filament_contract_model::CheckedUseLocationSlot as Slot;
+
+    let declarations = BRAKING2.replace(
+        "capture v0: Rational[0, 20; 1, 1] = q.v;",
+        "capture v0: Rational[0, 21; 1, 1] = q.v + 1;",
+    );
+    assert_ne!(declarations, BRAKING2, "the capture use is row-bearing");
+    let (emission, _) = compile(&format!("{}{declarations}", braking(FLOW)));
+    let admitted = admitted_package(&emission);
+    let slows = admitted
+        .temporal_clause_names()
+        .expect("admitted hybrid claim names")
+        .iter()
+        .find(|name| name.name.as_ref() == "Slows")
+        .expect("Slows hybrid claim");
+    let rows = admitted
+        .checked_term_data()
+        .and_then(|data| data.use_locations.as_deref())
+        .expect("strict reader admits the use-location sidecar");
+    let slots = rows
+        .iter()
+        .filter(|row| {
+            row.root.declaration == slows.declaration && row.root.occurrence == slows.occurrence
+        })
+        .map(|row| row.root.slot)
+        .collect::<BTreeSet<_>>();
+
+    assert!(slots.contains(&Slot::ActivationGuard));
+    assert!(slots.contains(&Slot::Capture { index: 0 }));
+}
+
 /// FR-447-AC-12 (FSpec FR-481-AC-8, AC-9): every restored hybrid node is
 /// equal to the FSpec vector, not merely the members named in the example.
 #[trace("TC-1220", "FR-447-AC-12", "FSpec-FR-481-AC-8", "FSpec-FR-481-AC-9")]
@@ -1123,7 +1159,7 @@ fn the_i2_read_refuses_each_fr_481_defect_at_its_locus() {
 /// FR-322-AC-344, FR-322-AC-346: a hybrid claim's node carries one name row at
 /// its `claim` occurrence's ordinal with the declared name, and the claim has
 /// no clock binding because its profile selects no clock.
-#[trace("TC-233", "FR-322-AC-344", "FR-322-AC-346")]
+#[trace("TC-233", "FSpec-FR-322-AC-344", "FSpec-FR-322-AC-346")]
 #[test]
 fn a_hybrid_claim_has_one_name_row_and_no_binding() {
     let (emission, wire, checked) =
@@ -1187,4 +1223,229 @@ fn equal_hybrid_claim_bodies_keep_both_occurrence_names() {
     }
     assert!(wire.get("temporal_bindings").is_none());
     admitted(&emission);
+}
+
+/// Hybrid claims keep actual selected records before equal formula/application
+/// nodes share their key. The existing hybrid source owner maps these terms to
+/// the claim name; no more precise child/source location is fabricated.
+#[trace("FR-531-AC-65", "FR-531-AC-66")]
+#[test]
+fn hybrid_consuming_uses_keep_repeated_formula_guard_and_capture_records() {
+    let declarations = BRAKING2.replace("= q.v;", "= q.v + 0;").replace(
+        "eventually [0 s, 10500 ms] holds(h.v < v0 and h.v <= 10)",
+        "holds(h.v < v0) and holds(h.v < v0)",
+    );
+    let (emission, wire, checked) = compile_checked(&declarations);
+    let site = checked
+        .sites
+        .iter()
+        .find(|site| site.name == "Slows")
+        .expect("the real hybrid claim");
+    let name = wire["temporal_clause_names"]
+        .as_array()
+        .expect("names")
+        .iter()
+        .find(|row| row["name"] == "Slows")
+        .expect("Slows name");
+    assert_eq!(name["occurrence"].as_u64(), Some(site.claim.ordinal()));
+    let rows = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("the complete use carrier");
+    let selected: Vec<_> = rows
+        .iter()
+        .filter(|row| {
+            row["root"]["declaration"] == name["declaration"]
+                && row["root"]["occurrence"] == name["occurrence"]
+        })
+        .collect();
+    assert_eq!(selected.len(), 7, "formula3, holds2, guard1, capture1");
+    let kind = |kind: &str| -> Vec<&Value> {
+        selected
+            .iter()
+            .copied()
+            .filter(|row| row["root"]["slot"]["kind"] == kind)
+            .collect()
+    };
+    let formula = kind("formula");
+    assert_eq!(
+        formula
+            .iter()
+            .map(|row| row["visit"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        vec![0, 1, 2]
+    );
+    assert_eq!(formula[1]["application"], formula[2]["application"]);
+    assert_eq!(formula[1]["occurrence"]["ordinal"], 0);
+    assert_eq!(formula[2]["occurrence"]["ordinal"], 1);
+    let holds = kind("holds");
+    assert_eq!(
+        holds
+            .iter()
+            .map(|row| { row["root"]["slot"]["formula_ordinal"].as_u64().unwrap() })
+            .collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(holds[0]["application"], holds[1]["application"]);
+    assert_eq!(holds[0]["occurrence"]["ordinal"], 0);
+    assert_eq!(holds[1]["occurrence"]["ordinal"], 1);
+    assert!(holds
+        .iter()
+        .all(|row| row["visit"] == 0 && row["term_ordinal"] == 0));
+    assert_eq!(kind("activation_guard").len(), 1);
+    let capture = kind("capture");
+    assert_eq!(capture.len(), 1);
+    assert_eq!(capture[0]["root"]["slot"]["index"], 0);
+    let source = format!("{HEADER}{declarations}");
+    let start = source.find("temporal Slows").expect("authored name") + "temporal ".len();
+    for row in selected {
+        assert_eq!(row["occurrence"]["role"], "expression");
+        assert_eq!(row["region"]["start"], start);
+        assert_eq!(row["region"]["end"], start + "Slows".len());
+        assert_eq!(row["location"], json!({"up":0,"down":[]}));
+    }
+    admitted(&emission);
+    let mut missing = wire.clone();
+    let missing_rows = missing["checked_term_data"]["use_locations"]
+        .as_array_mut()
+        .expect("rows");
+    let remove = missing_rows
+        .iter()
+        .position(|row| {
+            row["root"]["declaration"] == name["declaration"]
+                && row["root"]["slot"]["kind"] == "holds"
+        })
+        .expect("a covered real use");
+    missing_rows.remove(remove);
+    let (refusal, path) = refused(&emission, &wire, &missing);
+    assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
+    assert_eq!(
+        refusal.cause,
+        Some(CheckedPackageRefusalCause::InvalidValue)
+    );
+    assert_eq!(path, "/checked_term_data/use_locations");
+}
+
+// ------------------------------------------------- one type reading (F7)
+
+/// The I2-admitted package of `emission`.
+fn admitted_package(
+    emission: &Emission,
+) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+    admitted_bytes(emission, emission.package.bytes())
+}
+
+/// The I2-admitted package `bytes`, read against `emission`'s lock.
+fn admitted_bytes(
+    emission: &Emission,
+    bytes: &[u8],
+) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+    let wire = wire(emission);
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    read_checked_package_v2(
+        bytes,
+        LibraryName::new(emission.package.name()).expect("the package name"),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .unwrap_or_else(|failure| panic!("the I2 read admits the package: {failure:?}"))
+    .into_value()
+    .admitted
+}
+
+/// The id of the first node of `package` with the form `form`.
+fn node_of_form(
+    package: &filament_contract_model::CheckedPackageV2,
+    form: &str,
+) -> filament_contract_model::CheckedNodeId {
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.semantic_form.as_ref() == form)
+        .unwrap_or_else(|| panic!("a {form} node"))
+        .node_id
+        .clone()
+}
+
+/// Design 10c, the hybrid route against the shared reader (F7): the hybrid
+/// reader's `value_type` on the EMITTED integer-range and rational-range
+/// nodes equals the type the protocol reader and the literal route read from
+/// the same node, and is the declared type. A hybrid route that stopped using
+/// the shared range readers would change one of these.
+#[test]
+fn the_hybrid_route_and_the_reader_routes_read_an_emitted_range_alike() {
+    use crate::checked_v2::hybrid_value_type_of;
+    use crate::reader_protocol_projection::route_types_of;
+    use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
+
+    let source = format!("{}{BRAKING2}", braking(FLOW));
+    let (emission, _wire, _checked) = compile_checked(&source);
+    let package = admitted_package(&emission);
+    let rational = node_of_form(&package, "rational_range");
+    let bound = |low: i64, high: i64| {
+        IntegerInterval::new(Integer::from(low), Integer::from(high)).unwrap()
+    };
+    let expected = ValueType::Rational(RationalDomain::new(bound(0, 20), bound(1, 1)).unwrap());
+    let hybrid = hybrid_value_type_of(&package, &rational).expect("the hybrid route reads it");
+    assert_eq!(hybrid, expected);
+    // The reader route types a node declared by the range: the capture
+    // parameter `v0` is `Rational[0, 20; 1, 1]`.
+    let capture = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.semantic_type == rational && node.semantic_form.as_ref() == "parameter")
+        .expect("the capture parameter typed by the range")
+        .node_id
+        .clone();
+    let read = route_types_of(&package, &emission, Default::default(), &capture);
+    assert_eq!(read.node, Some(expected.clone()));
+    let read = route_types_of(&package, &emission, Default::default(), &rational);
+    assert_eq!(read.literal, Some(expected));
+
+    let (_, integer_package) =
+        package_from_text("function f using v(x: Int[0, 9]): Boolean pure { x = 0 }\n");
+    let integer_emission = emit_checked(&integer_package).expect("the package emits");
+    let package = admitted_package(&integer_emission);
+    let integer = node_of_form(&package, "integer_range");
+    let expected = ValueType::Int(bound(0, 9));
+    assert_eq!(
+        hybrid_value_type_of(&package, &integer).expect("the hybrid route reads it"),
+        expected
+    );
+    let read = route_types_of(&package, &integer_emission, Default::default(), &integer);
+    assert_eq!(read.declared, Some(expected));
+    // The declared-type reader is the shared one; the node's own exact type
+    // and a literal's type are the base `Integer`, which the range bounds.
+}
+
+/// A rational range whose bound member is renamed still reads as a node, and
+/// the hybrid route refuses it as its shape fault: the shared reader's
+/// `Unsupported` as `Fault(SHAPE)`.
+#[test]
+fn a_forged_range_node_is_the_hybrid_shape_fault() {
+    use crate::checked_v2::hybrid_value_type_of;
+
+    let source = format!("{}{BRAKING2}", braking(FLOW));
+    let (emission, _wire, _checked) = compile_checked(&source);
+    let honest = admitted_package(&emission);
+    let rational = node_of_form(&honest, "rational_range");
+    assert!(hybrid_value_type_of(&honest, &rational).is_ok());
+
+    let bytes = String::from_utf8(emission.package.bytes().to_vec())
+        .unwrap()
+        .replace("numerator_min", "numerator_least");
+    let package = admitted_bytes(&emission, bytes.as_bytes());
+    let rational = node_of_form(&package, "rational_range");
+    assert!(matches!(
+        hybrid_value_type_of(&package, &rational),
+        Err(crate::checked_v2::HybridReadError::Fault(fault))
+            if fault == filament_semantic_value::catalog::InternalFault::new(
+                "I2",
+                "admitted-hybrid-shape"
+            )
+    ));
 }

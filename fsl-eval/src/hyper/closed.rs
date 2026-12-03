@@ -223,7 +223,12 @@ pub fn closed_executions(
 ) -> Result<Vec<ClosedExecution>, ClosedStop> {
     let depth = usize::try_from(horizon).unwrap_or(usize::MAX);
     let mut complete = Vec::new();
-    for (index, initial) in system.initial().into_iter().enumerate() {
+    for (index, initial) in system
+        .try_initial()
+        .map_err(ClosedStop::Expansion)?
+        .into_iter()
+        .enumerate()
+    {
         let mut open = vec![ClosedExecution {
             initial: index,
             states: vec![initial],
@@ -344,7 +349,12 @@ pub fn shortest_undefined(
     let mut expanded_keys = BTreeSet::new();
     // The nodes of each visible level, in the order they were reached.
     let mut levels: Vec<Vec<usize>> = vec![Vec::new()];
-    for (initial, state) in system.initial().into_iter().enumerate() {
+    for (initial, state) in system
+        .try_initial()
+        .map_err(ClosedStop::Expansion)?
+        .into_iter()
+        .enumerate()
+    {
         let (key, _) = system
             .state_key(
                 &state,
@@ -460,6 +470,8 @@ pub fn shortest_undefined(
 /// form", ADR-023 HM-3).
 #[derive(Debug)]
 pub enum ClosedVerdict {
+    /// An original native allocation failed during the tuple reading.
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
     /// `μ_U` is false at a joint step every universal component takes: the
     /// tuple is outside the quantifier prefix and `match`.
     UniversalUnmatched,
@@ -492,6 +504,8 @@ pub enum ClosedVerdict {
         /// The counter that ran out.
         limit: filament_exact::LimitKind,
     },
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// An invariant of the evaluation broke.
     Fault(InternalFault),
 }
@@ -607,6 +621,10 @@ pub fn match_closed_step(
             .universal(inputs.instance, &labels, &mut meter),
     };
     match reading {
+        Ok(MatchReading::Refused {
+            outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
+            ..
+        }) => Err(ClosedVerdict::NativeConstruction(outcome)),
         Ok(MatchReading::Fault(fault)) => Err(ClosedVerdict::Fault(fault)),
         Ok(reading) => Ok(reading),
         Err(_) => Err(ClosedVerdict::MatchUndetermined {
@@ -803,12 +821,16 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
             position: 0,
             limit: incomplete.limit_kind,
         },
+        Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(
             TemporalOutcome::WindowLimitReached(_)
             | TemporalOutcome::Pending
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::MissingFairnessPremise { .. },
         ) => closed_fault("a-closed-body-evaluates-to-a-truth-value"),
+        Err(crate::temporal::TemporalRefusal::NativeConstruction(outcome)) => {
+            ClosedVerdict::NativeConstruction(outcome)
+        }
         Err(_) => closed_fault("the-evaluator-reads-the-closed-tuple"),
     }
 }
@@ -948,9 +970,12 @@ pub fn search_partner(
                     earliest = Some((found, picked));
                 }
             }
-            fault @ ClosedVerdict::Fault(_) => return PartnerSearch::Stopped(fault),
+            fault @ (ClosedVerdict::Fault(_) | ClosedVerdict::NativeConstruction(_)) => {
+                return PartnerSearch::Stopped(fault)
+            }
             stopped @ (ClosedVerdict::MatchUndetermined { .. }
-            | ClosedVerdict::Incomplete { .. }) => {
+            | ClosedVerdict::Incomplete { .. }
+            | ClosedVerdict::FamilyIncomplete(_)) => {
                 let at = stop_position(&stopped);
                 if undecided
                     .as_ref()
@@ -984,6 +1009,7 @@ fn stop_position(verdict: &ClosedVerdict) -> u64 {
     match verdict {
         ClosedVerdict::MatchUndetermined { position }
         | ClosedVerdict::Incomplete { position, .. } => *position,
+        ClosedVerdict::FamilyIncomplete(_) => 0,
         _ => 0,
     }
 }
@@ -1028,6 +1054,7 @@ pub fn closed_state_key(
 /// broken internal invariant, never a silent drop.
 fn model_has_no_protocol_finding() -> ClosedStop {
     ClosedStop::Expansion(ExpansionStop {
+        allocation_requested: None,
         cause: filament_semantic_value::catalog::CatalogCode::new(
             "runtime_invariant",
             "established-invariant-broken",

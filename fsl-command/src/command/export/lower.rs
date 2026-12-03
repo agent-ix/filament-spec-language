@@ -16,10 +16,12 @@ mod tree;
 
 use self::temporal::{ClauseLow, ClauseRead, Extra, FairLow, FairRead};
 use self::tree::{render, ExprId, Exprs, Piece, E};
+use super::map::PopulationBound;
 use super::map::{mangle, Graph};
 use super::request::Target;
 use filament_walk::{walk, Children, Walk};
 use fsl_replay::protocol_analysis::node_text;
+use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
@@ -67,6 +69,10 @@ enum Kind {
     },
     Bool,
     Float64,
+    ObjectRef {
+        id: String,
+        optional: bool,
+    },
     Enum {
         id: String,
         name: String,
@@ -166,24 +172,32 @@ fn enum_member_name(owner: &str, member: &str) -> String {
 }
 
 #[ix_trace_rs::string_edge]
-fn kind_of(type_ref: &str, values: &BTreeMap<String, Kind>) -> Lower<Kind> {
+fn kind_of(type_ref: &str, values: &BTreeMap<String, Kind>, optional: bool) -> Lower<Kind> {
     match type_ref {
         "ix://filament/native/Integer" => Ok(Kind::Int { lo: None, hi: None }),
         "ix://filament/native/Boolean" => Ok(Kind::Bool),
         "ix://filament/native/Float64" => Ok(Kind::Float64),
-        other => values.get(other).cloned().map_or_else(
-            || {
-                refuse(
-                    "model/type",
-                    format!("the type `{other}` is neither an integer nor a Boolean"),
-                )
-            },
-            Ok,
-        ),
+        other => values
+            .get(other)
+            .cloned()
+            .map_or_else(
+                || {
+                    refuse(
+                        "model/type",
+                        format!("the type `{other}` is neither an integer nor a Boolean"),
+                    )
+                },
+                Ok,
+            )
+            .map(|kind| match kind {
+                Kind::ObjectRef { id, .. } => Kind::ObjectRef { id, optional },
+                other => other,
+            }),
     }
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-812-AC-1", "FSpec-FR-813-AC-5")]
 fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower<ObjectParts> {
     if !items(node, "supertypes").is_empty() {
         return refuse(
@@ -195,15 +209,32 @@ fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower
     let mut clocks = Vec::new();
     for field in items(node, "fields") {
         let name = str_of(field, "name").unwrap_or_default();
-        if str_of(field, "presence") != Some("required")
-            || field["nullable"].as_bool() != Some(false)
-        {
-            return refuse(
-                "model/field",
-                format!("`{id}` field `{name}` is not a required, non-null field"),
-            );
+        let optional = match str_of(field, "presence") {
+            Some("required") => false,
+            Some("optional") => true,
+            _ => {
+                return refuse(
+                    "model/field",
+                    format!("`{id}` field `{name}` has unsupported presence"),
+                );
+            }
+        };
+        if field["nullable"].as_bool() != Some(false) {
+            return refuse("model/field", format!("`{id}` field `{name}` is nullable"));
         }
         let type_ref = str_of(field, "typeRef").unwrap_or_default();
+        if optional && !matches!(values.get(type_ref), Some(Kind::ObjectRef { .. })) {
+            return refuse(
+                "model/field",
+                format!("`{id}` optional field `{name}` is not a model reference"),
+            );
+        }
+        if matches!(values.get(type_ref), Some(Kind::ObjectRef { .. })) && type_ref != id {
+            return refuse(
+                "model/field",
+                format!("`{id}` field `{name}` refers to another object type"),
+            );
+        }
         if type_ref == "ix://filament/native/Clock" {
             clocks.push(name.to_owned());
             continue;
@@ -211,7 +242,7 @@ fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower
         fields.push(Field {
             id: str_of(field, "identity").unwrap_or_default().to_owned(),
             name: name.to_owned(),
-            kind: kind_of(type_ref, values)?,
+            kind: kind_of(type_ref, values, optional)?,
         });
     }
     let mut operations = Vec::new();
@@ -238,7 +269,7 @@ fn read_object(node: &Value, id: &str, values: &BTreeMap<String, Kind>) -> Lower
         };
         let mut params = Vec::new();
         for param in items(operation, "params") {
-            let kind = kind_of(str_of(param, "typeRef").unwrap_or_default(), values)?;
+            let kind = kind_of(str_of(param, "typeRef").unwrap_or_default(), values, false)?;
             if matches!(kind, Kind::Bool) {
                 return refuse("model/operation", "a Boolean operation parameter");
             }
@@ -289,6 +320,14 @@ fn read_models(models: &[Vec<u8>]) -> Lower<BTreeMap<String, RawObject>> {
                     Kind::Int {
                         lo: bound("min"),
                         hi: bound("max"),
+                    },
+                );
+            } else if node["kind"]["name"] == "object_type" {
+                values.insert(
+                    id.to_owned(),
+                    Kind::ObjectRef {
+                        id: id.to_owned(),
+                        optional: false,
                     },
                 );
             } else if node["kind"]["name"] == "variant_type"
@@ -937,6 +976,7 @@ struct Input<'a> {
     show: &'a Show<'a>,
     first: usize,
     clauses: &'a [(String, usize, usize, ExprId)],
+    population_bounds: &'a [PopulationBound],
     temporals: &'a [ClauseLow],
     dense: Option<&'a dense::Model>,
 }
@@ -1067,7 +1107,10 @@ impl Show<'_> {
                     let state = if *primed { "s'" } else { "s" };
                     let (open, close) = match field.kind {
                         Kind::Bool => ("(", " = true)"),
-                        Kind::Int { .. } | Kind::Float64 | Kind::Enum { .. } => ("", ""),
+                        Kind::Int { .. }
+                        | Kind::Float64
+                        | Kind::ObjectRef { .. }
+                        | Kind::Enum { .. } => ("", ""),
                     };
                     out.extend([
                         Piece::text(format!("{open}({} ", mangle("F_get_", &object.name))),
@@ -1150,6 +1193,7 @@ struct Definition {
     name: Option<String>,
     body: String,
     obligation: Option<String>,
+    source_region: Option<String>,
 }
 
 struct NameRecord {
@@ -1201,6 +1245,20 @@ fn comment(graph: &Graph<'_>, position: usize, target: Target) -> Lower<String> 
     Ok(format!(
         "{marker} fsl: {} {region}",
         escape(&node_id_text(graph, position)?)
+    ))
+}
+
+fn comment_for_region(
+    graph: &Graph<'_>,
+    position: usize,
+    target: Target,
+    region: &str,
+) -> Lower<String> {
+    let marker = if target == Target::Tla { "\\*" } else { "--" };
+    Ok(format!(
+        "{marker} fsl: {} {}",
+        escape(&node_id_text(graph, position)?),
+        escape(region)
     ))
 }
 
@@ -1305,6 +1363,19 @@ fn range_conditions(path: &str, kind: &Kind, target: Target) -> Vec<String> {
                 Vec::new()
             }
         }
+        Kind::ObjectRef { id, optional } => {
+            let domain = format!("DOMAIN {}", mangle("v_", short_name(id)));
+            if tla {
+                let allowed = if *optional {
+                    format!("{domain} \\cup {{\"NoParent\"}}")
+                } else {
+                    domain
+                };
+                vec![format!("{path} \\in {allowed}")]
+            } else {
+                Vec::new()
+            }
+        }
         Kind::Int { lo, hi } => {
             let mut out = Vec::new();
             if tla {
@@ -1337,6 +1408,14 @@ fn tla_domain(kind: &Kind) -> String {
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
+        Kind::ObjectRef { id, optional } => {
+            let key = format!("DOMAIN {}", mangle("v_", short_name(id)));
+            if *optional {
+                format!("{key} \\cup {{\"NoParent\"}}")
+            } else {
+                key
+            }
+        }
         Kind::Int {
             lo: Some(lo),
             hi: Some(hi),
@@ -1353,6 +1432,7 @@ fn tla_domain(kind: &Kind) -> String {
 ///
 /// A [`Refusal`] naming the first construct this build does not lower.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-812-AC-6", "FSpec-FR-812-AC-7")]
 pub(super) fn lower(
     graph: &Graph<'_>,
     models: &[Vec<u8>],
@@ -1360,6 +1440,7 @@ pub(super) fn lower(
     target: Target,
     module: &str,
     wanted: &[(String, usize)],
+    population_bounds: &[PopulationBound],
 ) -> Lower<Lowered> {
     let clauses = state_clauses(graph)?;
     let mut raw = read_models(models)?;
@@ -1500,6 +1581,7 @@ pub(super) fn lower(
         let formula = low.clause(&mut lowerer.exprs);
         lowered_clauses.push((name.clone(), *position, object, formula));
     }
+
     let mut temporals = Vec::new();
     for read in reads {
         let attribute = |mut refusal: Refusal| {
@@ -1606,6 +1688,7 @@ pub(super) fn lower(
         show: &show,
         first,
         clauses: &lowered_clauses,
+        population_bounds,
         temporals: &temporals,
         dense: dense.as_ref(),
     };
@@ -1629,6 +1712,7 @@ enum Lit {
     Int(String),
     Bool(bool),
     Float64Bits(String),
+    ObjectRef(Option<String>),
     Enum { owner: String, case: String },
 }
 
@@ -1640,6 +1724,9 @@ impl Lit {
             (Self::Bool(false), Target::Tla) => "FALSE".to_owned(),
             (Self::Bool(value), Target::Lean) => value.to_string(),
             (Self::Float64Bits(bits), target) => float64_value(bits, target),
+            (Self::ObjectRef(None), Target::Tla) => "\"NoParent\"".to_owned(),
+            (Self::ObjectRef(None), Target::Lean) => "none".to_owned(),
+            (Self::ObjectRef(Some(key)), target) => scalars(key, target),
             (Self::Enum { owner, case }, Target::Tla) => {
                 format!("\"{}\"", enum_member_name(owner, case))
             }
@@ -1680,6 +1767,15 @@ fn snapshot_rows(object: &Object, snapshot: &Value) -> Lower<Vec<(String, Vec<Li
                             owner: name.clone(),
                             case: case.to_owned(),
                         })
+                    }
+                    Kind::ObjectRef { optional, .. } => {
+                        if value.get("absent").is_some() && *optional {
+                            Some(Lit::ObjectRef(None))
+                        } else {
+                            value["present"]["reference"]["key"]
+                                .as_str()
+                                .map(|key| Lit::ObjectRef(Some(key.to_owned())))
+                        }
                     }
                 };
                 values.push(lit.ok_or_else(|| {
@@ -1730,6 +1826,22 @@ fn define(node: usize, name: Option<String>, body: String, obligation: Option<&s
         name,
         body,
         obligation: obligation.map(str::to_owned),
+        source_region: None,
+    }
+}
+
+fn define_at_region(
+    node: usize,
+    name: String,
+    body: String,
+    source_region: Option<String>,
+) -> Definition {
+    Definition {
+        node,
+        name: Some(name),
+        body,
+        obligation: None,
+        source_region,
     }
 }
 
@@ -1757,6 +1869,13 @@ fn frame_fields<'a>(object: &'a Object, operation: &Operation) -> Vec<(&'a Field
 
 // ---- TLA+ ----------------------------------------------------------------
 
+#[implements(
+    "FSpec-FR-812-AC-6",
+    "FSpec-FR-812-AC-7",
+    "FR-1035-AC-1",
+    "FR-1035-AC-2",
+    "FR-1035-AC-4"
+)]
 fn tla(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<Extra> {
     let target = Target::Tla;
     let objects = input.objects;
@@ -1854,6 +1973,21 @@ fn tla(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<Extra> {
     for object in objects {
         let v = object.variable();
         type_ok.push(format!("DOMAIN {v} \\subseteq Seq(Nat)"));
+        for bound in input
+            .population_bounds
+            .iter()
+            .filter(|bound| bound.population == object.population)
+        {
+            let name = mangle("b_", &bound.label);
+            let body = format!("{name} == Cardinality(DOMAIN {v}) <= {}", bound.maximum);
+            out.push(define_at_region(
+                object.node,
+                name.clone(),
+                body,
+                bound.source_region.clone(),
+            ));
+            type_ok.push(name);
+        }
         if input.snapshot.is_none()
             && input
                 .temporals
@@ -2176,6 +2310,13 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
                     Kind::Bool => "Bool".to_owned(),
                     Kind::Float64 => "F".to_owned(),
                     Kind::Enum { name, .. } => enum_type_name(name),
+                    Kind::ObjectRef { optional, .. } => {
+                        if *optional {
+                            "Option (List Nat)".to_owned()
+                        } else {
+                            "List Nat".to_owned()
+                        }
+                    }
                 };
                 format!("  {} : {ty}", object.field(field))
             })
@@ -2199,6 +2340,13 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
                         || "".to_owned(),
                         |case| format!("{}.{}", enum_type_name(name), enum_member_name(name, case)),
                     ),
+                    Kind::ObjectRef { optional, .. } => {
+                        if *optional {
+                            "none".to_owned()
+                        } else {
+                            "[]".to_owned()
+                        }
+                    }
                 };
                 format!("{} := {value}", object.field(field))
             })
@@ -2238,13 +2386,28 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
             ),
             None,
         ));
-        let conditions: Vec<String> = object
+        let mut conditions: Vec<String> = object
             .fields
             .iter()
             .flat_map(|field| {
                 range_conditions(&format!("e.2.{}", object.field(field)), &field.kind, target)
             })
             .collect();
+        for field in &object.fields {
+            if let Kind::ObjectRef { optional, .. } = &field.kind {
+                let value = format!("e.2.{}", object.field(field));
+                let has = mangle("F_has_", &object.name);
+                if *optional {
+                    conditions.push(format!(
+                        "({value} = none \\/ exists parent, {value} = some parent /\\ {has} parent l)"
+                    ));
+                } else {
+                    conditions.push(format!(
+                        "exists reference, {value} = reference /\\ {has} reference l"
+                    ));
+                }
+            }
+        }
         let each = if conditions.is_empty() {
             "True".to_owned()
         } else {
@@ -2357,6 +2520,13 @@ fn lean(input: &Input<'_>, out: &mut Vec<Definition>) -> Lower<()> {
                         Some(Kind::Int { .. }) => "Int".to_owned(),
                         Some(Kind::Float64) => "F".to_owned(),
                         Some(Kind::Enum { name, .. }) => enum_type_name(name),
+                        Some(Kind::ObjectRef { optional, .. }) => {
+                            if *optional {
+                                "Option (List Nat)".to_owned()
+                            } else {
+                                "List Nat".to_owned()
+                            }
+                        }
                     };
                     format!("({param} : {ty})")
                 })
@@ -2576,7 +2746,11 @@ fn assemble(
     let mut regions: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
     for definition in definitions {
         text.push('\n');
-        text.push_str(&comment(graph, definition.node, target)?);
+        let own_comment = match definition.source_region.as_deref() {
+            Some(region) => comment_for_region(graph, definition.node, target, region)?,
+            None => comment(graph, definition.node, target)?,
+        };
+        text.push_str(&own_comment);
         text.push('\n');
         let start = text.len();
         text.push_str(&definition.body);

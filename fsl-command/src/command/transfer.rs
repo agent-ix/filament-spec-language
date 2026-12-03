@@ -117,12 +117,14 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
     let sources = [source];
     check_sources(
         &compile,
+        None,
         &mut intake,
         &sources,
         false,
         limits.spine,
         integer_division,
         None,
+        super::SourceClockSelections::Complete,
         |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
                 member: &member,
@@ -725,6 +727,7 @@ impl Transfer<'_> {
     }
 
     /// The item records `items` settle to, in order.
+    #[implements("FR-531-AC-69")]
     fn analyze(
         &self,
         package: &fsl_package::CheckedPackage,
@@ -749,12 +752,19 @@ impl Transfer<'_> {
                     self.certification_override,
                     package.graph().assurance_profile_selected(),
                 ),
+                invocation: None,
             },
             self.settle.negotiate,
             self.settle.cancel,
         )
         .map_err(|error| match error {
+            AnalyzeDocumentError::ReferenceOutput(error) => {
+                super::analyze::reference_output_cause(error)
+            }
             AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+            AnalyzeDocumentError::NativeConstruction(outcome) => {
+                super::analyze::native_construction_cause(outcome)
+            }
             AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
             AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
             AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,

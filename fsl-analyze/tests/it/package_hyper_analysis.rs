@@ -357,7 +357,8 @@ fn check_universal_atoms_and_certificate<'a>(
         instance,
     }];
     let initial = package_system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
@@ -437,6 +438,8 @@ fn check_universal_atoms_and_certificate<'a>(
     let matcher = CheckedStepMatch::for_evaluator(bare, &evaluator_clause);
     let outcome = check_hyper(
         HyperCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             clause,
             evaluator_clause: &evaluator_clause,
             subjects: subjects
@@ -557,6 +560,57 @@ fn universal_package_proof_matches_source_without_source() {
 #[test]
 fn universal_package_refutation_replays_without_source() {
     universal_parity(2, "refuted");
+}
+
+/// Preserve the genuine secure-det producer's selected regions and inputs.
+#[trace("FR-531-AC-66")]
+#[test]
+fn secure_det_emission_keeps_original_consuming_source_regions() {
+    let declaration = crate::relation_claims_support::DETERMINISTIC;
+    let (package, _, model) = crate::relation_claims_support::package_and_relation(
+        crate::hyper_world::Vault::Secure,
+        declaration,
+    );
+    let source =
+        crate::hyper_world::unit_text(None, crate::hyper_world::Vault::Secure, false, declaration);
+    let emission = fsl_package::emit_checked(&package, fsl_package::EmitLimits::fixture())
+        .expect("the secure-det package emits");
+    let wire: Value = serde_json::from_slice(emission.package().bytes()).expect("emission JSON");
+    let rows = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("secure-det consuming locations");
+    assert!(
+        !rows.is_empty(),
+        "the relation and postcondition consume expressions"
+    );
+    for row in rows {
+        let region = &row["region"];
+        assert_eq!(
+            region["source"],
+            json!({"authority":"agent-ix", "identity":"hyper"})
+        );
+        let start = usize::try_from(region["start"].as_u64().expect("region start")).unwrap();
+        let end = usize::try_from(region["end"].as_u64().expect("region end")).unwrap();
+        assert!(start < end && source.get(start..end).is_some());
+        assert!(
+            wire["source_map"].as_array().unwrap().iter().any(|entry| {
+                entry["node_id"] == row["application"]
+                    && entry["ordinal"] == row["occurrence"]["ordinal"]
+                    && entry["role"] == row["occurrence"]["role"]
+                    && entry["regions"].as_array().unwrap().contains(region)
+            }),
+            "the selected region is retained from this application's source-map occurrence"
+        );
+    }
+    if let Some(directory) = std::env::var_os("FSL_IR_FIXTURE_DIRECTORY") {
+        let directory = std::path::PathBuf::from(directory).join("hp1-secure-det");
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        std::fs::write(directory.join("package.json"), emission.package().bytes())
+            .expect("write genuine secure-det emission");
+        std::fs::write(directory.join("model.json"), model).expect("write original vault model");
+        std::fs::write(directory.join("hyper.native"), source)
+            .expect("write original secure-det unit");
+    }
 }
 
 /// Prepare genuine inputs for the separately run production-driver smoke

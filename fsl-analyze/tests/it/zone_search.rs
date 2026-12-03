@@ -10,8 +10,8 @@ use filament_exact::{Cancel, Meter, Rational, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::zone_check::{
-    certificate_item, check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits,
-    ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
+    check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+    ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedBehaviour, TimedSystem};
@@ -367,7 +367,12 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // delays.
     let system = three.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let [initial] = <[_; 1]>::try_from(timed.initial()).expect("one initial state");
+    let [initial] = <[_; 1]>::try_from(
+        timed
+            .initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial state");
     let mut behaviour = TimedBehaviour::new(initial);
     for step in &counterexample.prefix {
         behaviour
@@ -1010,26 +1015,23 @@ pub(crate) fn check_over(
     certificate: &Certificate,
     limits: CertificateCheckLimits,
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<&'static str>>> {
-    let system = world.system();
     let node = &world.package.graph().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
     let item = match certificate.obligation.kind {
         ObligationKind::DeadlockFreedom => CertifiedItem::DeadlockFreedom,
         ObligationKind::TimeLockFreedom => CertifiedItem::TimeLockFreedom,
         _ => CertifiedItem::Clause {
-            clause: node.clause(),
-            letters: &letters,
+            claim: fsl_replay::node_occurrence(node),
         },
     };
     check_zone_certificate(
         ZoneCertificateRequest {
-            simulation,
+            subject: fsl_replay::checked_subject(&simulation, Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item,
         },
         &certificate.obligation,
-        certificate_item,
         certificate,
         limits,
         &Cancel::new(),
@@ -1049,10 +1051,9 @@ pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
 /// is proved with a certificate naming the claim's obligation, with a
 /// reachability part in which every edge's target zone covers its
 /// successor, and an `admitted` path from the initial node to the
-/// quiescent `Idle` node; two runs give equal certificates, and the
-/// deadlock-freedom item's names `deadlock-freedom`. Not covered: FR-245
-/// accepting it (QSL-582).
-#[trace("TC-699")]
+/// quiescent `Idle` node; it has no components. FR-245 accepts it in
+/// `crate::zone_certificate::the_search_certificates_are_accepted`.
+#[trace("TC-699", "FR-244-AC-1")]
 #[test]
 fn a_safety_proof_carries_a_reachability_certificate() {
     let four = rpc(4);
@@ -1065,6 +1066,7 @@ fn a_safety_proof_carries_a_reachability_certificate() {
     assert_eq!(certificate.initials, [0]);
     assert_eq!(certificate.lu_bounds.lower.len(), 1);
     assert!(certificate.nodes.len() > 1);
+    assert!(certificate.components.is_none());
     // Edges by source in discovery order.
     assert!(certificate
         .edges
@@ -1746,14 +1748,14 @@ fn going_late_with_pings(deadline: u32, body: &str) -> World {
     )
 }
 
-/// FR-242's bounded copies on the zone product: the negation of
+/// the requirement's bounded copies on the zone product: the negation of
 /// `eventually[0 ms, 1 ms] always[1 ms, 2 ms] holds(c.late)` starts
 /// `eventually[1 ms, 2 ms]` at every position in its first millisecond,
 /// read by blocks of two clocks each. With `go` forced by 2 ms and nothing
 /// else, it holds, and the core accepts the certificate, rebuilding the
 /// blocks; with a free `ping` and `go` allowed until 4 ms, a `ping` before
 /// `go` within `[1 ms, 2 ms]` refutes it, and the counterexample replays.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn a_repeated_interval_is_read_by_bounded_copies() {
     let body = "eventually[0 ms, 1 ms] always[1 ms, 2 ms] holds(c.late)";

@@ -1,24 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-243's integer-clock reading of a timed state graph.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ClockValuation, TimedState, TimedStop, TimedSystem, UndecidedReading,
 };
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::StateKeyMap;
 use fsl_eval::simulation::TransitionSystem;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 
-use crate::timed::model_constants;
-
 /// A limit that stopped integer-clock graph expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DigitalGraphLimit {
+    /// The original native construction failed physically, rather than reaching a limit.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// Maximum number of states.
     States(u64),
     /// Maximum number of transitions, including one-unit delay edges.
@@ -99,9 +99,12 @@ pub fn explore_digital_state_graph(
         undefined: Vec::new(),
         unit: unit.clone(),
     };
-    let mut indices = HashMap::<StateKey, usize>::new();
+    let mut indices = StateKeyMap::<usize>::default();
     let mut queue = VecDeque::new();
-    for initial in timed.initial() {
+    for initial in timed
+        .initial()
+        .map_err(DigitalGraphLimit::NativeConstruction)?
+    {
         let state = capped(initial, &cap);
         let index = insert_state(
             timed,
@@ -203,7 +206,7 @@ fn insert_state(
     state: TimedState,
     max_states: u64,
     graph: &mut DigitalStateGraph,
-    indices: &mut HashMap<StateKey, usize>,
+    indices: &mut StateKeyMap<usize>,
     queue: &mut VecDeque<usize>,
 ) -> Result<usize, DigitalGraphLimit> {
     let key = timed
@@ -268,8 +271,45 @@ fn grid(timed: &TimedSystem<'_, '_>) -> (Rational, Rational) {
     (unit, cap)
 }
 
+/// The producer's constants for the closed integer-clock graph, read from
+/// its own timed model rather than the checker-side walk.
+#[implements("FR-852-AC-6")]
+fn model_constants<'a>(timed: &'a TimedSystem<'_, '_>) -> Vec<&'a Rational> {
+    let model = timed.model();
+    let mut parts = model
+        .guards()
+        .iter()
+        .flat_map(|guard| guard.parts())
+        .collect::<Vec<_>>();
+    let mut constants = Vec::new();
+    let mut next = 0;
+    while let Some(part) = parts.get(next).copied() {
+        next += 1;
+        constants.extend(part.clocks().iter().map(|constraint| constraint.bound()));
+        parts.extend(part.families().iter().flat_map(|family| family.parts()));
+    }
+    constants.extend(
+        model
+            .invariants()
+            .iter()
+            .flat_map(|invariant| invariant.bounds())
+            .map(|constraint| constraint.bound()),
+    );
+    constants.extend(
+        model
+            .resets()
+            .iter()
+            .flat_map(|resets| resets.resets())
+            .map(|reset| reset.value()),
+    );
+    constants
+}
+
 fn limit_from_stop(stop: TimedStop, max_states: u64) -> DigitalGraphLimit {
     match stop {
+        TimedStop::Expansion(stop) if stop.allocation_requested.is_some() => {
+            DigitalGraphLimit::NativeConstruction(stop)
+        }
         TimedStop::MaxClocks { max_clocks } => DigitalGraphLimit::Clocks(max_clocks),
         TimedStop::Undefined(_) => DigitalGraphLimit::UndefinedGuard,
         TimedStop::Undecided(reading)

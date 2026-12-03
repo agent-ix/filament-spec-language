@@ -11,7 +11,6 @@ use fsl_replay::spine::{self as workflow, DependencyInput, ParseRequest, SpineLi
 use fsl_semantics::check::{BodyTerm, Capability, LeafTerm, MemberTerm};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 fn source(file: &str, identity: &str, document: &str) -> Value {
@@ -510,9 +509,14 @@ fn checked(body: &str) -> workflow::CheckedUnit {
     )
     .expect("family source parses")
     .into_value();
-    let models = workflow::select(&parsed, &BTreeMap::new(), limits.model, &Cancel::new())
-        .expect("no models required")
-        .into_value();
+    let models = workflow::select(
+        &parsed,
+        &fsl_semantics::model::intake::PackageInput::new(),
+        limits.model,
+        &Cancel::new(),
+    )
+    .expect("no models required")
+    .into_value();
     workflow::check(
         &parsed,
         "family".to_owned(),

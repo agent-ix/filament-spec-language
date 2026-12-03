@@ -35,6 +35,8 @@ pub(super) struct Settle<'a> {
 /// names no item of the call, before any item is negotiated; the analyze
 /// settlement's refusal or fault otherwise.
 #[implements("FR-1052-AC-10")]
+#[implements("FR-621-AC-31")]
+#[implements("FR-531-AC-69")]
 pub(super) fn settle_call(
     checked: &fsl_replay::spine::CheckedUnit,
     members: &fsl_replay::CallRequirements,
@@ -50,7 +52,13 @@ pub(super) fn settle_call(
         .map(|member| fsl_replay::claim_locus_wire(member.occurrence()))
         .collect::<std::result::Result<Vec<_>, _>>()
         .map_err(|_| RunCause::AnalyzeFault)?;
-    let resolved = resolve_held_claims(checked, packages, (limits.emit, limits.read), selection)?;
+    let resolved = resolve_held_claims(
+        checked,
+        packages,
+        (limits.emit, limits.read),
+        members.temporal_selections(),
+        selection,
+    )?;
     // FR-960 "Unknown claim": a claim of no item of the call refuses the
     // request before any item is negotiated, naming the claim as supplied.
     if let Some(position) = resolved
@@ -85,7 +93,8 @@ pub(super) fn settle_call(
             .map_err(|_| RunCause::AnalyzeFault)?;
     }
     let resolved = resolve_call_items(package, members.function(), &items, &registry);
-    let mut provision = SourceProvision::default();
+    let mut provision =
+        SourceProvision::default().with_temporal_selections(members.temporal_selections().to_vec());
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
         provision.insert(source.reference(), source.text().as_bytes().to_vec());
     }
@@ -100,9 +109,16 @@ pub(super) fn settle_call(
         engines: settle.engines,
         limits,
         certification,
+        invocation: None,
     };
     settle_run(run, settle.negotiate, settle.cancel).map_err(|error| match error {
+        AnalyzeDocumentError::ReferenceOutput(error) => {
+            super::analyze::reference_output_cause(error)
+        }
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
+        AnalyzeDocumentError::NativeConstruction(outcome) => {
+            super::analyze::native_construction_cause(outcome)
+        }
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -135,10 +151,12 @@ fn index_segments(claim: &serde_json::Value) -> Vec<(usize, &serde_json::Value)>
 /// analyze route does; a malformed or out-of-range index segment refuses
 /// `invalid-request` at that segment's `node` member; two entries naming one
 /// claim in either form refuse at the later entry.
+#[implements("FR-621-AC-31", "FR-960-AC-5")]
 fn resolve_held_claims<'a>(
     checked: &fsl_replay::spine::CheckedUnit,
     packages: &fsl_semantics::model::intake::PackageInput,
     (emit, read): (fsl_package::EmitLimits, fsl_package::V2ReadLimits),
+    selections: &[fsl_package::TemporalClockSelection],
     selection: &'a Requirements,
 ) -> Result<std::borrow::Cow<'a, Requirements>> {
     if selection
@@ -148,9 +166,14 @@ fn resolve_held_claims<'a>(
     {
         return Ok(std::borrow::Cow::Borrowed(selection));
     }
-    let graph =
-        fsl_analyze::analyze::DocumentGraphs::of_package(checked.package(), packages, emit, read)
-            .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
+    let graph = fsl_analyze::analyze::DocumentGraphs::of_package_with_temporal_selections(
+        checked.package(),
+        packages,
+        emit,
+        read,
+        selections,
+    )
+    .map_err(|refusal| RunCause::AnalyzeRefused(Box::new(refusal)))?;
     resolve_held_claims_in(&graph, selection)
 }
 

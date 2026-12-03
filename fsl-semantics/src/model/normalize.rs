@@ -1037,6 +1037,7 @@ fn validate_selection(domain_package: &DomainPackage) -> Result<(), ModelRefusal
 /// `normalize.record` charge, so a refusal retains the meter for the exact
 /// records already processed.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-5", "FR-208-AC-12")]
 fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRefusal> {
     let mut record_types: Vec<_> = domain_package
         .records
@@ -1464,10 +1465,10 @@ fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRe
                     .name("transitions")
                     .index(position)
                     .name("guard");
-                if clause.language != "quire" {
+                if clause.language != "filament" {
                     refusals.push(malformed(
                         path.clone(),
-                        "guard must name a quire clause used by a transition",
+                        "guard must name a Filament clause used by a transition",
                     ));
                 } else if !machine_chain.iter().any(|owner_key| {
                     *owner_key == clause.owner
@@ -1481,7 +1482,7 @@ fn validate_record_value_meanings(domain_package: &DomainPackage) -> Vec<ModelRe
                     // invariant from this machine.
                     refusals.push(malformed(
                         path.clone(),
-                        "guard must name a quire clause used by a transition",
+                        "guard must name a Filament clause used by a transition",
                     ));
                 }
             }
@@ -1897,18 +1898,6 @@ fn owned_member(owner: &DeclarationKey, member: MemberPath) -> OwnedMemberPath {
     }
 }
 
-/// Whether some record of `package` declares `key`, whatever its meaning.
-fn declares(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| record.key() == key)
-}
-
-fn is_ordinary_object_type(package: &DomainPackage, key: &DeclarationKey) -> bool {
-    package.records.iter().any(|record| {
-        matches!(record, DomainPackageRecord::ObjectType(object)
-            if &object.key == key && object.interface_features.is_none())
-    })
-}
-
 /// A `malformed-declaration` cause at `key`'s node and `member`, retaining the
 /// node's FCD origin when the package kept one (FR-154: every declaration
 /// refusal keeps the node identity and its origin). A package built without
@@ -1941,30 +1930,26 @@ fn origin_of(
 /// Whether `value_type` names a declaration whose model meaning is no value
 /// type: an event type, state machine, process, persistence interface,
 /// namespace or systems interface (FR-208-AC-9).
-fn names_forbidden_value_meaning(package: &DomainPackage, value_type: &ValueTypeRef) -> bool {
+#[implements("FR-056-AC-22")]
+fn names_forbidden_value_meaning(index: &RecordIndex, value_type: &ValueTypeRef) -> bool {
     value_type.as_package().is_some_and(|key| {
-        package.records.iter().any(|record| {
-            record.key() == key
-                && match record {
-                    DomainPackageRecord::EventType(_)
-                    | DomainPackageRecord::StateMachine(_)
-                    | DomainPackageRecord::Process(_)
-                    | DomainPackageRecord::PersistenceInterface(_)
-                    | DomainPackageRecord::Namespace(_) => true,
-                    DomainPackageRecord::ObjectType(object) => object.interface_features.is_some(),
-                    _ => false,
-                }
-        })
+        index.is_event_type(key)
+            || index.is_state_machine(key)
+            || index.is_process(key)
+            || index.is_persistence_interface(key)
+            || index.is_namespace(key)
+            || index.is_interface_object_type(key)
     })
 }
 
 fn signature_type_refusal(
+    index: &RecordIndex,
     package: &DomainPackage,
     operation: &DeclarationKey,
     parameter: Option<(usize, &DeclarationKey)>,
     value_type: &ValueTypeRef,
 ) -> ModelRefusal {
-    let forbidden_meaning = names_forbidden_value_meaning(package, value_type);
+    let forbidden_meaning = names_forbidden_value_meaning(index, value_type);
     let position = parameter.map_or_else(
         || "result".to_owned(),
         |(_, key)| format!("parameter {}", key.node),
@@ -2017,6 +2002,30 @@ fn signature_type_refusal(
     }
 }
 
+/// FCD ClauseLanguage's closed vocabulary and namespaced-language pattern.
+#[implements("FR-366-AC-12", "FR-103-AC-14")]
+fn admitted_clause_language(language: &str) -> bool {
+    matches!(language, "filament" | "ocl" | "sysml" | "fretish")
+        || language.split_once(':').is_some_and(|(namespace, name)| {
+            namespace
+                .as_bytes()
+                .first()
+                .is_some_and(|first| first.is_ascii_lowercase() || first.is_ascii_digit())
+                && namespace.bytes().all(|byte| {
+                    byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || matches!(byte, b'.' | b'-')
+                })
+                && name
+                    .as_bytes()
+                    .first()
+                    .is_some_and(u8::is_ascii_alphanumeric)
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+        })
+}
+
 /// Every FR-154 per-node check for one already-key-validated node, in
 /// FR-154's own table order, the object id check first
 /// (`model-complete.md`:81). Returns every failing check for this node, in
@@ -2030,6 +2039,13 @@ fn signature_type_refusal(
 /// already failed -- a node's own dangling references do not exempt it from
 /// also being reported as a duplicate key.
 #[ix_trace_rs::string_edge]
+#[implements(
+    "FR-056-AC-1",
+    "FSpec-FR-208-AC-7",
+    "FSpec-FR-208-AC-8",
+    "FR-366-AC-12",
+    "FR-103-AC-14"
+)]
 fn check_node<'a>(
     record: &'a DomainPackageRecord,
     index: &RecordIndex,
@@ -2130,7 +2146,7 @@ fn check_node<'a>(
                     ),
                 });
             }
-            if names_forbidden_value_meaning(domain_package, &member.value_type) {
+            if names_forbidden_value_meaning(index, &member.value_type) {
                 refusals.push(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     cause: malformed_at(
@@ -2228,17 +2244,10 @@ fn check_node<'a>(
         }
         DomainPackageRecord::Process(_) => {}
         DomainPackageRecord::Clause(clause) => {
-            let operation_owner = domain_package
-                .records
-                .iter()
-                .find_map(|record| match record {
-                    DomainPackageRecord::OperationMember(operation)
-                        if operation.key == clause.owner =>
-                    {
-                        Some(&operation.owner)
-                    }
-                    _ => None,
-                });
+            let operation_owner = index
+                .is_operation_member(&clause.owner)
+                .then(|| index.member_owner(&clause.owner))
+                .flatten();
             let contract_owner = operation_owner.unwrap_or(&clause.owner);
             let container_meaning = if index.is_namespace(contract_owner) {
                 Some(crate::model::intake::meaning::NAMESPACE)
@@ -2247,7 +2256,7 @@ fn check_node<'a>(
             } else {
                 None
             };
-            if let Some(meaning) = container_meaning.filter(|_| clause.language == "quire") {
+            if let Some(meaning) = container_meaning.filter(|_| clause.language == "filament") {
                 refusals.push(ModelRefusal {
                     code: Code::UnsupportedConstruct,
                     cause: ModelRefusalCause::UnsupportedDeclarationForm {
@@ -2285,20 +2294,12 @@ fn check_node<'a>(
                 && !index.is_state_machine(&clause.owner)
                 && container_meaning.is_none()
                 && !operation_owner.is_some_and(|owner| {
-                    is_ordinary_object_type(domain_package, owner)
+                    index.is_ordinary_object_type(owner)
                         || index.is_state_machine(owner)
-                        || domain_package.records.iter().any(|record| {
-                            matches!(record,
-                            DomainPackageRecord::Process(process) if &process.key == owner)
-                        })
+                        || index.is_process(owner)
                 })
-                && !domain_package.records.iter().any(|record| match record {
-                    DomainPackageRecord::ObjectType(object) => {
-                        object.key == clause.owner && object.interface_features.is_none()
-                    }
-                    DomainPackageRecord::Process(process) => process.key == clause.owner,
-                    _ => false,
-                })
+                && !index.is_ordinary_object_type(&clause.owner)
+                && !index.is_process(&clause.owner)
             {
                 refusals.push(ModelRefusal {
                     code: Code::DanglingReference,
@@ -2309,6 +2310,32 @@ fn check_node<'a>(
                     detail: format!(
                         "clause {} names no admitted business owner {}",
                         clause.key.node, clause.owner.node
+                    ),
+                });
+            }
+            if !admitted_clause_language(&clause.language) {
+                let position = domain_package
+                    .records
+                    .iter()
+                    .take_while(|record| record.key() != &clause.key)
+                    .filter(|record| {
+                        matches!(record, DomainPackageRecord::Clause(other)
+                            if other.owner == clause.owner)
+                    })
+                    .count();
+                refusals.push(ModelRefusal {
+                    code: Code::InvalidModelBinding,
+                    cause: malformed_at(
+                        domain_package,
+                        &clause.key,
+                        MemberPath::type_definition()
+                            .name("clauses")
+                            .index(position)
+                            .name("language"),
+                    ),
+                    detail: format!(
+                        "clause {} has an invalid language {:?}",
+                        clause.key.node, clause.language
                     ),
                 });
             }
@@ -2330,11 +2357,7 @@ fn check_node<'a>(
                             namespace.key.node, member.node
                         ),
                     });
-                } else if !domain_package
-                    .records
-                    .iter()
-                    .any(|record| record.key() == member)
-                {
+                } else if !index.declares(member) {
                     refusals.push(ModelRefusal {
                         code: Code::DanglingReference,
                         cause: ModelRefusalCause::UnknownMember {
@@ -2380,7 +2403,7 @@ fn check_node<'a>(
             // here; only a package value type is checked.
             for (position, parameter) in op.parameters.iter().enumerate() {
                 if let Some(value_type) = parameter.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2389,6 +2412,7 @@ fn check_node<'a>(
                         && !index.is_alias_or_sequence_type(value_type)
                     {
                         refusals.push(signature_type_refusal(
+                            index,
                             domain_package,
                             &op.key,
                             Some((position, &parameter.key)),
@@ -2399,7 +2423,7 @@ fn check_node<'a>(
             }
             if let Some(result) = &op.result {
                 if let Some(value_type) = result.value_type.as_package() {
-                    if !is_ordinary_object_type(domain_package, value_type)
+                    if !index.is_ordinary_object_type(value_type)
                         && !domain_package.foreign.contains(value_type)
                         && !index.is_scalar_type(value_type)
                         && !index.is_variant_type(value_type)
@@ -2408,6 +2432,7 @@ fn check_node<'a>(
                         && !index.is_alias_or_sequence_type(value_type)
                     {
                         refusals.push(signature_type_refusal(
+                            index,
                             domain_package,
                             &op.key,
                             None,
@@ -2496,6 +2521,28 @@ fn check_node<'a>(
                     });
                 }
             }
+            for (member, clauses) in [("pre", &op.requires), ("post", &op.ensures)] {
+                for clause in clauses {
+                    if !admitted_clause_language(&clause.language) {
+                        refusals.push(ModelRefusal {
+                            code: Code::InvalidModelBinding,
+                            cause: ModelRefusalCause::IntakeMalformedDeclaration {
+                                node: op.key.node.clone(),
+                                artifact: clause.artifact.clone(),
+                                span: clause.span,
+                                member: MemberPath::new(MemberRoot::Operation)
+                                    .name(member)
+                                    .index(clause.position)
+                                    .name("language"),
+                            },
+                            detail: format!(
+                                "operation {} has an invalid {member} clause language {:?}",
+                                op.key.node, clause.language
+                            ),
+                        });
+                    }
+                }
+            }
         }
         // FR-152 systems-model records validate their own references
         // independently (crate::model::systems); FR-150's phase 1 does
@@ -2516,7 +2563,7 @@ fn check_node<'a>(
                     if index.is_object_type(&end.type_identity) {
                         continue;
                     }
-                    if !declares(domain_package, &end.type_identity) {
+                    if !index.declares(&end.type_identity) {
                         let member = MemberPath::new(MemberRoot::Relationship).name(label);
                         refusals.push(ModelRefusal {
                             code: Code::MissingDeclaration,
@@ -2575,7 +2622,7 @@ fn check_node<'a>(
         // and one naming nothing refuses `missing_declaration`/`missing-name`.
         DomainPackageRecord::Population(population) => {
             for (position, type_name) in population.member_types.iter().enumerate() {
-                if !index.is_object_type(type_name) && declares(domain_package, type_name) {
+                if !index.is_object_type(type_name) && index.declares(type_name) {
                     refusals.push(ModelRefusal {
                         code: Code::InvalidModelBinding,
                         cause: malformed_at(
@@ -4531,6 +4578,257 @@ mod tests {
         assert!(details.iter().any(|detail| detail.contains("A, C, B")));
     }
 
+    #[trace("FR-366-AC-12", "FSpec-FR-154-AC-54")]
+    #[test]
+    fn public_normalization_refuses_invalid_clause_languages_before_classification() {
+        use crate::model::domain_package::OriginalDeclaration;
+        use crate::model::type_invariant::ClauseRole;
+
+        let invalid = [
+            "quire",
+            "fsl",
+            "Filament",
+            "QUIRE",
+            "",
+            "unknown",
+            "acme:",
+            ":tla",
+            "acme:tla:extra",
+        ];
+        for language in invalid {
+            for mixed in [false, true] {
+                let key = DeclarationKey::fixture("model.Order/Invalid");
+                let mut records = vec![object_type("model.Order", &[])];
+                if mixed {
+                    records.push(DomainPackageRecord::Clause(ClauseRecord {
+                        key: DeclarationKey::fixture("model.Order/Valid"),
+                        owner: DeclarationKey::fixture("model.Order"),
+                        language: "filament".to_owned(),
+                        text: "true".to_owned(),
+                    }));
+                }
+                records.push(DomainPackageRecord::Clause(ClauseRecord {
+                    key: key.clone(),
+                    owner: DeclarationKey::fixture("model.Order"),
+                    language: language.to_owned(),
+                    text: "  retained text".to_owned(),
+                }));
+                let mut input = package(records);
+                input.originals.insert(key.clone(), OriginalDeclaration {
+                    meaning: None,
+                    origin: serde_json::json!({"source": {"sourceIdentity": "ix://test/authored", "startLine": 7, "startColumn": 3}}),
+                    member_name: Some("Invalid".to_owned()),
+                });
+                let (outcome, meter) =
+                    normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED);
+                let NormalizeOutcome::Refused(refusals) = outcome else {
+                    panic!("invalid language {language:?}, mixed={mixed} must refuse");
+                };
+                assert_eq!(refusals.len(), 1);
+                assert_eq!(refusals[0].code, Code::InvalidModelBinding);
+                let ModelRefusalCause::IntakeMalformedDeclaration {
+                    node,
+                    artifact,
+                    span,
+                    member,
+                } = &refusals[0].cause
+                else {
+                    panic!("language must retain the typed malformed-declaration refusal");
+                };
+                assert_eq!(node, &key.node);
+                assert_eq!(artifact.as_deref(), Some("ix://test/authored"));
+                assert_eq!(span.unwrap().start.line, 7);
+                assert_eq!(span.unwrap().start.column, 3);
+                assert_eq!(
+                    member.to_string(),
+                    format!("TypeDefinition.clauses[{}].language", usize::from(mixed))
+                );
+                assert_eq!(
+                    meter.consumed(NormalizationLimitKind::DeclarationRecords),
+                    input.records.len() as u64
+                );
+                assert_eq!(meter.admission_count(), input.records.len() as u64);
+            }
+        }
+        for language in [
+            "filament",
+            "ocl",
+            "sysml",
+            "fretish",
+            "acme:tla",
+            "ix:native",
+            "0.a-b:A_1.z-",
+        ] {
+            let key = DeclarationKey::fixture("model.Order/Clause");
+            let input = package(vec![
+                object_type("model.Order", &[]),
+                DomainPackageRecord::Clause(ClauseRecord {
+                    key: key.clone(),
+                    owner: DeclarationKey::fixture("model.Order"),
+                    language: language.to_owned(),
+                    text: "  retained text".to_owned(),
+                }),
+            ]);
+            let NormalizeOutcome::Completed(view) =
+                normalize(&input, ModelNormalizationLimits::UNLIMITED)
+            else {
+                panic!("admitted language {language:?} must complete");
+            };
+            assert_eq!(
+                view.type_clause_roles().role(&key),
+                Some(if language == "filament" {
+                    ClauseRole::Invariant
+                } else {
+                    ClauseRole::Unevaluated
+                })
+            );
+            assert_eq!(view.domain_package(), &input);
+        }
+        let invalid = DomainPackageRecord::Clause(ClauseRecord {
+            key: DeclarationKey::fixture("model.Absent/Invalid"),
+            owner: DeclarationKey::fixture("model.Absent"),
+            language: "quire".to_owned(),
+            text: "true".to_owned(),
+        });
+        let input = package(vec![invalid.clone(), invalid]);
+        let NormalizeOutcome::Refused(refusals) =
+            normalize(&input, ModelNormalizationLimits::UNLIMITED)
+        else {
+            panic!("invalid owners, languages and a duplicate must all refuse");
+        };
+        assert_eq!(refusals.len(), 5);
+        assert!(matches!(
+            refusals[0].cause,
+            ModelRefusalCause::UnknownOwner { .. }
+        ));
+        assert!(matches!(
+            refusals[1].cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ));
+        assert!(matches!(
+            refusals[2].cause,
+            ModelRefusalCause::UnknownOwner { .. }
+        ));
+        assert!(matches!(
+            refusals[3].cause,
+            ModelRefusalCause::IntakeMalformedDeclaration { .. }
+        ));
+        assert!(matches!(
+            refusals[4].cause,
+            ModelRefusalCause::ConflictingBinding { .. }
+        ));
+    }
+
+    #[trace("FR-103-AC-14")]
+    #[test]
+    fn public_normalization_admits_operation_clause_languages_in_both_lists() {
+        use crate::model::domain_package::OperationContractClause;
+        use fsl_foundation::source::{LocatedSpan, Position};
+
+        let authored_span = LocatedSpan {
+            start: Position {
+                byte: 17,
+                line: 4,
+                column: 3,
+            },
+            end: Position {
+                byte: 24,
+                line: 5,
+                column: 2,
+            },
+        };
+
+        for language in [
+            "quire",
+            "fsl",
+            "Filament",
+            "QUIRE",
+            "",
+            "unknown",
+            "acme:",
+            ":tla",
+            "acme:tla:extra",
+            "filament",
+            "ocl",
+            "sysml",
+            "fretish",
+            "acme:tla",
+            "ix:native",
+        ] {
+            for post in [false, true] {
+                for mixed in [false, true] {
+                    let key = DeclarationKey::fixture("model.Order/place");
+                    let clause = |language: &str, position| OperationContractClause {
+                        operation: key.clone(),
+                        position,
+                        clause: DeclarationKey::fixture(format!("model.Order/Clause{position}")),
+                        language: language.to_owned(),
+                        text: "  retained text".to_owned(),
+                        artifact: Some("ix://test/contract".to_owned()),
+                        span: Some(authored_span),
+                    };
+                    let mut clauses = Vec::new();
+                    if mixed {
+                        clauses.push(clause("filament", 0));
+                    }
+                    clauses.push(clause(language, usize::from(mixed)));
+                    let input = package(vec![
+                        object_type("model.Order", &[]),
+                        DomainPackageRecord::OperationMember(OperationMemberRecord {
+                            key: key.clone(),
+                            owner: DeclarationKey::fixture("model.Order"),
+                            parameters: Vec::new(),
+                            result: None,
+                            effect: OperationEffect::default(),
+                            requires: if post { Vec::new() } else { clauses.clone() },
+                            ensures: if post { clauses } else { Vec::new() },
+                            has_body: false,
+                            redefines: None,
+                        }),
+                    ]);
+                    let (outcome, meter) =
+                        normalize_with_meter(&input, ModelNormalizationLimits::UNLIMITED);
+                    if matches!(
+                        language,
+                        "filament" | "ocl" | "sysml" | "fretish" | "acme:tla" | "ix:native"
+                    ) {
+                        let NormalizeOutcome::Completed(view) = outcome else {
+                            panic!("admitted operation language must complete");
+                        };
+                        assert_eq!(view.domain_package(), &input);
+                    } else {
+                        let NormalizeOutcome::Refused(refusals) = outcome else {
+                            panic!("invalid operation language must refuse");
+                        };
+                        assert_eq!(refusals.len(), 1);
+                        assert_eq!(refusals[0].code, Code::InvalidModelBinding);
+                        let ModelRefusalCause::IntakeMalformedDeclaration {
+                            node,
+                            artifact,
+                            span,
+                            member,
+                        } = &refusals[0].cause
+                        else {
+                            panic!("expected malformed-declaration");
+                        };
+                        assert_eq!(node, &key.node);
+                        assert_eq!(artifact.as_deref(), Some("ix://test/contract"));
+                        assert_eq!(*span, Some(authored_span));
+                        assert_eq!(meter.admission_count(), input.records.len() as u64);
+                        assert_eq!(
+                            member.to_string(),
+                            format!(
+                                "Operation.{}[{}].language",
+                                if post { "post" } else { "pre" },
+                                usize::from(mixed)
+                            )
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     /// A clause with an absent owner or a field, relationship or population as owner is dangling.
     /// A namespace cannot contain another namespace.
     #[trace("FR-056-AC-1", "FSpec-TC-235")]
@@ -4596,7 +4894,7 @@ mod tests {
                 DomainPackageRecord::Clause(ClauseRecord {
                     key: clause_key.clone(),
                     owner: clause_owner.clone(),
-                    language: "quire".to_owned(),
+                    language: "filament".to_owned(),
                     text: "true".to_owned(),
                 }),
             ]);
@@ -4710,7 +5008,7 @@ mod tests {
         )));
     }
 
-    /// A refused quire clause on a namespace names its own position among
+    /// A refused Filament clause on a namespace names its own position among
     /// the owner's clauses, not the first.
     #[test]
     fn a_refused_clause_names_its_position_among_the_owners_clauses() {
@@ -4731,14 +5029,14 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: DeclarationKey::fixture("model/Scope/Second"),
                 owner: scope,
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
         ]);
         let NormalizeOutcome::Refused(refusals) =
             normalize(&package, ModelNormalizationLimits::UNLIMITED)
         else {
-            panic!("a quire clause on a namespace must be refused");
+            panic!("a Filament clause on a namespace must be refused");
         };
         let members: Vec<_> = refusals
             .iter()
@@ -4778,7 +5076,7 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: clause_key.clone(),
                 owner,
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
         ]);
@@ -4822,14 +5120,14 @@ mod tests {
                 DomainPackageRecord::Clause(ClauseRecord {
                     key: clause_key.clone(),
                     owner,
-                    language: "quire".to_owned(),
+                    language: "filament".to_owned(),
                     text: "true".to_owned(),
                 }),
             ]);
             let NormalizeOutcome::Refused(refusals) =
                 normalize(&package, ModelNormalizationLimits::UNLIMITED)
             else {
-                panic!("quire clause on {owner_name} must refuse");
+                panic!("Filament clause on {owner_name} must refuse");
             };
             assert!(refusals.iter().any(|refusal| {
                 refusal.code == Code::UnsupportedConstruct
@@ -4841,7 +5139,7 @@ mod tests {
     }
 
     /// Record values are operation signature types; declaration members are not.
-    #[trace("FR-103-AC-6", "FSpec-TC-235")]
+    #[trace("FR-056-AC-22", "FR-103-AC-6", "FSpec-TC-235")]
     #[test]
     fn operation_signature_admits_records_and_refuses_non_type_names() {
         use crate::model::domain_package::{
@@ -4862,6 +5160,7 @@ mod tests {
             "model.Absent",
             "model.Order/id",
             "model.Related",
+            "model.Interface",
         ] {
             let value_type = ValueTypeRef::Package(DeclarationKey::fixture(type_name));
             let end = RelationshipEnd {
@@ -4871,6 +5170,12 @@ mod tests {
             };
             let package = package(vec![
                 object_type("model.Order", &[]),
+                DomainPackageRecord::ObjectType(crate::model::domain_package::ObjectTypeRecord {
+                    key: DeclarationKey::fixture("model.Interface"),
+                    interface_features: Some(Vec::new()),
+                    abstract_type: false,
+                    supertypes: Vec::new(),
+                }),
                 field("model.Order/id", "model.Order"),
                 DomainPackageRecord::RecordValueType(RecordValueTypeRecord {
                     key: DeclarationKey::fixture("model.Amount"),
@@ -4924,6 +5229,22 @@ mod tests {
                 let NormalizeOutcome::Refused(refusals) = outcome else {
                     panic!("signature type {type_name} must refuse");
                 };
+                if type_name == "model.Interface" {
+                    assert!(
+                        refusals
+                            .iter()
+                            .filter(|refusal| {
+                                matches!(&refusal.cause, ModelRefusalCause::UnknownValueType { .. })
+                            })
+                            .count()
+                            == 0
+                    );
+                    assert_eq!(refusals.len(), 2);
+                    assert!(refusals
+                        .iter()
+                        .all(|refusal| { refusal.code == Code::InvalidModelBinding }));
+                    continue;
+                }
                 for parameter in [Some(parameter_key.clone()), None] {
                     assert!(refusals.iter().any(|refusal| {
                         refusal.code == Code::DanglingReference && matches!(&refusal.cause,
@@ -4970,7 +5291,7 @@ mod tests {
             NormalizeOutcome::Completed(_)
         ));
 
-        for language in ["quire", "ocl"] {
+        for language in ["filament", "ocl"] {
             let clause_key = DeclarationKey::fixture("model.Store.get/Contract");
             let mut records = valid.records.clone();
             records.push(DomainPackageRecord::Clause(ClauseRecord {
@@ -4980,9 +5301,9 @@ mod tests {
                 text: "true".to_owned(),
             }));
             let outcome = normalize(&package(records), ModelNormalizationLimits::UNLIMITED);
-            if language == "quire" {
+            if language == "filament" {
                 let NormalizeOutcome::Refused(refusals) = outcome else {
-                    panic!("a persistence operation declares no quire contract");
+                    panic!("a persistence operation declares no Filament contract");
                 };
                 assert!(refusals.iter().any(|refusal| {
                     refusal.code == Code::UnsupportedConstruct && matches!(&refusal.cause,
@@ -5066,7 +5387,7 @@ mod tests {
     /// at `derivation_facts`, and a diamond lattice's exponentially many
     /// ancestor paths are never walked at all. Growing each package tenfold
     /// leaves the refusal's work flat.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_refused_normalization_does_work_bounded_by_the_limit_not_the_package() {
         let declarations = ModelNormalizationLimits {
@@ -5150,7 +5471,7 @@ mod tests {
     /// normalizes with 2,661 retained facts (241 for the types, 2,420 for the
     /// members), and every inherited member holds exactly one inherit fact,
     /// no qualify fact, linked to the same member in the preceding type.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn every_inherited_member_links_to_the_same_member_of_the_preceding_type() {
         let depth = 120;
@@ -5207,7 +5528,7 @@ mod tests {
     /// `declaration_records`, even though the walk would pass
     /// `ancestor_steps` 5. With records unlimited, the walk reaches that
     /// ceiling and stops at the ancestor-edge ceiling.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_counted_limit_denied_first_wins_over_ancestor_steps() {
         let chain = deep_chain_with_wide_root(10, 0);
@@ -5251,10 +5572,10 @@ mod tests {
         }
     }
 
-    /// The default limits are NFR-012's finite ceilings, and a
+    /// The default limits are the requirement's finite ceilings, and a
     /// completed view records the limits it was normalized under: the
     /// defaults, or a caller's limits as given.
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn the_default_limits_are_finite_and_recorded_with_the_view() {
         assert_eq!(

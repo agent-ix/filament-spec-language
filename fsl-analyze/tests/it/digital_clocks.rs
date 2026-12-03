@@ -3,21 +3,22 @@
 //! §15.5's `Retx`, decided by the finite-horizon solver.
 
 use filament_exact::{Cancel, Integer, Rational};
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines, Settlement,
 };
 use fsl_analyze::exact_probabilistic::{
-    build_product, decide_bounded_event, witness_scheduler, ActionChoice, EntryChoice,
-    ExactProbLimits, FhResult, MonitorVerdict, ProbBuild, ProbProduct, ProductAction, ProductKind,
-    ProductRefusal, ProductRequest, SchedulerChoice, WitnessError, WitnessScope,
+    build_product, decide_bounded_event, probe_deep_window_keys, witness_scheduler, ActionChoice,
+    EntryChoice, ExactProbLimits, FhResult, MonitorVerdict, ProbBuild, ProbProduct, ProductAction,
+    ProductKind, ProductRefusal, ProductRequest, SchedulerChoice, WitnessError, WitnessScope,
 };
 use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts, ProductStop,
 };
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
 use fsl_eval::model_subject::ModelSubject;
-use fsl_replay::{OutcomeItem, TerminalValue, UnavailabilityCause};
+use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
 use fsl_semantics::check::{
     Bound, BoundedMeasure, CheckCause, Event, ProbForm, ProbabilisticCause, TimeTypeMismatchReason,
     Weighting,
@@ -377,6 +378,26 @@ fn every(guard: &str, reset: bool) -> World {
     retx(guard, reset, "", &every_claims())
 }
 
+/// FR-196-AC-21: a refused timed guard leaves the digital successor relation
+/// undecided instead of treating the guard as disabled.
+#[trace("FR-196-AC-21")]
+#[test]
+fn digital_refused_timed_guard_is_an_undecided_successor() {
+    let document = retx_document(&[("send", &["late", "x"])]);
+    let body = retx_body(
+        " and narrow(self.phase + 3) >= 0",
+        true,
+        "function narrow using v(n: Integer): Int[0, 2] pure { n }\n",
+        &every_claims(),
+    );
+    let world = timed_world::world_with_mode(&document, PROFILES, &body, CheckMode::Kernel);
+
+    assert!(matches!(
+        refusal(&world, "Deadline"),
+        ProductRefusal::UndecidedSuccessor(_)
+    ));
+}
+
 /// FR-204-AC-1 (TC-639 step 1): over every scheduler the minimum is `99/100`
 /// and the maximum `9999/10000`. This is the values half of FR-204-AC-1; the
 /// proved/refuted settlement and the refutation path with its replay are not
@@ -634,7 +655,12 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     };
     assert_eq!(cause.post_states, 2);
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial model state");
+    let [initial] = <[_; 1]>::try_from(
+        system
+            .try_initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial model state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     let draw = actions
         .iter()
@@ -932,9 +958,9 @@ fn mixed_given_and_free_races_keep_each_choice_a_distribution() {
 }
 
 /// FR-204-AC-3 (TC-639): identities that tie at one delay run in sequence on
-/// one edge, and the edge carries the sum of their rewards. FR-204 owns the
+/// one edge, and the edge carries the sum of their rewards. the requirement owns the
 /// race; no acceptance criterion states this behaviour.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn tied_identities_sum_their_rewards_on_one_edge() {
     let world = with_tick(
@@ -966,11 +992,11 @@ fn tied_identities_sum_their_rewards_on_one_edge() {
     }
 }
 
-/// FR-204 "Admission" (TC-639): a `Reach` and an `ExpectedReward` claim over a
+/// "Admission" (TC-639): a `Reach` and an `ExpectedReward` claim over a
 /// timed subject label the digital product. The send is forced by the
 /// invariant and delivers with probability 9/10, so delivery is certain and
 /// the expected number of sends is `10/9` under every scheduler.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn reach_and_expected_reward_label_the_digital_product() {
     use fsl_analyze::exact_probabilistic::{
@@ -1015,9 +1041,9 @@ fn reach_and_expected_reward_label_the_digital_product() {
     }
 }
 
-/// FR-204 "Admission" (TC-639): `holds(A) until[0 ms, D] holds(B)` is a deadline
+/// "Admission" (TC-639): `holds(A) until[0 ms, D] holds(B)` is a deadline
 /// event with the extrema of the `eventually` form.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn an_until_deadline_has_the_same_extrema() {
     let world = retx(
@@ -1053,10 +1079,10 @@ fn an_until_deadline_has_the_same_extrema() {
     );
 }
 
-/// FR-204 "Admission" (TC-639): a state where no identity races and delay is
+/// "Admission" (TC-639): a state where no identity races and delay is
 /// bounded is a time-lock and ends its run. The `send` is enabled at `x = 1`,
 /// but its only delay, 5 ms, lies outside its window.
-#[trace("TC-639", "FR-204")]
+#[trace("TC-639")]
 #[test]
 fn a_bounded_state_where_nothing_races_is_a_time_lock() {
     let world = one_workload("delay M::Call::send ~ discrete { 5 ms: 1 };\n");
@@ -1082,12 +1108,12 @@ fn clocks_span_the_declared_ranges() {
     assert_eq!(deadline.into_iter().collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5]);
 }
 
-/// FR-204 (TC-642): at the quiescent idle-delayed key at `D`, `IdleObserve`
+/// (TC-642): at the quiescent idle-delayed key at `D`, `IdleObserve`
 /// reads the predicates at `D` with elapsed time `D`, and `IdleDelay` crosses
 /// `D` to elapsed `D + 1`, which rejects.
 /// The predicate never holds, so the success-at-`D` half of FR-204-AC-5 is not
 /// asserted: this checks the distinct actions, post-keys and phases only.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn idle_observe_reads_at_the_deadline_and_idle_delay_crosses_it() {
     let world = retx(
@@ -1125,11 +1151,11 @@ fn idle_observe_reads_at_the_deadline_and_idle_delay_crosses_it() {
     assert_eq!(phase(crossed), DeadlinePhase::Reject);
 }
 
-/// FR-202 (TC-642, FR-204): a randomized entry at a plain MDP state, where
+/// FR-202 (TC-642): a randomized entry at a plain MDP state, where
 /// the scheduler chooses between `UnitDelay` and `WorkloadResolve`, is bounded
 /// by the transition limit: two alternatives pass a limit of 2 and refuse a
 /// limit of 1.
-#[trace("TC-642", "FR-204")]
+#[trace("TC-642")]
 #[test]
 fn a_randomized_mdp_entry_is_bounded_by_the_transition_limit() {
     let world = one_workload("");
@@ -1483,6 +1509,84 @@ fn time_locked_state_is_terminal() {
     );
 }
 
+/// FR-203-AC-17: an exact workload result that depends on selecting a free
+/// delay settles the existing `not-stochastic` cause with the digital product
+/// key and typed transition identity.
+#[trace("FR-203-AC-17")]
+#[test]
+fn free_delay_refusal_names_product_key_and_transition() {
+    let world = retx_with(
+        &[("send", &["late", "x"]), ("spin", &[])],
+        "",
+        true,
+        "post Spin using v on M::Call::spin { self.late = pre(self.late) }\n\
+         workload One on M { weight Call::send = 1; weight Call::spin = 1; }\n",
+        &deadline_claim("Under", "under One", ">= 0.99", "eventually"),
+    );
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Under")
+        .expect("the exact workload claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
+    let record = analyze_items(
+        &engines,
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record.terminal().expect("unsupported is terminal");
+    let TerminalValue::Unsupported(UnavailabilityCause::NotStochastic { state, identity }) =
+        terminal.value()
+    else {
+        panic!(
+            "the free-delay refusal has its typed cause: {:?}",
+            terminal.value()
+        );
+    };
+    use fsl_eval::simulation::TransitionSystem;
+    let system = world.system();
+    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
+        .expect("one initial state");
+    let actions = system.actions(&initial).expect("expands").expect("decided");
+    assert!(actions
+        .iter()
+        .flat_map(|action| &action.draws)
+        .any(|draw| &draw.transition == identity));
+    let NotStochasticState::Product(state) = state else {
+        panic!("EN-5 reports its digital product key");
+    };
+    let product_key: serde_json::Value =
+        serde_json::from_slice(state.as_bytes()).expect("the cause carries canonical key bytes");
+    assert_eq!(product_key[0], "filament.probability-product-key/v1");
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+    let outcome = serde_json::to_value(OutcomeItem::from_terminal(terminal))
+        .expect("the unsupported outcome serializes");
+    assert_eq!(outcome["result"], "unsupported");
+    assert_eq!(outcome["cause"]["kind"], "not-stochastic");
+    assert!(outcome["cause"]["identity"].is_object());
+    let state_text = outcome["cause"]["state"]["key"]
+        .as_str()
+        .expect("the wire state locus contains its key");
+    let decoded = fsl_replay::shared_wire::state_key_from_text(state_text)
+        .expect("the wire key has canonical base64url spelling");
+    assert_eq!(decoded.as_bytes(), state.as_bytes());
+}
+
 /// FR-203-AC-3 / FR-204-AC-3 (TC-639): an exponential delay requested as
 /// exact evidence settles unsupported with its typed delay cause and no value.
 #[trace("TC-639", "FR-203-AC-3", "FR-204-AC-3")]
@@ -1615,14 +1719,17 @@ fn delay_weighting_and_elapsed_quantiles_check_over_retx() {
     }
 }
 
-/// G11's held timed-form boundary: the existing Delay route remains unchanged
-/// while FR-199-AC-6 covers weighted every-scheduler Reward support.
-#[trace("TC-2169", "FR-186-AC-15")]
+/// Retx has no `delay`, so it is a free-delay subject decided by the
+/// reset-position delay-weighted long-run route (FR-204-AC-41, FR-204-AC-44).
+/// Every run ends delivered with `late` constant true in the idle tail, so both
+/// delay-weighted readings are 1 (FSpec FR-407-AC-31) and `<= 0.5` is refuted
+/// by EN-5 with a replayed counterexample of mass 1 and initial ratio 1.
+#[trace("TC-2169", "FR-186-AC-15", "FR-204-AC-44", "FSpec-FR-407-AC-31")]
 #[test]
-fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
+fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
     let claims = "probabilistic DelayLongRun using ev on M over (c: M::Call) under every scheduler on origin \
          { long_run_fraction holds(c.late) weighted by delay <= 0.5 }\n";
-    let world = retx(GUARD, true, "reward cost on M::Call::send = 1;\n", claims);
+    let world = retx(GUARD, true, "", claims);
     let model = world.package.graph().probabilistic_model();
     assert!(matches!(
         &model
@@ -1634,7 +1741,40 @@ fn long_run_weighting_guards_keep_typed_unsupported_and_deciding_engine() {
             ..
         }
     ));
-    assert_en5_not_yet(&world, &[("DelayLongRun", "FR-186-AC-15 / FSpec FR-407")]);
+    let claim = model.claim("DelayLongRun").expect("delay claim checks");
+    let item = exact_probabilistic_item(
+        fsl_foundation::RequestIndex::new(0),
+        ProductRequest {
+            subject: ModelSubject {
+                simulation: world.request(),
+                proof_bounds: Vec::new(),
+            },
+            claim,
+            limits: ExactProbLimits::default(),
+        },
+    );
+    let record = analyze_items(
+        &Engines::fsl().expect("the linked EN-5 engine is admitted"),
+        vec![item],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0);
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("DelayLongRun (FR-186-AC-15 / FR-407-AC-7): {record:?}"));
+    assert!(
+        matches!(terminal.value(), TerminalValue::Refuted),
+        "{record:?}"
+    );
+    assert_eq!(
+        terminal.backend().map(|backend| backend.as_str()),
+        Some("en-5")
+    );
+    assert_eq!(
+        crate::timed_product_certificate::refuted_ratio_value(&record),
+        ratio(1, 1)
+    );
 }
 
 /// A timed long-run fraction weighted by a reward under every scheduler, whose
@@ -2513,7 +2653,11 @@ fn operation_weight_is_shared_among_tied_identities() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the single-object Pair initial state expands")
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
@@ -2566,7 +2710,11 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the Pair initial state expands")
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled
@@ -2668,6 +2816,7 @@ fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
                 },
                 key: key.to_owned(),
             }),
+            activation_binding: None,
             model: b"state".to_vec(),
             monitor: None,
             accumulator: None,
@@ -3101,6 +3250,71 @@ fn a_window_product_keys_the_residual_and_enters_its_tail_in_one_move() {
         assert!(
             keys.iter().all(|key| !key.contains("\"deadline\"")),
             "{claim}: no deadline monitor or deadline clock"
+        );
+    }
+}
+
+/// QSL-3996: the builder's own `check_window_key` and `certificate_key` take a
+/// window state whose residual is 100,000 levels deep on a 512 KiB stack. A
+/// residual in normal form keys: the key holds the `["window", residual]`
+/// member written from bytes and the read-back accepts it. A residual out of
+/// order is refused at the read-back, and the refusal returns without the
+/// member having been built or dropped as a `Value`.
+#[trace("FR-356-AC-11", "TC-902")]
+#[test]
+fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
+    const DEPTH: usize = 100_000;
+    let formula = "always[0 ms, 4 ms] eventually[2 ms, 2 ms] holds(c.late)";
+    let world = retx(GUARD, true, "", &every_window("Deep", ">= 0.99", formula));
+    let probe = |sorted: bool| {
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Deep")
+            .expect("the claim checks");
+        std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn_scoped(scope, || {
+                    probe_deep_window_keys(
+                        ProductRequest {
+                            subject: ModelSubject {
+                                simulation: world.request(),
+                                proof_bounds: Vec::new(),
+                            },
+                            claim,
+                            limits: ExactProbLimits::default(),
+                        },
+                        DEPTH,
+                        sorted,
+                        &Cancel::new(),
+                    )
+                    .expect("the probe builds")
+                })
+                .expect("the thread starts")
+                .join()
+                .expect("no overflow or panic on a 512 KiB stack")
+        })
+    };
+
+    let keyed = probe(true);
+    keyed
+        .window_check
+        .expect("a normal-form residual reads back");
+    let key = keyed.key.expect("a normal-form residual keys");
+    assert!(
+        key.windows(keyed.member.len())
+            .any(|part| part == keyed.member.as_slice()),
+        "the key holds the window member"
+    );
+
+    let refused = probe(false);
+    for result in [refused.window_check.map(|()| Vec::new()), refused.key] {
+        let refusal = result.expect_err("a residual out of order is refused");
+        assert!(
+            format!("{refusal:?}").contains("a-window-key-reads-back-in-normal-form"),
+            "{refusal:?}"
         );
     }
 }

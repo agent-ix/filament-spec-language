@@ -88,7 +88,7 @@ fn function_identities_survive_linking_strict_read_and_unrelated_reordering() {
                 .find(|node| node.node_id == structural)
                 .expect("strict read retains each actual checked function identity");
             assert_eq!(
-                fsl_semantics::check::wire_id::node_key(&node.node_id)
+                fsl_semantics::check::wire_id::structural_key(&node.node_id)
                     .expect("declared identity resolves"),
                 *identity
             );

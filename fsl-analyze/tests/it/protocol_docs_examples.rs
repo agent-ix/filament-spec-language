@@ -47,7 +47,7 @@ fn items() -> Vec<Value> {
         "roles": {"Buyer": binding, "Seller": binding}}});
     vec![
         json!({"claim": "Flow", "kind": "realizability", "assessed_root": root(),
-            "premises": {"role_knowledge": [], "environment": []},
+            "options": {"role_knowledge": "[]", "environment": "[]"},
             "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16,
                 "subject": subject}}),
         json!({"claim": "Flow", "kind": "local-projection", "assessed_root": root(),

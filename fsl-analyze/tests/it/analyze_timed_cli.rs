@@ -324,9 +324,9 @@ fn max_clocks_is_read_on_a_timed_subject_and_unrouted_on_an_untimed_one() {
     assert_eq!(untimed.item(0)["record"]["result"], "unsupported");
 }
 
-/// FR-852: a state-graph claim over a timed subject routes to EN-6 and
+/// a state-graph claim over a timed subject routes to EN-6 and
 /// proves with a certified zone graph and an exact-delay witness.
-#[trace("TC-2412", "FR-852")]
+#[trace("TC-2412")]
 #[test]
 fn a_state_graph_claim_over_a_timed_subject_proves_on_zones() {
     let (run, items) = run(
@@ -360,8 +360,7 @@ fn a_state_graph_claim_over_a_timed_subject_proves_on_zones() {
         .expect("a concrete witness path");
     assert_eq!(steps.len(), 1, "{item}");
     assert_eq!(
-        steps[0]["transition"]["operation"],
-        r#"{"node":"ix://test/timed/Call/send","package":"test/timed"}"#,
+        steps[0]["transition"]["operation"], "ix://test/timed/Call/send",
         "{item}"
     );
     assert_eq!(
@@ -869,13 +868,13 @@ fn an_unread_member_settles_unsupported_not_requires_bound() {
 }
 
 /// The operation's name in `step`'s transition, whose `operation` is its
-/// declaration identity text (FR-120); `-` when it is not one.
+/// `node` URI (FR-120, FSpec FR-181); `-` when it is not one.
 fn operation_name(step: &Value) -> String {
     step["transition"]["operation"]
         .as_str()
-        .and_then(|text| serde_json::from_str::<Value>(text).ok())
-        .and_then(|identity| Some(identity["node"].as_str()?.rsplit('/').next()?.to_owned()))
-        .unwrap_or_else(|| "-".to_owned())
+        .and_then(|uri| uri.strip_prefix("ix://"))
+        .and_then(|node| node.rsplit('/').next())
+        .map_or_else(|| "-".to_owned(), str::to_owned)
 }
 
 /// The first two steps of `item`'s counterexample: each delay's numerator and
@@ -1876,7 +1875,13 @@ fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
         },
     );
     let system = fsl_eval::simulation::model::ModelSystem::new(request).expect("admits");
-    assert_eq!(system.initial_states().len(), 2);
+    assert_eq!(
+        system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .len(),
+        2
+    );
     let outcome = digital_on(&world, &system);
     assert!(
         matches!(outcome, ModelCheckOutcome::HoldsReduced { .. }),

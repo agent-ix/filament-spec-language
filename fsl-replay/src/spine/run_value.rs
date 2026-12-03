@@ -31,12 +31,18 @@ mod accounting_tests;
 #[cfg(test)]
 mod admitted_enum_forms_tests;
 mod canonical;
+#[cfg(test)]
+mod read_depth_tests;
+#[cfg(test)]
+mod read_oracle;
+#[cfg(test)]
+mod read_stack_tests;
 mod references;
 pub(crate) use crate::NormalizationReferenceBudget;
 pub(crate) use references::{
     catalog_error_cause, catalog_error_code, catalog_refusal, reference_cancel_cause,
-    reference_error_cause, reference_error_code, reference_error_pointer, reference_refusal,
-    take_normalization_refusal, write_run_value, SuppliedReferenceAdmission,
+    reference_error_cause, reference_error_code, reference_error_pointer, reference_helper_details,
+    reference_refusal, take_normalization_refusal, write_run_value, SuppliedReferenceAdmission,
 };
 
 /// The unit bound an argument's quantity violates (FSpec FR-154 "Unit
@@ -127,6 +133,489 @@ pub(crate) struct World<'a> {
     /// The universe of the objects of a declared object type.
     pub universe_of: &'a dyn Fn(&EffectiveId) -> Option<UniverseId>,
     pub restore_reference: Option<&'a ReferenceRestorer<'a>>,
+}
+
+/// Edges carry only the next pointer segment; the fold owns the open path.
+enum ReadEdge<'a> {
+    Root,
+    Name(&'a str),
+    Index(usize),
+}
+
+impl ReadEdge<'_> {
+    fn push(self, path: &mut Path) {
+        match self {
+            Self::Root => {}
+            Self::Name(name) => path.push(name),
+            Self::Index(index) => path.push(&index.to_string()),
+        }
+    }
+}
+
+enum ReadNode<'a> {
+    Value(&'a Json, &'a ValueType, ReadEdge<'a>),
+    Entry(&'a Json, &'a MapType, usize),
+    Field(
+        &'a Json,
+        &'a filament_semantic_value::declaration::FieldDeclaration,
+    ),
+}
+
+enum ReadOut {
+    Value(Value),
+    Entry(Value, Value),
+    Field(FieldValue),
+}
+
+impl ReadOut {
+    fn take(&mut self) -> Self {
+        std::mem::replace(self, Self::Value(Value::Boolean(false)))
+    }
+
+    fn value(&mut self) -> Value {
+        match self.take() {
+            Self::Value(value) => value,
+            _ => unreachable!("a typed value child returns a value"),
+        }
+    }
+}
+
+enum ReadBuild<'a> {
+    Option(&'a ValueType),
+    Collection(&'a CollectionType, &'static str),
+    Map(&'a MapType),
+    Entry,
+    Field,
+    Record(
+        NodeKey,
+        &'a [filament_semantic_value::declaration::FieldDeclaration],
+    ),
+    Tuple(NodeKey),
+    Union(NodeKey, filament_exact::VariantId),
+}
+
+struct ReadFrame<'a> {
+    base: usize,
+    build: ReadBuild<'a>,
+}
+
+struct ReadValues<'a, 'f, 'p> {
+    forms: &'a Forms<'f>,
+    path: &'p mut Path,
+}
+
+impl<'a> fsl_foundation::walk::Fold for ReadValues<'a, '_, '_> {
+    type Node = ReadNode<'a>;
+    type Frame = ReadFrame<'a>;
+    type Out = ReadOut;
+    type Err = ReadStop;
+
+    #[implements("FR-650-AC-11", "FR-650-AC-13")]
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, Self::Node>,
+    ) -> Result<fsl_foundation::walk::Entered<Self::Frame, Self::Out>, ReadStop> {
+        use fsl_foundation::walk::Entered;
+        let base = self.path.0.len();
+        let build = match node {
+            ReadNode::Entry(form, map, index) => {
+                self.path.push(&index.to_string());
+                let entry = form.as_object().ok_or_else(|| wrong_kind(self.path))?;
+                if let Some(extra) = entry
+                    .keys()
+                    .find(|name| !["key", "value"].contains(&name.as_str()))
+                {
+                    return Err(defect_below(
+                        Code::InvalidRuntimeInput,
+                        "unknown-member",
+                        self.path,
+                        &[extra],
+                    ));
+                }
+                if !entry.contains_key("key") || !entry.contains_key("value") {
+                    return Err(defect(
+                        Code::InvalidRuntimeInput,
+                        "missing-member",
+                        self.path,
+                    ));
+                }
+                kids.push(ReadNode::Value(
+                    &entry["key"],
+                    map.key(),
+                    ReadEdge::Name("key"),
+                ));
+                kids.push(ReadNode::Value(
+                    &entry["value"],
+                    map.values(),
+                    ReadEdge::Name("value"),
+                ));
+                ReadBuild::Entry
+            }
+            ReadNode::Field(form, field) => {
+                self.path.push(field.name());
+                let (form, edge) = if field.presence() == Presence::Optional {
+                    let object = form.as_object().ok_or_else(|| wrong_kind(self.path))?;
+                    if object.contains_key("absent") {
+                        expect_empty_object(
+                            tagged(object, "absent", self.path)?,
+                            self.path,
+                            "absent",
+                        )?;
+                        self.path.0.truncate(base);
+                        return Ok(Entered::Done(ReadOut::Field(FieldValue::Absent)));
+                    }
+                    (
+                        tagged(object, "present", self.path)?,
+                        ReadEdge::Name("present"),
+                    )
+                } else {
+                    (form, ReadEdge::Root)
+                };
+                kids.push(ReadNode::Value(form, field.value_type(), edge));
+                ReadBuild::Field
+            }
+            ReadNode::Value(form, ty, edge) => {
+                edge.push(self.path);
+                let object = form.as_object().ok_or_else(|| wrong_kind(self.path))?;
+                match ty {
+                    ValueType::Option(payload) => {
+                        if object.contains_key("absent") {
+                            expect_empty_object(
+                                tagged(object, "absent", self.path)?,
+                                self.path,
+                                "absent",
+                            )?;
+                            let value = OptionValue::none(payload.as_ref().clone());
+                            self.path.0.truncate(base);
+                            return Ok(Entered::Done(ReadOut::Value(value)));
+                        }
+                        let present = tagged(object, "present", self.path)?;
+                        kids.push(ReadNode::Value(present, payload, ReadEdge::Name("present")));
+                        ReadBuild::Option(payload)
+                    }
+                    ValueType::Collection(collection) => {
+                        let tag = tag_of(object).ok_or_else(|| wrong_kind(self.path))?;
+                        if collection_kind(tag) != Some(collection.kind()) {
+                            return Err(wrong_kind(self.path));
+                        }
+                        let tag = collection_tag(collection.kind());
+                        let items = tagged(object, tag, self.path)?
+                            .as_array()
+                            .ok_or_else(|| wrong_kind_at(self.path, tag))?;
+                        if let Some(violation) = collection.bound().and_then(|bound| {
+                            bound.violation(filament_exact::length_amount(items.len()))
+                        }) {
+                            return Err(defect(
+                                Code::CardinalityOutOfBound,
+                                violation.as_str(),
+                                self.path,
+                            ));
+                        }
+                        self.path.push(tag);
+                        kids.extend(items.iter().enumerate().map(|(index, item)| {
+                            ReadNode::Value(item, collection.element(), ReadEdge::Index(index))
+                        }));
+                        ReadBuild::Collection(collection, tag)
+                    }
+                    ValueType::Map(map) => {
+                        let items = tagged(object, "map", self.path)?
+                            .as_array()
+                            .ok_or_else(|| wrong_kind_at(self.path, "map"))?;
+                        if let Some(violation) = map.bound().and_then(|bound| {
+                            bound.violation(filament_exact::length_amount(items.len()))
+                        }) {
+                            return Err(defect(
+                                Code::CardinalityOutOfBound,
+                                violation.as_str(),
+                                self.path,
+                            ));
+                        }
+                        self.path.push("map");
+                        kids.extend(
+                            items
+                                .iter()
+                                .enumerate()
+                                .map(|(index, item)| ReadNode::Entry(item, map, index)),
+                        );
+                        ReadBuild::Map(map)
+                    }
+                    ValueType::Composite(declared) => {
+                        let tag = tag_of(object).ok_or_else(|| wrong_kind(self.path))?;
+                        let declaration = self
+                            .forms
+                            .types
+                            .composite(declared.clone())
+                            .ok_or(ReadStop::Fault("composite-declaration"))?;
+                        let wanted = match declaration.shape() {
+                            CompositeShape::Record(_) => "record",
+                            CompositeShape::Tuple(_) => "tuple",
+                            CompositeShape::Union(_) => "variant",
+                        };
+                        let payload =
+                            tagged(object, tag, self.path).map_err(|_| wrong_kind(self.path))?;
+                        if tag != wanted {
+                            return Err(wrong_kind(self.path));
+                        }
+                        let payload = payload
+                            .as_object()
+                            .ok_or_else(|| wrong_kind_at(self.path, tag))?;
+                        let own = self
+                            .forms
+                            .named_declaration(payload, declared, self.path, wanted)?;
+                        let shape = self
+                            .forms
+                            .types
+                            .composite(own.clone())
+                            .ok_or(ReadStop::Fault("composite-declaration"))?
+                            .shape();
+                        match shape {
+                            CompositeShape::Record(fields) => {
+                                let form = payload
+                                    .get("fields")
+                                    .ok_or_else(|| missing_member_at(self.path, "record"))?;
+                                if payload.len() != 2 {
+                                    return Err(unknown_member_at(
+                                        self.path,
+                                        "record",
+                                        payload,
+                                        &["type", "fields"],
+                                    ));
+                                }
+                                let members = form
+                                    .as_object()
+                                    .ok_or_else(|| wrong_kind_at2(self.path, "record", "fields"))?;
+                                self.path.push("record");
+                                self.path.push("fields");
+                                if fields
+                                    .iter()
+                                    .any(|field| !members.contains_key(field.name()))
+                                {
+                                    return Err(defect(
+                                        Code::InvalidRuntimeInput,
+                                        "missing-member",
+                                        self.path,
+                                    ));
+                                }
+                                if let Some(extra) = members.keys().find(|name| {
+                                    !fields.iter().any(|field| field.name() == name.as_str())
+                                }) {
+                                    return Err(defect_below(
+                                        Code::InvalidRuntimeInput,
+                                        "unknown-member",
+                                        self.path,
+                                        &[extra],
+                                    ));
+                                }
+                                kids.extend(
+                                    fields.iter().map(|field| {
+                                        ReadNode::Field(&members[field.name()], field)
+                                    }),
+                                );
+                                ReadBuild::Record(own, fields)
+                            }
+                            CompositeShape::Tuple(positions) => {
+                                let form = payload
+                                    .get("components")
+                                    .ok_or_else(|| missing_member_at(self.path, "tuple"))?;
+                                if payload.len() != 2 {
+                                    return Err(unknown_member_at(
+                                        self.path,
+                                        "tuple",
+                                        payload,
+                                        &["type", "components"],
+                                    ));
+                                }
+                                let items = form.as_array().ok_or_else(|| {
+                                    wrong_kind_at2(self.path, "tuple", "components")
+                                })?;
+                                self.path.push("tuple");
+                                self.path.push("components");
+                                if items.len() != positions.len() {
+                                    return Err(defect(
+                                        Code::InvalidRuntimeInput,
+                                        "invalid-value",
+                                        self.path,
+                                    ));
+                                }
+                                kids.extend(items.iter().zip(positions).enumerate().map(
+                                    |(index, (item, ty))| {
+                                        ReadNode::Value(item, ty, ReadEdge::Index(index))
+                                    },
+                                ));
+                                ReadBuild::Tuple(own)
+                            }
+                            CompositeShape::Union(_) => {
+                                let case = string_member_of(payload, "case", self.path, "variant")?;
+                                let (_, member) = self
+                                    .forms
+                                    .types
+                                    .union_member_named(own.clone(), case)
+                                    .ok_or_else(|| invalid_at2(self.path, "variant", "case"))?;
+                                let positions = member.positions();
+                                let variant = member
+                                    .member()
+                                    .ok_or(ReadStop::Fault("union-member-is-sealed"))?
+                                    .variant()
+                                    .clone();
+                                if let Some(extra) = payload.keys().find(|name| {
+                                    !["type", "case", "components"].contains(&name.as_str())
+                                }) {
+                                    return Err(defect_below(
+                                        Code::InvalidRuntimeInput,
+                                        "unknown-member",
+                                        self.path,
+                                        &["variant", extra],
+                                    ));
+                                }
+                                let items: &[Json] =
+                                    match (payload.get("components"), positions.is_empty()) {
+                                        (None, true) => &[],
+                                        (None, false) => {
+                                            return Err(missing_member_at(self.path, "variant"))
+                                        }
+                                        (Some(_), true) => {
+                                            return Err(defect_below(
+                                                Code::InvalidRuntimeInput,
+                                                "unknown-member",
+                                                self.path,
+                                                &["variant", "components"],
+                                            ))
+                                        }
+                                        (Some(form), false) => {
+                                            form.as_array().map(Vec::as_slice).ok_or_else(|| {
+                                                wrong_kind_at2(self.path, "variant", "components")
+                                            })?
+                                        }
+                                    };
+                                self.path.push("variant");
+                                self.path.push("components");
+                                if items.len() != positions.len() {
+                                    return Err(defect(
+                                        Code::InvalidRuntimeInput,
+                                        "invalid-value",
+                                        self.path,
+                                    ));
+                                }
+                                kids.extend(items.iter().zip(positions).enumerate().map(
+                                    |(index, (item, ty))| {
+                                        ReadNode::Value(item, ty, ReadEdge::Index(index))
+                                    },
+                                ));
+                                ReadBuild::Union(own, variant)
+                            }
+                        }
+                    }
+                    _ => {
+                        let value = self.forms.read_leaf(form, ty, self.path)?;
+                        self.path.0.truncate(base);
+                        return Ok(Entered::Done(ReadOut::Value(value)));
+                    }
+                }
+            }
+        };
+        Ok(Entered::Open(ReadFrame { base, build }))
+    }
+
+    #[implements("FR-650-AC-11", "FR-650-AC-13")]
+    fn exit(&mut self, frame: Self::Frame, kids: &mut [ReadOut]) -> Result<ReadOut, ReadStop> {
+        let value = match frame.build {
+            ReadBuild::Entry => {
+                return {
+                    let key = kids[0].value();
+                    let value = kids[1].value();
+                    self.path.0.truncate(frame.base);
+                    Ok(ReadOut::Entry(key, value))
+                }
+            }
+            ReadBuild::Field => {
+                return {
+                    let value = kids[0].value();
+                    self.path.0.truncate(frame.base);
+                    Ok(ReadOut::Field(FieldValue::Present(value)))
+                }
+            }
+            ReadBuild::Option(payload) => {
+                OptionValue::from_admitted(payload.clone(), Some(kids[0].value()))
+            }
+            ReadBuild::Collection(collection, tag) => {
+                let values: Vec<_> = kids.iter_mut().map(ReadOut::value).collect();
+                // Collection membership errors name the parent, unlike map errors.
+                self.path.pop();
+                if collection.kind().is_unique() {
+                    if let Some(later) = first_duplicate(&values) {
+                        return Err(defect_below(
+                            Code::InvalidRuntimeInput,
+                            "duplicate-member",
+                            self.path,
+                            &[tag, &later.to_string()],
+                        ));
+                    }
+                }
+                match collection.kind() {
+                    CollectionKind::Sequence | CollectionKind::OrderedSet => {
+                        filament_exact::from_admitted(collection.clone(), values)
+                    }
+                    CollectionKind::Set | CollectionKind::Bag => filament_exact::form_grouped(
+                        collection,
+                        values,
+                        &mut Meter::new(unbounded()),
+                    )
+                    .completed()
+                    .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+                }
+            }
+            ReadBuild::Map(map) => {
+                let entries = kids
+                    .iter_mut()
+                    .map(|child| match child.take() {
+                        ReadOut::Entry(key, value) => (key, value),
+                        _ => unreachable!("map entry"),
+                    })
+                    .collect();
+                filament_exact::from_admitted_map(map.clone(), entries).map_err(
+                    |refusal| match (refusal.component, refusal.cause) {
+                        (
+                            filament_exact::Component::Element(index),
+                            filament_exact::ConstructionCause::DuplicateMember,
+                        ) => defect_below(
+                            Code::InvalidRuntimeInput,
+                            "duplicate-member",
+                            self.path,
+                            &[&index.to_string(), "key"],
+                        ),
+                        _ => defect(Code::InvalidRuntimeInput, "invalid-value", self.path),
+                    },
+                )?
+            }
+            ReadBuild::Record(own, fields) => {
+                let slots = fields
+                    .iter()
+                    .zip(kids)
+                    .map(|(field, child)| match child.take() {
+                        ReadOut::Field(slot) => (field.name(), slot),
+                        _ => unreachable!("record field"),
+                    })
+                    .collect::<Vec<_>>();
+                self.forms
+                    .types
+                    .record(own, slots)
+                    .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?
+            }
+            ReadBuild::Tuple(own) => self
+                .forms
+                .types
+                .tuple(own, kids.iter_mut().map(ReadOut::value).collect())
+                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+            ReadBuild::Union(own, variant) => self
+                .forms
+                .types
+                .union(own, variant, kids.iter_mut().map(ReadOut::value).collect())
+                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", self.path))?,
+        };
+        self.path.0.truncate(frame.base);
+        Ok(ReadOut::Value(value))
+    }
 }
 
 impl<'a> Forms<'a> {
@@ -312,7 +801,26 @@ impl<'a> Forms<'a> {
         self.read_at(form, value_type, &mut Path::new())
     }
 
+    #[implements("FR-650-AC-11", "FR-650-AC-13")]
     fn read_at(
+        &self,
+        form: &Json,
+        value_type: &ValueType,
+        path: &mut Path,
+    ) -> Result<Value, ReadStop> {
+        let base = path.0.len();
+        let result = fsl_foundation::walk::fold(
+            &mut ReadValues { forms: self, path },
+            ReadNode::Value(form, value_type, ReadEdge::Root),
+        );
+        path.0.truncate(base);
+        result.map(|out| match out {
+            ReadOut::Value(value) => value,
+            _ => unreachable!("root value"),
+        })
+    }
+
+    fn read_leaf(
         &self,
         form: &Json,
         value_type: &ValueType,
@@ -401,10 +909,10 @@ impl<'a> Forms<'a> {
                 .map(Value::Text)
                 .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))
             }
-            ValueType::Option(payload) => self.read_option(object, payload, path),
-            ValueType::Collection(collection) => self.read_collection(object, collection, path),
+            ValueType::Option(_) => Err(ReadStop::Fault("compound-read-has-frame")),
+            ValueType::Collection(_) => Err(ReadStop::Fault("compound-read-has-frame")),
             ValueType::Enum(shape) => self.read_enum(object, shape, path),
-            ValueType::Composite(key) => self.read_composite(object, key, path),
+            ValueType::Composite(_) => Err(ReadStop::Fault("compound-read-has-frame")),
             ValueType::Uuid => {
                 native(object, "uuid", &["text"], path)?;
                 filament_exact::Uuid::from_canonical_text(string_member(object, "text", path)?)
@@ -429,7 +937,7 @@ impl<'a> Forms<'a> {
                 Err(defect(Code::InvalidRuntimeInput, "wrong-value-kind", path))
             }
             ValueType::Population(_) => self.read_population(object, path),
-            ValueType::Map(map_type) => self.read_map(object, map_type, path),
+            ValueType::Map(_) => Err(ReadStop::Fault("compound-read-has-frame")),
         }
     }
 
@@ -605,168 +1113,6 @@ impl<'a> Forms<'a> {
             .ok_or_else(|| defect(Code::InvalidRuntimeInput, "wrong-role-mapping", path))
     }
 
-    fn read_option(
-        &self,
-        object: &Map<String, Json>,
-        payload: &ValueType,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        if object.contains_key("absent") {
-            let absent = tagged(object, "absent", path)?;
-            expect_empty_object(absent, path, "absent")?;
-            return Ok(OptionValue::none(payload.clone()));
-        }
-        let present = tagged(object, "present", path)?;
-        let value = self.read_member(present, payload, path, "present")?;
-        Ok(OptionValue::from_admitted(payload.clone(), Some(value)))
-    }
-
-    fn read_member(
-        &self,
-        form: &Json,
-        value_type: &ValueType,
-        path: &mut Path,
-        segment: &str,
-    ) -> Result<Value, ReadStop> {
-        path.push(segment);
-        let read = self.read_at(form, value_type, path);
-        path.pop();
-        read
-    }
-
-    fn read_collection(
-        &self,
-        object: &Map<String, Json>,
-        collection: &CollectionType,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        let tag = tag_of(object).ok_or_else(|| wrong_kind(path))?;
-        if crate::spine::run_value::collection_kind(tag) != Some(collection.kind()) {
-            return Err(wrong_kind(path));
-        }
-        let tag = collection_tag(collection.kind());
-        let payload = tagged(object, tag, path)?;
-        let Some(items) = payload.as_array() else {
-            return Err(wrong_kind_at(path, tag));
-        };
-        if let Some(bound) = collection.bound() {
-            if let Some(violation) = bound.violation(filament_exact::length_amount(items.len())) {
-                return Err(defect(
-                    Code::CardinalityOutOfBound,
-                    violation.as_str(),
-                    path,
-                ));
-            }
-        }
-        path.push(tag);
-        let mut elements = Vec::with_capacity(items.len());
-        for (index, item) in items.iter().enumerate() {
-            elements.push(self.read_member(
-                item,
-                collection.element(),
-                path,
-                &index.to_string(),
-            )?);
-        }
-        path.pop();
-        let kind = collection.kind();
-        if kind.is_unique() {
-            if let Some(later) = first_duplicate(&elements) {
-                path.push(tag);
-                path.push(&later.to_string());
-                let found = defect(Code::InvalidRuntimeInput, "duplicate-member", path);
-                path.pop();
-                path.pop();
-                return Err(found);
-            }
-        }
-        match kind {
-            CollectionKind::Sequence | CollectionKind::OrderedSet => {
-                Ok(filament_exact::from_admitted(collection.clone(), elements))
-            }
-            CollectionKind::Set | CollectionKind::Bag => {
-                let mut meter = Meter::new(unbounded());
-                filament_exact::form_grouped(collection, elements, &mut meter)
-                    .completed()
-                    .ok_or_else(|| defect(Code::InvalidRuntimeInput, "invalid-value", path))
-            }
-        }
-    }
-
-    /// FR-650's typed Map value form, with duplicate keys refused at the
-    /// later entry's key member.
-    #[ix_trace_rs::string_edge]
-    fn read_map(
-        &self,
-        object: &Map<String, Json>,
-        map_type: &MapType,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        let payload = tagged(object, "map", path)?;
-        let Some(items) = payload.as_array() else {
-            return Err(wrong_kind_at(path, "map"));
-        };
-        if let Some(bound) = map_type.bound() {
-            if let Some(violation) = bound.violation(filament_exact::length_amount(items.len())) {
-                return Err(defect(
-                    Code::CardinalityOutOfBound,
-                    violation.as_str(),
-                    path,
-                ));
-            }
-        }
-        path.push("map");
-        let result = (|| {
-            let mut entries = Vec::with_capacity(items.len());
-            for (index, item) in items.iter().enumerate() {
-                path.push(&index.to_string());
-                let Some(entry) = item.as_object() else {
-                    return Err(wrong_kind(path));
-                };
-                if let Some(extra) = entry
-                    .keys()
-                    .find(|name| name.as_str() != "key" && name.as_str() != "value")
-                {
-                    path.push(extra);
-                    let found = defect(Code::InvalidRuntimeInput, "unknown-member", path);
-                    path.pop();
-                    return Err(found);
-                }
-                if !entry.contains_key("key") || !entry.contains_key("value") {
-                    return Err(defect(Code::InvalidRuntimeInput, "missing-member", path));
-                }
-                path.push("key");
-                let key = self.read_at(&entry["key"], map_type.key(), path);
-                path.pop();
-                let key = key?;
-                path.push("value");
-                let value = self.read_at(&entry["value"], map_type.values(), path);
-                path.pop();
-                let value = value?;
-                entries.push((key, value));
-                path.pop();
-            }
-            filament_exact::from_admitted_map(map_type.clone(), entries).map_err(|refusal| {
-                match (refusal.component, refusal.cause) {
-                    (
-                        filament_exact::Component::Element(index),
-                        filament_exact::ConstructionCause::DuplicateMember,
-                    ) => {
-                        path.push(&index.to_string());
-                        path.push("key");
-                        let found = defect(Code::InvalidRuntimeInput, "duplicate-member", path);
-                        path.pop();
-                        path.pop();
-                        found
-                    }
-                    _ => defect(Code::InvalidRuntimeInput, "invalid-value", path),
-                }
-            })
-        })();
-        path.pop();
-        result
-    }
-
     fn read_enum(
         &self,
         object: &Map<String, Json>,
@@ -859,37 +1205,6 @@ impl<'a> Forms<'a> {
         }
     }
 
-    fn read_composite(
-        &self,
-        object: &Map<String, Json>,
-        declared: &NodeKey,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        let tag = tag_of(object).ok_or_else(|| wrong_kind(path))?;
-        let declaration = self
-            .types
-            .composite(declared.clone())
-            .ok_or(ReadStop::Fault("composite-declaration"))?;
-        let wanted = match declaration.shape() {
-            CompositeShape::Record(_) => "record",
-            CompositeShape::Tuple(_) => "tuple",
-            CompositeShape::Union(_) => "variant",
-        };
-        // A descendant of a record or tuple type conforms; the form names it.
-        let tagged_payload = tagged(object, tag, path).map_err(|_| wrong_kind(path))?;
-        if tag != wanted {
-            return Err(wrong_kind(path));
-        }
-        let Some(payload) = tagged_payload.as_object() else {
-            return Err(wrong_kind_at(path, tag));
-        };
-        match declaration.shape() {
-            CompositeShape::Record(_) => self.read_record(payload, declared, path),
-            CompositeShape::Tuple(_) => self.read_tuple(payload, declared, path),
-            CompositeShape::Union(_) => self.read_union(payload, declared, path),
-        }
-    }
-
     /// The declaration the payload's `type` names, which must conform to the
     /// declared type.
     fn named_declaration(
@@ -922,211 +1237,6 @@ impl<'a> Forms<'a> {
             })
             .ok_or_else(|| wrong_kind_at2(path, tag, "type"))?;
         Ok(own)
-    }
-
-    fn read_record(
-        &self,
-        payload: &Map<String, Json>,
-        declared: &NodeKey,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        let own = self.named_declaration(payload, declared, path, "record")?;
-        let Some(CompositeShape::Record(fields)) = self
-            .types
-            .composite(own.clone())
-            .map(filament_semantic_value::declaration::CompositeDeclaration::shape)
-        else {
-            return Err(wrong_kind_at2(path, "record", "type"));
-        };
-        let fields_form = payload
-            .get("fields")
-            .ok_or_else(|| missing_member_at(path, "record"))?;
-        if payload.len() != 2 {
-            return Err(unknown_member_at(
-                path,
-                "record",
-                payload,
-                &["type", "fields"],
-            ));
-        }
-        let Some(members) = fields_form.as_object() else {
-            return Err(wrong_kind_at2(path, "record", "fields"));
-        };
-        path.push("record");
-        path.push("fields");
-        let result = (|| {
-            if fields
-                .iter()
-                .any(|field| !members.contains_key(field.name()))
-            {
-                return Err(defect(Code::InvalidRuntimeInput, "missing-member", path));
-            }
-            if let Some(extra) = members
-                .keys()
-                .find(|name| !fields.iter().any(|field| field.name() == name.as_str()))
-            {
-                path.push(extra);
-                let found = defect(Code::InvalidRuntimeInput, "unknown-member", path);
-                path.pop();
-                return Err(found);
-            }
-            let mut slots = Vec::with_capacity(fields.len());
-            for field in fields {
-                let form = &members[field.name()];
-                let slot = match field.presence() {
-                    Presence::Required => FieldValue::Present(self.read_member(
-                        form,
-                        field.value_type(),
-                        path,
-                        field.name(),
-                    )?),
-                    Presence::Optional => {
-                        path.push(field.name());
-                        let slot = self.read_optional_field(form, field.value_type(), path);
-                        path.pop();
-                        slot?
-                    }
-                };
-                slots.push((field.name(), slot));
-            }
-            self.types
-                .record(own.clone(), slots)
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
-        })();
-        path.pop();
-        path.pop();
-        result
-    }
-
-    fn read_optional_field(
-        &self,
-        form: &Json,
-        value_type: &ValueType,
-        path: &mut Path,
-    ) -> Result<FieldValue, ReadStop> {
-        let Some(object) = form.as_object() else {
-            return Err(wrong_kind(path));
-        };
-        if object.contains_key("absent") {
-            let absent = tagged(object, "absent", path)?;
-            expect_empty_object(absent, path, "absent")?;
-            return Ok(FieldValue::Absent);
-        }
-        let present = tagged(object, "present", path)?;
-        Ok(FieldValue::Present(
-            self.read_member(present, value_type, path, "present")?,
-        ))
-    }
-
-    fn read_tuple(
-        &self,
-        payload: &Map<String, Json>,
-        declared: &NodeKey,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        let own = self.named_declaration(payload, declared, path, "tuple")?;
-        let Some(CompositeShape::Tuple(positions)) = self
-            .types
-            .composite(own.clone())
-            .map(filament_semantic_value::declaration::CompositeDeclaration::shape)
-        else {
-            return Err(wrong_kind_at2(path, "tuple", "type"));
-        };
-        let components = payload
-            .get("components")
-            .ok_or_else(|| missing_member_at(path, "tuple"))?;
-        if payload.len() != 2 {
-            return Err(unknown_member_at(
-                path,
-                "tuple",
-                payload,
-                &["type", "components"],
-            ));
-        }
-        let Some(items) = components.as_array() else {
-            return Err(wrong_kind_at2(path, "tuple", "components"));
-        };
-        path.push("tuple");
-        path.push("components");
-        let result = (|| {
-            if items.len() != positions.len() {
-                return Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
-            }
-            let mut values = Vec::with_capacity(items.len());
-            for (index, (item, position)) in items.iter().zip(positions).enumerate() {
-                values.push(self.read_member(item, position, path, &index.to_string())?);
-            }
-            self.types
-                .tuple(own.clone(), values)
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
-        })();
-        path.pop();
-        path.pop();
-        result
-    }
-
-    fn read_union(
-        &self,
-        payload: &Map<String, Json>,
-        declared: &NodeKey,
-        path: &mut Path,
-    ) -> Result<Value, ReadStop> {
-        let own = self.named_declaration(payload, declared, path, "variant")?;
-        let case = string_member_of(payload, "case", path, "variant")?;
-        let (_, member) = self
-            .types
-            .union_member_named(own.clone(), case)
-            .ok_or_else(|| invalid_at2(path, "variant", "case"))?;
-        let positions = member.positions();
-        let Some(binding) = member.member() else {
-            return Err(ReadStop::Fault("union-member-is-sealed"));
-        };
-        let variant = binding.variant().clone();
-        let components = payload.get("components");
-        let extra = payload
-            .keys()
-            .find(|name| !["type", "case", "components"].contains(&name.as_str()));
-        if let Some(extra) = extra {
-            path.push("variant");
-            path.push(extra);
-            let found = defect(Code::InvalidRuntimeInput, "unknown-member", path);
-            path.pop();
-            path.pop();
-            return Err(found);
-        }
-        let items: &[Json] = match (components, positions.is_empty()) {
-            (None, true) => &[],
-            (None, false) => return Err(missing_member_at(path, "variant")),
-            (Some(_), true) => {
-                path.push("variant");
-                path.push("components");
-                let found = defect(Code::InvalidRuntimeInput, "unknown-member", path);
-                path.pop();
-                path.pop();
-                return Err(found);
-            }
-            (Some(components), false) => components
-                .as_array()
-                .map(Vec::as_slice)
-                .ok_or_else(|| wrong_kind_at2(path, "variant", "components"))?,
-        };
-        path.push("variant");
-        path.push("components");
-        let result = (|| {
-            if items.len() != positions.len() {
-                return Err(defect(Code::InvalidRuntimeInput, "invalid-value", path));
-            }
-            let mut values = Vec::with_capacity(items.len());
-            for (index, (item, position)) in items.iter().zip(positions).enumerate() {
-                values.push(self.read_member(item, position, path, &index.to_string())?);
-            }
-            self.types
-                .union(own.clone(), variant.clone(), values)
-                .map_err(|_| defect(Code::InvalidRuntimeInput, "invalid-value", path))
-        })();
-        path.pop();
-        path.pop();
-        result
     }
 
     /// The run value form of `value`.
@@ -1427,7 +1537,10 @@ impl<'a> Forms<'a> {
             | Value::Collection(_)
             | Value::Map(_)
             | Value::Composite(_)
-            | Value::Union(_) => return Err(WriteStop::Fault("leaf-holds-no-value")),
+            | Value::Union(_)
+            | Value::UnavailableSequenceOccurrence => {
+                return Err(WriteStop::Fault("leaf-holds-no-value"))
+            }
         })
     }
 }

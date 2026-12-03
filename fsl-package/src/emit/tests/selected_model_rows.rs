@@ -596,3 +596,70 @@ fn model_tuple_and_union_rows_round_trip_and_project_their_exact_identities() {
         Err(IdentityFileRefusal::Native(_))
     ));
 }
+
+/// The type-form table over the emitted bounded Rational node: the one range
+/// reader the source route and the hybrid route share reads the emitted node
+/// as `Rational[-3, 7; 1, 12]`, and a node whose bound members are not the
+/// reader's refuses as `Unsupported`, which the hybrid route reports as its
+/// shape fault.
+#[test]
+fn the_shared_range_reader_reads_the_emitted_rational_range_and_refuses_a_forged_one() {
+    use crate::reader_protocol_projection::{rational_range_type, TypeError};
+    use filament_exact::{Integer, IntegerInterval, RationalDomain, ValueType};
+
+    let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
+    let wire = wire(&emission);
+    let range = nodes(&wire)
+        .iter()
+        .find(|node| node["semantic_form"] == "rational_range")
+        .expect("the bounded Rational range node is emitted");
+    let node: filament_contract_model::CheckedSemanticNodeV2 =
+        serde_json::from_value(range.clone()).expect("the emitted node reads back");
+    let expected = ValueType::Rational(
+        RationalDomain::new(
+            IntegerInterval::new(Integer::from(-3_i64), Integer::from(7_i64)).unwrap(),
+            IntegerInterval::new(Integer::from(1_i64), Integer::from(12_i64)).unwrap(),
+        )
+        .unwrap(),
+    );
+    assert!(matches!(rational_range_type(&node), Ok(read) if read == expected));
+    let forged: filament_contract_model::CheckedSemanticNodeV2 = serde_json::from_str(
+        &serde_json::to_string(range)
+            .unwrap()
+            .replace("numerator_min", "numerator_least"),
+    )
+    .expect("the forged node still reads as a node");
+    assert!(matches!(
+        rational_range_type(&forged),
+        Err(TypeError::Unsupported)
+    ));
+}
+
+/// The emitter's built-in scalar nodes, read from the emitted package: each
+/// is `["scalar_type", form]` at ordinal 0 under the checked package, the
+/// form's one path (`node_path::builtin_scalar_names`) and a hand-written one.
+#[test]
+fn the_emitted_builtin_scalar_nodes_have_the_scalar_type_form_path() {
+    use fsl_semantics::check::{node_path::builtin_scalar_names, BuiltinScalar};
+
+    let (_checked, emission, _document) = emit_with_bounded_rational_tuple_and_union();
+    let wire = wire(&emission);
+    let mut seen = 0;
+    for (scalar, form) in [
+        (BuiltinScalar::Boolean, "boolean"),
+        (BuiltinScalar::Integer, "integer"),
+        (BuiltinScalar::Rational, "rational"),
+    ] {
+        let Some(node) = nodes(&wire)
+            .iter()
+            .find(|node| node["node_tag"] == "scalar_type" && node["semantic_form"] == form)
+        else {
+            continue;
+        };
+        seen += 1;
+        assert_eq!(node["node_id"]["path"], json!(["scalar_type", form]));
+        assert_eq!(node["node_id"]["ordinal"], json!(0));
+        assert_eq!(builtin_scalar_names(scalar), ["scalar_type", form]);
+    }
+    assert!(seen > 0, "the package emits at least one built-in scalar");
+}

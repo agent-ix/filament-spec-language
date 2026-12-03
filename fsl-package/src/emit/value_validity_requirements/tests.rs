@@ -250,7 +250,7 @@ fn wire_frames(emission: &Emission) -> WireFrames {
 /// of the branch with the `+`. Read from the wire, not the reader: contract-ir
 /// reader defect A (QSL-2776 chain) refuses this package until it accepts a
 /// missing branch frame, after which this test reads it through the reader.
-#[trace("FR-825-AC-6", "FR-062-AC-17")]
+#[trace("FSpec-FR-825-AC-6", "FR-062-AC-17")]
 #[test]
 fn a_branch_without_a_scalar_operation_holds_no_frame() {
     let (_, package) = crate::emit::tests::package_from_text(
@@ -268,7 +268,7 @@ fn a_branch_without_a_scalar_operation_holds_no_frame() {
 /// unguarded, `<` holds the `n >= 0` frame, `+` holds the whole `if` condition.
 /// Read from the wire, not the reader: contract-ir reader defect A (QSL-2776
 /// chain) refuses the `else true` branch's frame until it is fixed.
-#[trace("FR-825-AC-2", "FR-062-AC-17")]
+#[trace("FSpec-FR-825-AC-2", "FR-062-AC-17")]
 #[test]
 fn nested_guards_share_every_prefix_in_one_table() {
     let (_, package) = crate::emit::tests::package_from_text(
@@ -742,12 +742,12 @@ fn reordering_frames_remaps_every_record_citation() {
     );
 }
 
-/// FSpec FR-322 "Expression occurrence ordinals", FR-825-AC-11: two function
+/// FSpec "Expression occurrence ordinals", FR-825-AC-11: two function
 /// owners holding the structurally equal `x + 1` share one application node.
 /// The owner walk gives the second owner's visit the second ordinal, so the
 /// two records name distinct occurrences of that node and the strict reader,
 /// which derives each record's path from the same walk, admits both.
-#[trace("FR-825-AC-11", "FR-322", "FR-062-AC-17")]
+#[trace("FSpec-FR-825-AC-11", "FR-062-AC-17")]
 #[test]
 fn records_of_a_shared_application_follow_the_owner_walk() {
     let (_, _, admitted, records) = emitted_records(

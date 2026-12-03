@@ -89,12 +89,29 @@ pub enum ContractOutcome {
 /// Why the arm settles without a check.
 #[derive(Debug)]
 pub enum ContractRefusal {
+    /// A native constructor stopped before producing a case or verdict.
+    Expansion(ExpansionStop),
     /// The form or an element it reads lies outside what the arm decides.
     Unsupported(ContractForm, ContractCheckUnsupported),
+    /// The item reads the populations of another model, which the record does
+    /// not carry (FSpec FR-485-AC-20): one cause whose models are the
+    /// context model's name, then each other model's.
+    CrossModelState(ContractForm, Vec<String>),
     /// The subject's model system does not admit.
     Admission,
     /// A broken invariant.
     Fault(InternalFault),
+}
+
+impl From<fsl_replay::contract_check::ContractCheckError> for ContractRefusal {
+    fn from(error: fsl_replay::contract_check::ContractCheckError) -> Self {
+        match error {
+            fsl_replay::contract_check::ContractCheckError::Expansion(stop) => {
+                Self::Expansion(stop)
+            }
+            fsl_replay::contract_check::ContractCheckError::Fault(fault) => Self::Fault(fault),
+        }
+    }
 }
 
 /// The abstract side of a simulation item: the package that holds the
@@ -209,15 +226,24 @@ pub fn check_contract(
     let declared = target
         .declared_cases()
         .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
-    let initial = target.initial_cases().into_iter().map(Ok);
+    let initial = target
+        .initial_cases()
+        .map_err(ContractRefusal::from)?
+        .into_iter()
+        .map(Ok);
     let declared = declared
         .into_iter()
         .flatten()
         .map(|state| state.map(ContractCase::Declared));
-    let stopped = |stop| ContractOutcome::Stopped {
-        stop,
-        meter,
-        max_candidates,
+    let stopped = |stop: ExpansionStop| {
+        if stop.allocation_requested.is_some() {
+            return Err(ContractRefusal::Expansion(stop));
+        }
+        Ok(ContractOutcome::Stopped {
+            stop,
+            meter,
+            max_candidates,
+        })
     };
     let mut cases = 0_u64;
     let mut checked = false;
@@ -238,21 +264,27 @@ pub fn check_contract(
                     "declared-states-enumerate",
                 )));
             }
-            Err(stop) => return Ok(stopped(stop)),
+            Err(stop) => return stopped(stop),
         };
         match target.evaluate(&case).map_err(ContractRefusal::Fault)? {
             CaseVerdict::Holds => checked = true,
             CaseVerdict::Inapplicable => {}
             CaseVerdict::Undecided => undecided = true,
-            CaseVerdict::Stopped(stop) => return Ok(stopped(stop)),
+            CaseVerdict::Stopped(stop) => return stopped(stop),
             CaseVerdict::Violated(counterexample) => {
                 return Ok(
                     match target
                         .replay(&counterexample)
-                        .map_err(ContractRefusal::Fault)?
+                        .map_err(ContractRefusal::from)?
                     {
                         Some(reproduced) => {
                             let wire = target.wire(reproduced.counterexample());
+                            if let Err(fsl_replay::CounterexampleWireError::CrossModelState {
+                                models,
+                            }) = &wire
+                            {
+                                return Err(ContractRefusal::CrossModelState(form, models.clone()));
+                            }
                             ContractOutcome::Refuted(Box::new(reproduced), Box::new(wire))
                         }
                         None => ContractOutcome::ReplayParity,
@@ -281,16 +313,16 @@ pub(crate) enum ReceivedContract {
     ReplayRefused,
 }
 
-/// Read `received`, a counterexample a provider returned for `request`'s
-/// claim, by replaying it over the item's own subject (FSpec FR-485
-/// "Replay"; FR-968 "Verdicts").
+/// Read `received`, the `contract-counterexample` document a provider
+/// returned for `request`'s claim, by replaying it from its state records
+/// over the item's own subject (FSpec FR-485 "Replay"; FR-968 "Verdicts").
 ///
 /// # Errors
 ///
 /// [`ContractRefusal`] when the item settles without a replay.
 pub(crate) fn read_received(
     request: ContractRequest<'_>,
-    received: &ContractCounterexample,
+    received: &fsl_replay::contract_check::ContractCounterexampleDocument,
 ) -> Result<ReceivedContract, ContractRefusal> {
     let form = request.claim.form();
     if let Some(reason) = request.claim.refusal() {
@@ -331,18 +363,18 @@ pub(crate) fn read_received(
         Ok(target) => target,
         Err(reason) => return Err(ContractRefusal::Unsupported(form, reason)),
     };
-    let read = target.read(received).map_err(ContractRefusal::Fault)?;
+    let read = target
+        .read_document(received)
+        .map_err(ContractRefusal::from)?;
     Ok(match read {
-        fsl_replay::contract_check::ReadCounterexample::Reproduced(reproduced) => {
+        fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
             let wire = target.wire(reproduced.counterexample());
             ReceivedContract::Reproduced(reproduced, Box::new(wire))
         }
-        fsl_replay::contract_check::ReadCounterexample::NotReproduced => {
+        fsl_replay::contract_check::ReadDocument::NotReproduced(_) => {
             ReceivedContract::NotReproduced
         }
-        fsl_replay::contract_check::ReadCounterexample::ReplayRefused => {
-            ReceivedContract::ReplayRefused
-        }
+        fsl_replay::contract_check::ReadDocument::ReplayRefused => ReceivedContract::ReplayRefused,
     })
 }
 
@@ -454,6 +486,9 @@ fn open<'a>(
         .map(|systems| (systems.concrete, Some(systems.abstract_system)))
         .map_err(|refusal| match refusal {
             SubjectRefusal::Admission(_) => ContractRefusal::Admission,
+            SubjectRefusal::Stopped(stop) if stop.allocation_requested.is_some() => {
+                ContractRefusal::Expansion(stop)
+            }
             _ => ContractRefusal::Fault(InternalFault::new(
                 "contract-check",
                 "the-subjects-of-a-refinement-open",
@@ -486,6 +521,9 @@ pub(crate) enum ContractReport {
     Found(ContractOutcome),
     /// An arm `unsupported` outcome.
     Unsupported(ContractForm, ContractCheckUnsupported),
+    /// An arm `unsupported` outcome: the item reads other models; the
+    /// context model's name, then each other model's.
+    CrossModelState(ContractForm, Vec<String>),
 }
 
 fn invalid_input() -> Refusal {
@@ -538,9 +576,21 @@ pub fn contract_item<'a>(
                 Err(ContractRefusal::Unsupported(form, reason)) => {
                     EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
                 }
+                Err(ContractRefusal::CrossModelState(form, models)) => {
+                    EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
+                }
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
+                Err(ContractRefusal::Expansion(stop)) => {
+                    EngineReport::Refused(match stop.allocation_requested {
+                        Some(requested) => Refusal::Allocation {
+                            requested,
+                            location: None,
+                        },
+                        None => Refusal::Failed(stop.cause),
+                    })
+                }
                 Err(ContractRefusal::Fault(fault)) => {
                     EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
@@ -638,9 +688,21 @@ pub(crate) fn package_simulation_item<'a>(
                 Err(ContractRefusal::Unsupported(form, reason)) => {
                     EngineReport::Contract(Box::new(ContractReport::Unsupported(form, reason)))
                 }
+                Err(ContractRefusal::CrossModelState(form, models)) => {
+                    EngineReport::Contract(Box::new(ContractReport::CrossModelState(form, models)))
+                }
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
+                Err(ContractRefusal::Expansion(stop)) => {
+                    EngineReport::Refused(match stop.allocation_requested {
+                        Some(requested) => Refusal::Allocation {
+                            requested,
+                            location: None,
+                        },
+                        None => Refusal::Failed(stop.cause),
+                    })
+                }
                 Err(ContractRefusal::Fault(fault)) => {
                     EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
@@ -676,6 +738,16 @@ pub(crate) fn settle(
                 None,
             );
         }
+        ContractReport::CrossModelState(form, models) => {
+            return (
+                TerminalRecord::unsupported(
+                    index,
+                    backend,
+                    UnavailabilityCause::ContractCrossModelState { form, models },
+                ),
+                None,
+            );
+        }
         ContractReport::Found(outcome) => outcome,
     };
     let incomplete = |cause| {
@@ -694,7 +766,7 @@ pub(crate) fn settle(
             TerminalRecord::inconclusive(
                 index,
                 backend,
-                fsl_replay::contract_check::ReadCounterexample::NotReproduced
+                fsl_replay::contract_check::ReadDocument::NotReproduced(None)
                     .inconclusive_cause()
                     .unwrap_or(InconclusiveCause::MappingUndetermined),
             ),

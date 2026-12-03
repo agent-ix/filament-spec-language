@@ -30,6 +30,12 @@ use crate::task_product_certificate::{
 use crate::timed_world::{document, world, World, DENSE, METER};
 use crate::zone_search::TIMED;
 
+/// These EN-6 correctness fixtures exercise quotient/certificate correctness
+/// with an explicit work allowance above the default. FR-239 permits that
+/// positive bound; the published 100000 default remains unchanged and is
+/// tested separately.
+const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
+
 /// Fixed bounds a test states; every other row keeps its default.
 struct Stated(Vec<(Setting, u64)>);
 
@@ -437,17 +443,35 @@ fn dbm_cells(zone: &fsl_analyze::zone_check::Dbm) -> Cells {
     cells
 }
 
-fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Certificate) {
+fn engine_graph_with_work_bound(
+    world: &World,
+    claim: &str,
+    max_check_work: u64,
+) -> (SymbolicGraph, Certificate) {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let product = TaskProductSystem::new(timed, claim).expect("checked task product");
     let automaton = TaskAutomaton::new(&product);
-    let graph = explore_task_symbolic(&automaton, &budget(&[], &Cancel::new()))
-        .expect("the engine closes the product");
+    let graph = explore_task_symbolic(
+        &automaton,
+        &budget(
+            &[(Setting::ZoneCheckMaxCheckWork, max_check_work)],
+            &Cancel::new(),
+        ),
+    )
+    .expect("the engine closes the product");
     let occurrence = claim_of(world, claim).occurrence().expect("an occurrence");
     let certificate =
         task_product_certificate(&automaton, &graph, occurrence).expect("a certificate");
     (graph, certificate)
+}
+
+fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Certificate) {
+    engine_graph_with_work_bound(
+        world,
+        claim,
+        Setting::ZoneCheckMaxCheckWork.default_bound().unwrap(),
+    )
 }
 
 /// One vertex: key octets and its zone cells.
@@ -570,12 +594,13 @@ fn set(name: &str) -> World {
 /// The emitted certificate is read back unchanged. The wire omits the
 /// divergent target, so changing a witness to name a different quiescent
 /// target must be refused even when encoding and decoding both succeed.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) = engine_graph(&world, claim);
+        let (_, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let occurrence = certificate.obligation.clone();
         assert!(
             read_back_unchanged(&certificate, json!({}), &occurrence).is_some(),
@@ -603,12 +628,13 @@ fn a_witness_the_wire_decodes_differently_is_not_read_back_unchanged() {
 /// FR-418: the engine's closed quotient (its own DBM and region walk) equals
 /// the quotient the checker recomputes, vertex for vertex, edge for edge, so
 /// a bug in one that the certificates of one side alone would hide shows.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn the_engine_quotient_equals_the_checker_quotient() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (graph, certificate) = engine_graph(&world, claim);
+        let (graph, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
         let scale = &certificate.scale;
         assert_eq!(
             engine_shape(&graph),
@@ -621,20 +647,19 @@ fn the_engine_quotient_equals_the_checker_quotient() {
 /// FR-418-AC-11, AC-13: the certificate the engine writes is accepted by the
 /// checker after a round trip through its JSON, so the proof rests on the
 /// emitted bytes.
-#[trace("TC-371", "FR-418-AC-11")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-11")]
 #[test]
 fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) = engine_graph(&world, claim);
+        let (_, certificate) =
+            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let check_limits = CertificateCheckLimits {
+            max_check_work: TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
+            ..CertificateCheckLimits::default()
+        };
         assert_eq!(
-            verdict(
-                &world,
-                claim,
-                &certificate,
-                CertificateCheckLimits::default()
-            )
-            .expect("the check runs"),
+            verdict(&world, claim, &certificate, check_limits).expect("the check runs"),
             ZoneCertificateVerdict::Accepted,
             "{claim}"
         );
@@ -644,8 +669,7 @@ fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
                 .expect("the wire reads");
         assert_eq!(read.to_wire(json!({})).expect("a wire"), wire, "{claim}");
         assert_eq!(
-            verdict(&world, claim, &read, CertificateCheckLimits::default())
-                .expect("the check runs"),
+            verdict(&world, claim, &read, check_limits).expect("the check runs"),
             ZoneCertificateVerdict::Accepted,
             "{claim}"
         );
@@ -674,7 +698,7 @@ fn rule_after(change: impl FnOnce(&mut Value)) -> CertificateRule {
 /// An emitted certificate edited on the wire is rejected with the checker's
 /// own rule: a changed member (FR-418-AC-11), a dropped edge, a retargeted
 /// edge, squeezed zones, and (FR-418-AC-19) an extra node and an extra edge.
-#[trace("TC-371", "FR-418-AC-19")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-19")]
 #[test]
 fn a_tampered_emitted_certificate_is_rejected() {
     // `max_jobs` of the first task one too many.
@@ -732,7 +756,7 @@ fn a_tampered_emitted_certificate_is_rejected() {
 
 /// FR-418: the engine does not state a proof for an over-utilised set: a
 /// deadline miss is reachable in its quotient, so no certificate is built.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn no_certificate_is_built_for_a_reachable_miss() {
     let world = over_utilised();
@@ -750,7 +774,7 @@ fn no_certificate_is_built_for_a_reachable_miss() {
 
 /// The engine's pass obeys its work limit and the cancel (the analyze-level
 /// FR-418-AC-20 test is `a_small_max_check_work_settles_limit_reached`).
-#[trace("TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
+#[trace("FSpec-TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
 #[test]
 fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
     let world = preempting();
@@ -785,7 +809,7 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
 /// A receiver reference whose `object_type` is `null` is not an effective-id
 /// object (the spine's `read_effective` refuses a null root), so the wire is
 /// not read.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_null_receiver_object_type_is_not_read() {
     let world = preempting();

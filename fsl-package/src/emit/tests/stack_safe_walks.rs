@@ -10,6 +10,8 @@ use fsl_semantics::check::{
     AggregateTerm, Binding, BindingValue, GroupMember, GroupTerm, LeafTerm, MemberTerm, NodeRef,
     TupleMember, TupleTerm,
 };
+use ix_trace_rs::trace;
+use std::collections::BTreeMap;
 
 use super::super::{
     member_term, rewrite_source_keys_in_clock_place, timed_body_operands, EmitRefusal, GRAPH_V2,
@@ -451,8 +453,7 @@ fn member_term_matches_the_recursive_form() {
 }
 
 /// A source member nested 100,000 bindings deep is written on a 512 KiB
-/// stack. `MemberTerm` belongs to `fsl-semantics`, whose drop recurses, so
-/// the test leaks the source term.
+/// stack.
 #[test]
 fn member_term_writes_a_deep_member_on_a_small_stack() {
     on_small_stack(|| {
@@ -480,6 +481,144 @@ fn member_term_writes_a_deep_member_on_a_small_stack() {
         assert_eq!(levels, DEPTH);
         assert!(matches!(innermost, CheckedTerm::Reference { .. }));
         dismantle(term);
-        std::mem::forget(member);
     });
+}
+
+fn operand_key(path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
+    NodeKey::new("operands", path, ordinal).expect("a structural operand key")
+}
+
+fn recursive_key_operands(
+    key: &NodeKey,
+    package: &str,
+    operands: &mut BTreeMap<NodeKey, Box<str>>,
+) {
+    for segment in key.path() {
+        if let PathSegment::Node(operand) = segment {
+            operands
+                .entry(operand.clone())
+                .or_insert_with(|| package.into());
+            recursive_key_operands(&operand, package, operands);
+        }
+    }
+}
+
+#[trace("FR-356-AC-14")]
+#[test]
+fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
+    for depth in 0..6 {
+        for repeated in 1..4 {
+            let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
+            let mut shared = leaf.clone();
+            for level in 0..depth {
+                shared = operand_key(
+                    vec![
+                        PathSegment::Text(format!("name-{level}")),
+                        PathSegment::Node(shared),
+                        PathSegment::Text(level.to_string()),
+                        PathSegment::Node(leaf.clone()),
+                    ],
+                    level,
+                );
+            }
+            let mut path = vec![PathSegment::Text("root".into())];
+            path.extend((0..repeated).map(|_| PathSegment::Node(shared.clone())));
+            let root = operand_key(path, 9);
+            // The preseeded shared key does not imply that its descendants
+            // have been collected. Its original package must still win.
+            let seed = BTreeMap::from([(shared.clone(), Box::<str>::from("existing"))]);
+            let (mut walked, mut reference) = (seed.clone(), seed);
+            for package in ["first", "later"] {
+                super::super::add_key_operands(&root, package, &mut walked);
+                recursive_key_operands(&root, package, &mut reference);
+                assert_eq!(walked, reference);
+            }
+            assert_eq!(walked.get(&shared).map(AsRef::as_ref), Some("existing"));
+            if depth > 0 {
+                assert_eq!(walked.get(&leaf).map(AsRef::as_ref), Some("first"));
+            }
+        }
+    }
+}
+
+/// Uniform wrappers use Exact's cached chain ordering, so inserting the
+/// 100,000 distinct operands costs O(n log n), rather than comparing every
+/// descendant on every ordered-map insertion. The root adds mixed text and
+/// shared operands without making the chain's wrappers nonuniform.
+#[trace("FR-356-AC-14")]
+#[test]
+fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
+    on_small_stack(|| {
+        let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
+        let mut chain = leaf.clone();
+        let mut expected = Vec::with_capacity(DEPTH + 1);
+        expected.push(leaf.clone());
+        for _ in 0..DEPTH {
+            chain = operand_key(
+                vec![
+                    PathSegment::Text("add".into()),
+                    PathSegment::Node(chain),
+                    PathSegment::Text("type".into()),
+                ],
+                0,
+            );
+            expected.push(chain.clone());
+        }
+        let root = operand_key(
+            vec![
+                PathSegment::Text("mixed".into()),
+                PathSegment::Node(chain.clone()),
+                PathSegment::Text("17".into()),
+                PathSegment::Node(leaf.clone()),
+                PathSegment::Node(chain.clone()),
+            ],
+            1,
+        );
+        let cloned = root.clone();
+        let mut operands = BTreeMap::from([(chain.clone(), Box::<str>::from("existing"))]);
+        super::super::add_key_operands(&root, "component", &mut operands);
+        assert_eq!(operands.len(), DEPTH + 1);
+        assert!(expected.iter().all(|key| operands.contains_key(key)));
+        assert_eq!(operands.get(&chain).map(AsRef::as_ref), Some("existing"));
+        assert_eq!(operands.get(&leaf).map(AsRef::as_ref), Some("component"));
+        assert_eq!(
+            operands
+                .values()
+                .filter(|package| &***package == "component")
+                .count(),
+            DEPTH
+        );
+        drop(root);
+        let mut again = BTreeMap::new();
+        super::super::add_key_operands(&cloned, "surviving-owner", &mut again);
+        assert_eq!(again.len(), DEPTH + 1);
+        assert!(expected.iter().all(|key| again.contains_key(key)));
+        assert!(again
+            .values()
+            .all(|package| &**package == "surviving-owner"));
+        drop((operands, again, cloned, chain, leaf, expected));
+    });
+}
+
+#[trace("FR-356-AC-14")]
+#[test]
+fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
+    let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
+    let mut shared = leaf.clone();
+    for level in 0..24 {
+        shared = operand_key(
+            vec![
+                PathSegment::Text(level.to_string()),
+                PathSegment::Node(shared.clone()),
+                PathSegment::Node(shared),
+            ],
+            0,
+        );
+    }
+    let root = operand_key(vec![PathSegment::Node(shared.clone())], 0);
+    let mut operands = BTreeMap::from([(shared.clone(), Box::<str>::from("preseeded"))]);
+    super::super::add_key_operands(&root, "component", &mut operands);
+    assert_eq!(operands.len(), 25);
+    assert_eq!(operands.get(&shared).map(AsRef::as_ref), Some("preseeded"));
+    assert_eq!(operands.get(&leaf).map(AsRef::as_ref), Some("component"));
 }

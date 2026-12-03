@@ -35,6 +35,7 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
         provision: SourceProvision::default(),
         items: Vec::new(),
         certification: Default::default(),
+        invocation: None,
     };
     let failure = analyze(
         &checked,
@@ -76,6 +77,129 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
         "Supply the domain package or library that the package names, in the request's models or libraries member.",
         "{wire}"
     );
+}
+
+/// The document entry must reach the same native reader before spending a
+/// normalization allowance or visiting an admitted operation.
+#[test]
+#[trace("FR-286-AC-40")]
+fn missing_import_precedes_normalization_and_the_document_admission_callback() {
+    use fsl_analyze::analyze::document::{
+        resolve_items, with_admitted_analyze, AnalyzeDocumentError, AnalyzeRun, ItemSelection,
+        Negotiate, ResolvedItem, SubjectSelection,
+    };
+
+    struct ObservedNegotiation(std::cell::Cell<usize>);
+    impl Negotiate for ObservedNegotiation {
+        fn negotiate(
+            &self,
+            item: &fsl_analyze::analyze::ClaimItem,
+            candidates: &fsl_route::CandidateOutcome,
+        ) -> (
+            fsl_route::routing::Disposition,
+            Option<fsl_analyze::analyze::Diagnostic>,
+        ) {
+            self.0.set(self.0.get() + 1);
+            crate::analyze_cli_support::Fr290.negotiate(item, candidates)
+        }
+    }
+
+    for reductions in [false, true] {
+        let document = document(false);
+        let checked = crate::counter::bounded_package_with_clauses(
+            &document,
+            &[("Bounded", "", "always[0,3] holds(c.value <= 3)")],
+        );
+        let mut documents = Documents::new(document);
+        let initial = vec![documents.start("c0", &[("c", 0)])];
+        let supplied = PackageInput::new();
+        let engines = Engines::fsl().expect("the built-in engines register");
+        let mut registry = fsl_route::Registry::new();
+        for descriptor in engines.registrations() {
+            registry
+                .register(descriptor.clone())
+                .expect("unique built-in backend");
+        }
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.normalization.work_units = 0;
+        let binding = SubjectBinding {
+            packages: &supplied,
+            snapshots: &documents.snapshots,
+            initial,
+            universes: universe(&["c"]),
+        };
+        let selections: Vec<ItemSelection> = serde_json::from_value(if reductions {
+            serde_json::json!([{"claim": "Bounded", "reductions": {"symmetry": "declared"}}])
+        } else {
+            serde_json::json!([])
+        })
+        .unwrap();
+        let items = resolve_items(
+            &checked,
+            &SubjectSelection::default(),
+            Some(&selections),
+            &registry,
+            &[checked.graph().source().clone()],
+            &binding,
+            &limits,
+        );
+        if reductions {
+            assert!(
+                matches!(&items[..], [ResolvedItem::Claim(claim)] if matches!(
+                    &claim.item.form,
+                    Some(fsl_analyze::analyze::ItemForm::Temporal(form)) if form.pending_reductions.is_some()
+                )),
+                "the real temporal item reaches reduction admission"
+            );
+        }
+        let cancel = Cancel::new();
+        let negotiation = ObservedNegotiation(std::cell::Cell::new(0));
+        let mut visited = false;
+        let result = with_admitted_analyze(
+            AnalyzeRun {
+                selections: &selections,
+                package: &checked,
+                binding,
+                provision: SourceProvision::default(),
+                items,
+                engines: &engines,
+                limits,
+                certification: Default::default(),
+                invocation: None,
+            },
+            &registry,
+            &negotiation,
+            &cancel,
+            |_| visited = true,
+        );
+        assert_eq!(
+            negotiation.0.get(),
+            0,
+            "the native refusal precedes negotiation"
+        );
+        assert!(
+            !visited,
+            "the native read refused before operation admission"
+        );
+        let Err(AnalyzeDocumentError::Refused(AnalyzeRefusal::Package(refusal))) = result else {
+            panic!("the original native missing import must win: {result:?}");
+        };
+        assert_eq!(refusal.code, Code::MissingImport);
+        assert_eq!(refusal.identity.as_deref(), Some("test/counter"));
+        assert!(
+            refusal
+                .pointer
+                .as_deref()
+                .is_some_and(|pointer| pointer.starts_with("/semantic_graph/nodes/")),
+            "{refusal:?}"
+        );
+        let document = AnalyzeRefusal::Package(refusal).document();
+        assert_eq!(document.category().exit_code(), 20);
+        let diagnostic =
+            serde_json::to_value(document.diagnostics().first().expect("one diagnostic")).unwrap();
+        assert_eq!(diagnostic["cause"], "missing-selection", "{diagnostic}");
+        assert_eq!(diagnostic["selection"], "package-reference", "{diagnostic}");
+    }
 }
 
 /// The graph a request reader resolves a document-held id against comes from

@@ -67,6 +67,13 @@ identity the request named.
 
 ## Behavior
 
+FR-621's retained-emission identity table MAY supply a source-analysis
+claim's exact triple and `over` reference when an unrelated temporal clock
+selection is absent. The table SHALL come from the actual final emitted
+nodes through the same root parser; it supplies no predicate or evaluation
+view. Unknown, wrong-kind and unavailable roots retain their typed refusals.
+The I2 reader and all byte-package lookup rules below remain strict.
+
 - The emitter SHALL write `kind` as `possible` for `Possible`,
   `always-possible` for `AlwaysPossible` and `unique-path` for
   `UniquePath`.

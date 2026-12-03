@@ -39,6 +39,8 @@ fn world_with(prelude: &str, contracts: &str) -> World {
 fn outcome_in(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -159,7 +161,8 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
         &outcome,
         &ModelCheckLimits::default(),
         &SimulationCertificateRequest {
-            concrete: concrete.clone(),
+            concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
+                .expect("the concrete input names its package"),
             refinement: RefinementRead::name(world.refinement()).to_owned(),
             abstract_initial: initials.clone().into(),
         },
@@ -191,7 +194,8 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             }
             settled
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(replays.get(), 1, "the settlement consults the replay once");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);

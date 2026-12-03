@@ -35,7 +35,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
         "unavailable-retained-content",
     ),
     fsl_foundation::diagnostic::CatalogCode::new(
-        "invalid_quire_context",
+        "invalid_render_context",
         "unsupported-render-form",
     ),
     fsl_foundation::diagnostic::CatalogCode::new("stage_limit_exceeded", "input-bytes-exceeded"),
@@ -408,7 +408,7 @@ pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectC
 /// Whether the omitted node's structural id `id` (it is in no graph, so it
 /// holds no index segment) names the same node as `key`.
 fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
-    fsl_semantics::check::wire_id::node_key(id).is_ok_and(|named| named == *key)
+    fsl_semantics::check::wire_id::structural_key(id).is_ok_and(|named| named == *key)
 }
 
 #[cfg(test)]

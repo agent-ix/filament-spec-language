@@ -19,6 +19,7 @@ mod cyclic_mdp_reward;
 
 mod certificate_kinds;
 
+mod delay_long_run;
 mod timed_product;
 
 mod on_each;

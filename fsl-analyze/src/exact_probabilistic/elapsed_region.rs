@@ -5,22 +5,25 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
 use filament_exact::{Cancel, Rational};
-use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_eval::simulation::model::{DelayClass, ModelSystem, TimedSystem};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 use serde_json::{json, Value as JsonValue};
 
 use super::{
-    configured, fault, lattice_undefined, one, zero, Builder, DState, DelayMove, ExactProbLimits,
-    Form, Halt, MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction,
-    ProductRefusal, Tail,
+    configured, fault, lattice_undefined, one, zero, Builder, DState, ExactProbLimits, Form, Halt,
+    MonitorVerdict, Planned, ProbBuild, ProbKey, ProbProduct, ProductAction, ProductRefusal,
+    TraceStep,
 };
 
 type SourceKey = Vec<u8>;
 
+#[path = "elapsed_region/long_run.rs"]
+pub(crate) mod long_run;
+
 #[path = "elapsed_region/solve.rs"]
 mod solve;
-pub(crate) use solve::{solve, Solution};
+pub(crate) use solve::{solve, solve_at, Solution};
 
 #[derive(Clone)]
 struct Choice {
@@ -31,6 +34,7 @@ struct Choice {
 /// Continuation facts derived from the complete source, without a measure.
 pub(super) struct SourceGraph {
     lattice: bool,
+    product_states: usize,
     keys: Vec<SourceKey>,
     fresh: Vec<bool>,
     choices: Vec<Vec<Choice>>,
@@ -42,6 +46,7 @@ pub(super) struct SourceGraph {
 pub(crate) struct Analysis {
     source: Rc<SourceGraph>,
     region: bool,
+    mixed: bool,
 }
 
 /// Build the symbolic elapsed product and its complete source continuation.
@@ -296,7 +301,7 @@ impl SourceGraph {
         Ok(!self.divergent.contains(&project(key)?))
     }
 
-    #[implements("FR-877-AC-12", "FR-877-AC-17")]
+    #[implements("FR-877-AC-12", "FR-877-AC-17", "FR-877-AC-21")]
     fn build(builder: &Builder<'_, '_, '_>) -> super::Step<Self> {
         let timed = TimedSystem::for_subject(builder.system, &builder.claim.subject)
             .map_err(|_| Halt::from(fault("elapsed-source-timed-system")))?;
@@ -320,7 +325,12 @@ impl SourceGraph {
             base_scale,
             subdivisions,
             caps,
-            bindings: vec![(None, None)],
+            bindings: vec![super::ProductBinding {
+                instance: None,
+                reference: None,
+                each: None,
+                activation_binding: None,
+            }],
             plain_tail: false,
             maximise: false,
             max_states: builder.max_states,
@@ -338,11 +348,14 @@ impl SourceGraph {
             time_locked: Vec::new(),
             window_reward: None,
             step_weights: None,
+            race_residual: None,
             window_formula: None,
             max_clocks: builder.max_clocks,
             partial: false,
             omitted: Vec::new(),
             observed_goals: Vec::new(),
+            start_states: None,
+            activation_frontier: false,
             symbolic_elapsed: true,
             lattice_elapsed: builder.lattice_elapsed,
             lattice_probe: false,
@@ -358,7 +371,7 @@ impl SourceGraph {
             .iter()
             .map(|node| project(&node.key))
             .collect::<Result<Vec<_>, _>>()?;
-        let fresh = source
+        let fresh: Vec<_> = source
             .nodes
             .iter()
             .map(|node| builder.lattice_elapsed || node.state.deadline == Some(0))
@@ -371,8 +384,10 @@ impl SourceGraph {
                     !edge.elapsed.is_zero()
                 } else {
                     matches!(edge.choice, ProductAction::TerminalStutter)
-                        && source.nodes[edge.from.index()].state.deadline
-                            == Some(source.subdivisions)
+                        && source.nodes[edge.from.index()]
+                            .state
+                            .deadline
+                            .is_some_and(|clock| clock >= source.subdivisions)
                         && source.nodes[edge.to.index()].state.deadline == Some(0)
                 }
             })
@@ -388,7 +403,15 @@ impl SourceGraph {
             fairness_operations: Vec::new(),
             fairness: Vec::new(),
         };
-        let choices = choices(&product);
+        let evaluation = crate::exact_probabilistic::rows::Evaluation::of(&product)
+            .map_err(|_| fault("elapsed-source-row-kernels"))?;
+        let keys = evaluation
+            .extend(&keys)
+            .ok_or_else(|| fault("elapsed-source-row-projection"))?;
+        let fresh = evaluation
+            .extend(&fresh)
+            .ok_or_else(|| fault("elapsed-source-row-progress"))?;
+        let choices = choices(&evaluation.product);
         let adjacency: Vec<Vec<usize>> = choices
             .iter()
             .map(|actions| {
@@ -421,6 +444,7 @@ impl SourceGraph {
             .collect();
         Ok(Self {
             lattice: builder.lattice_elapsed,
+            product_states: product.states.len(),
             keys,
             fresh,
             choices,
@@ -493,7 +517,7 @@ impl SourceGraph {
         }
         let fresh_winning: BTreeSet<_> = winning
             .into_iter()
-            .filter(|state| self.fresh[*state])
+            .filter(|state| *state < self.product_states && self.fresh[*state])
             .map(|state| self.keys[state].clone())
             .collect();
         Ok(domain_keys.is_subset(&fresh_winning))
@@ -501,7 +525,7 @@ impl SourceGraph {
 }
 
 impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
-    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10")]
+    #[implements("FR-877-AC-7", "FR-877-AC-8", "FR-877-AC-10", "FR-877-AC-20")]
     pub(super) fn run_symbolic(mut self) -> Result<(ProbBuild, Option<Analysis>), ProductRefusal> {
         let source = match SourceGraph::build(&self) {
             Ok(source) => Rc::new(source),
@@ -515,6 +539,10 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             Err(Halt::Undefined(path)) => return Ok((ProbBuild::Undefined(*path), None)),
         };
         let region = self.subdivisions > 1;
+        let mixed = matches!(
+            crate::exact_probabilistic::route::delay_class(self.system, self.claim),
+            Some(DelayClass::Mixed)
+        );
         let mut product = self.finish(initial)?;
         for (index, key) in product.states.iter().enumerate() {
             if is_entry(key)
@@ -529,29 +557,55 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
             }
         }
         product.decided.sort_by_key(|(state, _)| state.index());
-        Ok((ProbBuild::Built(product), Some(Analysis { source, region })))
+        Ok((
+            ProbBuild::Built(product),
+            Some(Analysis {
+                source,
+                region,
+                mixed,
+            }),
+        ))
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn source_tick(&mut self, at: usize, state: &DState) -> super::Step<Vec<Planned>> {
+        Ok(vec![self.reset_source_clock(at, state, &[])?])
+    }
+
+    #[implements("FR-877-AC-21")]
+    fn reset_source_clock(
+        &mut self,
+        at: usize,
+        state: &DState,
+        planned: &[Planned],
+    ) -> super::Step<Planned> {
         let packed = self.packed_representative(state)?;
         let state = &packed;
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state);
-        Ok(vec![self.delay_move(DelayMove {
-            at,
-            state,
-            choice: ProductAction::TerminalStutter,
-            delayed: (target.clocks, target.deadline),
-            corner: None,
-            tail: Tail::Running,
+        let taken = TraceStep {
+            action: None,
+            draw: None,
+            probability: one(),
             elapsed_ticks: 0,
-            planned: &[],
-            omit_unchanged: false,
-        })?])
+            chain: Vec::new(),
+        };
+        let target = self.arrive(at, target, 0, &[], Some(&taken), planned, |_| false)?;
+        crate::exact_probabilistic::observe_edge_construction();
+        Ok(Planned {
+            choice: ProductAction::TerminalStutter,
+            action: None,
+            draw: None,
+            target,
+            probability: one(),
+            rewards: self.system.zero_rewards(),
+            elapsed_ticks: 0,
+            step: Some(taken),
+            zero_delay: true,
+        })
     }
 
-    #[implements("FR-877-AC-16", "FR-877-AC-17")]
+    #[implements("FR-877-AC-16", "FR-877-AC-17", "FR-877-AC-21")]
     pub(super) fn source_restart(
         &mut self,
         at: usize,
@@ -561,21 +615,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         if state.deadline.is_none_or(|value| value == 0) {
             return Ok(());
         }
-        let packed = self.packed_representative(state)?;
-        let state = &packed;
-        let region = self.region_of(state)?.reset(self.caps.len(), 0);
-        let target = self.state_in(&region, state);
-        let mut moved = self.delay_move(DelayMove {
-            at,
-            state,
-            choice: ProductAction::TerminalStutter,
-            delayed: (target.clocks, target.deadline),
-            corner: None,
-            tail: Tail::Running,
-            elapsed_ticks: 0,
-            planned,
-            omit_unchanged: false,
-        })?;
+        let mut moved = self.reset_source_clock(at, state, planned)?;
         moved.choice = ProductAction::PostState(Box::new(moved.target.key.clone()));
         planned.push(moved);
         Ok(())
@@ -594,4 +634,41 @@ fn is_entry(key: &ProbKey) -> bool {
                 .and_then(JsonValue::as_str)
                 == Some("idle-entry")
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-877-AC-21", "FR-877-AC-22")]
+    #[test]
+    fn one_winning_given_row_does_not_establish_an_inactive_source_stay() {
+        let choice = |edges| Choice {
+            action: ProductAction::TerminalStutter,
+            edges,
+        };
+        let half = one().div(&Rational::from_integer(2_i64.into())).unwrap();
+        let source = SourceGraph {
+            lattice: false,
+            product_states: 3,
+            keys: vec![vec![0], vec![1], vec![2], vec![0], vec![0]],
+            fresh: vec![true; 5],
+            choices: vec![
+                vec![choice(vec![(3, half.clone()), (4, half)])],
+                vec![choice(vec![(1, one())])],
+                vec![choice(vec![(2, one())])],
+                vec![choice(vec![(1, one())])],
+                vec![choice(vec![(2, one())])],
+            ],
+            ticks: BTreeSet::from([(1, 1)]),
+            divergent: BTreeSet::new(),
+        };
+        assert!(source
+            .can_stay(&BTreeSet::from([vec![1]]), &mut || Ok(()))
+            .unwrap());
+        assert!(!source
+            .can_stay(&BTreeSet::from([vec![0], vec![1]]), &mut || Ok(()))
+            .unwrap());
+    }
 }

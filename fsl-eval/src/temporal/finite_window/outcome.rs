@@ -107,6 +107,8 @@ pub enum WindowVerdict {
     Undefined(UndefinedEvaluation),
     /// The work budget ran out; no truth value (FR-327 "Work").
     Incomplete(Incomplete),
+    /// A semantic family result was incomplete independently of the meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// An aggregate window exceeded `monitor.max_window_values`.
     WindowLimitReached(crate::temporal::window::WindowLimitReached),
     /// An `on each` guard cannot be established at `at`: an incomplete

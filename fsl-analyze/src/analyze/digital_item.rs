@@ -11,14 +11,13 @@
 
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ModelSystem, TimedSubjectRefusal, TimedSystem, DEFAULT_MAX_CLOCKS,
 };
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    settle_model_check, CertificateRequest, DeclineCode, ModelCheckItem, NotDigitisable,
-    ProofRefusalCause, ReplayTargetMembers, RequestTargetWire, TimedReplay,
+    settle_model_check, CertificateRequest, DeclineCode, NotDigitisable, ProofRefusalCause,
+    ReplayTargetMembers, RequestTargetWire, TimedReplay,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
@@ -40,6 +39,7 @@ use crate::model_check::manifest as en1;
 /// FR-243's digital-clock item for the authored clause at `key` over the
 /// timed subject of `package`, or `None` when the package holds no such
 /// clause or no timed model.
+#[implements("FR-1051-AC-4")]
 pub(super) fn digital_clause_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -57,7 +57,13 @@ pub(super) fn digital_clause_item<'a>(
         .find(|node| node.identity() == *key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
     clause_name(node).ok()?;
-    let (binding, form, input) = (binding.clone(), form.clone(), analysis.model.clone());
+    let (binding, form, input, invocation) = (
+        binding.clone(),
+        form.clone(),
+        analysis.model.clone(),
+        analysis.invocation.clone(),
+    );
+    let output_claim = key.clone();
     Some(
         AnalyzeItem::new(
             index,
@@ -118,19 +124,20 @@ pub(super) fn digital_clause_item<'a>(
                         digital: true,
                     }),
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 };
                 // The closure checker reads no digital-clock product: the
                 // proof settles `uncertified` with no certificate (FR-625).
+                let Some(subject) =
+                    super::checked_subject(&simulation(), form.proof_bounds.clone())
+                else {
+                    return EngineReport::Refused(Refusal::Failed(BROKEN));
+                };
+                let claim = fsl_replay::node_occurrence(node);
                 let certificate = CertificateRequest {
                     temporal_clock_selections: &[],
-                    subject: ModelSubject {
-                        simulation: simulation(),
-                        proof_bounds: form.proof_bounds.clone(),
-                    },
-                    item: ModelCheckItem::Clause {
-                        clause: node.clause(),
-                        letters: &letters,
-                    },
+                    subject,
+                    item: fsl_replay::CheckItem::Clause { claim: &claim },
                     smt_encoding: form.smt_encoding.unwrap_or_default(),
                 };
                 let record = settle_model_check(
@@ -156,12 +163,25 @@ pub(super) fn digital_clause_item<'a>(
                         )
                     },
                 );
+                let record = match record {
+                    Ok(record) => record,
+                    Err(stop) => {
+                        return EngineReport::Refused(super::items::native_construction(stop))
+                    }
+                };
                 let over = record
                     .counterexample
                     .as_ref()
                     .and_then(|found| found.over_binding.as_ref())
                     .and_then(|instance| letters.instance_reference(instance));
-                EngineReport::Clause(Box::new(record), over, outcome.non_zeno)
+                super::reference_output::clause(
+                    &system,
+                    Box::new(record),
+                    over,
+                    outcome.non_zeno,
+                    Some(&output_claim),
+                    cancel,
+                )
             },
         )
         .claimed(key.clone()),

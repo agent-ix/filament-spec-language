@@ -10,7 +10,8 @@ use serde_json::value::RawValue;
 use serde_json::Value;
 
 use super::wire::{
-    CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome, Stage,
+    present, CallLocation, Category, DeclarationKeyWire, Disposition, DocumentRefWire, Outcome,
+    Stage,
 };
 use super::{NativeRunReadError, NativeRunResultError};
 use crate::limits::AccountingLimits;
@@ -31,8 +32,10 @@ use fsl_eval::temporal::TemporalOutcome;
 use ix_trace_rs::implements;
 
 mod model_read;
+mod native_owned;
 use crate::shared_wire::StateLocus;
-pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead};
+pub use model_read::{ModelBindingRead, ModelStepRead, ModelTransitionRead, StepTag};
+pub(super) use native_owned::decode_native;
 
 /// The largest integer RFC 8785 serializes exactly (FSpec's `Count` bound).
 const MAX_COUNT: u64 = 9_007_199_254_740_991;
@@ -56,7 +59,7 @@ const RETAINED_IDENTITIES_SETTING: &str = "monitor.retained_identities";
 
 /// The undefined cause an FR-100 `reason` names: a kernel reason, or a
 /// family reason with the empty payload (the outcome carries no `fields`).
-fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
+pub(crate) fn undefined_cause(reason: &str) -> Option<TemporalUndefinedCause> {
     use filament_exact::Undefined;
     use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
     let kernel = [
@@ -125,6 +128,15 @@ pub(crate) enum TemporalWire {
         constraint: Box<RawValue>,
     },
     Incomplete,
+    /// A family semantic-incomplete cause, distinct from meter exhaustion.
+    FamilyIncomplete {
+        code: String,
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_index: Option<usize>,
+    },
     ActivationIncomplete {
         position: u64,
         guard: CallLocation,
@@ -278,6 +290,12 @@ pub(crate) fn replay_outcome_wire(outcome: &TemporalOutcome) -> Result<Value, Ca
             }
         }
         TemporalOutcome::Incomplete(_) => TemporalWire::Incomplete,
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalWire::FamilyIncomplete {
+            code: cause.code.clone(),
+            cause: cause.cause.clone(),
+            fields: cause.fields.clone(),
+            occurrence_index: cause.occurrence_index,
+        },
         TemporalOutcome::WindowLimitReached(reached) => TemporalWire::WindowLimitReached {
             limit: MAX_WINDOW_VALUES,
             value: reached.limit.to_string(),
@@ -407,6 +425,7 @@ fn dimension(value: ContradictedDimension) -> &'static str {
 }
 
 /// The `variant` spelling and payload of a trace refusal other than `Fault`.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
     let wire = |variant| TemporalWire::TraceRefused {
         variant,
@@ -466,7 +485,9 @@ fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
         TemporalTraceRefusal::SameStampOrderUnavailable { position } => {
             positioned("same-stamp-order-unavailable", *position)
         }
-        TemporalTraceRefusal::Fault(_) => return None,
+        TemporalTraceRefusal::NativeConstruction(_)
+        | TemporalTraceRefusal::Encoding(_)
+        | TemporalTraceRefusal::Fault(_) => return None,
     })
 }
 
@@ -607,6 +628,7 @@ pub(super) fn item_counterexample(
         | TemporalVerdict::Indeterminate { .. }
         | TemporalVerdict::MissingFairnessPremise { .. }
         | TemporalVerdict::Incomplete(_)
+        | TemporalVerdict::FamilyIncomplete(_)
         | TemporalVerdict::Cancelled(_)
         | TemporalVerdict::ActivationIncomplete { .. }
         | TemporalVerdict::WindowLimitReached { .. }
@@ -618,6 +640,7 @@ pub(super) fn item_counterexample(
 }
 
 /// The `temporal` member and `outcome` of a verdict's table row.
+#[implements("FR-090-AC-27")]
 pub(super) fn verdict_wire(
     verdict: &TemporalVerdict,
     counterexample: Option<&crate::ClauseRunCounterexample>,
@@ -688,6 +711,15 @@ pub(super) fn verdict_wire(
         TemporalVerdict::Incomplete(incomplete) => {
             (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
         }
+        TemporalVerdict::FamilyIncomplete(cause) => (
+            TemporalWire::FamilyIncomplete {
+                code: cause.code.clone(),
+                cause: cause.cause.clone(),
+                fields: cause.fields.clone(),
+                occurrence_index: cause.occurrence_index,
+            },
+            None,
+        ),
         // FR-853: a cancelled open clause is FSpec FR-352's `incomplete`
         // row; no limit ran out, so its outcome names none.
         TemporalVerdict::Cancelled(_) => (TemporalWire::Incomplete, None),
@@ -742,7 +774,7 @@ pub(super) fn verdict_wire(
 }
 
 /// The `temporal` member and `outcome` of a trace refusal, or `None` for a
-/// `Fault`, which is written as an internal failure.
+/// fault or encoding failure, which the disposition writer handles directly.
 pub(super) fn refusal_wire(refusal: &TemporalTraceRefusal) -> Option<(TemporalWire, Outcome)> {
     let wire = trace_variant(refusal)?;
     let code = refusal.catalog_code();
@@ -831,6 +863,19 @@ pub enum TemporalRecord {
     },
     /// The work budget ran out.
     Incomplete {},
+    /// A family semantic-incomplete result, separate from meter exhaustion.
+    FamilyIncomplete {
+        /// The family catalog code.
+        code: String,
+        /// The cause assigned to `code`.
+        cause: String,
+        /// Catalog-defined cause fields.
+        #[serde(default, deserialize_with = "present")]
+        fields: Option<BTreeMap<String, String>>,
+        /// The original source occurrence, when the cause identifies one.
+        #[serde(default, deserialize_with = "present")]
+        occurrence_index: Option<usize>,
+    },
     /// An `on each` guard could not be established.
     ActivationIncomplete {
         /// The guard's trace position.
@@ -1070,9 +1115,10 @@ impl TemporalRecord {
     /// `None` for `progress-contradicted` and `trace-refused` (see
     /// [`Self::contradiction`] and [`Self::trace_refusal`]) and for
     /// `condition-refused`, whose outcome carries the refusal record, and
-    /// `incomplete`, whose FR-100 outcome carries the limit kind only, not
-    /// the budget's counters. A family undefined cause restores with an
-    /// empty `fields`: the outcome carries its reason only.
+    /// incomplete rows, which preserve their details in the typed row and
+    /// outcome members rather than a `TemporalVerdict`. A family undefined
+    /// cause restores with empty `fields`: the outcome carries its reason only.
+    #[implements("FR-090-AC-27")]
     #[ix_trace_rs::string_edge]
     pub fn verdict(&self) -> Option<TemporalVerdict> {
         Some(match self {
@@ -1115,6 +1161,19 @@ impl TemporalRecord {
                     constraint: constraint.typed(),
                 }
             }
+            Self::FamilyIncomplete {
+                code,
+                cause,
+                fields,
+                occurrence_index,
+            } => TemporalVerdict::FamilyIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: code.clone(),
+                    cause: cause.clone(),
+                    fields: fields.clone(),
+                    occurrence_index: *occurrence_index,
+                },
+            ),
             Self::ActivationIncomplete { position, guard } => {
                 TemporalVerdict::ActivationIncomplete {
                     at: *position,
@@ -1165,6 +1224,7 @@ impl TemporalRecord {
     }
 
     /// The row's `kind` spelling.
+    #[implements("FR-090-AC-27")]
     pub fn kind(&self) -> &'static str {
         match self {
             Self::Inactive {} => "inactive",
@@ -1178,6 +1238,7 @@ impl TemporalRecord {
             Self::Indeterminate { .. } => "indeterminate",
             Self::MissingFairnessPremise { .. } => "missing-fairness-premise",
             Self::Incomplete {} => "incomplete",
+            Self::FamilyIncomplete { .. } => "family-incomplete",
             Self::ActivationIncomplete { .. } => "activation-incomplete",
             Self::WindowLimitReached { .. } => "window-limit-reached",
             Self::ProgressLimitReached { .. } => "progress-limit-reached",
@@ -1284,7 +1345,7 @@ pub struct FairnessOperationRead {
 }
 
 /// FR-201's recursive effective identity as read.
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 #[allow(
     dead_code,
@@ -1539,9 +1600,19 @@ impl<'de> Deserialize<'de> for StepRead {
                 sample: step.sample,
             })
         } else {
-            serde_path_to_error::deserialize(value)
-                .map(Self::Model)
-                .map_err(serde::de::Error::custom)
+            let step: ModelStepRead =
+                serde_path_to_error::deserialize(value).map_err(serde::de::Error::custom)?;
+            // A temporal result step is a source transition or a terminal
+            // stutter; graph steps and task transitions are not its arm.
+            if step.kind.is_some()
+                || step.delay.is_some()
+                || matches!(step.transition, ModelTransitionRead::Task(_))
+            {
+                return Err(serde::de::Error::custom(
+                    "a temporal model step has transition and post_state only",
+                ));
+            }
+            Ok(Self::Model(step))
         }
     }
 }
@@ -1868,6 +1939,7 @@ struct Row {
 
 /// Check a disposition carrying `temporal` against its FR-267 row, and the
 /// document's basis and witness presence.
+#[implements("FR-090-AC-27")]
 pub(super) fn validate_temporal(
     value: &Disposition,
     temporal: &TemporalRecord,
@@ -2030,6 +2102,16 @@ pub(super) fn validate_temporal(
             incomplete(false)?;
             unavailable(Category::Incomplete)
         }
+        TemporalRecord::FamilyIncomplete { code, .. } => {
+            if super::catalog_category(code) != Some(Category::Incomplete.as_str()) {
+                return Err(invalid(
+                    "disposition.temporal.code",
+                    "family-incomplete code must have the incomplete category",
+                ));
+            }
+            no_outcome()?;
+            unavailable(Category::Incomplete)
+        }
         TemporalRecord::ActivationIncomplete { .. } => {
             no_outcome()?;
             unavailable(Category::Incomplete)
@@ -2182,5 +2264,65 @@ pub(super) fn refuse_temporal_only_outcome(
             "max_window_values is read in the window-limit-reached row only",
         )),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod family_incomplete_reader_tests {
+    use super::decode;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn temporal_reader_preserves_family_incomplete_snapshot() {
+        let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "missing-required-valuation".to_owned(),
+            fields: Some(std::collections::BTreeMap::from([(
+                "index".to_owned(),
+                "2".to_owned(),
+            )])),
+            occurrence_index: Some(2),
+        };
+        let (wire, outcome) = super::verdict_wire(
+            &crate::spine::TemporalVerdict::FamilyIncomplete(cause.clone()),
+            None,
+        )
+        .expect("the temporal writer emits the family-incomplete row");
+        assert!(outcome.is_none(), "family incomplete has no meter outcome");
+        let decoded = decode(&serde_json::to_value(wire).expect("serializes the wire row"))
+            .expect("the strict temporal reader accepts its family-incomplete writer row");
+
+        assert!(matches!(
+            &decoded,
+            super::TemporalRecord::FamilyIncomplete {
+                code,
+                cause,
+                fields: Some(fields),
+                occurrence_index: Some(2),
+            } if code == "unavailable_observation"
+                && cause == "missing-required-valuation"
+                && fields.get("index").map(String::as_str) == Some("2")
+        ));
+        assert_eq!(decoded.kind(), "family-incomplete");
+        assert!(matches!(
+            decoded.verdict(),
+            Some(crate::spine::TemporalVerdict::FamilyIncomplete(actual))
+            if actual.code == cause.code
+                    && actual.cause == cause.cause
+                    && actual.fields == cause.fields
+                    && actual.occurrence_index == cause.occurrence_index
+        ));
+        let disposition = super::super::wire::Disposition::new(
+            crate::ClauseRunStage::Evaluate,
+            super::Category::Incomplete,
+        );
+        super::validate_temporal(
+            &disposition,
+            &decoded,
+            &crate::proof_result::SettlementBasis::Unavailable,
+            false,
+        )
+        .expect("the native reader validates family incomplete as unavailable");
     }
 }

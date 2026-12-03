@@ -16,7 +16,7 @@ use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
 use fsl_package::verification_plan::{
-    emit_verification_plans, VerificationPlan, VerificationPlanRefusal,
+    emit_verification_plans, write_verification_plan, VerificationPlan, VerificationPlanRefusal,
 };
 use fsl_semantics::model::observation::DocumentProvision;
 use ix_trace_rs::implements;
@@ -86,6 +86,7 @@ fn refuse(code: Code, pointer: &str, cause: &'static str, reason: impl Into<Stri
 ///
 /// A refusal at the member's pointer, or the compile's refusal.
 #[implements("FR-480-AC-2", "FR-1038-AC-2", "FR-1052-AC-17", "FSpec-FR-824-AC-2")]
+#[implements("FR-621-AC-31")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -179,13 +180,15 @@ pub(super) fn run_bytes(
     let sources = std::slice::from_ref(&source);
     let result = check_sources(
         &compile,
+        None,
         &mut intake,
         sources,
         false,
         overrides.spine_limits(),
         integer_division,
         None,
-        |intake, checked, _, _, packages, units, _, _, _, _, _| {
+        super::SourceClockSelections::Available,
+        |intake, checked, selections, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
             let plans = emit_verification_plans(package).map_err(|refusal| {
                 RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
@@ -195,7 +198,8 @@ pub(super) fn run_bytes(
                 .as_deref()
                 .and_then(|name| non_plan_declaration_form(package.graph(), name));
             let plan = select(&plans, plan_request.plan.as_deref(), non_plan_form)?;
-            let mut provision = SourceProvision::default();
+            let mut provision =
+                SourceProvision::default().with_temporal_selections(selections.to_vec());
             for unit in std::iter::once(&source).chain(units) {
                 provision.insert(
                     unit.source().reference(),
@@ -396,7 +400,15 @@ pub(super) fn run_bytes(
                 package: package.graph().package_name().to_owned(),
                 plan: plan.plan.name.clone(),
                 document: if plan_request.emit {
-                    Some(serde_json::to_value(plan)?)
+                    Some(
+                        crate::unique_json::read(&write_verification_plan(plan)?)
+                            .map_err(|message| {
+                                RunCause::Output(serde_json::Error::io(std::io::Error::other(
+                                    message,
+                                )))
+                            })?
+                            .into_inner(),
+                    )
                 } else {
                     None
                 },

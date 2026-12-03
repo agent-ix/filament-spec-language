@@ -27,6 +27,7 @@ use serde_json::Value as Json;
 
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::state::{ModelState, StateField, StateModel};
+use fsl_semantics::source::PlaceStep;
 use fsl_semantics::source::{EnumBinding, VariantTypeDeclaration};
 use ix_trace_rs::implements;
 
@@ -53,6 +54,8 @@ pub(crate) enum Enc {
     Shared(Arc<SharedEnc>),
     /// A declaration's identity text ([`declaration_text`]) as a string.
     Declaration(DeclarationKey),
+    /// A canonical JSON value carried by an admitted transition identity.
+    Json(Json),
     /// FR-181's `map`, `{"type":"map","entries":[{"key":..,"value":..}, ...]}`,
     /// its entries in any order: they are written ascending by the key's
     /// RFC 8785 bytes, entries with equal key bytes in the order held.
@@ -120,6 +123,7 @@ impl Encode for Enc {
                 Self::Null => writer.null()?,
                 Self::Bool(value) => writer.bool(*value)?,
                 Self::Str(value) => writer.string(value)?,
+                Self::Json(value) => value.encode_into(writer)?,
                 Self::Array(items) => {
                     events.push(Step::BeginArray);
                     events.extend(items.iter().map(Step::Value));
@@ -215,6 +219,15 @@ fn take_children(value: &mut Enc, pending: &mut Vec<Enc>) {
                 pending.push(std::mem::replace(&mut shared.value, Enc::Null));
             }
         }
+        Enc::Json(value) => match value {
+            Json::Array(items) => {
+                pending.extend(std::mem::take(items).into_iter().map(Enc::Json));
+            }
+            Json::Object(members) => {
+                pending.extend(std::mem::take(members).into_values().map(Enc::Json));
+            }
+            Json::Null | Json::Bool(_) | Json::Number(_) | Json::String(_) => {}
+        },
         Enc::Null
         | Enc::Bool(_)
         | Enc::Str(_)
@@ -250,6 +263,7 @@ impl Clone for Enc {
                     Self::Effective(id) => built.push(Self::Effective(id.clone())),
                     Self::Shared(shared) => built.push(Self::Shared(Arc::clone(shared))),
                     Self::Declaration(key) => built.push(Self::Declaration(key.clone())),
+                    Self::Json(value) => built.push(Self::Json(value.clone())),
                     Self::Unencodable(what) => built.push(Self::Unencodable(what)),
                     Self::Array(items) => {
                         steps.push(CloneStep::Build(value));
@@ -301,6 +315,7 @@ impl Clone for Enc {
                     | Self::Effective(_)
                     | Self::Shared(_)
                     | Self::Declaration(_)
+                    | Self::Json(_)
                     | Self::Unencodable(_) => {}
                 },
             }
@@ -334,8 +349,9 @@ impl Enc {
             Self::Object(_) => 6,
             Self::Shared(_) => 7,
             Self::Declaration(_) => 8,
-            Self::Map(_) => 9,
-            Self::Unencodable(_) => 10,
+            Self::Json(_) => 9,
+            Self::Map(_) => 10,
+            Self::Unencodable(_) => 11,
         }
     }
 
@@ -351,6 +367,9 @@ impl Enc {
             (Self::Node(left), Self::Node(right)) => return left.cmp(right),
             (Self::Effective(left), Self::Effective(right)) => return left.cmp(right),
             (Self::Declaration(left), Self::Declaration(right)) => return left.cmp(right),
+            (Self::Json(left), Self::Json(right)) => {
+                return left.to_string().cmp(&right.to_string());
+            }
             (Self::Unencodable(left), Self::Unencodable(right)) => return left.cmp(right),
             (Self::Array(left), Self::Array(right)) => {
                 ordered.extend(left.iter().zip(right).map(|(l, r)| CompareStep::Pair(l, r)));
@@ -459,6 +478,7 @@ impl fmt::Debug for Enc {
                 Self::Node(key) => write!(out, "Node({key:?})")?,
                 Self::Effective(id) => write!(out, "Effective({id:?})")?,
                 Self::Declaration(key) => write!(out, "Declaration({key:?})")?,
+                Self::Json(value) => write!(out, "Json({value})")?,
                 Self::Unencodable(what) => write!(out, "Unencodable({what:?})")?,
                 Self::Array(items) => {
                     ordered.push(DebugStep::Text("Array(["));
@@ -871,6 +891,7 @@ impl Canonicalizer {
                         }
                     },
                     Enc::Unencodable(_) => return None,
+                    Enc::Json(_) => return None,
                 },
             }
             tasks.extend(ordered.into_iter().rev());
@@ -1075,6 +1096,19 @@ pub(crate) fn reference_enc(reference: &ObjectReference) -> Enc {
     projection::reference(reference)
 }
 
+pub(super) fn clock_place_enc(
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Enc {
+    projection::clock_place(object, field, path, slots)
+}
+
+pub(super) fn clock_place_step_enc(step: &PlaceStep, slot: Option<usize>) -> Enc {
+    projection::clock_place_step(step, slot)
+}
+
 /// FR-181's reference triple as RFC 8785 text: the encoding FR-196 names for
 /// the `binding` member of a probability product key.
 ///
@@ -1096,6 +1130,14 @@ pub fn encode_reference<S: Sink + ?Sized>(
     writer: &mut Writer<'_, S>,
 ) -> Result<(), Error> {
     projection::write_reference(reference, writer)
+}
+
+/// Write the existing declaration record directly through the caller's writer.
+pub(crate) fn encode_declaration<S: Sink + ?Sized>(
+    key: &DeclarationKey,
+    writer: &mut Writer<'_, S>,
+) -> Result<(), Error> {
+    projection::write_declaration(writer, DeclarationRecord::of_key(key))
 }
 
 /// The UnitId text: the RFC 8785 text of its structural identity record.
@@ -1333,7 +1375,7 @@ fn population_name(population: &DeclarationKey) -> Enc {
 
 impl<'t> Typing<'t> {
     /// No declarations: a record, tuple or enum value has no form.
-    fn none() -> Self {
+    pub(super) fn none() -> Self {
         Self {
             types: None,
             variants: &[],

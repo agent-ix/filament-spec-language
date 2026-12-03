@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 
+use super::use_budget::UseEmissionBudget;
 use filament_contract_model::CheckedNodePathSegment as Segment;
 use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
 use filament_exact::Rational;
@@ -386,12 +387,15 @@ pub fn emit_monitor_plan_over(
 }
 
 /// Write the plan root and entries onto the admitted package `base`.
+#[implements("FSpec-FR-322-AC-308", "FSpec-FR-322-AC-309")]
 fn emit_monitor_plan(
     base: &CheckedPackageV2,
     retained: &Emission,
     plan: &MonitorPlanWire<'_>,
     limits: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
+    let cancel = filament_exact::Cancel::new();
+    let mut use_budget = UseEmissionBudget::new(limits, &cancel);
     let ids = &StructuralIds::default();
     let mut probe = super::NoopEmitProbe;
     let mut nodes = base.resolved_graph().nodes.clone();
@@ -400,7 +404,7 @@ fn emit_monitor_plan(
     // The inspection map is read from the structural form, before the
     // graph goes to wire form for the edits. The clause is selected in that
     // form too, by its own identity.
-    let inspection = super::inspection_source_map(ids, &source_map)?;
+    let inspection = super::inspection_source_map(ids, &source_map, None, None, &mut use_budget)?;
     let clause_id = fsl_semantics::check::wire_id::structural_id(plan.clause);
     let mut clauses = nodes
         .iter()
@@ -416,13 +420,17 @@ fn emit_monitor_plan(
         });
     }
     write_index_segments(
-        ids,
-        &mut nodes,
-        &mut source_map,
-        &mut [],
-        &mut [],
-        &ForeignNodes::default(),
+        super::IndexSegmentInput {
+            ids,
+            nodes: &mut nodes,
+            source_map: &mut source_map,
+            step_rows: &mut [],
+            schedulability_rows: &mut [],
+            interned_aliases: &std::collections::HashMap::new(),
+            foreign: &ForeignNodes::default(),
+        },
         &mut probe,
+        None,
     )?;
     // The generated nodes belong to the package being compiled, which the
     // selected clause is a node of (a domain package's nodes may come first).
@@ -546,10 +554,12 @@ fn emit_monitor_plan(
         None => {
             let id = CheckedNodeId {
                 package: package.as_str().into(),
-                path: vec![
-                    Segment::Name("scalar_type".into()),
-                    Segment::Name("rational".into()),
-                ],
+                path: fsl_semantics::check::node_path::builtin_scalar_names(
+                    fsl_semantics::check::BuiltinScalar::Rational,
+                )
+                .into_iter()
+                .map(|name| Segment::Name(name.into()))
+                .collect(),
                 ordinal: 0,
             };
             source_map.push(CheckedSourceMapEntry {
@@ -739,10 +749,13 @@ fn emit_monitor_plan(
         base,
         retained,
         &all_changes,
-        nodes,
-        source_map,
-        inspection,
+        PlanGraph {
+            nodes,
+            source_map,
+            inspection_source_map: inspection,
+        },
         limits,
+        &mut use_budget,
     )
 }
 
@@ -1363,16 +1376,27 @@ thread_local! {
         const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The rewritten graph and both source-map views passed to the final writer.
+pub(super) struct PlanGraph {
+    pub nodes: Vec<CheckedSemanticNodeV2>,
+    pub source_map: Vec<CheckedSourceMapEntry>,
+    pub inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+}
+
 #[implements("FSpec-FR-322-AC-309")]
 pub(super) fn finish(
     base: &CheckedPackageV2,
     retained: &Emission,
     changes: &[(CheckedNodeId, CheckedNodeId)],
-    mut nodes: Vec<CheckedSemanticNodeV2>,
-    mut source_map: Vec<CheckedSourceMapEntry>,
-    inspection_source_map: fsl_foundation::source::provenance::PackageSourceMap,
+    graph: PlanGraph,
     limits: crate::checked::EmitLimits,
+    use_budget: &mut UseEmissionBudget<'_>,
 ) -> Result<Emission, EmitRefusal> {
+    let PlanGraph {
+        mut nodes,
+        mut source_map,
+        inspection_source_map,
+    } = graph;
     let lock = base.lock().clone();
     super::order_dependencies(&mut nodes, invariant)?;
     let (requirement_rows, path_condition_frames, renumbered, synthetics) =
@@ -1396,16 +1420,18 @@ pub(super) fn finish(
         .collect::<Vec<_>>()
     });
     let rekey = Rekey(changes);
-    let mut checked_term_data = base.checked_term_data().cloned();
+    let mut checked_term_data = base
+        .checked_term_data()
+        .map(|data| use_budget.copy_term_data(data))
+        .transpose()?;
     if let Some(data) = &mut checked_term_data {
-        for (old, new) in changes {
-            super::replace_term_data_node(data, old, new);
-        }
-        super::value_validity_requirements::ordinals::relabel_term_data(
+        super::replace_term_data_node(data, changes, Some(&mut *use_budget))?;
+        super::value_validity_requirements::ordinals::relabel_term_data_with_budget(
             &renumbered,
             &synthetics,
             data,
-        );
+            use_budget,
+        )?;
     }
     let operation_bodies = base.operation_body_rows().map(|rows| {
         let mut rows = rows.to_vec();
@@ -1619,10 +1645,13 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
+            &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the actual final writer emits rekeyed scalar functions");
         let final_package = match read_checked_package(
@@ -1755,10 +1784,13 @@ mod tests {
             &base,
             &retained,
             &changes,
-            nodes,
-            source_map,
-            (*retained.source_map).clone(),
+            PlanGraph {
+                nodes,
+                source_map,
+                inspection_source_map: (*retained.source_map).clone(),
+            },
             limits,
+            &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the final writer emits rekeyed scalar functions");
         let final_package = match read_checked_package(
@@ -2268,7 +2300,7 @@ mod stack_safety {
 
     /// A member under 100,000 nested arrays and objects is renamed on a
     /// 512 KiB stack. `serde_json::Value` drops recursively, so the test
-    /// leaks the document.
+    /// discards the document from a heap stack.
     #[test]
     fn rename_member_names_walks_a_deep_document_on_a_small_stack() {
         on_small_stack(|| {
@@ -2285,7 +2317,7 @@ mod stack_safety {
                 &[json!("A")],
                 &[("old", "new")]
             ));
-            std::mem::forget(value);
+            fsl_foundation::node_wire::discard_node_json(value);
         });
     }
 }

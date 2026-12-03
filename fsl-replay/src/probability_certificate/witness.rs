@@ -40,6 +40,10 @@ pub struct ProbabilityWitnessStep {
     pub post: ModelSimState,
     /// The complete canonical post-product key.
     pub post_key: ProbabilityProductKey,
+    /// The complete post-state key selected by the scheduler after a draw
+    /// with multiple successors. The checker uses this key to validate the
+    /// selected resolution independently of the model-state payload.
+    pub resolved: Option<ProbabilityProductKey>,
     /// Exact time elapsed in the subject's declared time unit. Delay actions
     /// carry their positive duration; non-delay actions carry zero.
     pub elapsed: Rational,
@@ -462,6 +466,12 @@ pub enum ProbabilityWitnessError {
     },
 }
 
+impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+    }
+}
+
 impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     fn from(value: ExactProbabilityGraphError) -> Self {
         Self::Graph(value)
@@ -528,7 +538,7 @@ pub(in crate::probability_certificate) fn replay_witness_owned(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-202-AC-47", "FR-203-AC-32", "FR-204-AC-1", "FR-204-AC-5")]
 #[implements("FR-1042-AC-11", "FR-202-AC-3")]
-#[implements("FR-877-AC-14", "FR-877-AC-18")]
+#[implements("FR-877-AC-14", "FR-877-AC-18", "FR-875-AC-11")]
 fn replay_probabilistic_witness_impl(
     probabilistic: &fsl_semantics::check::CheckedProbabilisticModel,
     system: &ModelSystem<'_>,
@@ -547,8 +557,12 @@ fn replay_probabilistic_witness_impl(
         ExactProbabilityGraphError::ClaimNotBound => ProbabilityWitnessError::Refused,
         _ => ProbabilityWitnessError::Graph(error),
     })?;
-    // An `on each` instance has its own replay entry.
-    if witness.instance.is_some() {
+    // An `on each` bounded timed Steps claim is replayed by the window
+    // checker, which independently rebuilds its per-instance product.
+    if witness.instance.is_some()
+        && !(super::document::is_timed_witness_claim(system, claim)
+            && super::document::is_window_claim(claim))
+    {
         return Err(ProbabilityWitnessError::Refused);
     }
     if witness.subsystem.is_some() {
@@ -619,11 +633,18 @@ fn replay_probabilistic_witness_impl(
     ) {
         return Err(ExactProbabilityGraphError::UnsupportedClaimForm.into());
     }
-    let binding = claim_binding(system, claim)?;
-    let reference = binding.as_ref().map(|binding| &binding.reference);
-    if reference != witness.binding.as_ref() {
-        return Err(ProbabilityWitnessError::Refused);
-    }
+    let bindings = claim_bindings(system, claim)?;
+    let reference = match witness.binding.as_ref() {
+        Some(reference)
+            if bindings
+                .iter()
+                .any(|binding| &binding.reference == reference) =>
+        {
+            Some(reference)
+        }
+        None if bindings.is_empty() => None,
+        _ => return Err(ProbabilityWitnessError::Refused),
+    };
     let mut model_states = BTreeMap::new();
     let graph_storage = std::cell::RefCell::new(0u64);
     let mut meter = work
@@ -704,10 +725,18 @@ fn replay_probabilistic_witness_impl(
     if !fair_unbounded_eventual {
         topological_order(&graph, cancel)?;
     }
-    let initials = system.initial();
-    let [initial] = initials.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
-    };
+    let initials = system.try_initial()?;
+    if initials.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState.into());
+    }
+    let mut initial = None;
+    for candidate in &initials {
+        if key_of(system, reference, candidate, limits, cancel)? == witness.initial_key {
+            initial = Some(candidate);
+            break;
+        }
+    }
+    let initial = initial.ok_or(ProbabilityWitnessError::Refused)?;
     if key_of(system, reference, initial, limits, cancel)? != witness.initial_key
         || key_of(system, reference, &witness.initial, limits, cancel)? != witness.initial_key
         || initial.anchor() != witness.initial.anchor()
@@ -1101,7 +1130,7 @@ mod fair_component_tests {
         ]
     }
 
-    #[trace("TC-364", "FR-413-AC-5", "FR-202-AC-3")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5", "FR-202-AC-3")]
     #[test]
     fn an_unfair_nontrivial_bottom_component_is_not_fair() {
         let nodes = a_loop_ignoring_b();
@@ -1125,7 +1154,7 @@ mod fair_component_tests {
         ));
     }
 
-    #[trace("TC-364", "FR-413-AC-5", "FR-200-AC-4")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5", "FR-200-AC-4")]
     #[test]
     fn a_component_that_takes_the_operation_or_cannot_enable_it_is_fair() {
         let nodes = a_loop_ignoring_b();
@@ -1163,7 +1192,7 @@ mod fair_component_tests {
         ));
     }
 
-    #[trace("TC-364", "FR-413-AC-5")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
     #[test]
     fn a_component_with_an_exit_is_not_bottom_and_is_not_checked() {
         let mut nodes = a_loop_ignoring_b();
@@ -1176,7 +1205,7 @@ mod fair_component_tests {
         ));
     }
 
-    #[trace("TC-364", "FR-413-AC-5")]
+    #[trace("FSpec-TC-364", "FSpec-FR-413-AC-5")]
     #[test]
     fn each_granularity_checks_every_enabled_identity() {
         // Identity 2 of `b` is taken, identity 3 of `b` is enabled and never taken.

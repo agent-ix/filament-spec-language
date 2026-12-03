@@ -150,6 +150,7 @@ fn a_model_unit_for_another_identity_is_refused_wrong_model_selection() {
 
 #[trace("FR-710-AC-6", "TC-2998")]
 #[trace("FR-710-AC-1", "TC-1942")]
+#[trace("FSpec-FR-154-AC-54")]
 #[test]
 fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -250,11 +251,12 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
             .find(|clause| clause["clauseId"] == name)
             .unwrap_or_else(|| panic!("missing {name} clause"))
     };
-    assert_eq!(clause("CanPay")["language"], "quire");
+    assert_eq!(clause("CanPay")["language"], "filament");
     assert_eq!(clause("CanPay")["text"], "self.total > 0");
-    assert_eq!(clause("Paid")["language"], "quire");
+    assert_eq!(clause("Paid")["language"], "filament");
     assert_eq!(clause("Paid")["text"], "self.total = pre(self.total) - 1");
     assert_eq!(clause("Nonnegative")["text"], "self.total >= 0");
+    assert_eq!(clause("Nonnegative")["language"], "filament");
     let populations = document["populations"].as_array().unwrap();
     assert_eq!(populations.len(), 1);
     assert_eq!(populations[0]["identity"], "ix://example/shop/orders");
@@ -534,6 +536,47 @@ object Node { }
     let second_name = source.rfind("Node").expect("second declaration name");
     assert_eq!(span.start, second_name);
     assert_eq!(span.end, second_name + "Node".len());
+}
+
+#[trace("FR-710-AC-4", "TC-1943")]
+#[test]
+fn duplicate_process_steps_refuse_at_the_second_name() {
+    let source = r#"language "ix:native" edition "1-draft";
+domain "example/processes";
+process Flow {
+  step Start: begin;
+  step Start: begin;
+}
+"#;
+    let parsed = fsl_forms::cst::parse(
+        &fsl_cst::ParserContext::new(),
+        fsl_foundation::SourceIdentity::new("test", "duplicate-process-step"),
+        "duplicate-step.fsl",
+        source.as_bytes(),
+        fsl_forms::cst::Limits::default(),
+    )
+    .expect("the duplicate-step source parses");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+
+    let diagnostics = fsl_semantics::model::intake::compile_model_unit_with_causes(
+        &parsed,
+        ModelNormalizationLimits::default(),
+    )
+    .expect_err(
+        "the compiler must refuse duplicate process step members before writing a document",
+    );
+    let [diagnostic] = diagnostics.as_slice() else {
+        panic!("one located refusal: {diagnostics:?}");
+    };
+    assert_eq!(
+        diagnostic.code,
+        fsl_forms::cst::CompleteCode::AmbiguousDeclaration
+    );
+    assert_eq!(diagnostic.cause().as_str(), "ambiguous-name");
+    let span = diagnostic.byte_span().expect("located refusal");
+    let second_name = source.rfind("Start").expect("second step name");
+    assert_eq!(span.start, second_name);
+    assert_eq!(span.end, second_name + "Start".len());
 }
 
 #[trace("FR-710-AC-4", "TC-1943")]

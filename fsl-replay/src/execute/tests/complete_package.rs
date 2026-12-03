@@ -5,7 +5,10 @@ use super::*;
 use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
 
 fn emitted() -> fsl_package::Emission {
-    let compiled = spine(&proved(), &BTreeMap::new());
+    let compiled = spine(
+        &proved(),
+        &fsl_semantics::model::intake::PackageInput::new(),
+    );
     fsl_package::emit_checked(&compiled.package, fsl_package::EmitLimits::fixture())
         .expect("genuine checked source emits")
 }
@@ -17,7 +20,14 @@ fn complete_package_round_trips_and_native_admission_keeps_graph_and_lock() {
     let wire = small(7);
     assert_eq!(wire.package.bytes(), emission.package().bytes());
     let request = ReplayRequest::decode(wire.clone(), ReplayLimits::default()).unwrap();
-    assert_eq!(request.to_wire().package.bytes(), wire.package.bytes());
+    assert_eq!(
+        request
+            .to_wire()
+            .expect("the request has an external replay target")
+            .package
+            .bytes(),
+        wire.package.bytes()
+    );
     let admitted = request
         .package()
         .admit(emission.evidence(), CheckedPackageReadLimits::bounded())
@@ -156,7 +166,13 @@ fn supplied_root_internal_lists_reach_the_semantic_owner_before_native_admission
     );
     // Obtain another genuine compiler failure; request-location composition
     // must retain its entire native value and its relative list locus.
-    let error = replay(request.to_wire(), ReplayLimits::default()).unwrap_err();
+    let error = replay(
+        request
+            .to_wire()
+            .expect("the request has an external replay target"),
+        ReplayLimits::default(),
+    )
+    .unwrap_err();
     let ReplayRefusal::RefinementInternals {
         refusal,
         protocol_results,

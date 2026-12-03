@@ -21,6 +21,7 @@ pub struct ProbabilityUndefinedWitness {
 /// package-identity guard of the free entry is redundant there. The witness
 /// and item pairing guard stays: a witness for another item is a real mixup.
 #[implements(
+    "FR-202-AC-5",
     "FR-202-AC-47",
     "FR-203-AC-33",
     "FR-875-AC-9",
@@ -135,7 +136,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
     let deterministic = super::deterministic_scheduler_rows(&evidence.scheduler)?;
     let scheduler = step::scheduler(&deterministic, limits, &mut meter, &mut storage, cancel)?;
     let mut transition_count = 0;
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -432,6 +433,7 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
         }
         used.insert(key);
         let expected = key_of(system, reference, &step.post, limits, cancel)?;
+        let selected = step.resolved.as_ref().unwrap_or(&expected);
         let (probability, post, ()) = step::replay(
             system,
             &state,
@@ -443,8 +445,51 @@ pub(in crate::probability_certificate) fn replay_undefined_owned(
             &mut transition_count,
             cancel,
             step::ActionRefusal::UnsupportedDraw,
-            |post, _, _, _| {
-                Ok((key_of(system, reference, post, limits, cancel)? == expected).then_some(()))
+            |post, _, _, storage| {
+                let candidate = if let Some(monitor) = monitor.as_ref() {
+                    let monitor_key = if swept {
+                        let Some(control) = control else {
+                            return Err(ProbabilityWitnessError::Refused);
+                        };
+                        let accepted =
+                            match monitor.state(control).map_err(bounded::monitor_error)? {
+                                Verdict::Accept => true,
+                                Verdict::Reject => false,
+                                Verdict::Open { .. } => {
+                                    return Err(ProbabilityWitnessError::Refused);
+                                }
+                            };
+                        monitor
+                            .decision_key(accepted)
+                            .map_err(bounded::monitor_error)?
+                    } else if let Some(control) = control {
+                        monitor.key(control).map_err(bounded::monitor_error)?
+                    } else {
+                        monitor.unread_key().map_err(bounded::monitor_error)?
+                    };
+                    let (raw, _) = system
+                        .state_key(
+                            post,
+                            filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        )
+                        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+                    ProbabilityProductKey::for_formula_state(
+                        reference,
+                        &raw,
+                        &monitor_key,
+                        limits.document,
+                        cancel,
+                    )
+                    .map_err(bounded::document_error)?
+                } else {
+                    key_of(system, reference, post, limits, cancel)?
+                };
+                let matches = if step.resolved.is_some() {
+                    step::same_product_key(selected, &candidate, limits, cancel, storage)?
+                } else {
+                    step::same_model_state(selected, &candidate, limits, storage, cancel)?
+                };
+                Ok(matches.then_some(()))
             },
         )?;
         mass = bounded::arithmetic(

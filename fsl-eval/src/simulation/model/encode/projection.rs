@@ -12,6 +12,7 @@ use filament_exact::{
 };
 use filament_semantic_value::declaration::{CompositeDeclaration, CompositeShape, TypeEnvironment};
 use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObject};
+use fsl_semantics::source::PlaceStep;
 use ix_trace_rs::implements;
 use quire_canonical::{Error, Limits, Sink, Writer};
 
@@ -643,6 +644,81 @@ pub(super) fn value(
 
 pub(super) fn reference(source: &ObjectReference) -> Enc {
     retained(|sink| project_reference(sink, source))
+}
+
+pub(super) fn clock_place(
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Enc {
+    retained(|sink| project_clock_place(sink, object, field, path, slots))
+}
+
+pub(super) fn clock_place_step(step: &PlaceStep, slot: Option<usize>) -> Enc {
+    retained(|sink| project_clock_place_step(sink, step, slot))
+}
+
+/// The original clock selector's one field/path projection, consumed by the
+/// retained legacy sink and the caller-admitted canonical sink alike.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+pub(super) fn project_clock_place<S: ValueSink>(
+    sink: &mut S,
+    object: &ObjectReference,
+    field: &DeclarationKey,
+    path: &[PlaceStep],
+    slots: &[usize],
+) -> Result<(), S::Error> {
+    sink.visit()?;
+    tagged(sink, "clock_place", |sink| {
+        sink.name("object")?;
+        sink.reference(object)?;
+        sink.name("field")?;
+        project_declaration(sink, DeclarationRecord::of_key(field))?;
+        sink.name("path")?;
+        sink.begin_array(ArrayOrder::Retained)?;
+        let mut slots = slots.iter();
+        for step in path {
+            let slot = if matches!(step, PlaceStep::Slot(_)) {
+                slots.next().copied()
+            } else {
+                None
+            };
+            project_clock_place_step(sink, step, slot)?;
+        }
+        sink.end_array()
+    })
+}
+
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+fn project_clock_place_step<S: ValueSink>(
+    sink: &mut S,
+    step: &PlaceStep,
+    slot: Option<usize>,
+) -> Result<(), S::Error> {
+    sink.visit()?;
+    match step {
+        PlaceStep::Field(name) => tagged(sink, "field", |sink| {
+            sink.name("name")?;
+            sink.text(name.as_str())
+        }),
+        PlaceStep::Union(case) => tagged(sink, "union", |sink| {
+            sink.name("case")?;
+            sink.text(case.as_str())
+        }),
+        PlaceStep::Slot(_) => tagged(sink, "slot", |sink| {
+            sink.name("index")?;
+            match slot {
+                Some(index) => match u64::try_from(index) {
+                    Ok(index) => sink.scalar(Scalar::Integer(&Integer::from(index))),
+                    Err(_) => sink.scalar(Scalar::Unencodable("clock selector index")),
+                },
+                // The legacy retained owner writes an empty index when its
+                // internal selector list lacks the required slot.
+                None => sink.text(""),
+            }
+        }),
+    }
 }
 
 pub(super) fn write_reference<S: Sink + ?Sized>(
@@ -1413,6 +1489,9 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 None => sink.scalar(Scalar::Unencodable("an undeclared enum value")),
             },
             Value::Population(_) => sink.scalar(Scalar::Unencodable("a population value")),
+            Value::UnavailableSequenceOccurrence => {
+                sink.scalar(Scalar::Unencodable("an unavailable sequence occurrence"))
+            }
             Value::Composite(value) => {
                 match match typing.types {
                     Some(types) => sink.composite(types, value.declaration())?,

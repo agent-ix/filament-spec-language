@@ -205,12 +205,16 @@ pub(crate) fn admit_in_scope<'a>(
             ProductRefusal::Stopped(ProductStop::Cancelled(cause))
         } else {
             match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
+                    stop,
+                ) => ProductRefusal::Expansion(stop),
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     ProductRefusal::Admission(failure)
                 }
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Evaluation(
                     incomplete,
                 ) => ProductRefusal::Expansion(fsl_eval::simulation::ExpansionStop {
+                    allocation_requested: None,
                     cause: filament_semantic_value::catalog::CatalogCode::new(
                         "resource_exhausted",
                         "insufficient-next-charge",
@@ -456,6 +460,7 @@ mod tests {
     fn partial_completion_preserves_omitted_successor_mass() {
         let key = |model| ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -839,7 +844,13 @@ impl Builder<'_, '_, '_, '_> {
     fn explore(&mut self) -> Step<Vec<(u32, Option<ModelInstance>, ProbStateId)>> {
         self.poll()?;
         let mut starts = Vec::new();
-        for (position, state) in self.system.initial().into_iter().enumerate() {
+        for (position, state) in self
+            .system
+            .try_initial()
+            .map_err(ProductRefusal::Expansion)?
+            .into_iter()
+            .enumerate()
+        {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
             for binding in 0..self.bindings.len() {
                 let truths = match self.truths(&state, binding)? {
@@ -849,6 +860,7 @@ impl Builder<'_, '_, '_, '_> {
                             self.plan.initial_control(&mut self.measure_meter)?;
                         let key = ProbKey {
                             binding: self.bindings[binding].0.clone(),
+                            activation_binding: None,
                             model: hit.model.clone(),
                             monitor,
                             accumulator,
@@ -1070,6 +1082,7 @@ impl Builder<'_, '_, '_, '_> {
     ) -> ProbKey {
         ProbKey {
             binding: self.bindings[binding].0.clone(),
+            activation_binding: None,
             model,
             monitor,
             accumulator,
@@ -1766,7 +1779,12 @@ impl Builder<'_, '_, '_, '_> {
         let steps = match result? {
             Ok(steps) => steps,
             Err(Unsteppable::NotMarkov(not_markov)) => {
-                return Err(ProductRefusal::NotMarkov(not_markov).into());
+                return Err(crate::analyze::reference_output::not_markov(
+                    self.system,
+                    not_markov,
+                    self.cancel,
+                )
+                .into());
             }
             Err(Unsteppable::UndecidedSuccessor(undecided)) => {
                 return Err(self.undecided_successor(at, undecided));
@@ -1856,14 +1874,18 @@ impl Builder<'_, '_, '_, '_> {
             match successors.len() {
                 0 => {
                     let state = self.key_bytes(model)?;
-                    return Err(ProductRefusal::NotMarkov(Box::new(NotMarkov {
-                        state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
-                        transition: action.identity,
-                        drawn_transition: draw.transition,
-                        random: draw.random,
-                        post_states: 0,
-                        post_state_examples: Vec::new(),
-                    }))
+                    return Err(crate::analyze::reference_output::not_markov(
+                        self.system,
+                        Box::new(NotMarkov {
+                            state: fsl_eval::simulation::StateKey::from_canonical_bytes(state),
+                            transition: action.identity,
+                            drawn_transition: draw.transition,
+                            random: draw.random,
+                            post_states: 0,
+                            post_state_examples: Vec::new(),
+                        }),
+                        self.cancel,
+                    )
                     .into());
                 }
                 1 => {
@@ -2003,4 +2025,30 @@ impl Builder<'_, '_, '_, '_> {
             step: Some(taken),
         })
     }
+}
+
+/// Key a window claim's first state with a residual `depth` levels deep
+/// through the builder's own `check_window_key` and `certificate_key`, for a
+/// test on a small stack (QSL-3996).
+///
+/// # Errors
+///
+/// [`ProductRefusal`] when the subject does not admit or is not timed.
+#[cfg(feature = "test-support")]
+pub fn probe_deep_window_keys(
+    request: ProductRequest<'_>,
+    depth: usize,
+    sorted: bool,
+    cancel: &Cancel,
+) -> Result<super::digital::WindowKeyProbe, ProductRefusal> {
+    let ProductRequest {
+        subject,
+        claim,
+        limits,
+    } = request;
+    let work = WorkScope::new(subject.simulation.meter);
+    let system = admit_in_scope(subject.simulation, work, cancel)?;
+    let timed = TimedSystem::for_subject(&system, &claim.subject)
+        .map_err(|_| fault("a-key-probe-subject-is-timed"))?;
+    super::digital::probe_window_keys(&system, timed, claim, &limits, cancel, depth, sorted)
 }

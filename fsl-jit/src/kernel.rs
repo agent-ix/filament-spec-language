@@ -3,28 +3,45 @@
 
 use filament_checked::node::Visit;
 use filament_exact::{
-    evaluate_boolean, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
-    form, order_numbers, retain_boolean, retain_composite, ArithmeticOperator, BooleanConnective,
-    Charge, ChargePoint, Decimal, DecimalOperation, FieldValue, Integer, IntegerArithmetic, Meter,
-    OrderedOperands, Rational, RationalArithmetic, Refusal, Undefined, Value, ValueType,
+    charge_native_integer_schedule, evaluate_boolean, evaluate_decimal,
+    evaluate_integer_arithmetic, evaluate_rational_arithmetic, form, order_numbers, retain_boolean,
+    retain_composite, ArithmeticOperator, BooleanConnective, Charge, ChargePoint, Decimal,
+    DecimalOperation, FieldValue, Integer, IntegerArithmetic, Meter, NativeInteger,
+    NativeIntegerOperands, NativeIntegerSchedule, OrderedOperands, Rational, RationalArithmetic,
+    Refusal, Undefined, Value, ValueType,
 };
 use filament_semantic_value::declaration::{operand_value, TypeEnvironment};
+use filament_semantic_value::incomplete::UnavailableObservation;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::UnitScope;
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
 
-use crate::translate::{divide, Op, OpKind};
+use crate::translate::{divide, NativeCharge, Op, OpKind, Repr};
 use filament_checked::node::{Arithmetic, OrderedKind};
 use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Shape as IterationShape, Spec};
 use fsl_eval::value::composite::{construct_record, construct_tuple};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::CheckedGraph;
+use ix_trace_rs::implements;
+
+#[cfg(feature = "test-support")]
+std::thread_local! {
+    static INTEGER_ARITHMETIC_CALLS: std::cell::RefCell<Vec<(Arithmetic, Integer, Integer)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Drain the current thread's exact integer arithmetic calls through the fixed shim.
+#[cfg(feature = "test-support")]
+pub fn take_integer_arithmetic_calls_for_test() -> Vec<(Arithmetic, Integer, Integer)> {
+    INTEGER_ARITHMETIC_CALLS.with(|calls| std::mem::take(&mut *calls.borrow_mut()))
+}
 
 /// Why a kernel operation did not return a value.
 pub(crate) enum Halt {
     /// The kernel's own stop (`Undefined`, `Refused` or `Incomplete`), passed
     /// up unchanged with the node's location.
     Stop(Stop),
+    /// A collection operation could not evaluate an unavailable source value.
+    FamilyIncomplete(UnavailableObservation),
     /// A backend invariant broke.
     Fault(&'static str),
 }
@@ -41,8 +58,19 @@ impl From<fsl_eval::value::collections::Halt> for Halt {
     }
 }
 
-fn integer(_values: &[Value], handle: i64) -> Result<Integer, Halt> {
-    Ok(Integer::from(handle))
+#[implements("FR-560-AC-2")]
+fn integer(values: &[Value], handle: i64) -> Result<Integer, Halt> {
+    match value(values, handle)? {
+        Value::Integer(integer) => Ok(integer),
+        _ => Err(Halt::Fault("jit-integer-handle-is-valid")),
+    }
+}
+
+fn integer_operand(op: &Op, values: &[Value], word: i64, position: usize) -> Result<Integer, Halt> {
+    match op.operands[position] {
+        Repr::Register => Ok(Integer::from(word)),
+        Repr::Handle => integer(values, word),
+    }
 }
 
 fn value(values: &[Value], handle: i64) -> Result<Value, Halt> {
@@ -73,16 +101,13 @@ fn decimal(values: &[Value], handle: i64) -> Result<Decimal, Halt> {
     }
 }
 
+#[implements("FR-560-AC-2")]
 fn store_integer(values: &mut Vec<Value>, value: Integer) -> Result<i64, Halt> {
-    let _ = values;
-    crate::translate::integer_to_i64(&value).ok_or(Halt::Fault("jit-integer-result-fits-register"))
+    store_value(values, Value::Integer(value))
 }
 
+#[implements("FR-560-AC-2")]
 fn store_value(values: &mut Vec<Value>, value: Value) -> Result<i64, Halt> {
-    let value = match value {
-        Value::Integer(integer) => return store_integer(values, integer),
-        value => value,
-    };
     let handle =
         i64::try_from(values.len()).map_err(|_| Halt::Fault("jit-value-handle-overflow"))?;
     values.push(value);
@@ -176,6 +201,7 @@ impl<'a> KernelState<'a> {
 }
 
 /// Run `op` on the operands `a` and `b` over `state`.
+#[implements("FR-560-AC-2")]
 pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Result<i64, Halt> {
     let KernelState {
         meter,
@@ -195,7 +221,28 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
     let meter: &mut Meter = meter;
     let (types, graph, environment) = (*types, *graph, *environment);
     match &op.kind {
+        OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary }) => {
+            let operands = if *unary {
+                NativeIntegerOperands::Unary {
+                    operand: NativeInteger::new(i128::from(a)),
+                }
+            } else {
+                NativeIntegerOperands::Binary {
+                    left: NativeInteger::new(i128::from(a)),
+                    right: NativeInteger::new(i128::from(b)),
+                }
+            };
+            let admitted = plan
+                .admit(operands)
+                .map_err(|_| Halt::Fault("jit-native-operands-fit-checked-intervals"))?;
+            outcome_into_stop(charge_native_integer_schedule(
+                NativeIntegerSchedule::Arithmetic(admitted),
+                meter,
+            ))?;
+            Ok(0)
+        }
         OpKind::Literal(value) => store_value(values, value.clone()),
+        OpKind::MaterializeInteger => store_integer(values, integer_operand(op, values, a, 0)?),
         OpKind::FrameStart => {
             let index = call_arguments.len();
             call_arguments.push(Vec::new());
@@ -209,7 +256,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let argument = if *boolean {
                 Value::Boolean(b != 0)
             } else if *is_integer {
-                Value::Integer(integer(values, b)?)
+                Value::Integer(integer_operand(op, values, b, 1)?)
             } else {
                 value(values, b)?
             };
@@ -339,7 +386,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let value = if *boolean {
                 Value::Boolean(b != 0)
             } else if *is_integer {
-                Value::Integer(integer(values, b)?)
+                Value::Integer(integer_operand(op, values, b, 1)?)
             } else {
                 value(values, b)?
             };
@@ -381,8 +428,14 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             store_value(values, value)
         }
         OpKind::Arithmetic(operator) => {
-            let left = integer(values, a)?;
-            let right = integer(values, b)?;
+            let left = integer_operand(op, values, a, 0)?;
+            let right = integer_operand(op, values, b, 1)?;
+            #[cfg(feature = "test-support")]
+            INTEGER_ARITHMETIC_CALLS.with(|calls| {
+                calls
+                    .borrow_mut()
+                    .push((*operator, left.clone(), right.clone()))
+            });
             let operation = match operator {
                 Arithmetic::Add => IntegerArithmetic::Add(&left, &right),
                 Arithmetic::Subtract => IntegerArithmetic::Subtract(&left, &right),
@@ -470,7 +523,10 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             _ => Err(Halt::Fault("jit-convert-decimal-source-is-covered")),
         },
         OpKind::ConvertText { target } => {
-            let source = value(values, a)?;
+            let source = match op.operands[0] {
+                Repr::Register => Value::Integer(Integer::from(a)),
+                Repr::Handle => value(values, a)?,
+            };
             let (converted, loss) =
                 fsl_eval::value::convert_text_value(types, target, &source, meter)?;
             if let Some(loss) = loss {
@@ -494,7 +550,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let source = if *source_boolean {
                 Value::Boolean(a != 0)
             } else if *source_integer {
-                Value::Integer(integer(values, a)?)
+                Value::Integer(integer_operand(op, values, a, 0)?)
             } else {
                 value(values, a)?
             };
@@ -509,11 +565,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 let Value::Integer(converted) = converted else {
                     return Err(Halt::Fault("jit-convert-scalar-integer-result-is-integer"));
                 };
-                let register = converted
-                    .to_string()
-                    .parse::<i64>()
-                    .map_err(|_| Halt::Fault("jit-convert-scalar-integer-fits-register"))?;
-                Ok(register)
+                store_integer(values, converted)
             } else {
                 store_value(values, converted)
             }
@@ -535,7 +587,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 Some(if *identity_boolean {
                     Value::Boolean(b != 0)
                 } else if *identity_integer {
-                    Value::Integer(integer(values, b)?)
+                    Value::Integer(integer_operand(op, values, b, 1)?)
                 } else {
                     value(values, b)?
                 })
@@ -597,7 +649,8 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
                 }
             } else if *is_integer {
                 match accumulator {
-                    Value::Integer(value) => store_value(values, Value::Integer(value)),
+                    Value::Integer(value) => crate::translate::integer_to_i64(&value)
+                        .ok_or(Halt::Fault("jit-fold-integer-accumulator-fits-register")),
                     _ => Err(Halt::Fault("jit-fold-integer-accumulator")),
                 }
             } else {
@@ -615,7 +668,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let result = if *result_boolean {
                 Value::Boolean(b != 0)
             } else if *result_integer {
-                Value::Integer(integer(values, b)?)
+                Value::Integer(integer_operand(op, values, b, 1)?)
             } else {
                 value(values, b)?
             };
@@ -707,7 +760,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let item = if *item_boolean {
                 Value::Boolean(b != 0)
             } else if *item_integer {
-                Value::Integer(integer(values, b)?)
+                Value::Integer(integer_operand(op, values, b, 1)?)
             } else {
                 value(values, b)?
             };
@@ -739,7 +792,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             }
         }
         OpKind::Index => {
-            let position = integer(values, b)?;
+            let position = integer_operand(op, values, b, 1)?;
             let Value::Collection(collection) = value(values, a)? else {
                 return Err(Halt::Fault("jit-index-collection-is-covered"));
             };
@@ -774,7 +827,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let item = if *item_boolean {
                 Value::Boolean(b != 0)
             } else if *item_integer {
-                Value::Integer(integer(values, b)?)
+                Value::Integer(integer_operand(op, values, b, 1)?)
             } else {
                 value(values, b)?
             };
@@ -783,7 +836,14 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             };
             let result = filament_eval::collection::remove_one(&collection, &item, types, meter)
                 .map_err(|_| Halt::Fault("jit-remove-one-valid-collection"))?;
-            store_value(values, outcome_into_stop(result)?)
+            match result {
+                filament_eval::collection::RemovalOutcome::Kernel(outcome) => {
+                    store_value(values, outcome_into_stop(outcome)?)
+                }
+                filament_eval::collection::RemovalOutcome::Incomplete(cause) => {
+                    Err(Halt::FamilyIncomplete(cause))
+                }
+            }
         }
         OpKind::Flatten { result_type } => {
             let Value::Collection(outer) = value(values, a)? else {
@@ -815,7 +875,7 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             store_value(values, Value::Integer(size))
         }
         OpKind::Negate => {
-            let value = integer(values, a)?;
+            let value = integer_operand(op, values, a, 0)?;
             let result = outcome_into_stop(evaluate_integer_arithmetic(
                 IntegerArithmetic::Negate(&value),
                 None,
@@ -827,16 +887,16 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             operator,
             selection,
         } => {
-            let left = integer(values, a)?;
-            let right = integer(values, b)?;
+            let left = integer_operand(op, values, a, 0)?;
+            let right = integer_operand(op, values, b, 1)?;
             let outcome = divide(*operator, selection.as_ref(), &left, &right, meter)
                 .ok_or(Halt::Fault("jit-division-selection-missing"))?;
             let result = outcome_into_stop(outcome)?;
             store_integer(values, result)
         }
         OpKind::ExactDivide(domain) => {
-            let left = Rational::from_integer(integer(values, a)?);
-            let right = Rational::from_integer(integer(values, b)?);
+            let left = Rational::from_integer(integer_operand(op, values, a, 0)?);
+            let right = Rational::from_integer(integer_operand(op, values, b, 1)?);
             let result = outcome_into_stop(evaluate_rational_arithmetic(
                 RationalArithmetic::Divide(&left, &right),
                 Some(domain),
@@ -847,8 +907,8 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         OpKind::Order { operator, kind } => {
             let outcome = match kind {
                 OrderedKind::Integers => {
-                    let left = integer(values, a)?;
-                    let right = integer(values, b)?;
+                    let left = integer_operand(op, values, a, 0)?;
+                    let right = integer_operand(op, values, b, 1)?;
                     order_numbers(*operator, OrderedOperands::Integers(&left, &right), meter)
                 }
                 OrderedKind::Rationals => {
@@ -902,14 +962,14 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             let left = if *left_boolean {
                 Value::Boolean(a != 0)
             } else if *left_integer {
-                Value::Integer(integer(values, a)?)
+                Value::Integer(integer_operand(op, values, a, 0)?)
             } else {
                 value(values, a).map_err(|_| Halt::Fault("jit-left-equality-handle-is-valid"))?
             };
             let right = if *right_boolean {
                 Value::Boolean(b != 0)
             } else if *right_integer {
-                Value::Integer(integer(values, b)?)
+                Value::Integer(integer_operand(op, values, b, 1)?)
             } else {
                 value(values, b).map_err(|_| Halt::Fault("jit-right-equality-handle-is-valid"))?
             };
@@ -932,9 +992,9 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
             Ok(0)
         }
         OpKind::Coerce(target) => {
-            let value = integer(values, a)?;
+            let value = integer_operand(op, values, a, 0)?;
             if target.contains(&value) {
-                Ok(a)
+                store_integer(values, value)
             } else {
                 Err(Halt::Stop(Stop::Refused(Refusal::IntegerOutOfDomain {
                     target: Box::new(target.clone()),

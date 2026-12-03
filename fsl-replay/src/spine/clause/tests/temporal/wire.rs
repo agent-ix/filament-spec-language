@@ -81,6 +81,60 @@ fn temporal(value: &Value) -> &Value {
     &value["disposition"]["temporal"]
 }
 
+fn bounded_counter_package() -> Vec<u8> {
+    let mut package = fixture::document(OPERATIONS, &[]);
+    let value_type = fixture::base::id("CounterValue");
+    let counter = package["types"]
+        .as_array_mut()
+        .expect("types")
+        .iter_mut()
+        .find(|ty| ty["identity"] == fixture::base::id("Counter"))
+        .expect("Counter type");
+    let value = counter["fields"]
+        .as_array_mut()
+        .expect("Counter fields")
+        .iter_mut()
+        .find(|field| field["name"] == "value")
+        .expect("Counter.value field");
+    value["typeRef"] = json!(value_type);
+
+    let bound = |keyword: &str, value: &str| {
+        json!({
+            "identity": fixture::base::id(&format!("CounterValue/constraints/{keyword}")),
+            "keyword": keyword,
+            "operands": {"value": value},
+            "appliesTo": "ix://filament/native/Integer",
+            "diagnosticCode": format!("bound.{keyword}"),
+            "origin": fixture::base::origin("CounterValue"),
+        })
+    };
+    package["constructs"]
+        .as_array_mut()
+        .expect("constructs")
+        .push(json!({
+            "kind": {"module": fixture::base::BUSINESS, "name": "value_type"},
+            "moduleVersion": "1.0.0",
+            "construct": {
+                "identity": "none",
+                "shape": "record",
+                "members": {},
+                "meaning": "filament.meaning.model.value-type/v1",
+            },
+        }));
+    package["types"]
+        .as_array_mut()
+        .expect("types")
+        .push(fixture::base::declaration(
+            "CounterValue",
+            "value_type",
+            json!({
+                "scalar": "integer",
+                "constraints": [bound("min", "0"), bound("max", "3")],
+            }),
+        ));
+    serde_json::to_vec(&package).expect("bounded Counter package")
+}
+
 /// The outcome of a run stopped by an accounting `work_units` bound of 0.
 fn zero_work_units() -> Value {
     json!({
@@ -457,13 +511,34 @@ fn each_temporal_report_writes_its_row_and_each_edit_refuses() {
     );
 }
 
-/// FR-267-AC-14: a nested `InUnitAny(c.value)` condition writes the original
-/// refusal and its source locus at the position where evaluation refuses,
-/// and the strict reader requires that position.
-#[trace("TC-1160", "FR-267-AC-14")]
+/// FR-267-AC-14 and FR-330-AC-7: the checked package's nested
+/// `InUnitAny(c.value)` condition succeeds for `0, 0`, then writes the original
+/// refusal and its source locus at position 1 for `0, 2`; the strict reader
+/// requires that position.
+#[trace("TC-1160", "FR-267-AC-14", "FR-330-AC-7")]
 #[test]
-fn refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
-    let request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
+fn checked_package_refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
+    let package = bounded_counter_package();
+    let mut holds_request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 0]);
+    holds_request
+        .packages
+        .insert(fixture::base::PACKAGE.to_owned(), package.clone().into());
+    let holds = report(holds_request);
+    assert_eq!(
+        holds.disposition.exit_code(),
+        0,
+        "the admitted checked package should hold at both zero-valued states: {:?}",
+        holds.disposition
+    );
+    let holds = round_trips(&holds);
+    assert_eq!(temporal(&holds), &json!({"kind": "holds"}));
+    assert_eq!(holds["disposition"]["category"], "success");
+    assert_eq!(holds["disposition"]["truth"], true);
+
+    let mut request = finite(Unit::InUnitRefused, "RefusedInUnit", &[0, 2]);
+    request
+        .packages
+        .insert(fixture::base::PACKAGE.to_owned(), package.into());
     let source = match &request.source {
         ClauseRunSource::Program { bytes, .. } => {
             std::str::from_utf8(bytes).expect("the test unit is UTF-8")
@@ -491,6 +566,7 @@ fn refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
         },
     });
     let report = report(request);
+    assert_eq!(report.disposition.exit_code(), 20);
     assert_eq!(
         report.refused_at,
         Some(1),
@@ -499,11 +575,14 @@ fn refused_in_unit_condition_writes_and_reads_its_position_and_locus() {
     );
 
     let value = document(&report);
+    assert_eq!(value["disposition"]["stage"], "evaluate");
     assert_eq!(
         temporal(&value),
         &json!({"kind": "condition-refused", "position": 1})
     );
     assert_eq!(value["disposition"]["category"], "refusal");
+    assert!(value["disposition"].get("truth").is_none());
+    assert!(value["disposition"].get("internal_fault").is_none());
     assert_eq!(value["disposition"]["outcome"]["kind"], "refused");
     assert_eq!(
         value["disposition"]["outcome"]["code"],

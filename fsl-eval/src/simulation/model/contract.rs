@@ -28,6 +28,7 @@ use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
 use fsl_semantics::model::state::{ModelState, StateObject};
+use ix_trace_rs::implements;
 
 use super::application::OperationRef;
 use super::domain::{Domain, Odometer};
@@ -189,7 +190,7 @@ impl DeclaredStates<'_, '_> {
             let fields = system.fields.get(type_key).ok_or_else(broken)?;
             for field in fields {
                 let domain = system
-                    .field_domain(type_key, field, &references)
+                    .field_domain(type_key, field, &references)?
                     .ok_or_else(broken)?;
                 dimensions.push(Dimension {
                     population: slot.population.clone(),
@@ -281,6 +282,27 @@ pub struct UndecidedContract {
     /// For a postcondition, the candidate post-state and result it was
     /// evaluated at; `None` for a precondition.
     pub post: Option<(ModelState, Option<Value>)>,
+}
+
+/// The one application a received counterexample records (FSpec FR-485
+/// "Replay"): its receiver, when it names one, and its argument vector in
+/// parameter order.
+#[derive(Clone, Debug)]
+pub struct BoundApplication {
+    /// The receiver `context_object` names; `None` binds the one object a
+    /// model with no population holds.
+    pub receiver: Option<ObjectReference>,
+    /// The recorded arguments, in parameter order.
+    pub arguments: Vec<Value>,
+}
+
+impl BoundApplication {
+    /// Whether the application is at the object `reference`.
+    fn binds(&self, reference: &ObjectReference) -> bool {
+        self.receiver
+            .as_ref()
+            .is_none_or(|receiver| receiver == reference)
+    }
 }
 
 /// What applying one operation at a pre-state gave.
@@ -508,6 +530,39 @@ impl<'a> ModelSystem<'a> {
         receiver: EffectiveId,
         select: &dyn Fn(NodeKey) -> bool,
     ) -> Result<OperationCases, ExpansionStop> {
+        self.operation_cases_of(state, declaring, name, receiver, None, select)
+    }
+
+    /// FSpec FR-485 "Replay": [`Self::operation_cases`] of the one recorded
+    /// application `bound` alone, its receiver and argument vector, with no
+    /// walk over the other receivers or argument vectors.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionStop`] when the candidate bound runs out or an
+    /// evaluation stops.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn operation_cases_bound(
+        &self,
+        state: &ModelSimState,
+        declaring: EffectiveId,
+        name: &str,
+        receiver: EffectiveId,
+        bound: &BoundApplication,
+        select: &dyn Fn(NodeKey) -> bool,
+    ) -> Result<OperationCases, ExpansionStop> {
+        self.operation_cases_of(state, declaring, name, receiver, Some(bound), select)
+    }
+
+    fn operation_cases_of(
+        &self,
+        state: &ModelSimState,
+        declaring: EffectiveId,
+        name: &str,
+        receiver: EffectiveId,
+        bound: Option<&BoundApplication>,
+        select: &dyn Fn(NodeKey) -> bool,
+    ) -> Result<OperationCases, ExpansionStop> {
         let operation = OperationRef {
             declaring,
             name,
@@ -519,26 +574,34 @@ impl<'a> ModelSystem<'a> {
         let mut successors = Vec::new();
         let mut enabled = Vec::new();
         for row in &walk.rows {
+            if bound.is_some_and(|bound| !bound.binds(&row.reference)) {
+                continue;
+            }
             let Some(application) = self.application_at(row, &operation) else {
                 continue;
             };
             let clauses = walk.selected(row, application, select);
-            frames::apply(
-                &walk,
-                row,
-                application,
-                &clauses,
-                &mut budget,
-                frames::Outputs {
-                    recommendations: None,
-                    contract: &mut contract,
-                    successors: &mut successors,
-                    enabled: Some(&mut enabled),
-                    enabled_transitions: None,
-                    selected_transitions: None,
-                    charged: None,
-                },
-            )?;
+            let outputs = frames::Outputs {
+                recommendations: None,
+                contract: &mut contract,
+                successors: &mut successors,
+                enabled: Some(&mut enabled),
+                enabled_transitions: None,
+                selected_transitions: None,
+                charged: None,
+            };
+            match bound {
+                Some(bound) => frames::apply_bound(
+                    &walk,
+                    row,
+                    application,
+                    &clauses,
+                    &bound.arguments,
+                    &mut budget,
+                    outputs,
+                )?,
+                None => frames::apply(&walk, row, application, &clauses, &mut budget, outputs)?,
+            }
         }
         let undecided = contract
             .into_iter()
@@ -583,6 +646,31 @@ impl<'a> ModelSystem<'a> {
         state: &ModelSimState,
         clause: NodeKey,
     ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+        self.precondition_cases_of(state, clause, None)
+    }
+
+    /// FSpec FR-485 "Replay": [`Self::precondition_cases`] at the one
+    /// recorded application `bound` alone.
+    ///
+    /// # Errors
+    ///
+    /// An [`ExpansionStop`] when an evaluation stops.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn precondition_cases_bound(
+        &self,
+        state: &ModelSimState,
+        clause: NodeKey,
+        bound: &BoundApplication,
+    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
+        self.precondition_cases_of(state, clause, Some(bound))
+    }
+
+    fn precondition_cases_of(
+        &self,
+        state: &ModelSimState,
+        clause: NodeKey,
+        bound: Option<&BoundApplication>,
+    ) -> Result<Vec<PreconditionCase>, ExpansionStop> {
         let Some(info) = self
             .clauses
             .preconditions
@@ -603,6 +691,9 @@ impl<'a> ModelSystem<'a> {
         let mut budget = self.budget();
         let mut cases = Vec::new();
         for row in &walk.rows {
+            if bound.is_some_and(|bound| !bound.binds(&row.reference)) {
+                continue;
+            }
             let Some(application) = self.application_at(row, &operation) else {
                 continue;
             };
@@ -613,7 +704,18 @@ impl<'a> ModelSystem<'a> {
             {
                 continue;
             }
-            for case in frames::precondition_cases(&walk, row, application, info, &mut budget)? {
+            let found = match bound {
+                Some(bound) => frames::precondition_case_bound(
+                    &walk,
+                    row,
+                    application,
+                    info,
+                    &bound.arguments,
+                    &mut budget,
+                )?,
+                None => frames::precondition_cases(&walk, row, application, info, &mut budget)?,
+            };
+            for case in found {
                 cases.push(PreconditionCase {
                     transition: case.transition,
                     receiver: row.reference.clone(),

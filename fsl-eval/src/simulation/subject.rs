@@ -5,7 +5,7 @@
 //! [`crate::simulation::protocol::ProtocolSystem`] implement it, so one
 //! engine checks a model subject and a protocol subject.
 
-#[cfg(feature = "test-support")]
+use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
 
@@ -91,6 +91,9 @@ impl SubjectTransition for ProtocolTransition {
 /// constraints over a graph's transitions (FR-339).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ConstraintError {
+    /// Canonical numbering stopped under the operation identity allowance.
+    #[error(transparent)]
+    Encoding(#[from] EncodingRefusal),
     /// A fairness constraint names an operation the subject does not declare.
     #[error("the fairness constraint on `{name}` names an operation the subject does not declare")]
     UnknownOperation {
@@ -108,6 +111,10 @@ pub enum ConstraintError {
 /// A canonical protocol edge lifted to its concrete transition and target
 /// state; `None` when the subject's edges are already concrete.
 pub type LiftedEdge<T, S> = Option<(T, S)>;
+
+/// Number a transition, retaining canonical encoding failures separately
+/// from a transition absent from the recorded graph.
+pub type TransitionNumbering<'a, T> = dyn Fn(&T) -> Result<Option<Identity>, EncodingRefusal> + 'a;
 
 /// A refusal encountered while admitting initial states for a check.
 #[derive(Debug, thiserror::Error)]
@@ -166,6 +173,16 @@ pub trait SubjectSystem:
         self.initial_for_check(max_states)
     }
 
+    /// Generate initial roots with the operation's canonical identity allowance.
+    fn initial_for_check_with_identity<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: &'a crate::simulation::SymmetryGroup,
+        _identity: IdentityLimits,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+        self.initial_for_check_with_symmetry(max_states, symmetry)
+    }
+
     /// A target-specific loop-proof violation encoded in `state`, if this
     /// subject is an FR-730 proof-product run.
     fn loop_proof_violation<'s>(
@@ -194,6 +211,15 @@ pub trait SubjectSystem:
         self.canonical_state_key(state)
     }
 
+    /// The operation-bound key for loop closure, preserving a subject's quotient.
+    fn loop_state_key_with_identity(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<StateKey, EncodingRefusal> {
+        self.encoded_state_key(state, identity)
+    }
+
     /// Lift a canonical protocol edge from a concrete source. `None` means
     /// this subject has no delivery-label quotient and the edge is concrete.
     ///
@@ -206,6 +232,21 @@ pub trait SubjectSystem:
         _target: &Self::State,
     ) -> Result<LiftedEdge<Self::TransitionId, Self::State>, ExpansionStop> {
         Ok(None)
+    }
+
+    /// Lift an edge under the selected operation identity allowance.
+    fn concrete_cycle_step_with_identity(
+        &self,
+        source: &Self::State,
+        transition: &Self::TransitionId,
+        target: &Self::State,
+        _identity: IdentityLimits,
+    ) -> Result<
+        LiftedEdge<Self::TransitionId, Self::State>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        self.concrete_cycle_step(source, transition, target)
+            .map_err(Into::into)
     }
 
     /// FR-101's canonical bytes of `transition`, which order successors.
@@ -276,7 +317,7 @@ pub trait SubjectSystem:
         &self,
         authored: &[FairnessConstraint],
         transitions: &[Self::TransitionId],
-        identity: &dyn Fn(&Self::TransitionId) -> Option<Identity>,
+        identity: &TransitionNumbering<'_, Self::TransitionId>,
     ) -> Result<Vec<Constraint>, ConstraintError>;
 
     /// The model state a temporal atom reads at `state` (ADR-027 PB-2, SE-1
@@ -308,6 +349,38 @@ pub trait SubjectSystem:
         state: &Self::State,
     ) -> Result<Bounded<Self::TransitionId, Self::State>, ExpansionStop> {
         Ok((self.successors(state)?, Cut::default()))
+    }
+
+    /// Expand under the selected operation identity allowance.
+    fn successors_bounded_with_identity(
+        &self,
+        state: &Self::State,
+        _identity: IdentityLimits,
+    ) -> Result<
+        Bounded<Self::TransitionId, Self::State>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        self.successors_bounded(state).map_err(Into::into)
+    }
+
+    /// Explain a blocked state without resetting its identity allowance.
+    fn blocked_with_identity(
+        &self,
+        state: &Self::State,
+        prefix: &[&Self::TransitionId],
+        _identity: IdentityLimits,
+    ) -> Result<Vec<BlockedThread>, crate::simulation::model::ModelKeyExpansionError> {
+        self.blocked(state, prefix).map_err(Into::into)
+    }
+
+    /// Produce a reported transition under the selected identity allowance.
+    fn reported_with_identity(
+        &self,
+        transition: Self::TransitionId,
+        post: &Self::State,
+        _identity: IdentityLimits,
+    ) -> Result<Self::TransitionId, crate::simulation::model::ModelKeyExpansionError> {
+        self.reported(transition, post).map_err(Into::into)
     }
 
     /// `transition` as a counterexample step reports it, `post` its
@@ -350,15 +423,21 @@ impl SubjectSystem for ModelSystem<'_> {
         self.generated_initial_for_check(max_states, Some(symmetry))
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    fn initial_for_check_with_identity<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: &'a crate::simulation::SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+        self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
+    }
+
     fn state_key(
         &self,
         state: &ModelSimState,
     ) -> Result<(Vec<u8>, crate::simulation::StateKey), EncodingRefusal> {
-        ModelSystem::state_key(
-            self,
-            state,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
+        ModelSystem::state_key(self, state, self.identity_limits())
     }
 
     fn canonical_state_key(&self, state: &ModelSimState) -> Result<StateKey, EncodingRefusal> {
@@ -378,11 +457,12 @@ impl SubjectSystem for ModelSystem<'_> {
         ModelSystem::terminal_class(self, state, !expansion.successors.is_empty())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn clause_constraints(
         &self,
         authored: &[FairnessConstraint],
         transitions: &[ModelTransition],
-        identity: &dyn Fn(&ModelTransition) -> Option<Identity>,
+        identity: &dyn Fn(&ModelTransition) -> Result<Option<Identity>, EncodingRefusal>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
         let mut constraints = Vec::new();
         for constraint in authored {
@@ -400,13 +480,13 @@ impl SubjectSystem for ModelSystem<'_> {
                 FairnessGranularity::Whole => {
                     let members = covered
                         .map(identity)
-                        .collect::<Option<Vec<_>>>()
+                        .collect::<Result<Option<Vec<_>>, _>>()?
                         .ok_or(ConstraintError::Unnumbered)?;
                     constraints.push(Constraint::new(strength, members));
                 }
                 FairnessGranularity::Each => {
                     for transition in covered {
-                        let number = identity(transition).ok_or(ConstraintError::Unnumbered)?;
+                        let number = identity(transition)?.ok_or(ConstraintError::Unnumbered)?;
                         constraints.push(Constraint::new(strength, [number]));
                     }
                 }

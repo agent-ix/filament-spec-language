@@ -3,6 +3,7 @@
 //! (FR-286 "Analyze items and their counterexamples"): FSpec FR-364's
 //! `TemporalCounterexample` over a model subject, and canonical assignments.
 
+use crate::written_operation::OperationIdentities;
 use crate::{TaskProductTransition, TaskTransitionIdentity};
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::fairness::FairnessConstraint;
@@ -10,8 +11,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::protocol::{
-    blocked_json, fairness_json, location_json, send_record_json, transition_json,
-    ProtocolFairness, ProtocolTransition,
+    blocked_json, fairness_json, location_json, ProtocolFairness, ProtocolTransition,
 };
 use fsl_eval::simulation::SubjectTransition;
 use fsl_foundation::node_wire::node_key_to_json;
@@ -25,10 +25,16 @@ use crate::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus,
 };
 use crate::refinement::{RefinementFailure, StepRejection};
-use crate::shared_wire::{
-    write_reference_identities, ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect,
-    WireDefectKind,
+use crate::shared_wire::graph_evidence::{
+    GraphArm, GraphBinding, GraphEvidenceDocument, GraphEvidenceTag, GraphInstanceDocument,
+    GraphUndefinedDocument, GraphWhereDocument, GraphWitnessDocument, ModelPathDocument,
+    ModelPathTag, PredicateLetter, UndefinedEvaluationTag,
 };
+use crate::shared_wire::{
+    protocol_send_record_wire, protocol_transition_wire, write_reference_identities,
+    ProbabilisticBound, StateLocus, TransitionIdentity, WireDefect, WireDefectKind,
+};
+use crate::spine::{ModelStepRead, ModelTransitionRead, StepTag};
 
 /// Why a counterexample has no wire spelling here.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
@@ -36,6 +42,14 @@ pub enum CounterexampleWireError {
     /// The counterexample's member has no FR-286 spelling yet.
     #[error("the counterexample's {0} has no wire spelling")]
     Unspelled(&'static str),
+    /// The item reads the populations of another model, which the record does
+    /// not carry (FSpec FR-485-AC-20).
+    #[error("the counterexample's item reads the models {models:?}")]
+    CrossModelState {
+        /// The context model's name, then each other model's the item reads,
+        /// in ascending declaration key.
+        models: Vec<String>,
+    },
 }
 
 /// The checked type and enum declarations used to spell probabilistic values.
@@ -302,6 +316,23 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
 pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
     document: &Json,
 ) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
+    read_temporal_counterexample_in(document, &OperationIdentities::default())
+}
+
+/// [`read_temporal_counterexample`] for the checked package whose source
+/// operations are `operations`: a model step whose `operation` is the
+/// qualified-name URI of one of them is restored to that operation's
+/// declaration identity text (FR-120), which replay compares against. Any
+/// other `operation` is read as [`read_temporal_counterexample`] reads it.
+///
+/// # Errors
+/// As [`read_temporal_counterexample`].
+#[allow(private_bounds)] // The reader accepts only subject types with sealed FR-364 spellings.
+#[implements("FR-120-AC-40")]
+pub fn read_temporal_counterexample_in<T: Spelling + Clone + 'static>(
+    document: &Json,
+    operations: &OperationIdentities,
+) -> Result<TemporalCounterexample<T>, TemporalCounterexampleReadRefusal> {
     let model_alphabet = TypeId::of::<T>() == TypeId::of::<ModelTransition>();
     let read = read_document(document, model_alphabet)?;
     let task = read.counterexample;
@@ -327,8 +358,14 @@ pub fn read_temporal_counterexample<T: Spelling + Clone + 'static>(
                 },
             });
         };
+        let transition = operations.restore(transition.clone()).map_err(|_| {
+            TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: format!("/prefix/{index}/transition/operation"),
+            }
+        })?;
         prefix.push(ModelStep {
-            transition: transition.clone(),
+            transition,
             post_state: step.post_state.clone(),
             delay: step.delay.clone(),
         });
@@ -980,9 +1017,7 @@ impl Spelling for ProtocolTransition {
     #[implements("FR-741-AC-7")]
     fn transition(&self) -> Result<Json, CounterexampleWireError> {
         let unspelled = || CounterexampleWireError::Unspelled("protocol transition");
-        let mut written = transition_json(self).ok_or_else(unspelled)?;
-        write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
-        Ok(written)
+        protocol_transition_wire(self).ok_or_else(unspelled)
     }
 
     #[implements("FR-741-AC-7")]
@@ -990,9 +1025,7 @@ impl Spelling for ProtocolTransition {
         ProtocolTransition::send_record(self)
             .map(|record| {
                 let unspelled = || CounterexampleWireError::Unspelled("send record");
-                let mut written = send_record_json(record).ok_or_else(unspelled)?;
-                write_reference_identities(&mut written, "").map_err(|_| unspelled())?;
-                Ok(written)
+                protocol_send_record_wire(record).ok_or_else(unspelled)
             })
             .transpose()
     }
@@ -1269,21 +1302,34 @@ fn sampled_end_wire(
 /// # Errors
 ///
 /// [`super::UnspelledMember`] naming the first member with no spelling; a
-/// censored measure is one, since the witness does not keep its horizon.
+/// censored measure needs its finite horizon.
+#[implements("FSpec-FR-410-AC-7")]
 #[implements("FSpec-FR-410-AC-14")]
 pub fn sampled_witness_wire(
     witness: &crate::statistical::SampledWitness,
     declarations: &dyn WitnessDeclarations,
 ) -> Result<Json, super::UnspelledMember> {
-    use crate::statistical::{MeasureValue, WitnessValue};
+    use crate::statistical::{MeasureHorizon, MeasureValue, WitnessValue};
     let unspelled = |at: String| super::UnspelledMember { at };
     let value = match &witness.value {
         WitnessValue::Event(holds) => json!({"type": "event", "value": holds}),
         WitnessValue::Fraction(fraction) | WitnessValue::Measure(MeasureValue::Value(fraction)) => {
             json!({"type": "measure", "value": {"value": rational(fraction)}})
         }
-        WitnessValue::Measure(MeasureValue::Censored) => {
-            return Err(unspelled("/value".to_owned()));
+        WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
+            let Some(horizon) = horizon else {
+                return Err(unspelled("/value/horizon".to_owned()));
+            };
+            let horizon = match horizon {
+                MeasureHorizon::Steps(value) => json!({
+                    "value": {"numerator": value.to_string(), "denominator": "1"}
+                }),
+                MeasureHorizon::Time { value, unit } => json!({
+                    "value": rational(value),
+                    "unit": unit,
+                }),
+            };
+            json!({"type": "censored", "horizon": horizon})
         }
         WitnessValue::Undefined(evaluation) => {
             sampled_undefined_wire(&crate::statistical::SampledUndefined {
@@ -1700,6 +1746,7 @@ pub enum ReadCounterexample {
 pub fn replay_model_trace_document(
     document: &Json,
     alphabet: TraceAlphabet,
+    operations: &OperationIdentities,
     replay: impl FnOnce(&ReadCounterexample) -> Result<bool, TemporalCounterexampleReadRefusal>,
 ) -> Result<bool, TemporalCounterexampleReadRefusal> {
     let read = match alphabet {
@@ -1712,7 +1759,9 @@ pub fn replay_model_trace_document(
                     recomputed: "queue-growth replay support is required".to_owned(),
                 });
             }
-            ReadCounterexample::Task(read.counterexample)
+            let mut counterexample = read.counterexample;
+            restore_task_operations(&mut counterexample, operations)?;
+            ReadCounterexample::Task(counterexample)
         }
         TraceAlphabet::Model => {
             if document.get("queue_growth").is_some() {
@@ -1721,10 +1770,48 @@ pub fn replay_model_trace_document(
                     pointer: "/queue_growth".to_owned(),
                 });
             }
-            ReadCounterexample::Model(read_temporal_counterexample::<ModelTransition>(document)?)
+            ReadCounterexample::Model(read_temporal_counterexample_in::<ModelTransition>(
+                document, operations,
+            )?)
         }
     };
     replay(&read)
+}
+
+/// Restore each source operation of a task-alphabet trace through `operations`:
+/// a source step and the `release` and `source_transition` of a task step name
+/// their operation by the `node` URI (FR-120), and replay compares the
+/// declaration identity text.
+#[implements("FR-120-AC-40")]
+fn restore_task_operations(
+    counterexample: &mut TemporalCounterexample<TaskProductTransition>,
+    operations: &OperationIdentities,
+) -> Result<(), TemporalCounterexampleReadRefusal> {
+    let restore = |transition: &mut ModelTransition, pointer: String| {
+        *transition = operations.restore(transition.clone()).map_err(|_| {
+            TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer,
+            }
+        })?;
+        Ok(())
+    };
+    for (index, step) in counterexample.prefix.iter_mut().enumerate() {
+        let at = format!("/prefix/{index}/transition");
+        match &mut step.transition {
+            TaskProductTransition::Source(transition) => {
+                restore(transition, format!("{at}/operation"))?;
+            }
+            TaskProductTransition::Task(identity) => {
+                restore(&mut identity.release, format!("{at}/release/operation"))?;
+                if let Some(source) = &mut identity.source_transition {
+                    restore(source, format!("{at}/source_transition/operation"))?;
+                }
+            }
+            TaskProductTransition::TerminalStutter => {}
+        }
+    }
+    Ok(())
 }
 
 /// The FSpec FR-364 task-counterexample spelling with an inductive
@@ -2459,62 +2546,49 @@ pub fn probabilistic_undefined_wire(
     Ok(written)
 }
 
-fn graph_step(
-    step: &crate::model_check::counterexample::ModelStep,
-) -> Result<Json, CounterexampleWireError> {
-    let mut written = json!({
-        "type": "step",
-        "transition": task_source_transition_wire(&step.transition)?,
-        "post_state": state(&step.post_state)?,
-    });
-    if let Some(delay) = &step.delay {
-        written["delay"] = rational(delay);
+fn graph_step(step: &crate::model_check::counterexample::ModelStep) -> ModelStepRead {
+    ModelStepRead {
+        kind: Some(StepTag::Step),
+        transition: ModelTransitionRead::Transition(step.transition.clone()),
+        post_state: StateLocus::from(&step.post_state),
+        delay: step.delay.as_ref().map(rational),
     }
-    Ok(written)
 }
 
-fn graph_steps(
-    steps: &[crate::model_check::counterexample::ModelStep],
-) -> Result<Vec<Json>, CounterexampleWireError> {
+fn graph_steps(steps: &[crate::model_check::counterexample::ModelStep]) -> Vec<ModelStepRead> {
     steps.iter().map(graph_step).collect()
 }
 
-fn model_path(
-    path: &crate::model_check::state_graph::ModelPath,
-) -> Result<Json, CounterexampleWireError> {
-    Ok(json!({
-        "type": "model-path",
-        "initial": path.initial.to_string(),
-        "steps": graph_steps(&path.steps)?,
-    }))
+fn model_path(path: &crate::model_check::state_graph::ModelPath) -> ModelPathDocument {
+    ModelPathDocument {
+        kind: ModelPathTag::ModelPath,
+        initial: path.initial.to_string(),
+        steps: graph_steps(&path.steps),
+    }
 }
 
 fn graph_witness(
     path: &crate::model_check::state_graph::WitnessPath,
     source: &crate::model_check::state_graph::WitnessSource,
-) -> Result<Json, CounterexampleWireError> {
+) -> GraphWitnessDocument {
     let (path, loop_entry) = match path {
-        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path)?, None),
+        crate::model_check::state_graph::WitnessPath::Path(path) => (model_path(path), None),
         crate::model_check::state_graph::WitnessPath::Lasso(lasso) => {
-            (model_path(&lasso.path)?, Some(lasso.loop_entry))
+            (model_path(&lasso.path), Some(lasso.loop_entry.to_string()))
         }
     };
-    let mut wire = json!({
-        "path": path,
-        "source": serde_json::to_value(source)
-            .map_err(|_| CounterexampleWireError::Unspelled("witness source"))?,
-    });
-    if let Some(entry) = loop_entry {
-        wire["loop_entry"] = json!(entry.to_string());
+    GraphWitnessDocument {
+        path,
+        source: source.into(),
+        loop_entry,
     }
-    Ok(wire)
 }
 
 /// FSpec FR-393's spelling of the state-graph `evidence` of the instance
 /// bound to `over` (the claim's `over` parameter `parameter`), with
-/// `sampled` the witnesses phase 0 found per initial state (FR-628), and
-/// `claim` the claim occurrence, the `locus` of an `undefined` arm's
-/// expression (FR-628 "Evidence encoding").
+/// `locus` the `{node, occurrence}` an `undefined` arm writes: the occurrence
+/// of the expression with no value, or the claim's where the evaluator located
+/// none (see [`graph_undefined_occurrence`]).
 ///
 /// # Errors
 ///
@@ -2524,12 +2598,10 @@ pub fn graph_evidence_wire(
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameter: Option<&str>,
     over: Option<&ObjectReference>,
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
-    claim: Option<&OccurrenceKey>,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
-    let instance = serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
-        .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))?;
-    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+    let instance = GraphInstanceDocument::Single(super::StateGraphInstance::new(parameter, over)?);
+    graph_evidence_wire_with_instance(evidence, form, instance, locus)
 }
 
 /// FSpec FR-393's spelling of HP-5 evidence, whose `instance` names every
@@ -2545,69 +2617,152 @@ pub fn graph_evidence_wire_for_parameters(
     evidence: &crate::model_check::state_graph::GraphEvidence,
     form: crate::model_check::state_graph::StateGraphPropertyForm,
     parameters: &[(&str, &ObjectReference)],
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
-    claim: Option<&OccurrenceKey>,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     let one = |parameter, over| {
-        serde_json::to_value(super::StateGraphInstance::new(parameter, over)?)
-            .map_err(|_| CounterexampleWireError::Unspelled("evidence instance"))
+        super::StateGraphInstance::new(parameter, over).map(GraphInstanceDocument::Single)
     };
     let instance = match parameters {
         [] => one(None, None)?,
         [(parameter, reference_value)] => one(Some(*parameter), Some(*reference_value))?,
-        bindings => Json::Array(
+        bindings => GraphInstanceDocument::List(
             bindings
                 .iter()
                 .map(|(parameter, reference_value)| {
-                    Ok(json!({
-                        "parameter": parameter,
-                        "key": typed_reference(reference_value)?,
-                    }))
+                    Ok(GraphBinding {
+                        parameter: (*parameter).to_owned(),
+                        key: typed_reference(reference_value)?,
+                    })
                 })
                 .collect::<Result<Vec<_>, CounterexampleWireError>>()?,
         ),
     };
-    graph_evidence_wire_with_instance(evidence, form, instance, sampled, claim)
+    graph_evidence_wire_with_instance(evidence, form, instance, locus)
+}
+
+/// The occurrence an `undefined` arm's `locus` names for `evidence` over a
+/// source package: the expression the evaluator located, or `claim` where it
+/// located none, which a reader reads as no location.
+#[implements("FSpec-FR-393-AC-1")]
+pub fn graph_undefined_occurrence(
+    package: &fsl_package::CheckedPackage,
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    claim: Option<&OccurrenceKey>,
+) -> Option<OccurrenceKey> {
+    let location = match evidence {
+        crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
+            undefined.locus.as_ref()
+        }
+        _ => None,
+    };
+    let Some(location) = location else {
+        return claim.cloned();
+    };
+    fsl_eval::value::expression_locus(package, location)
+}
+
+/// [`graph_undefined_occurrence`] over a package-route subject, whose
+/// predicates, state clauses and `terminal when` predicates carry their
+/// occurrences in their projections.
+#[implements("FSpec-FR-393-AC-1")]
+pub fn package_graph_undefined_occurrence(
+    input: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    evidence: &crate::model_check::state_graph::GraphEvidence,
+    claim: Option<&OccurrenceKey>,
+) -> Option<OccurrenceKey> {
+    use fsl_eval::simulation::model::{ModelTerminalDeclaration, TerminalWhen};
+    let location = match evidence {
+        crate::model_check::state_graph::GraphEvidence::Undefined { undefined, .. } => {
+            undefined.locus.as_ref()
+        }
+        _ => None,
+    };
+    let Some(location) = location else {
+        return claim.cloned();
+    };
+    let expression = filament_exact::Role::new("expression");
+    let at = |projection: &fsl_package::ReaderProtocolProjection| {
+        projection
+            .located_applications()
+            .find(|(found, occurrence)| {
+                *found == location && *occurrence.origin().role() == expression
+            })
+            .map(|(_, occurrence)| occurrence.clone())
+            .or_else(|| {
+                // A clause body's root is the location the evaluator reports
+                // for the clause as a whole.
+                let root = projection.root();
+                (projection.location(root) == Some(location))
+                    .then(|| projection.occurrence(root).cloned())
+                    .flatten()
+            })
+    };
+    if let Some(claim) = claim {
+        for role in [
+            fsl_semantics::check::PredicateRole::From,
+            fsl_semantics::check::PredicateRole::Target,
+        ] {
+            // A claim with no written predicate for the role has none to read.
+            let Ok(predicate) = input.package().project_state_graph_predicate(claim, role) else {
+                continue;
+            };
+            if let Some(found) = at(predicate.projection()) {
+                return Some(found);
+            }
+        }
+    }
+    for entry in input.state_clauses() {
+        let body = input
+            .package()
+            .project_state_clause(&entry.identity, &entry.name)
+            .ok()?;
+        if let Some(found) = at(body.projection()) {
+            return Some(found);
+        }
+    }
+    let lent = input.input();
+    lent.terminals
+        .as_ref()
+        .ok()?
+        .iter()
+        .find_map(|terminal| match terminal.declaration {
+            ModelTerminalDeclaration::When(TerminalWhen::Package(predicate)) => {
+                at(predicate.projection())
+            }
+            ModelTerminalDeclaration::When(TerminalWhen::Source(_))
+            | ModelTerminalDeclaration::Any => None,
+        })
 }
 
 fn graph_evidence_wire_with_instance(
     evidence: &crate::model_check::state_graph::GraphEvidence,
     form: crate::model_check::state_graph::StateGraphPropertyForm,
-    instance: Json,
-    sampled: &[Option<crate::model_check::state_graph::GraphWitness>],
-    claim: Option<&OccurrenceKey>,
+    instance: GraphInstanceDocument,
+    locus: Option<&OccurrenceKey>,
 ) -> Result<Json, CounterexampleWireError> {
     use crate::model_check::state_graph::{GraphEvidence, StateGraphPropertyForm};
-    let mut written = json!({"type": "graph-evidence", "instance": instance});
+    let mut written = GraphEvidenceDocument {
+        kind: GraphEvidenceTag::GraphEvidence,
+        arm: GraphArm::Witness,
+        instance,
+        paths: None,
+        stem: None,
+        first: None,
+        second: None,
+        undefined: None,
+    };
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            written["arm"] = json!("witness");
-            written["paths"] = Json::Array(
+            written.paths = Some(
                 paths
                     .iter()
                     .map(|(path, source)| graph_witness(path, source))
-                    .collect::<Result<Vec<_>, _>>()?,
+                    .collect(),
             );
-            if !sampled.is_empty() {
-                written["sampled"] = Json::Array(
-                    sampled
-                        .iter()
-                        .map(|found| match found {
-                            Some(found) => graph_witness(
-                                &crate::model_check::state_graph::WitnessPath::Path(
-                                    found.path.clone(),
-                                ),
-                                &found.source,
-                            ),
-                            None => Ok(Json::Null),
-                        })
-                        .collect::<Result<Vec<_>, _>>()?,
-                );
-            }
         }
         GraphEvidence::Trap { stem, .. } => {
-            written["arm"] = json!("trap");
-            written["stem"] = model_path(stem)?;
+            written.arm = GraphArm::Trap;
+            written.stem = Some(model_path(stem));
         }
         GraphEvidence::PathPair {
             stem,
@@ -2615,47 +2770,47 @@ fn graph_evidence_wire_with_instance(
             second,
             ..
         } => {
-            written["arm"] = json!("path-pair");
-            written["stem"] = model_path(stem)?;
-            written["first"] = Json::Array(graph_steps(first)?);
-            written["second"] = Json::Array(graph_steps(second)?);
+            written.arm = GraphArm::PathPair;
+            written.stem = Some(model_path(stem));
+            written.first = Some(graph_steps(first));
+            written.second = Some(graph_steps(second));
         }
         GraphEvidence::Undefined {
             stem, undefined, ..
         } => {
-            let role = undefined.predicate.map(|role| match (role, form) {
+            let predicate = undefined.predicate.map(|role| match (role, form) {
                 (
                     fsl_semantics::check::PredicateRole::Target,
                     StateGraphPropertyForm::UniquePath,
-                ) => "Y",
-                (fsl_semantics::check::PredicateRole::Target, _) => "P",
+                ) => PredicateLetter::Y,
+                (fsl_semantics::check::PredicateRole::Target, _) => PredicateLetter::P,
                 (
                     fsl_semantics::check::PredicateRole::From,
                     StateGraphPropertyForm::AlwaysPossible,
-                ) => "Q",
-                (fsl_semantics::check::PredicateRole::From, _) => "X",
+                ) => PredicateLetter::Q,
+                (fsl_semantics::check::PredicateRole::From, _) => PredicateLetter::X,
             });
-            let mut at = json!({
-                "position": stem.steps.len(),
-                "state_key": state(&undefined.state_key)?,
-                "locus": locus(claim)?,
-            });
-            if let Some(role) = role {
-                at["predicate"] = json!(role);
-            }
-            if let Some(guard) = &undefined.transition {
-                at["transition"] = task_source_transition_wire(guard)?;
-            }
-            written["arm"] = json!("undefined");
-            written["stem"] = model_path(stem)?;
-            written["undefined"] = json!({
-                "type": "undefined-evaluation",
-                "where": at,
-                "cause": undefined_reason(&undefined.cause),
+            let locus = locus.ok_or(CounterexampleWireError::Unspelled("undefined locus"))?;
+            written.arm = GraphArm::Undefined;
+            written.stem = Some(model_path(stem));
+            written.undefined = Some(GraphUndefinedDocument {
+                kind: UndefinedEvaluationTag::UndefinedEvaluation,
+                at: GraphWhereDocument {
+                    position: u64::try_from(stem.steps.len())
+                        .map_err(|_| CounterexampleWireError::Unspelled("undefined position"))?,
+                    state_key: StateLocus::from(&undefined.state_key),
+                    locus: super::WireLocus::of(locus),
+                    predicate,
+                    transition: undefined
+                        .transition
+                        .clone()
+                        .map(ModelTransitionRead::Transition),
+                },
+                cause: undefined_reason(&undefined.cause).to_owned(),
             });
         }
     }
-    Ok(written)
+    serde_json::to_value(written).map_err(|_| CounterexampleWireError::Unspelled("graph evidence"))
 }
 
 /// FSpec FR-331's `TransitionIdentity` spelling of one task-derived
@@ -2835,7 +2990,7 @@ mod tests {
         found.delay = Some(rational(3, 2));
 
         assert_eq!(
-            graph_step(&found).expect("spelled"),
+            serde_json::to_value(graph_step(&found)).expect("spelled"),
             json!({
                 "type": "step",
                 "transition": {"type": "transition", "operation": r#"{"name":"s1"}"#, "receiver": null, "arguments": []},
@@ -2981,13 +3136,23 @@ mod tests {
     }
 
     /// FR-120-AC-40 (TC-471): the temporal counterexample writes a source
-    /// step's declaration identity text as itself and a name identity as the
-    /// bare name, and its reader reads each back as the same identity.
+    /// step's declaration identity text as its `node` URI and a name identity
+    /// as the bare name. The reader of the checked package restores the
+    /// declaration identity text, refuses a URI the package has no operation
+    /// for, and the context-free reader reads the URI as a name.
     #[trace("TC-471", "FR-120-AC-40")]
     #[test]
     fn a_temporal_source_step_keeps_its_declaration_identity() {
         let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
-        for (identity, written) in [(object, object), (r#""tick""#, "tick")] {
+        let uri = "ix://test/counters/Counter/increment";
+        let package = OperationIdentities::from_identity_texts([object]);
+        let other = OperationIdentities::from_identity_texts([
+            r#"{"node":"ix://test/counters/Counter/reset","package":"test/counters"}"#,
+        ]);
+        for (identity, written, blind) in [
+            (object, uri, r#""ix://test/counters/Counter/increment""#),
+            (r#""tick""#, "tick", r#""tick""#),
+        ] {
             let mut found = counterexample(1, CounterexampleKind::Formula);
             found.prefix[0].transition = ModelTransition::new(
                 identity.to_owned(),
@@ -3004,17 +3169,37 @@ mod tests {
             let wire = temporal_wire(&found, None, None).expect("lasso spelling");
             assert_eq!(wire["loop"][0]["transition"]["operation"], written);
             let read = read_temporal_counterexample::<ModelTransition>(&wire).expect("reads");
-            assert_eq!(read.prefix[0].transition.operation(), identity);
+            assert_eq!(read.prefix[0].transition.operation(), blind);
+            let restored = read_temporal_counterexample_in::<ModelTransition>(&wire, &package)
+                .expect("the package restores");
+            assert_eq!(restored.prefix[0].transition.operation(), identity);
         }
+        let mut found = counterexample(1, CounterexampleKind::Formula);
+        found.prefix[0].transition = ModelTransition::new(
+            object.to_owned(),
+            None,
+            Vec::new(),
+            quire_canonical::Limits::new(u64::MAX),
+        )
+        .expect("a canonical transition");
+        let wire = temporal_wire(&found, None, None).expect("spelling");
+        assert_eq!(
+            read_temporal_counterexample_in::<ModelTransition>(&wire, &other),
+            Err(TemporalCounterexampleReadRefusal::MalformedWire {
+                cause: "invalid-value",
+                pointer: "/prefix/0/transition/operation".to_owned(),
+            }),
+            "a URI the checked package has no operation for is refused"
+        );
     }
 
     /// FR-120-AC-41 (TC-471): a scheduled identity of a witness scheduler
-    /// writes its identity text, and a name identity as the bare name.
+    /// writes its `node` URI, and a name identity as the bare name.
     #[trace("TC-471", "FR-120-AC-41")]
     #[test]
     fn a_scheduled_identity_writes_operation_by_the_one_rule() {
         let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
-        for (identity, written) in [(object, object), (r#""tick""#, "tick")] {
+        for (identity, written) in [(object, "ix://a/b/C/d"), (r#""tick""#, "tick")] {
             let scheduled = fsl_eval::simulation::model::ScheduledIdentity {
                 operation: identity.to_owned(),
                 receiver: filament_exact::ObjectReference::new(
@@ -3106,13 +3291,13 @@ mod tests {
     /// FR-364 retains the existing model arm when an unbounded task queue is
     /// carried as its checked continuation.
     #[trace(
-        "TC-372-RT-25",
         "FR-237-AC-7",
         "FR-237-AC-10",
         "FR-237-AC-11",
         "FR-237-AC-12",
         "FR-364-AC-2"
     )]
+
     #[test]
     fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         let release = step(1).transition;
@@ -3740,21 +3925,27 @@ mod tests {
     fn emitted_model_trace_is_re_admitted_before_replay() {
         let found = counterexample(1, CounterexampleKind::Formula);
         let wire = temporal_wire(&found, None, None).expect("spelled");
-        assert!(
-            replay_model_trace_document(&wire, TraceAlphabet::Model, |_| Ok(true))
-                .expect("wire can be checked")
-        );
+        assert!(replay_model_trace_document(
+            &wire,
+            TraceAlphabet::Model,
+            &OperationIdentities::default(),
+            |_| Ok(true)
+        )
+        .expect("wire can be checked"));
 
         let mut changed = wire;
         changed["kind"] = json!("time-lock");
         let mut replayed = false;
-        assert!(
-            replay_model_trace_document(&changed, TraceAlphabet::Model, |_| {
+        assert!(replay_model_trace_document(
+            &changed,
+            TraceAlphabet::Model,
+            &OperationIdentities::default(),
+            |_| {
                 replayed = true;
                 Ok(true)
-            })
-            .is_err()
-        );
+            }
+        )
+        .is_err());
         assert!(!replayed, "mismatched wire must not reach replay");
     }
 
@@ -3937,7 +4128,7 @@ mod tests {
     /// closure stutter among its model steps is written without it, and a
     /// position past the dropped stutter is re-indexed onto the written
     /// lasso.
-    #[trace("TC-523", "FR-128-AC-14", "FR-364-AC-29")]
+    #[trace("TC-523", "FR-128-AC-14", "FSpec-FR-364-AC-29")]
     #[test]
     fn a_mixed_engine_lasso_is_written_without_its_closure_stutters() {
         let CounterexampleKind::UndefinedEvaluation(mut evaluation) = undefined_at(false) else {
@@ -4091,7 +4282,7 @@ mod tests {
     #[trace("FSpec-FR-410-AC-14")]
     #[test]
     fn a_spelled_sampled_witness_is_admitted_by_the_published_schema() {
-        use crate::statistical::{SampledWitness, WitnessValue};
+        use crate::statistical::{MeasureValue, SampledWitness, WitnessValue};
         use filament_exact::{Identifier, Value};
         use fsl_eval::simulation::model::TransitionId;
         use fsl_eval::simulation::{Draw, DrawValue, SampleEnd, SampledStep};
@@ -4243,5 +4434,14 @@ mod tests {
             .expect("spelled")
             .get("end")
             .is_none());
+
+        let mut missing_horizon = witnesses[0].clone();
+        missing_horizon.value = WitnessValue::Measure(MeasureValue::Censored { horizon: None });
+        assert_eq!(
+            sampled_witness_wire(&missing_horizon, &types)
+                .expect_err("a censored measure without a finite horizon is unspelled")
+                .at,
+            "/value/horizon"
+        );
     }
 }

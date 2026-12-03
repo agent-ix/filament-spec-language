@@ -111,10 +111,28 @@ pub(crate) fn package_selection_named(
     request: &Value,
     package_name: &str,
 ) -> (Value, Vec<u8>) {
+    package_selection_named_with_mode(
+        ws,
+        request,
+        package_name,
+        filament_semantic_value::checking::CheckMode::Linked,
+    )
+}
+
+/// The same public handoff boundary under an explicit checking mode.
+pub(crate) fn package_selection_named_with_mode(
+    ws: &Workspace,
+    request: &Value,
+    package_name: &str,
+    mode: filament_semantic_value::checking::CheckMode,
+) -> (Value, Vec<u8>) {
     let mut compiled = json!({
         "models": request["models"], "program": request["program"],
         "handoff": {"directory": HANDOFF, "package_name": package_name,
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+    if matches!(mode, filament_semantic_value::checking::CheckMode::Kernel) {
+        compiled["check_mode"] = json!("kernel");
+    }
     if let Some(libraries) = request.get("libraries") {
         compiled["libraries"] = libraries.clone();
     }
@@ -370,7 +388,10 @@ pub(crate) fn request_over(
 
 /// [`request_over`] for the litmus domain (cells `x`, `y` and `core`) and
 /// the unit with `body`.
-pub(crate) fn litmus_request(ws: &Workspace, body: &str, extra: Value) -> PathBuf {
+pub(crate) fn litmus_request(ws: &Workspace, body: &str, mut extra: Value) -> PathBuf {
+    if extra.get("invocation").is_none() {
+        extra["invocation"] = json!({"authority": "test", "identity": "analyze", "revision_namespace": "test", "revision": "1"});
+    }
     let snapshots: Vec<Vec<u8>> = crate::litmus::Documents::new()
         .snapshots
         .into_values()

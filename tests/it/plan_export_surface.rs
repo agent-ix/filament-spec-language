@@ -7,6 +7,7 @@
 //! asserts on the output document. Separately staged extensions retain named ignores.
 
 use crate::support::config_version_spine::{spine, Case};
+use fsl_analyze::plan_search::PlanFault;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -146,12 +147,8 @@ fn plan_in(
 /// Real authored enum/reference invocations reach the ordinary native-run
 /// adapter, retaining canonical typed wire values and deterministic results.
 #[test]
-#[trace(
-    "FSpec-FR-800-AC-1",
-    "FSpec-FR-804-AC-3",
-    "FSpec-FR-804-AC-4",
-    "FR-1012"
-)]
+#[trace("FSpec-FR-800-AC-1", "FSpec-FR-804-AC-3", "FSpec-FR-804-AC-4")]
+
 fn finite_arguments_render_typed_reference_and_enum_values_deterministically() {
     let directory = tempfile::tempdir().unwrap();
     let model = r#"language "ix:native" edition "1-draft";
@@ -197,7 +194,7 @@ synthesis Reach using v grammar M::Robot domain Lengths satisfies { forall(s in 
     let steps = outcome["plan"]["steps"].as_array().unwrap();
     assert_eq!(steps.len(), 1, "{first}");
     assert_eq!(steps[0]["receiver"]["type"], "reference", "{first}");
-    assert_eq!(steps[0]["receiver"]["identity"], "a", "{first}");
+    assert_eq!(steps[0]["receiver"]["identity"], "61", "{first}");
     assert_eq!(steps[0]["arguments"][0]["parameter"], "r", "{first}");
     assert_eq!(
         steps[0]["arguments"][0]["value"], steps[0]["receiver"],
@@ -529,7 +526,7 @@ fn an_exhausted_evaluation_meter_names_its_accounting_setting() {
 /// each completed plan, never refused.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-1")]
-#[ignore = "QSL-2874: positive-length canonical policy monitors remain required after wiring and lambda"]
+#[trace("FSpec-TC-1603", "FSpec-FR-803-AC-2")]
 fn a_non_safety_policy_is_evaluated_on_each_completed_plan() {
     let (exit, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 1"),
@@ -542,7 +539,22 @@ fn a_non_safety_policy_is_evaluated_on_each_completed_plan() {
             .as_array()
             .into_iter()
             .flatten()
-            .any(|state| state.to_string().contains("\"versionNumber\":3"));
+            .any(|state| {
+                state["populations"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|population| {
+                        population["objects"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .any(|object| {
+                                object["fields"]["versionNumber"]
+                                    == json!({"type": "integer", "value": "3"})
+                            })
+                    })
+            });
         assert!(visits, "{value}");
     } else {
         assert_eq!(outcome["status"], "infeasible", "{value}");
@@ -864,7 +876,7 @@ fn an_elapsed_read_over_an_untimed_plan_refuses_missing_name() {
 #[trace("FSpec-TC-1963", "FSpec-FR-810-AC-4")]
 #[trace("FSpec-TC-1964", "FSpec-FR-810-AC-5")]
 #[trace("FSpec-TC-1965", "FSpec-FR-810-AC-6")]
-#[ignore = "QSL-2874: the six reference planning examples are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
+#[ignore = "QSL-2794 pending #4630: O1's IR-main diagnostic overlay does not compile at PendingTypeEnvironment and ClockPlaceReference compatibility sites; rerun after #4630"]
 fn the_six_reference_planning_examples_plan_as_specified() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     let decimal =
@@ -885,12 +897,7 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     ] {
         // FR-1014: the example holds only its envelope; the unit, model,
         // snapshot and plan are FSpec's published fixture files.
-        let directory = tempfile::tempdir().unwrap();
-        let prefix = format!("proposals/planning-v1/fixtures/{case}/");
-        for (path, bytes) in filament_specification::published_files(&prefix) {
-            let name = path.strip_prefix(&prefix).expect("a fixture file");
-            std::fs::write(directory.path().join(name), bytes).unwrap();
-        }
+        let (directory, _) = fixture_request(case, &|unit| unit, json!({}));
         let envelope = root.join(case).join("request.json");
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
@@ -909,6 +916,255 @@ fn the_six_reference_planning_examples_plan_as_specified() {
             "{case}: {value}"
         );
     }
+}
+
+/// The rollout's host envelope matches the published fixture and reproduces O1.
+#[test]
+#[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
+#[trace("FSpec-FR-013-AC-8", "FR-1014-AC-2")]
+fn the_reference_rollout_plans_with_its_published_request() {
+    let (directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+    let model: Value = serde_json::from_slice(
+        &std::fs::read(directory.path().join("model.semantic-ir.json")).unwrap(),
+    )
+    .unwrap();
+    let operations = model["types"][2]["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 3);
+    for (operation, (name, fields)) in operations.iter().zip([
+        ("drain", vec!["ix://example/plan-rollout/Server/state"]),
+        (
+            "upgrade",
+            vec![
+                "ix://example/plan-rollout/Server/state",
+                "ix://example/plan-rollout/Server/version",
+            ],
+        ),
+        ("rejoin", vec!["ix://example/plan-rollout/Server/state"]),
+    ]) {
+        assert_eq!(operation["name"], name);
+        assert_eq!(operation["frame"]["modifies"], json!([]));
+        assert_eq!(operation["frame"]["modifies_receiver"], json!(fields));
+        assert_eq!(operation["frame"]["creates"], json!([]));
+        assert_eq!(operation["frame"]["deletes"], json!([]));
+    }
+    std::fs::write(
+        &path,
+        include_bytes!("../../examples/planning/o1-rollout/request.json"),
+    )
+    .unwrap();
+    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let published: Value =
+        serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
+            .unwrap();
+    assert_eq!(request["request"]["synthesis"], published);
+    assert_eq!(
+        published["accounting"],
+        json!({"work_units": 100_000_000_u64})
+    );
+    eprintln!("actual published rollout request before native execution: {request}");
+    let (exit, value) = run_plan_path(&path);
+    let outcome = &value["synthesis"];
+    eprintln!(
+        "published rollout: exit={exit}; status: {}; objective: {}; length: {}; \
+         certification: {}; replay: {}; explored: {}",
+        outcome["status"],
+        outcome["objective"]["value"],
+        outcome["plan"]["length"],
+        outcome["certification"],
+        outcome["replay"],
+        outcome["explored"]
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["plan"]["length"], 15, "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type": "integer", "value": "15"}),
+        "{value}"
+    );
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["replay"]["steps"], 15, "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+    assert_eq!(outcome["certificate"]["type"], "potential", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    let actual_steps: Vec<_> = outcome["plan"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| {
+            (
+                step["operation"].as_str().unwrap(),
+                step["receiver"]["identity"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual_steps,
+        [
+            ("drain", "6e31"),
+            ("drain", "6e32"),
+            ("upgrade", "6e31"),
+            ("upgrade", "6e32"),
+            ("rejoin", "6e31"),
+            ("drain", "6e33"),
+            ("upgrade", "6e33"),
+            ("rejoin", "6e32"),
+            ("drain", "6e34"),
+            ("upgrade", "6e34"),
+            ("rejoin", "6e33"),
+            ("drain", "6e35"),
+            ("upgrade", "6e35"),
+            ("rejoin", "6e34"),
+            ("rejoin", "6e35"),
+        ]
+    );
+    let states = outcome["plan"]["states"].as_array().unwrap();
+    assert_eq!(states.len(), 16);
+    let final_objects = states.last().unwrap()["populations"][0]["objects"]
+        .as_array()
+        .unwrap();
+    let mut final_keys: Vec<_> = final_objects
+        .iter()
+        .map(|object| object["key"].as_str().unwrap())
+        .collect();
+    final_keys.sort_unstable();
+    assert_eq!(final_keys, ["n1", "n2", "n3", "n4", "n5"]);
+    for object in final_objects {
+        assert_eq!(object["fields"]["state"]["member"], "serving", "{object}");
+        assert_eq!(object["fields"]["version"]["member"], "new", "{object}");
+    }
+    for state in states {
+        let objects = state["populations"][0]["objects"].as_array().unwrap();
+        assert_eq!(objects.len(), 5);
+        let serving = objects
+            .iter()
+            .filter(|object| object["fields"]["state"]["member"] == "serving")
+            .count();
+        assert!(serving >= 3, "{state}");
+    }
+    for (index, pair) in states.windows(2).enumerate() {
+        let receiver_hex = actual_steps[index].1;
+        let receiver = [
+            ("6e31", "n1"),
+            ("6e32", "n2"),
+            ("6e33", "n3"),
+            ("6e34", "n4"),
+            ("6e35", "n5"),
+        ]
+        .into_iter()
+        .find(|(identity, _)| *identity == receiver_hex)
+        .unwrap()
+        .1;
+        let before = pair[0]["populations"][0]["objects"].as_array().unwrap();
+        let after = pair[1]["populations"][0]["objects"].as_array().unwrap();
+        for object in before.iter().filter(|object| object["key"] != receiver) {
+            let same = after
+                .iter()
+                .find(|candidate| candidate["key"] == object["key"])
+                .unwrap();
+            assert_eq!(same, object, "nonreceiver changed at step {index}");
+        }
+    }
+}
+
+/// Omitting the example's explicit allowance restores the actual global default.
+#[test]
+#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
+fn the_rollout_without_accounting_stops_at_the_default_work_bound() {
+    let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+    let mut request: Value = serde_json::from_slice(include_bytes!(
+        "../../examples/planning/o1-rollout/request.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        request["request"]["synthesis"]
+            .as_object_mut()
+            .unwrap()
+            .remove("accounting"),
+        Some(json!({"work_units": 100_000_000_u64}))
+    );
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(actual, request);
+    assert!(actual["request"]["synthesis"].get("accounting").is_none());
+    let (exit, value) = run_plan_path(&path);
+    eprintln!("actual default request: {actual}; native exit={exit}; outcome={value}");
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({"type": "limit-reached", "limit": "work_units", "value": 1_000_000,
+            "setting": "accounting.work_units"}),
+        "{value}"
+    );
+}
+
+/// The final request carries its explicit evaluation allowance into the real
+/// rollout search, with an effective low bound and larger caller allowances.
+#[test]
+#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
+#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
+fn a_rollout_request_uses_work_bounds_above_the_default() {
+    let mut explored = Vec::new();
+    for bound in [1_u64, 1_000_001, 10_000_000] {
+        let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+        let mut request: Value = serde_json::from_slice(include_bytes!(
+            "../../examples/planning/o1-rollout/request.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            request["request"]["synthesis"]["accounting"],
+            json!({"work_units": 100_000_000_u64})
+        );
+        request["request"]["synthesis"]["accounting"] = json!({"work_units": bound});
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(actual, request);
+        assert_eq!(
+            request["request"]["synthesis"]["accounting"]["work_units"],
+            bound
+        );
+        let (exit, value) = run_plan_path(&path);
+        let outcome = &value["synthesis"];
+        eprintln!(
+            "effective request: {request}; exit: {exit}; status: {}; cause: {}; explored: {}",
+            outcome["status"], outcome["cause"], outcome["explored"]
+        );
+        if bound == 1 {
+            assert_eq!(outcome["status"], "incomplete", "{value}");
+        }
+        match outcome["status"].as_str() {
+            Some("incomplete") => {
+                assert_eq!(exit, 22, "{value}");
+                assert_eq!(
+                    outcome["cause"],
+                    json!({"type": "limit-reached", "limit": "work_units", "value": bound,
+                        "setting": "accounting.work_units"}),
+                    "{value}"
+                );
+            }
+            Some("optimal") => {
+                assert_eq!(exit, 0, "{value}");
+                assert_eq!(outcome["plan"]["length"], 15, "{value}");
+                assert_eq!(
+                    outcome["objective"]["value"],
+                    json!({"type": "integer", "value": "15"}),
+                    "{value}"
+                );
+                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+                assert_eq!(outcome["certification"], "certified", "{value}");
+            }
+            _ => panic!("the rollout either stops on its allowance or completes: {value}"),
+        }
+        explored.push((
+            outcome["explored"]["work"].as_u64().expect("planner work"),
+            outcome["status"] == "optimal",
+        ));
+    }
+    assert!(
+        explored[2].0 > explored[1].0 || explored[2].1,
+        "the larger evaluation allowance advances or completes the rollout: {explored:?}"
+    );
 }
 
 // ---- QSL-1979: TLA+ and Lean export -------------------------------------
@@ -997,6 +1253,41 @@ pub(crate) fn counter_export(member: Value) -> (u8, Value) {
     let path = counter_request(directory.path(), member);
     let (exit, value, _) = run_path(&path, &fsl_command::command::RequestOverrides::default());
     (exit, value)
+}
+
+/// Run FSL's analyze route over the same counter unit, package, initial state
+/// and `Bounded` claim used by its TLA export.
+pub(crate) fn counter_analysis() -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = counter_request(
+        directory.path(),
+        json!({"profile": "filament.output.tla2/v1", "obligations": ["Bounded"]}),
+    );
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("read the counter request"))
+            .expect("a counter request document");
+    request["format"] = json!("native-analyze/1");
+    let body = request["request"]
+        .as_object_mut()
+        .expect("the request body");
+    body.remove("export");
+    body.insert("documents".to_owned(), json!([{"file": "counter-0.json"}]));
+    body.insert("items".to_owned(), json!([{"claim": "Bounded"}]));
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&request).expect("serialize native-analyze request"),
+    )
+    .expect("write native-analyze request");
+    let result = fsl_command::command::analyze(
+        &path,
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    )
+    .expect("analyze the counter with FSL");
+    (
+        result.exit_code,
+        serde_json::from_str(&result.value.to_string()).expect("analyze document JSON"),
+    )
 }
 
 /// The JSON form of an FR-286 outcome document.
@@ -1342,7 +1633,6 @@ fn an_export_outcome_renders_as_four_lines() {
 #[trace("FSpec-TC-1971", "FSpec-FR-812-AC-1")]
 #[trace("FSpec-TC-1973", "FSpec-FR-814-AC-3")]
 #[trace("FSpec-TC-1976", "FSpec-FR-817-AC-1")]
-#[ignore = "QSL-2873: the TLA+ mapper is not implemented yet"]
 fn the_tla_module_is_canonical_text() {
     let (exit, value) = export(
         &low_unit(),
@@ -1378,7 +1668,6 @@ fn the_tla_module_is_canonical_text() {
 #[test]
 #[trace("TC-2867", "FR-1017-AC-1")]
 #[trace("FSpec-TC-1972", "FSpec-FR-813-AC-5")]
-#[ignore = "QSL-2873: the Lean mapper is not implemented yet"]
 fn the_lean_file_states_obligations_without_proofs() {
     let (_, value) = export(
         &low_unit(),
@@ -1409,39 +1698,68 @@ fn the_lean_file_states_obligations_without_proofs() {
 #[test]
 #[trace("TC-2868", "FR-1018-AC-1")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-1")]
-#[ignore = "QSL-2873: the export golden corpus is not published yet"]
 fn the_counter_export_equals_its_golden_files() {
     let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/export");
+    let update = std::env::var_os("FSL_UPDATE_EXPORT_GOLDENS").is_some();
     for (profile, file) in [
         ("filament.output.tla2/v1", "counter.tla"),
         ("filament.output.lean4/v1", "counter.lean"),
     ] {
+        let (_, value) = counter_export(json!({"profile": profile, "obligations": ["Bounded"]}));
+        let actual = value["export"]["target_text"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{file}: {value}"));
+        if update {
+            std::fs::create_dir_all(&golden).expect("create the export golden directory");
+            std::fs::write(golden.join(file), actual).expect("write the export golden");
+        }
         let expected = std::fs::read_to_string(golden.join(file))
             .unwrap_or_else(|error| panic!("golden {file}: {error}"));
-        let (_, value) = counter_export(json!({"profile": profile, "obligations": ["Bounded"]}));
-        assert_eq!(value["export"]["target_text"], json!(expected), "{file}");
+        assert_eq!(actual, expected, "{file}");
     }
 }
 
 /// FR-1018-AC-2, FSpec FR-818-AC-2: with TLC present its state count and
-/// verdict equal FSL's exploration of the counter (six states, `Bounded`
-/// holding); without it the oracle names the missing tool. The export
-/// outcome itself reports no native exploration (FSpec FR-817).
+/// verdict equal FSL's independent analyze run over the same counter; without
+/// it the oracle names the missing tool. Export itself reports no exploration.
 #[test]
 #[trace("TC-2868", "FR-1018-AC-2")]
 #[trace("FSpec-TC-1977", "FSpec-FR-818-AC-2")]
-#[ignore = "QSL-2873: the TLC export oracle is not implemented yet"]
 fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
+    let (analysis_exit, analysis) = counter_analysis();
+    assert_eq!(analysis_exit, 0, "{analysis}");
+    let fsl_item = analysis["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("FSL analyzed the Bounded item");
+    let fsl_states = fsl_item["exploration"]["states"]
+        .as_str()
+        .and_then(|states| states.parse::<u64>().ok())
+        .expect("FSL reported explored states");
+    let fsl_verdict = match fsl_item["category"].as_str() {
+        Some("success") => "holds",
+        Some("violation") => "violated",
+        other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
+    };
     let (_, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
         "obligations": ["Bounded"], "observer": "tlc"}));
     assert!(value["export"].get("native").is_none(), "{value}");
     let observer = &value["export"]["observer"];
     assert!(observer.is_object(), "{value}");
-    if observer["outcome"] == "tool-not-found" {
-        names(observer, "tlc not found");
-    } else {
-        assert_eq!(observer["reachable_states"], 6, "{value}");
-        assert_eq!(observer["verdict"], "holds", "{value}");
+    match observer["outcome"].as_str() {
+        Some("tool-not-found") => names(observer, "tlc not found"),
+        Some("tool-unavailable") => {
+            assert_eq!(observer["tool"], "tlc", "{value}");
+            names(observer, "accepted versions: none");
+        }
+        Some("completed") => {
+            assert_eq!(
+                observer["reachable_states"], fsl_states,
+                "{value}; FSL: {analysis}"
+            );
+            assert_eq!(observer["verdict"], fsl_verdict, "{value}; FSL: {analysis}");
+        }
+        other => panic!("unexpected TLC observer outcome {other:?}: {value}"),
     }
 }
 
@@ -1450,6 +1768,7 @@ fn the_tlc_oracle_agrees_or_names_the_missing_tool() {
 const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile p = \"filament.temporal.infinite-trace/v1\";\n\
      hybrid Tank using p {\n\
+       initial { mode Fill when { h = 0 }; }\n\
        mode Fill invariant { h <= 10 } flow { h' = 1; }\n\
          transition to Drain when { h >= 8 } reset { h = h };\n\
        mode Drain invariant { h >= 0 } flow { h' = -2; }\n\
@@ -1458,11 +1777,10 @@ const TANK: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// The reference hybrid provider (FR-1019) to register beside
 /// `Engines::fsl()` through `run_with_providers` (FR-1021: the engine set is
-/// a library parameter, never a request member). Until FR-1019's
-/// `Engine::hybrid` reference descriptor exists this registers none, so the
-/// provider-backed assertions below fail as they should.
+/// a library parameter, never a request member).
 fn reference_hybrid_providers() -> Vec<fsl_analyze::analyze::Engine> {
-    Vec::new()
+    vec![fsl_analyze::analyze::Engine::hybrid_reference()
+        .expect("the reference hybrid provider is registered")]
 }
 
 /// Runs `unit` with the `synthesis` member through `run_with_providers`
@@ -1520,7 +1838,6 @@ fn tank_member(grid: Option<Value>) -> Value {
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-2")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-3")]
 #[trace("FSpec-TC-1966", "FSpec-FR-819-AC-4")]
-#[ignore = "QSL-2874: hybrid plan synthesis is not implemented yet"]
 fn a_hybrid_model_plans_through_its_provider() {
     let grid = || Some(rational("1", "1"));
     let (_, value) = run_with_providers(
@@ -1530,6 +1847,11 @@ fn a_hybrid_model_plans_through_its_provider() {
     );
     assert_eq!(value["synthesis"]["status"], "feasible", "{value}");
     assert!(value["synthesis"]["bound"].is_null(), "{value}");
+    assert_eq!(
+        value["synthesis"]["plan"]["states"],
+        json!([{"mode": "Fill"}, {"mode": "Drain"}]),
+        "the plan includes its actual initial and terminal hybrid modes: {value}"
+    );
     let (_, value) = run_with_providers(
         &tank_unit("Reach.final.h >= 12"),
         tank_member(grid()),
@@ -1555,6 +1877,88 @@ fn a_hybrid_model_plans_through_its_provider() {
     names(&value, "/synthesis/dwell_grid");
 }
 
+/// FR-1011-AC-1 and FR-1021-AC-1: hybrid search charges generated path
+/// states and candidate evaluations to the request's named limits.
+#[test]
+#[trace("FR-1011-AC-1", "FR-1021-AC-1")]
+fn hybrid_plan_search_enforces_actual_state_and_work_limits() {
+    let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
+
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["limits"] = json!({"max_states": 1});
+    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["limit"], "max_states",
+        "{value}"
+    );
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "plan_search.max_states",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
+    assert_eq!(
+        value["synthesis"]["explored"]["work"], 2,
+        "path extension is metered: {value}"
+    );
+
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["limits"] = json!({"max_work": 1});
+    let (_, value) = run_with_providers(&unit, member, reference_hybrid_providers());
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "plan_search.max_work",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 1, "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
+}
+
+/// FR-1021-AC-1: finite grid exhaustion has its own stop cause when neither
+/// candidate validation nor the independent infeasibility proof succeeds.
+#[test]
+#[trace("FR-1021-AC-1")]
+fn hybrid_plan_reports_grid_exhaustion_after_unproved_candidates() {
+    let member = tank_member(Some(rational("11", "1")));
+    let (_, value) = run_with_providers(
+        &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
+        member,
+        reference_hybrid_providers(),
+    );
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({
+            "type": "grid-exhausted",
+            "dwell_grid": rational("11", "1")
+        }),
+        "{value}"
+    );
+}
+
+/// FR-1010-AC-3: a deadline of zero is shared by search and provider work
+/// and is reported as a deadline cancellation before any state is explored.
+#[test]
+#[trace("FR-1010-AC-3")]
+fn hybrid_plan_observes_the_request_deadline_before_search() {
+    let mut member = tank_member(Some(rational("1", "1")));
+    member["deadline_ms"] = json!(0);
+    let (_, value) = run_with_providers(
+        &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
+        member,
+        reference_hybrid_providers(),
+    );
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({"type": "cancelled", "source": "deadline"}),
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["explored"]["states"], 0, "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 0, "{value}");
+}
+
 /// FR-1021-AC-2, FSpec FR-805-AC-8 and AC-6: `dwell_grid` is an exact
 /// rational in the run value form, `engines` is not a member, and the
 /// `unsupported` outcome carries every member with its no-plan members null.
@@ -1562,7 +1966,6 @@ fn a_hybrid_model_plans_through_its_provider() {
 #[trace("TC-2871", "FR-1021-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-8")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
-#[ignore = "QSL-2874: the hybrid plan request reader is not implemented yet"]
 fn a_hybrid_plan_request_reads_an_exact_grid_and_no_engine_member() {
     let unit = tank_unit("Reach.final.mode = Tank::Mode::Drain");
     for (grid, cause) in [
@@ -1604,19 +2007,6 @@ const PLANNING_FIXTURES: &str = "proposals/planning-v1/fixtures/";
 const COUNTER_REACH: &str =
     "synthesis Reach using p grammar M::Counter domain Upto5 satisfies { Reach.final.value = 8 };";
 
-/// FR-755's `PlanFault` seam. Until `fsl_analyze` exposes it, this stand-in
-/// carries the fault and [`run_with_plan_fault`] runs the request unfaulted,
-/// so the seam assertions fail as they should.
-#[derive(Debug)]
-#[allow(
-    dead_code,
-    reason = "read once fsl_analyze's PlanFault replaces this stand-in"
-)]
-enum PlanFault {
-    ReportPlan(Vec<&'static str>),
-    DropSuccessor { entry: usize, successor: usize },
-}
-
 /// Writes FSpec's published fixture `case` into a directory, the unit with
 /// `edit` applied, and returns the directory and its `native-run/1` request
 /// whose `synthesis` member is the fixture's `plan.json` merged with
@@ -1635,6 +2025,30 @@ fn fixture_request(
         files += 1;
     }
     assert_eq!(files, 4, "FSpec publishes the {case} fixture's four files");
+    // The planning-v1 fixture labels its seed as observation `initial` at a
+    // handler anchor. Native-run initial states use the FR-106 current role
+    // and initialization anchor, so translate the fixture metadata at this
+    // request boundary while preserving its model state verbatim.
+    let snapshot_path = directory.path().join("snapshot.json");
+    let mut snapshot: Value =
+        serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+    assert_eq!(snapshot["observation"], "initial");
+    assert_eq!(snapshot["anchor"]["kind"], "handler");
+    snapshot["observation"] = json!("current");
+    snapshot["anchor"]["kind"] = json!("initialization");
+    if case == "timed-go" {
+        // Clock places are not snapshot data members in native-run;
+        // FR-415 initializes each present clock to zero in TimedSystem.
+        let fields = snapshot["populations"][0]["objects"][0]["fields"]
+            .as_object_mut()
+            .expect("timed-go snapshot fields");
+        assert_eq!(
+            fields.remove("x"),
+            Some(json!({"kind": "rational", "numerator": "0", "denominator": "1"})),
+            "the pinned timed-go clock starts at zero"
+        );
+    }
+    std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let unit_path = directory.path().join("unit.native");
     let unit = std::fs::read_to_string(&unit_path).unwrap();
     std::fs::write(&unit_path, edit(unit)).unwrap();
@@ -1653,19 +2067,22 @@ fn fixture_request(
 }
 
 fn run_plan_path(path: &Path) -> (u8, Value) {
-    match fsl_command::command::run(path, &crate::negotiation::Fr290) {
+    run_result(fsl_command::command::run(path, &crate::negotiation::Fr290))
+}
+
+fn run_result(
+    result: std::result::Result<
+        fsl_command::command::RunResult,
+        Box<fsl_command::command::RunError>,
+    >,
+) -> (u8, Value) {
+    match result {
         Ok(result) => (
             result.exit_code,
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
         ),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
-}
-
-/// FR-755's `run_with_plan_fault`; see [`PlanFault`].
-fn run_with_plan_fault(path: &Path, fault: &PlanFault) -> (u8, Value) {
-    let _ = fault;
-    run_plan_path(path)
 }
 
 fn fixture(case: &str, edit: &dyn Fn(String) -> String, synthesis: Value) -> (u8, Value) {
@@ -1702,7 +2119,6 @@ fn operations(outcome: &Value) -> Vec<String> {
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-1")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-2")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-7")]
-#[ignore = "QSL-2874: plan search over the counter fixture is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_counter_plans_by_length_and_by_step_cost() {
     let (exit, value) = fixture("counter", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1748,7 +2164,6 @@ fn the_counter_plans_by_length_and_by_step_cost() {
 #[trace("TC-2105", "FR-755-AC-2")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-5")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-7")]
-#[ignore = "QSL-2874: the certificate tamper seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_tampered_certificate_is_rejected_by_the_core() {
     let (_, value) = fixture(
         "counter",
@@ -1762,13 +2177,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
     );
 
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (_, value) = run_with_plan_fault(
+    let (_, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 1,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "feasible", "{value}");
     assert_eq!(operations(outcome), ["inc", "double", "double"], "{value}");
@@ -1782,13 +2198,14 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
         &counter_goal("Reach.final.value = 21"),
         json!({}),
     );
-    let (exit, value) = run_with_plan_fault(
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
         &path,
+        &crate::negotiation::Fr290,
         &PlanFault::DropSuccessor {
             entry: 0,
             successor: 0,
         },
-    );
+    ));
     let outcome = &value["synthesis"];
     assert_eq!(outcome["status"], "incomplete", "{value}");
     names(&outcome["cause"], "certificate-rejected");
@@ -1801,10 +2218,13 @@ fn a_tampered_certificate_is_rejected_by_the_core() {
 #[test]
 #[trace("TC-2105", "FR-755-AC-4")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-6")]
-#[ignore = "QSL-2874: the plan substitution seam is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
     let (_directory, path) = fixture_request("counter", &|unit| unit, json!({}));
-    let (exit, value) = run_with_plan_fault(&path, &PlanFault::ReportPlan(vec!["double"; 5]));
+    let (exit, value) = run_result(fsl_command::command::run_with_plan_fault(
+        &path,
+        &crate::negotiation::Fr290,
+        &PlanFault::ReportPlan(vec!["double".to_owned(); 5]),
+    ));
     assert_eq!(exit, 30, "{value}");
     names(&value, "double");
     names(&value, "4");
@@ -1816,7 +2236,6 @@ fn a_substituted_plan_that_fails_replay_is_a_method_failure() {
 #[test]
 #[trace("TC-2862", "FR-1012-AC-6")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-8")]
-#[ignore = "QSL-2874: the canonical plan exploration order is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn the_canonical_exploration_pins_stopped_counts() {
     for (limits, states, work) in [
         (json!({"max_states": 2}), 2, 6),
@@ -1841,7 +2260,6 @@ fn the_canonical_exploration_pins_stopped_counts() {
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-2")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-3")]
 #[trace("FSpec-TC-1958", "FSpec-FR-808-AC-5")]
-#[ignore = "QSL-2874: timed plan search is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn timed_plans_carry_exact_delays() {
     let (_, value) = fixture("timed-tick", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1876,7 +2294,6 @@ fn timed_plans_carry_exact_delays() {
 #[trace("TC-2862", "FR-1012-AC-5")]
 #[trace("FSpec-TC-1959", "FSpec-FR-809-AC-1")]
 #[trace("FSpec-TC-1959", "FSpec-FR-809-AC-2")]
-#[ignore = "QSL-2874: probabilistic plan search is not implemented yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn probabilistic_plans_compute_exact_probabilities() {
     let (_, value) = fixture("probabilistic-try", &|unit| unit, json!({}));
     let outcome = &value["synthesis"];
@@ -1884,7 +2301,13 @@ fn probabilistic_plans_compute_exact_probabilities() {
     assert_eq!(operations(outcome), ["retry"], "{value}");
     let (_, value) = fixture(
         "probabilistic-try",
-        &|unit| unit.replace("satisfies", "maximize Reach.probability satisfies"),
+        &|unit| {
+            unit.replace("satisfies", "maximize Reach.probability satisfies")
+                .replace(
+                    "Reach.final.done",
+                    "Reach.final.done and forall(s in Reach.steps: s.operation = M::Op::try)",
+                )
+        },
         json!({}),
     );
     let outcome = &value["synthesis"];
@@ -2002,7 +2425,6 @@ fn plan_requests_refuse_at_admission() {
 /// `synthesis` member equals FSpec's published `plan.json`.
 #[test]
 #[trace("TC-2864", "FR-1014-AC-2")]
-#[ignore = "QSL-2874: the planning example envelopes are not published yet; its FSpec planning fixtures are not in the pinned filament-specification v0.1.1, so published_file returns none until the pin moves"]
 fn planning_examples_hold_only_their_envelope() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("examples/planning");
     for case in [
@@ -2022,6 +2444,30 @@ fn planning_examples_hold_only_their_envelope() {
         let request: Value =
             serde_json::from_slice(&std::fs::read(directory.join("request.json")).unwrap())
                 .unwrap();
+        for (file, reference) in [
+            (
+                "model.semantic-ir.json",
+                request["request"]["models"][0]["source"]["file"]
+                    .as_str()
+                    .expect("the model source names its published file"),
+            ),
+            (
+                "unit.native",
+                request["request"]["program"]["source"]["file"]
+                    .as_str()
+                    .expect("the program source names its published file"),
+            ),
+            (
+                "snapshot.json",
+                request["request"]["synthesis"]["initial"]
+                    .as_str()
+                    .expect("the initial state names its published file"),
+            ),
+        ] {
+            assert_eq!(reference, file, "{case}: request references {file}");
+            filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/{file}"))
+                .unwrap_or_else(|| panic!("FSpec publishes {case}/{file}"));
+        }
         let published =
             filament_specification::published_file(&format!("{PLANNING_FIXTURES}{case}/plan.json"))
                 .unwrap_or_else(|| panic!("FSpec publishes {case}/plan.json"));
@@ -3165,7 +3611,7 @@ fn an_inadmissible_snapshot_or_supplied_premise_is_refused_at_admit() {
 #[test]
 #[trace("TC-2872", "FR-1022-AC-1")]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-1")]
-#[ignore = "QSL-2875: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
+#[ignore = "QSL-2745: genuine FR-1022 settlement awaits original-package binding and target-result verification contracts"]
 fn a_lean_proof_enters_as_trusted_evidence() {
     let (_, exported) = export(
         &low_unit(),
@@ -3197,7 +3643,7 @@ fn a_lean_proof_enters_as_trusted_evidence() {
 /// obligation member.
 #[test]
 #[trace("FSpec-TC-1974", "FSpec-FR-815-AC-3")]
-#[ignore = "QSL-2875: package-key and record applicability verification is not implemented"]
+#[ignore = "QSL-2745: package-key and record applicability verification is not implemented"]
 fn evidence_for_an_unrepresented_record_is_refused() {
     let (exit, value) = run(
         BRAKING,
@@ -3236,64 +3682,123 @@ fn policy_accounting_exhaustion_is_an_incomplete_run() {
     );
 }
 
-/// A typed numeric family awaiting its planning ordering/certificate
-/// implementation refuses before a low search budget can produce a verdict.
+/// A finite one-object planning fixture for objective expressions over the
+/// final state.
+fn single_version_plan(directory: &Path) {
+    crate::support::plan_model::write(directory);
+    let path = directory.join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let population = snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["population"] == "ix://example/config-version/config_history")
+        .expect("config_history population");
+    let objects = population["objects"].as_array_mut().unwrap();
+    let mut root = objects
+        .iter()
+        .find(|object| object["key"] == "root")
+        .expect("root object")
+        .clone();
+    root["fields"]["versionNumber"] = json!({"integer":"0"});
+    *objects = vec![root];
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+}
+
+/// General float objectives exclude NaNs and undefined conversions, then use
+/// the profile's IEEE totalOrder so negative zero ranks before positive zero.
 #[test]
-#[trace("FR-1013", "FR-1036-AC-2")]
-fn unsupported_numeric_objectives_refuse_before_plan_search() {
-    for (family, declarations, expression) in [
-        (
-            "Float",
-            "function Cost using n(): Float32[nearest-even] pure { float32(bits:0x3f800000) }\n",
-            "Cost()",
-        ),
-        (
-            "Float",
-            "function Cost using n(): Float32[nearest-even] pure { float32(bits:0x7fc00001) }\n",
-            "Cost()",
-        ),
-        (
-            "Quantity",
-            "dimension Time;\nunit s : Time = rational(1, 1);\nfunction Cost using n(): Quantity<s> pure { 1 s }\n",
-            "Cost()",
-        ),
-    ] {
-        let header = PLAN_HEADER.replace(
-            "model Config",
-            "profile n = \"filament.value.complete/v1\";\nmodel Config",
-        );
-        let unit = format!(
-            "{header}{declarations}type Lengths = Int[0,3];\n\
-            synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
-            minimize {expression} satisfies {{ true }};\n"
-        );
-        let (exit, value) = plan(&unit, json!({"limits": {"max_work": 1}}));
-        assert_eq!(exit, 21, "{value}");
-        assert_eq!(value["code"], "unsupported_construct", "{value}");
-        assert_eq!(value["cause"], "not-yet-implemented", "{value}");
-        names(&value, family);
-        assert_eq!(value["details"]["path"], "unit.native", "{value}");
-        assert_eq!(
-            value["details"]["span"]["start"]["byte"],
-            unit.rfind(expression).unwrap(),
-            "{value}"
-        );
-        assert_eq!(
-            value["details"]["span"]["end"]["byte"],
-            unit.rfind(expression).unwrap() + expression.len(),
-            "{value}"
-        );
-        assert!(
-            value.get("synthesis").is_none(),
-            "no truth/plan outcome is written: {value}"
-        );
-    }
+#[trace("FSpec-FR-802-AC-5")]
+fn float_plan_objectives_exclude_nan_and_use_total_order() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let header = PLAN_HEADER.replace(
+        "model Config",
+        "profile n = \"filament.value.complete/v1\";\nmodel Config",
+    );
+    let unit = format!(
+        "{header}function Cost using n(x: Int[0,3]): Float64[nearest-even] pure {{ \
+         if x = 0 then float64(bits:0x7ff8000000000001) \
+         else if x = 1 then convert<Float64[nearest-even]>(\"not-a-number\") \
+         else if x = 2 then float64(bits:0x0000000000000000) \
+         else float64(bits:0x8000000000000000) }}\n\
+         type Lengths = Int[0,3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         minimize Cost(Reach.final.versionNumber) satisfies {{ true }};\n"
+    );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"float64","bits":"8000000000000000"}),
+        "{value}"
+    );
+    assert_eq!(outcome["explored"]["states"], 10, "{value}");
+    assert_eq!(outcome["explored"]["nan_objectives"], 4, "{value}");
+    assert_eq!(outcome["explored"]["undefined_objectives"], 3, "{value}");
+    assert_eq!(
+        outcome["explored"]["nan_objectives"].as_u64().unwrap()
+            + outcome["explored"]["undefined_objectives"]
+                .as_u64()
+                .unwrap()
+            + 3,
+        outcome["explored"]["states"],
+        "all ten eligible nodes receive one objective evaluation: {value}"
+    );
+    assert_eq!(outcome["certificate"]["type"], "closure", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+}
+
+/// Float sums evaluate in step order under their selected FloatProfile and
+/// remain general objectives with closure certificates.
+#[test]
+#[trace("FSpec-FR-802-AC-5")]
+fn float_step_sum_uses_profile_rounding_in_step_order_and_closure() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let header = PLAN_HEADER.replace(
+        "model Config",
+        "profile n = \"filament.value.complete/v1\";\nmodel Config",
+    );
+    let unit = format!(
+        "{header}type Lengths = Int[3,3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         minimize Reach.steps.sum(s => if s.index = 0 then float64(bits:0x4341c37937e08000) \
+         else if s.index = 1 then float64(bits:0xc341c37937e08000) \
+         else float64(bits:0x3ff0000000000000)) satisfies {{ Reach.final.versionNumber = 3 }};\n"
+    );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"float64","bits":"3ff0000000000000"}),
+        "{value}"
+    );
+    assert_eq!(outcome["certificate"]["type"], "closure", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
 }
 
 /// Supported objective families keep their exact typed outcome values and
 /// produce a natively replayed, certified result.
 #[test]
-#[trace("FR-1010")]
+#[trace("FR-1010", "FSpec-FR-802-AC-3")]
 fn supported_numeric_objectives_keep_their_exact_typed_values() {
     for (result_type, body, expected) in [
         ("Integer", "7", json!({"type": "integer", "value": "7"})),
@@ -3307,13 +3812,23 @@ fn supported_numeric_objectives_keep_their_exact_typed_values() {
             "decimal(75,2)",
             json!({"type": "decimal", "coefficient": "75", "scale": "2"}),
         ),
+        (
+            "Quantity<s>",
+            "1 s",
+            json!({"type": "rational", "numerator": "1", "denominator": "1", "unit": "s"}),
+        ),
     ] {
+        let units = if result_type == "Quantity<s>" {
+            "dimension Time;\nunit s : Time = rational(1, 1);\n"
+        } else {
+            ""
+        };
         let header = PLAN_HEADER.replace(
             "model Config",
             "profile n = \"filament.value.complete/v1\";\nmodel Config",
         );
         let unit = format!(
-            "{header}function Cost using n(): {result_type} pure {{ {body} }}\n\
+            "{header}{units}function Cost using n(): {result_type} pure {{ {body} }}\n\
             type Lengths = Int[0,1];\n\
             synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
             minimize Cost() satisfies {{ Reach.length >= 1 }};\n"
@@ -3417,26 +3932,138 @@ fn a_genuine_spine_zero_step_policy_is_evaluated() {
     assert_eq!(outcome["certification"], "certified", "{value}");
 }
 
-/// The positive-length adapter boundary precedes exploration and gives no
-/// planning verdict or certificate for an unavailable canonical monitor.
+/// A guarded on-each policy starts only at positions whose guard holds.
 #[test]
-#[trace("FR-1012")]
-fn positive_length_policy_planning_refuses_before_search() {
-    let (exit, value) = plan(
-        &plan_unit("Int[0, 1]", "", "true"),
-        json!({"policy":["SomeTime"], "limits":{"max_work":1}}),
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-1")]
+fn guarded_on_each_policy_activates_only_when_its_guard_holds() {
+    let unit = plan_unit("Int[1,1]", "", "true")
+        .replace("temporal SomeTime", "temporal GuardedEach")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on each (q: Config::ConfigVersion) when (q.versionNumber > 0) { always holds(c.versionNumber > 0) }",
+        );
+    let (exit, value) = plan(&unit, json!({"policy":["GuardedEach"]}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["plan"]["steps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
     );
-    assert_eq!(exit, 21, "{value}");
-    assert_eq!(value["code"], "unsupported_construct", "{value}");
-    assert_eq!(value["cause"], "not-yet-implemented", "{value}");
-    names(&value, "policy");
-    assert!(value.get("synthesis").is_none(), "{value}");
+}
+
+/// An unguarded on-each policy activates at the initial position, so a
+/// violation there rules out every completion.
+#[test]
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-1")]
+fn unguarded_on_each_policy_creates_an_activation_at_each_position() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let path = directory.path().join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let population = snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|population| population["population"] == "ix://example/config-version/config_history")
+        .expect("config_history");
+    for object in population["objects"].as_array_mut().unwrap() {
+        object["fields"]["versionNumber"] = json!({"integer":"0"});
+    }
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let unit = plan_unit("Int[0,0]", "", "true")
+        .replace("temporal SomeTime", "temporal UnguardedEach")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on each (q: Config::ConfigVersion) { always holds(c.versionNumber > 0) }",
+        );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"policy":["UnguardedEach"]}),
+    );
+    assert_eq!(exit, 10, "{value}");
+    assert_eq!(value["synthesis"]["status"], "infeasible", "{value}");
+    assert_eq!(
+        value["synthesis"]["certificate"]["outcome"], "accepted",
+        "{value}"
+    );
+}
+
+/// Captures are reconstructed independently for every on-each activation and
+/// every admitted instance in the snapshot order.
+#[test]
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-2")]
+fn on_each_captures_are_separate_by_activation_and_instance() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let path = directory.path().join("planning-initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let population = snapshot["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|population| population["population"] == "ix://example/config-version/config_history")
+        .expect("config_history");
+    let objects = population["objects"].as_array_mut().expect("objects");
+    let mut first = objects[0].clone();
+    let mut second = objects[1].clone();
+    first["fields"]["versionNumber"] = json!({"integer":"1"});
+    second["fields"]["versionNumber"] = json!({"integer":"0"});
+    *objects = vec![first, second];
+    std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+
+    let unit = plan_unit("Int[1,1]", "", "true")
+        .replace("temporal SomeTime", "temporal CapturedEach")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on each (q: Config::ConfigVersion) { capture start: Int[0,3] = c.versionNumber; eventually holds(c.versionNumber = start) }",
+        );
+    let (exit, value) = plan_in(
+        directory.path(),
+        &unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"policy":["CapturedEach"]}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["replay"]["outcome"], "reproduced",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["certification"], "certified", "{value}");
+}
+
+/// Bounded deadlines beyond the plan's last step are evaluated on terminal
+/// stutter and retain the native replay and certificate.
+#[test]
+#[trace("FSpec-TC-1953", "FSpec-FR-803-AC-3")]
+fn bounded_policy_deadline_reads_terminal_stutter() {
+    let unit = plan_unit("Int[1,1]", "", "true")
+        .replace("temporal SomeTime", "temporal TailDeadline")
+        .replace(
+            "on origin { eventually holds(c.versionNumber = 3) }",
+            "on origin { always[0,4] holds(c.versionNumber >= 0) }",
+        );
+    let (exit, value) = plan(&unit, json!({"policy":["TailDeadline"]}));
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
+    assert_eq!(
+        value["synthesis"]["replay"]["outcome"], "reproduced",
+        "{value}"
+    );
+    assert_eq!(value["synthesis"]["certification"], "certified", "{value}");
 }
 
 /// One step exposes its exact argument values and adjacent states to the
 /// checked goal, then reports the same invocation and states after replay.
 #[test]
-#[trace("FSpec-FR-800", "FR-1010")]
+#[trace("FSpec-FR-800")]
 fn a_plan_goal_reads_finite_arguments_and_step_before_and_after() {
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "example/config-version";
@@ -3491,7 +4118,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert_eq!(outcome["status"], "optimal", "{value}");
     assert_eq!(
         outcome["plan"]["steps"],
-        json!([{"index":0,"operation":"assign", "receiver":{"type":"reference", "identity":"root", "object_type":{"original":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},"owner_effective_type":null}, "universe":{"package":"example/config-version","path":["model","object_type","ix://example/config-version/ConfigVersion"],"ordinal":0}}, "outcome_ordinal":0, "arguments":[{"parameter":"amount","value":{"type":"integer","value":"3"}}, {"parameter":"accepted","value":{"type":"boolean","value":true}}]}]),
+        json!([{"index":0,"operation":"assign", "receiver":{"type":"reference", "identity":"726f6f74", "object_type":{"original":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},"owner_effective_type":null}, "universe":{"package":"example/config-version","path":["model","object_type","ix://example/config-version/ConfigVersion"],"ordinal":0}}, "outcome_ordinal":0, "arguments":[{"parameter":"amount","value":{"type":"integer","value":"3"}}, {"parameter":"accepted","value":{"type":"boolean","value":true}}]}]),
         "{value}"
     );
     let states = outcome["plan"]["states"].as_array().expect("plan states");
@@ -3509,7 +4136,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 
 /// Strict member defects win over unreadable source, before the compiler runs.
 #[test]
-#[trace("FR-1010", "FSpec-FR-823-AC-4")]
+#[trace("FSpec-FR-823-AC-4")]
 fn malformed_plan_members_refuse_before_source_compilation() {
     for (member, pointer, cause) in [
         (
@@ -3539,7 +4166,6 @@ fn malformed_plan_members_refuse_before_source_compilation() {
 /// The selected model-object grammar requires its initial snapshot regardless
 /// of whether other plan-only members are present.
 #[test]
-#[trace("FR-1010", "FR-1013")]
 fn a_plan_without_initial_refuses_its_missing_snapshot() {
     let unit = plan_unit("Int[0,0]", "", "true");
     for synthesis in [
@@ -3933,8 +4559,8 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
 /// Policy instances follow the snapshot list order, and max_work is charged
 /// once for the clause even when its second instance decides the result.
 #[test]
-#[trace("TC-2862", "FR-1012-AC-10", "FSpec-FR-803-AC-8")]
-fn two_instance_policy_preserves_snapshot_order_and_clause_work_charge() {
+#[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
+fn policy_metering_uses_clause_work_and_ordered_instance_visits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -4024,6 +4650,31 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(value["synthesis"]["explored"]["states"], states, "{value}");
         assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
     }
+
+    let mut limited = snapshot;
+    let population = limited["populations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|row| row["population"] == format!("ix://{}/config_history", spine::PACKAGE_IDENTITY))
+        .expect("config_history population");
+    let mut decisive = second;
+    decisive["fields"]["versionNumber"] = json!({"integer":"4"});
+    population["objects"] = json!([first, decisive]);
+    std::fs::write(&path, serde_json::to_vec(&limited).unwrap()).unwrap();
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "spine-model.semantic-ir.json",
+        "spine-initial.json",
+        json!({"policy":["NeverFour"], "accounting":{"work_units":1}}),
+    );
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"]["setting"], "accounting.work_units",
+        "{value}"
+    );
 }
 
 /// Operation contracts and state invariants consume the same accounting
@@ -4057,7 +4708,7 @@ fn model_operations_and_invariants_share_the_request_accounting_meter() {
 /// An ambiguous multi-object inline projection is a capability refusal,
 /// never a certified no-goal verdict caused by a fabricated undefined value.
 #[test]
-#[trace("FSpec-FR-800", "FR-1013")]
+#[trace("FSpec-FR-800")]
 fn ambiguous_multi_object_plan_projections_refuse_before_search() {
     for (objective, goal) in [
         ("", "Reach.final.versionNumber = 3"),
@@ -4078,7 +4729,7 @@ fn ambiguous_multi_object_plan_projections_refuse_before_search() {
 /// Unbounded domains retain their projection refusal and authored domain
 /// locus; a negative finite domain remains a typing refusal.
 #[test]
-#[trace("FR-1013", "FSpec-FR-806-AC-1")]
+#[trace("FSpec-FR-806-AC-1")]
 fn an_unbounded_plan_domain_names_its_unbounded_extent() {
     let unit = plan_unit("Integer", "", "true");
     let (exit, value) = plan(&unit, json!({}));
@@ -4186,10 +4837,70 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     assert!(outcome["plan"].is_null(), "{value}");
 }
 
+/// An unbounded result constrained only by a lower bound is refused before
+/// search, at the source predicate that cannot prove a finite candidate set.
+#[test]
+#[trace("FSpec-FR-806-AC-9")]
+fn unsupported_unbounded_integer_result_without_finite_fragment_refuses_before_search() {
+    let directory = tempfile::tempdir().unwrap();
+    crate::support::plan_model::write(directory.path());
+    let mut model: Value = serde_json::from_slice(include_bytes!(
+        "../../examples/config-version/model.semantic-ir.json"
+    ))
+    .unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(
+        directory
+            .path()
+            .join("numeric-result-model.semantic-ir.json"),
+        serde_json::to_vec(&model).unwrap(),
+    )
+    .unwrap();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+model Config = "example/config-version";
+post Nonnegative using v on Config::ConfigVersion::attemptUpdate { result >= 0 }
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies { true };
+"#;
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "numeric-result-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"limits":{"max_work":1}}),
+    );
+    assert_eq!(exit, 21, "{value}");
+    assert_eq!(value["code"], "unsupported_construct", "{value}");
+    assert_eq!(value["cause"], "not-yet-implemented", "{value}");
+    assert_eq!(
+        value["details"]["feature"],
+        "finite native plan result-set generation for non-enumerable result types",
+        "{value}"
+    );
+    assert_eq!(value["details"]["declaration"], "Reach", "{value}");
+    assert_eq!(
+        value["details"]["profile"], "filament.temporal.infinite-trace/v1",
+        "{value}"
+    );
+    assert_eq!(value["details"]["path"], "unit.native", "{value}");
+    assert_eq!(
+        value["details"]["span"]["start"]["byte"],
+        unit.find("result >= 0").unwrap(),
+        "{value}"
+    );
+    assert!(value.get("synthesis").is_none(), "{value}");
+}
+
 /// Native result-domain capability is checked before a search budget can
 /// produce an incomplete or infeasible verdict for a non-enumerable family.
 #[test]
-#[trace("FR-1013")]
 fn unsupported_native_result_domains_refuse_before_plan_search() {
     // This is an authored SemanticIR source fixture, built from the real
     // spine document. Native model-unit aliases currently cannot declare
@@ -4259,10 +4970,286 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
     }
 }
 
+/// An equality conjunct proves a complete finite result set; the full
+/// postcondition, replay and closure checker all consume that candidate.
+#[test]
+#[trace("FSpec-FR-804-AC-7")]
+fn non_enumerable_integer_result_uses_complete_finite_contract_candidate() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let model_path = directory.path().join("planning-model.semantic-ir.json");
+    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+profile g = "filament.model.complete/v1";
+model Config = "example/config-version";
+post ResultTwo using g on Config::ConfigVersion::attemptUpdate {
+  result = 2 and self.versionNumber = pre(self.versionNumber)
+}
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths
+  minimize Reach.length satisfies { Reach.final.versionNumber = 0 };
+"#;
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(
+        outcome["objective"]["value"],
+        json!({"type":"integer","value":"1"}),
+        "{value}"
+    );
+    assert_eq!(
+        outcome["plan"]["states"][1]["populations"][0]["objects"][0]["fields"]["versionNumber"]
+            ["value"],
+        "0",
+        "{value}"
+    );
+    assert!(
+        outcome["plan"]["steps"][0].get("outcome_ordinal").is_none(),
+        "{value}"
+    );
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["certificate"]["type"], "potential", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    assert_eq!(outcome["certification"], "certified", "{value}");
+}
+
+/// Native Float operation arguments retain the model slot's scalar identity
+/// in the emitted precondition capture.
+#[test]
+#[trace("FR-569-AC-12", "FSpec-FR-610-AC-5")]
+fn float32_and_float64_operation_argument_slots_admit() {
+    for width in ["Float32", "Float64"] {
+        let directory = tempfile::tempdir().unwrap();
+        single_version_plan(directory.path());
+        let model = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             domain \"example/config-version\";\n\
+             type VersionNumber = Int[0, 3];\n\
+             object ConfigVersion {{\n\
+               versionNumber: VersionNumber;\n\
+               parent: ConfigVersion?;\n\
+             operation attemptUpdate(amount: {width}): Boolean modifies self.versionNumber;\n\
+             }}\n\
+             population config_history: ConfigVersion;\n"
+        );
+        std::fs::write(
+            directory.path().join("planning-model.semantic-ir.json"),
+            crate::support::plan_model::compile(&model),
+        )
+        .unwrap();
+        let unit = format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile g = \"filament.model.complete/v1\";\n\
+             model Config = \"example/config-version\";\n\
+             pre FloatArgument using g on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+        );
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let request = json!({"format":"native-compile/1","request":{
+            "models":[{"format":"semantic-ir/2.0.0","source":source("planning-model.semantic-ir.json")}],
+            "program":{"source":source("unit.native")}
+        }});
+        let request_path = directory.path().join("compile.json");
+        std::fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let compiled = fsl_command::command::compile_outcome(&request_path)
+            .unwrap_or_else(|error| panic!("{width}: {}", error.value().unwrap()));
+        let package: Value = serde_json::from_slice(compiled.package_bytes()).unwrap();
+        let parameter = package["semantic_graph"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| {
+                node["node_tag"] == "value"
+                    && node["semantic_form"] == "parameter"
+                    && node["node_id"]["path"].to_string().contains("amount")
+            })
+            .unwrap_or_else(|| panic!("{width}: amount parameter node missing"));
+        assert_eq!(
+            parameter["semantic_type"]["path"],
+            json!(["scalar_type", width.to_lowercase()]),
+            "{width}: {parameter}"
+        );
+    }
+}
+
+/// Float result outcomes are admitted by bit identity and ordered before a
+/// length objective can interpret any selected result as an objective value.
+#[test]
+#[trace("FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
+fn float32_and_float64_native_result_order_uses_bit_identity() {
+    for (result_type, literal, bit_patterns) in [
+        (
+            "Float32",
+            "float32",
+            vec!["80000000", "00000000", "7fc00001", "7fc00002"],
+        ),
+        (
+            "Float64",
+            "float64",
+            vec![
+                "8000000000000000",
+                "0000000000000000",
+                "7ff8000000000001",
+                "7ff8000000000002",
+            ],
+        ),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        single_version_plan(directory.path());
+        let model_path = directory.path().join("planning-model.semantic-ir.json");
+        let mut model: Value =
+            serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+        let owner = model["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+            .unwrap();
+        owner["operations"][0]["returns"]["typeRef"] =
+            json!(format!("ix://filament/native/{result_type}"));
+        std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+        let finite_results = format!(
+            "filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
+             filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
+             filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
+             filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{}))",
+            bit_patterns[0], bit_patterns[1], bit_patterns[2], bit_patterns[3]
+        );
+        let mut observed_nan_ordinals = Vec::new();
+        // Keep all four outcomes; only the selected NaN reaches the goal state.
+        for (nan_index, expected_ordinal) in [(2, 2), (3, 3)] {
+            let selected_nan = bit_patterns[nan_index];
+            let unit = format!(
+                "language \"ix:native\" edition \"1-draft\";\n\
+                 profile v = \"filament.temporal.infinite-trace/v1\";\n\
+                 profile g = \"filament.model.complete/v1\";\n\
+                 profile n = \"filament.value.complete/v1\";\n\
+                 model Config = \"example/config-version\";\n\
+                 post FiniteResults using n on Config::ConfigVersion::attemptUpdate {{ {finite_results} }}\n\
+                 post SelectNaN using g on Config::ConfigVersion::attemptUpdate {{ if filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{selected_nan})) then self.versionNumber = 0 else self.versionNumber = 1 }}\n\
+                 type Lengths = Int[1,1];\n\
+                 synthesis Reach using v grammar Config::ConfigVersion domain Lengths\n\
+                   minimize Reach.length satisfies {{ Reach.final.versionNumber = 0 }};\n"
+            );
+            let (exit, value) = plan_in(
+                directory.path(),
+                &unit,
+                "planning-model.semantic-ir.json",
+                "planning-initial.json",
+                json!({}),
+            );
+            assert_eq!(exit, 0, "{result_type} NaN {selected_nan}: {value}");
+            let outcome = &value["synthesis"];
+            assert_eq!(
+                outcome["status"], "optimal",
+                "{result_type} NaN {selected_nan}: {value}"
+            );
+            assert_eq!(
+                outcome["objective"]["value"],
+                json!({"type":"integer", "value":"1"}),
+                "{result_type} NaN {selected_nan}: {value}"
+            );
+            assert_eq!(
+                outcome["explored"]["nan_objectives"], 0,
+                "result NaNs are not objective NaNs: {result_type} {selected_nan}: {value}"
+            );
+            let outcome_ordinal = outcome["plan"]["steps"][0]["outcome_ordinal"]
+                .as_u64()
+                .expect("native result ordinal is an unsigned integer");
+            assert_eq!(
+                outcome_ordinal, expected_ordinal,
+                "the exact NaN payload remains a distinct ordered candidate: {result_type} {selected_nan}: {value}"
+            );
+            observed_nan_ordinals.push(outcome_ordinal);
+            assert_eq!(
+                outcome["replay"]["outcome"], "reproduced",
+                "{result_type} NaN {selected_nan}: {value}"
+            );
+        }
+        assert_eq!(
+            observed_nan_ordinals,
+            [2, 3],
+            "both distinct NaN payloads survive as separate ordered outcomes for {result_type}"
+        );
+    }
+}
+
+/// Exhaustion partway through a finite native result set exposes no partial
+/// outcome ordinal, plan, or completeness certificate.
+#[test]
+#[trace("FSpec-FR-804-AC-8")]
+fn finite_native_result_enumeration_exhaustion_exposes_no_partial_plan() {
+    let directory = tempfile::tempdir().unwrap();
+    single_version_plan(directory.path());
+    let model_path = directory.path().join("planning-model.semantic-ir.json");
+    let mut model: Value = serde_json::from_slice(&std::fs::read(&model_path).unwrap()).unwrap();
+    let owner = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == "ix://example/config-version/ConfigVersion")
+        .unwrap();
+    owner["operations"][0]["returns"]["typeRef"] = json!("ix://filament/native/Integer");
+    std::fs::write(&model_path, serde_json::to_vec(&model).unwrap()).unwrap();
+
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.temporal.infinite-trace/v1";
+profile g = "filament.model.complete/v1";
+model Config = "example/config-version";
+post TwoResults using g on Config::ConfigVersion::attemptUpdate {
+  (result = 1 or result = 2) and self.versionNumber = pre(self.versionNumber)
+}
+type Lengths = Int[1,1];
+synthesis Reach using v grammar Config::ConfigVersion domain Lengths
+  minimize Reach.length satisfies { Reach.final.versionNumber = 0 };
+"#;
+    let (exit, value) = plan_in(
+        directory.path(),
+        unit,
+        "planning-model.semantic-ir.json",
+        "planning-initial.json",
+        json!({"accounting":{"value_occurrences":6}}),
+    );
+    assert_eq!(exit, 22, "{value}");
+    let outcome = &value["synthesis"];
+    assert_eq!(outcome["status"], "incomplete", "{value}");
+    assert_eq!(
+        outcome["cause"],
+        json!({
+            "type":"limit-reached",
+            "limit":"value_occurrences",
+            "value":6,
+            "setting":"accounting.value_occurrences"
+        }),
+        "{value}"
+    );
+    assert_eq!(outcome["explored"]["states"], 1, "{value}");
+    assert_eq!(outcome["explored"]["work"], 1, "{value}");
+    assert!(outcome["plan"].is_null(), "{value}");
+    assert!(outcome["certificate"].is_null(), "{value}");
+}
+
 /// The real host request enables a canonical bounded policy at positive
 /// lengths, reports actual replayed states and repeats its result bytes.
 #[test]
-#[trace("FR-1010", "FR-1012", "FSpec-FR-803")]
+#[trace("FSpec-FR-803")]
 fn positive_bounded_source_policy_runs_through_the_host_request() {
     let unit = plan_unit("Int[1,1]", "", "Reach.length = 1").replace(
         "eventually holds(c.versionNumber = 3)",

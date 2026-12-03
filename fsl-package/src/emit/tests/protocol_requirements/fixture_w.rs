@@ -1273,7 +1273,7 @@ pub(in crate::emit::tests) fn tc134_selections(
 /// template's clock text (`refund-clock`), all in the one array in ascending
 /// node order. Read-back is asserted by
 /// [`tc134_strict_reader_admits_compensation_rows`].
-#[trace("FR-048-AC-8", "FR-050-AC-13", "FR-322-AC-305", "TC-134")]
+#[trace("FR-048-AC-8", "FR-050-AC-13", "FSpec-FR-322-AC-305", "TC-134")]
 #[test]
 fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() {
     let graph = tc134_timed_graph();
@@ -1375,7 +1375,7 @@ fn tc134_timed_fixture_binds_every_compensation_node_and_temporal_declaration() 
 /// FR-322-AC-305, FR-322-AC-361, FR-322-AC-364: each `compensate` node has
 /// one binding row per `declaration` occurrence it carries, whose `occurrence`
 /// is that occurrence's ordinal and whose name is the template clock text.
-#[trace("FR-322-AC-305", "FR-322-AC-361", "FR-322-AC-364", "TC-134")]
+#[trace("FSpec-FR-322-AC-305", "FSpec-FR-322-AC-361", "FSpec-FR-322-AC-364", "TC-134")]
 #[test]
 fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
     let graph = tc134_timed_graph();
@@ -1435,7 +1435,7 @@ fn tc134_compensation_rows_are_one_per_declaration_occurrence() {
 /// rows are the written ones: one per selection, each `compensate` node's
 /// own `node_id` named by the template clock text (`refund-clock`) with the
 /// selected clock configuration.
-#[trace("FR-322-AC-305", "TC-134")]
+#[trace("FSpec-FR-322-AC-305", "TC-134")]
 #[test]
 fn tc134_strict_reader_admits_compensation_rows() {
     let graph = tc134_timed_graph();
@@ -1492,7 +1492,7 @@ fn tc134_strict_reader_admits_compensation_rows() {
 #[trace(
     "FR-048-AC-8",
     "FR-050-AC-14",
-    "FR-322-AC-305",
+    "FSpec-FR-322-AC-305",
     "TC-134",
     "TC-1308",
     "FR-513-AC-9"
@@ -1647,7 +1647,7 @@ fn tc134_compensation_rejects_a_protocol_profile_alias() {
 /// nothing to bind, so it needs no selection and a selection naming its
 /// window is surplus. The unit carries no timed clause, so the only
 /// candidates are the two `compensate` windows, and no node is written.
-#[trace("FR-322-AC-305", "TC-134")]
+#[trace("FSpec-FR-322-AC-305", "TC-134")]
 #[test]
 fn tc134_template_without_a_written_node_writes_no_row() {
     use crate::emit::EmitRefusal as R;
@@ -1665,11 +1665,11 @@ fn tc134_template_without_a_written_node_writes_no_row() {
     let selections = tc134_selections(&graph);
     assert_eq!(selections.len(), 2, "one selection per refund window");
     let none = std::collections::HashMap::new();
-    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[])
+    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[], None)
         .expect("no written node needs no selection");
     assert!(rows.bindings.is_empty() && rows.names.is_empty());
     assert!(matches!(
-        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections),
+        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections, None),
         Err(R::SurplusTemporalClockSelection { span, .. }) if selections.iter().any(|s| s.declaration_span == span)
     ));
 }

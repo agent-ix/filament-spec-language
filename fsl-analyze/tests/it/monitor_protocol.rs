@@ -26,3 +26,4 @@ mod provider_request_seam;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 mod recording_population;
+mod stack_safe_monitor;

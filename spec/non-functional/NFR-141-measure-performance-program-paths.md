@@ -129,6 +129,7 @@ change; no axis result SHALL be selectively replaced.
 | NFR-141-AC-27 | For QSL-2854's hybrid replay class cost group, walk left-nested `HybridTerm` and `Exp` chains at 5,000, 10,000 and 20,000 nodes. The shared `filament-walk` toolkit enters and exits each node once, and each node names at most three children; term-path storage is linear in depth and does not clone a path prefix per child. The first unsupported construct, preorder, `form`, and `TermLocus` equal the prior recursive oracle on bounded branch, conditional and call fixtures. On a 512 KiB stack, both walkers complete at depth 100,000 without a refusal caused by depth; the prior recursive implementation's stack failure at that depth is isolated in a child process. | Focused deterministic visit/child/path-operation counters, recursive-oracle comparisons of branching and locus behavior, and isolated 100,000-depth small-stack test |
 | NFR-141-AC-28 | For QSL-2894's strict-reader memory cost group, the class test reads emitted Sum and Lets packages at 2,500 and 5,000 steps while retaining the checked graph, emitted package bytes and evidence across the strict read. At each size and for each family, the allocation-counter peak during the read divided by the emitted wire bytes per step is at most 7.5, which leaves less than the 17% growth caused by a second full-wire-sized buffer. The 100,000-step package and replay tests each run three times in isolation; every run's process peak RSS is at most 10.0 GB, and the test outcomes and admitted package data remain unchanged. | Retained-object allocation-counter test and three isolated live A/B RSS runs for each 100,000-step test |
 | NFR-141-AC-29 | For QSL-2894's emission memory cost group, the class test emits Sum and Lets packages at 2,500 and 5,000 steps. The ceilings below are fixed targets set by QSL-2894 from the per-step byte budget of what the emission holds (one canonical body, one node record and one source-map entry per step), not measurements carried forward. Per step, the allocation-counter live peak, the heap the returned emission retains and the bytes allocated are at most 38,600 B, 7,900 B and 375,000 B for Sum and 69,800 B, 15,900 B and 640,000 B for Lets; the retained heap is at most 2.5 times the emitted wire bytes; and doubling the steps raises the bytes allocated per step by at most 10%. The final encode holds each typed node body as its canonical bytes rather than as its typed term, and the package source map holds a node with one occurrence without an ordered tree. The emitted bytes are those the typed terms encode (FSpec FR-322-AC-553). | Allocation-counter class test |
+| NFR-141-AC-30 | For QSL-1928, a request-local package input parses each supplied package document at most once across command intake, replay and concurrent admissions; every successful admission reuses the parsed document, while existing identity and limit refusals remain unchanged. | Focused sequential and concurrent parse-count tests |
 
 ## Verification
 
@@ -149,3 +150,22 @@ does not record production-source or seam revisions or SHAs.
 Verify AC-22 with its exact compile-time size assertion and a type-check test;
 AC-1 through AC-3's overall non-regression results are not evidence that the
 no-op seam itself has zero cost.
+
+## QSL-1921 AC-4 amendment proposal (not accepted)
+
+This paragraph is a proposal only; it does not change NFR-141-AC-4 or its
+acceptance threshold. Proposed QSL-1921-specific alternative: at M=1, allow
+candidate peak RSS up to 1.10 times the baseline median only when the same
+valid five-round session shows candidate replay-request latency improving over
+baseline by more than session noise and parse calls per source document do not
+increase. Keep the existing AC-4 threshold at M=10 and M=100. This would make
+the tradeoff explicit instead of treating lower memory as the only success
+measure.
+
+The earlier valid QSL-1928 M=1 session recorded +8.95% RSS with 0.72% noise.
+The post-fix session recorded +16.15% RSS and an apparent 18.30% latency gain,
+but used unmatched A and B probe executables and is not acceptance evidence.
+The proposed latency condition therefore requires a future valid session and
+is not demonstrated by these results. This proposal remains unvalidated; the
+existing acceptance criterion remains binding unless and until an owner
+accepts an amendment.

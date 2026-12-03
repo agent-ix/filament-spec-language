@@ -47,6 +47,8 @@ fn safety(world: &World) -> SafetyOutcome {
             abstract_initial: vec![world.abstract_initial()].into(),
             abstract_protocol_binding: Some(protocol_binding()),
             max_depth: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             limits: ModelCheckLimits::default(),
             retained: None,
         },

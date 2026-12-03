@@ -110,6 +110,27 @@ does not replace the general almost-sure divergence rule or authorize
 dropping an authored zero-time operation. Failure of that staged premise
 leaves the required general route unavailable as FR-204 states.
 
+### Numerical elapsed-policy progress
+
+When a finite elapsed graph contains schedulable zero-time policies, the
+producer SHALL distinguish those policies from the original source's locks.
+It SHALL retain their exits and establish positive elapsed in every reachable
+bottom class of a selected finite sharp controller. A zero-time tight action
+at every state alone does not establish this progress. A closed zero-time
+graph that the source has not classified as locked SHALL NOT be assigned a
+lock value by the numerical optimizer.
+
+For the General envelope, actual-observation recurrence and authored fairness
+SHALL be established on the accepting covered component. The gain-optimal
+transported core may omit observations or fairness visits, but every recurrent
+core class retains positive elapsed and the common component gain. A positive
+full-component cover SHALL produce finite controllers satisfying observation,
+fairness and elapsed progress and converging to that gain. Each controller's
+positive elapsed rate is established before its geometric error budget is
+chosen. A component with no observation-preserving recurrent cover offers only
+its original exits; a virtual wait loop alone supplies no stay value. This is
+the component/core distinction of FSpec FR-725-AC-22.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -122,6 +143,8 @@ leaves the required general route unavailable as FR-204 states.
 | FR-924-AC-6 | `Retx` (guard `self.x >= 1 ms`, reset) with a second clock `y` and an operation `again`, guarded `not self.late and self.y < 1 ms` and setting `self.y = 0 ms`, whose strict guard selects the region route: `Deadline` at 0.99 over every scheduler settles `proved`, `ExactValue{99/100}`, with an accepted `region` certificate. The loop "reset `y`, delay into `0 < frac(y) < frac(x)`, reset `y`" crosses no integer for `x` and is not progressive; the item whose `exact` certificate has every value strictly between 0 and 1 set to 0 settles `inconclusive`, `CertificateRejected`, rule `InequalityFails`. | Test (TC-2493) |
 | FR-924-AC-7 | On the checked R/B/D/R expansion, q=(0,-2*tau/3,-tau/3) gives drift at least tau/3 on every internal edge, with elapsed charged only to R/B. An added zero-duration subdivision self-edge or pending loop fails this construction rather than falsely passing progress. | Test |
 | FR-924-AC-8 | Terminal idle observations are not counted as positive-time operation stages; lock payoffs remain 0. Adding a schedulable zero-time operation prevents the R premise and cannot be hidden as a delay subdivision. | Test |
+| FR-924-AC-9 | FR-199-AC-9's zero-self choices are not selected as sharp elapsed policies, and FR-199-AC-10's zero MEC is routed through its stochastic exit without a stay value. The corresponding closed zero graph retains no-progress nonadmission until independently classified by the source. | Test |
+| FR-924-AC-10 | A General accepting component has a positive elapsed, actual-operation/qualified-idle observation and authored-fairness cover. Its transported positive-elapsed optimal core may omit observations or fairness; independently derived finite covered controllers approach the common gain, each with a positive elapsed rate established before choosing geometric perturbations. The Timer-return cycles with true N and false1 retain upper envelope1 as N grows; the one-way quiescent clock-P source with no return retains lower=upper0. A wait-only component without a recurrent observation cover offers its original exits and no stay value. Infinite accounting waits, redraws or zero-only policies cannot stand in for source observations or physical locks. The fair density-zero excursion of FR-204-AC-51 retains envelope1. | Test |
 
 ## Dependencies
 

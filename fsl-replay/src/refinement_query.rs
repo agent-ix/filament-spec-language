@@ -16,8 +16,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{NodeKey, ScalarLimits};
-use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
+use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_eval::smt::{self, RefinementCertificateRequest};
 use fsl_foundation::bound::ProofBound;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -27,6 +26,9 @@ use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, Observat
 use fsl_package::CheckedPackage;
 
 use crate::application::CheckedClosureHandle;
+use crate::certificate::subject::{
+    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
+};
 use crate::{
     CertificateCheckLimits, CertificateRejection, RefinementSmtCertificate, SmtEncodingRefusal,
     SmtProofCheck,
@@ -139,12 +141,16 @@ impl<'a> RefinementQuerySubject<'a> {
 }
 
 impl RefinementQuerySubject<'_> {
-    fn model_subject<'p>(&'p self, package: &'p CheckedPackage) -> ModelSubject<'p> {
-        ModelSubject {
-            simulation: ModelSimulationRequest {
-                input: fsl_eval::simulation::model::ModelCheckInput::source(package),
+    /// The checked subject this facade subject stands for over `package`:
+    /// the one builder path from the facade into the checker.
+    pub(crate) fn checked<'p>(&'p self, package: &'p CheckedPackage) -> CheckedSubject<'p> {
+        CheckedSubject {
+            package: SubjectPackage::Source {
+                package,
+                read: None,
+            },
+            binding: SubjectBinding {
                 packages: self.packages,
-                normalization: self.normalization,
                 snapshots: self.snapshots,
                 initial: self.initial.clone(),
                 universes: self
@@ -155,6 +161,9 @@ impl RefinementQuerySubject<'_> {
                         keys: universe.keys.clone(),
                     })
                     .collect(),
+            },
+            limits: SubjectRunLimits {
+                normalization: self.normalization,
                 observation: self.observation,
                 expansion: ExpansionLimits {
                     max_candidates: self.max_candidates,
@@ -253,24 +262,30 @@ impl<'a> RefinementQueryRequest<'a> {
         limits: &CertificateCheckLimits,
         cancel: &filament_exact::Cancel,
     ) -> Result<SmtProofCheck, CertificateRejection> {
-        self.with_certificate_request(|inner| {
-            crate::check_refinement_smt_proof(inner, certificate, limits, cancel)
-        })
+        crate::check_refinement_smt_proof(&self.smt_request(), certificate, limits, cancel)
+    }
+
+    /// The check entry's request: the retained package, the refinement and
+    /// both subjects' bindings and limits.
+    fn smt_request(&self) -> crate::RefinementSmtRequest<'_> {
+        let package = self.closure.checked_package();
+        let concrete = self.concrete.checked(package);
+        let abstract_ = self.abstract_.checked(package);
+        crate::RefinementSmtRequest {
+            package,
+            refinement: self.refinement.clone(),
+            concrete: concrete.binding,
+            concrete_limits: concrete.limits,
+            abstract_: abstract_.binding,
+            abstract_limits: abstract_.limits,
+        }
     }
 
     fn with_certificate_request<T>(
         &self,
         body: impl FnOnce(&RefinementCertificateRequest<'_>) -> T,
     ) -> T {
-        let package = self.closure.checked_package();
-        let concrete = self.concrete.model_subject(package);
-        let abstract_ = self.abstract_.model_subject(package);
-        body(&RefinementCertificateRequest {
-            package,
-            refinement: self.refinement.clone(),
-            concrete: &concrete,
-            abstract_: &abstract_,
-        })
+        self.smt_request().with_certificate_request(body)
     }
 }
 

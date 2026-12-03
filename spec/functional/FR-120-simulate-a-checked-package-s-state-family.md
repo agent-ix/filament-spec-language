@@ -155,10 +155,13 @@ text of its existing `$defs.DeclarationKey` preimage (`fsl-semantics/src/
 model/key.rs:84-124`, FSpec `model-complete.md` "Identity domains"):
 `{"node":"<node>","package":"<package>"}`. It
 names the package, so two domain packages with equal node identities give
-different texts. It is the text form for every declaration below: the
-`semantic` map's population keys, a record's `name`, a transition's
-operation and an anchor's handler name. This is FSL's choice; FR-181's
-`<qualified-name>` leaves the text form to the implementation.
+different texts. This remains the internal text form for declaration
+identities below, such as the `semantic` map's population keys, a record's
+`name` and an anchor's handler name. A transition's internal
+`ModelTransition.operation` also holds this text, but its wire spelling
+follows FSpec FR-181: the operation's qualified-name string, namely the
+declaration key's `node` URI. The package remains available in the admitted
+model and is not embedded in that wire string.
 
 ### Initial states
 
@@ -315,6 +318,42 @@ first, and the engine keeps the first-reached state for a key. In a sampled
 trace, each step's state is anchored to that step's own transition. The anchor appears in each invariant
 finding.
 
+### Key and restoration allocation purpose
+
+A purpose-aware native key entry SHALL require the caller to choose temporary
+output or emitted output explicitly. Emitted output SHALL require the original
+caller's result-admission callback; neither purpose nor callback has a default.
+The entry SHALL use the original projection and canonical writer, preserving
+key bytes, declaration authority, ordering and identity limits.
+
+Physical permission SHALL retain the native reservation's full requested
+capacity meaning. Choosing temporary output SHALL NOT disable an existing
+General or probability-key working-capacity quota. An ordinary B6 caller may
+lend FR-262's explicit no-quota native policy for physical allocation; that
+policy adds no counter, debit, cancellation poll or allocator request of its
+own. Native work and integer representation admission SHALL retain the actual
+caller's live meter and existing policy, including any consumed prefix.
+
+The original final output sink SHALL invoke emitted-result admission for each
+actual ready byte chunk before appending it or growing its output, including
+an append within spare capacity. The callback SHALL retain its caller's declared
+units and charge point; no universal capacity-to-result tariff is implied.
+Temporary ordering keys, projection arenas, native reader/writer scratch and
+restoration's canonical-comparison bytes SHALL NOT invoke this callback.
+Restoration SHALL choose temporary output explicitly for its comparison key
+and borrow the same original meter. Retained replay cells keep their original
+consuming caller's admission; temporary initialization does not make them results.
+
+A latched caller admission denial or cancellation, or an already-produced native
+physical allocation failure, SHALL preserve its original typed cause and
+admitted prefix, with no published partial key; a later cancellation SHALL NOT
+replace that cause. Native physical failure SHALL retain the original requested
+size where its owner provides it, separately from denial, cancellation and
+malformed input. Native malformed, limit and other non-admission outcomes,
+including an unsupported projection latched by the writer, SHALL retain the original
+post-action cancellation precedence. Successful native work SHALL retain that
+same existing post-action cancellation boundary.
+
 ### Frame and observation seam
 
 `fsl_semantics::model::state` is the public layer-3 seam `ModelSystem`
@@ -427,52 +466,67 @@ parameter's domain. The receiver is not an argument.
 
 The transition identity is FR-181's
 `{"type":"transition","operation":"<qualified-name>","receiver":<encoded>,"arguments":[<encoded>, ...]}`,
-and `<qualified-name>` is the operation's declaration identity text. Written
-as bytes its keys are in JCS order: `arguments`, `operation`, `receiver`,
-`type`. `ModelTransition` is the typed form of that identity: the `operation` as its
-canonical text, a `receiver: Option<String>` and the `arguments` as a vector of
-canonical text. Each text is the value's canonical JCS text, as `operation` and
-each argument are. The receiver, each argument, each `StepEffect` value and
-each result encode by the same forms as a state field ("State, state key and
-anchor"), so a transition over a decimal, quantity, UUID, Timestamp, enum,
-record, tuple or union argument has an identity (ADR-016 ID-9). A model application always has a receiver; `receiver` is
-`None` only for an operation FR-181 admits with none, and `Some("null")` is
-refused.
+and `<qualified-name>` is the operation declaration's `node` URI as a
+non-empty JSON string. Written as bytes its keys are in JCS order:
+`arguments`, `operation`, `receiver`, `type`. `ModelTransition` is the typed
+form held by the engine: its `operation` is the declaration identity text,
+its `receiver` is `Option<String>` and its `arguments` are a vector of
+canonical text. Each text is the value's canonical JCS text. The writer maps
+the operation's declaration identity text to its `node` URI for the wire; a
+reader with the checked package resolves that URI back to the declaration
+identity text before replay. The receiver, each argument, each `StepEffect`
+value and each result encode by the same forms as a state field ("State,
+state key and anchor"), so a transition over a decimal, quantity, UUID,
+Timestamp, enum, record, tuple or union argument has an identity (ADR-016
+ID-9). A model application always has a receiver; `receiver` is `None` only
+for an operation FR-181 admits with none, and `Some("null")` is refused.
 
-Every writer of a written transition (a `type: "transition"` value) SHALL write
-`operation` as one string, by one rule:
-
-- a name identity, an identity text that is the JSON text of a string whose
-  content is a name by the reader rule below, is written as that name: the
-  identity text `"tick"`, quotes included, is written `tick`;
-- every other identity text, a declaration identity text among them, is written
-  as itself.
+Every writer of a written transition (a `type: "transition"` value) SHALL
+write `operation` as one non-empty string. For an admitted source operation,
+the writer SHALL write the declaration key's `node` URI. For a name identity,
+the writer SHALL write the name: the identity text `"tick"`, quotes included,
+is written `tick`.
 
 The rule covers temporal counterexample steps and identities, a task
 transition's `release` and `source_transition`, certificate edges, templates and
 verdicts, cause identities, the reference codec's transition encoder, the
 scheduled identities of a probabilistic witness scheduler and the trace steps of
 a simulation item. A name read from a published certificate therefore writes
-back unchanged (FSpec FR-418 "Canonical bytes"). Where the transition identity
-is used as bytes, in keys, orderings and certificate policy choices, those bytes
-are the FR-181 identity above and carry the identity text itself.
+back unchanged (FSpec FR-418 "Canonical bytes"). A reader with the checked
+package resolves a qualified-name URI to its declaration key and restores the
+internal declaration identity text before replay. Where the transition
+identity is used as bytes, in keys, orderings and certificate policy choices,
+those bytes are the FR-181 identity above and carry the qualified-name string.
 
 The observed model step of a clause request, the reference codec's transition
-restore, the temporal counterexample reader and the certificate
-source-transition reader (certificate edges and templates, and a source step of
-a native run result's model arm, FR-267) SHALL each read the member by one rule:
+restore, the temporal counterexample reader, the task-product and graph-evidence
+readers, the replay, the certificate source-transition reader (certificate edges
+and templates) and the source step of a native run result's model arm (FR-267)
+SHALL each read the member by one rule:
 
-- a string holding the JSON text of an object or of a string is the identity
-  text;
-- any other non-empty string, including one spelled `true`, `false`, `null`, as
-  a number or as an array, or beginning `ix://`, is a name, and the identity
-  text is that string's JCS text;
+- with the checked package, a qualified-name URI matching a source operation
+  is resolved to that operation's declaration key and identity text;
+- with the checked package, an `ix://` string that names no operation of the
+  checked subject, or names operations of two packages, is refused;
+- otherwise any other non-empty string, including one spelled `true`, `false`, `null`, as
+  a number or as an array, is a name, and the identity text is that string's
+  JCS text;
 - the empty string, which is no name, and the identity text of the empty string
   (`""`, quotes included) are refused;
 - any other member, an object among them, is refused.
 
-A declaration identity text is a JSON object, and an operation name does not
-begin with `{` or `"`, so one written operation has one reading.
+A declaration identity text is not written on the wire. Resolving a URI
+against the checked package therefore distinguishes an operation declaration
+from a name and restores its exact package-qualified internal identity.
+
+A reader that holds the checked package (the temporal counterexample reader, the
+task-product reader, the graph-evidence reader, the replay and the reference
+codec over a model) resolves the written node URI to the declaration identity
+text and refuses a URI that names no operation of the checked subject. A reader
+without a package (the certificate source-transition reader and the native run
+result's model arm) reads the URI as a name. That is sound because certificate
+comparisons go by wire spelling, so the URI and the declaration identity text of
+one operation compare equal.
 
 A value domain is: `Boolean`, `false` then `true`; `Int[lower, upper]`,
 every integer in the range; `Option<T>`, absent then each value of `T`;
@@ -1002,9 +1056,10 @@ identity text of operation `op`.
 | FR-120-AC-36 | For an argument vector, candidate and evaluated result pair, a metered fixture observes exactly one additional cumulative work unit apiece, beyond its existing clause work; an operation with no result adds no pair charge. A local `max_candidates` denial remains `MaxCandidates` even when the same candidate unit would also exceed cumulative work; a cumulative denial with local capacity remaining names `EvaluationMeter { counter: work_units }`. Cancellation during candidate generation returns the existing cancelled stop before another candidate is generated, and no stopped expansion supplies a completed partial successor set. | Test |
 | FR-120-AC-37 | For package `test/no-initial`, whose successful `NoInitial` model declares only population `cells` of object type `ix://test/no-initial/Cell` with `value: Int[0,1]`, the Cell declaration's model node key is `{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/Cell"],ordinal:0}` by FR-322. A current `universe_snapshot` with `cells` complete and keys `{c1,c2}`, and an empty initial-snapshot list, defines exactly the four complete initial states `((c1,0),(c2,0))`, `((c1,0),(c2,1))`, `((c1,1),(c2,0))` and `((c1,1),(c2,1))`; it creates no other key or population. | Test (TC-3018) |
 | FR-120-AC-38 | In a separate `test/no-initial` refusal fixture whose model declares `cells` of object type `ix://test/no-initial/Cell` followed by `unbounded_cells` of distinct object type `ix://test/no-initial/UnboundedCell`, both with `value: Int[0,1]`, a current snapshot with `cells` complete for `{c1,c2}` and `unbounded_cells` `complete: false` leaves only the latter root as `Population(None)`. Its declaration node id is `{package:"test/no-initial",path:["relation","population","ix://test/no-initial/unbounded_cells"],ordinal:0}` and its `DomainKey::Population` is `{member_type:{package:"test/no-initial",path:["model","object_type","ix://test/no-initial/UnboundedCell"],ordinal:0},ordinal:1}`. `explore_model` and `sample_model` return `NotSimulated::RequiresBound` naming that key before any state is expanded. | Test (TC-3018) |
-| FR-120-AC-39 | The observed model step of a clause request, the reference codec's transition restore and the temporal counterexample reader each read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |
-| FR-120-AC-40 | The declaration identity text of `test/counters/Counter/increment` is written as `operation` unchanged, and the name identity `"tick"` (quotes included) is written `tick`, by every writer of a written transition: temporal counterexample steps, task transitions, certificate edges and verdicts, cause identities, the reference codec's transition encoder and a simulation item's trace steps. The certificate source-transition reader, the temporal counterexample reader and the codec's transition restore read each back as the same identity text; `tick` reads back as `"tick"` with its quotes. The name identity `"Cell::set"` is written `Cell::set` and reads back as itself, and a name identity whose content is itself an identity text, `"{}"`, is written as the identity text. The certificate source-transition reader reads `true`, `false`, `null`, `1`, `[1]` and `ix://test/counters/Counter/increment` as names and refuses an object, boolean, number or array member. | Test (TC-471) |
-| FR-120-AC-41 | Each scheduled identity in a probabilistic counterexample's witness scheduler writes `operation` as one string by the same rule: its declaration identity text as itself, and the name identity `"tick"` as `tick`. | Test (TC-471) |
+| FR-120-AC-39 | Each reader of an operation string that has no checked package (the observed model step of a clause request, the certificate source-transition reader and the native run result's model arm), and the reference codec's transition restore and the temporal counterexample reader over no package, read an `operation` string spelled `true`, `false`, `null`, `1`, `[1]` or `ix://a/b/C/d` as a name, with that string's JCS text as the identity text; each refuses an empty string, the string `""` (quotes included), and a boolean, number, array or object member. Each also refuses a transition that lacks `receiver` or `arguments`, or whose `receiver` is neither `null` nor an object. | Test (TC-471) |
+| FR-120-AC-40 | Every writer of a written transition—temporal counterexample steps, task transitions, certificate edges and verdicts, cause identities, the reference codec's transition encoder and a simulation item's trace steps—writes the `node` URI of `test/counters/Counter/increment` as `operation`; the name identity `"tick"` (quotes included) is written `tick`. The temporal counterexample reader, the task-product reader and the codec's transition restore, each holding the checked package, resolve the URI back to the same declaration identity text and refuse an `ix://` string that names no operation of the checked subject; the certificate source-transition reader and the native run result's model arm hold no package and read the URI as a name, and the two spellings of one operation compare equal by wire spelling; `tick` reads back as `"tick"` with its quotes. The name identity `"Cell::set"` is written `Cell::set` and reads back as itself, and a name identity whose content is itself an identity text, `"{}"`, is written as the identity text. The certificate source-transition reader reads `true`, `false`, `null`, `1` and `[1]` as names and refuses an object, boolean, number or array member. | Test (TC-471) |
+| FR-120-AC-41 | Each scheduled identity in a probabilistic counterexample's witness scheduler writes `operation` as one string by the same rule: the node URI of its operation declaration, and the name identity `"tick"` as `tick`. | Test (TC-471) |
+| FR-120-AC-42 | Over original source and strict-package states, temporary and emitted key entries produce identical original key bytes. Only final emitted chunks invoke the actual caller result callback, before growth and spare-capacity append; temporary sort keys and restoration comparison invoke none. The existing General/probability working-capacity quota still applies to temporary output, while ordinary no-quota physical permission consumes no result units. Preconsumed work and integer representation policy survive restoration on the same meter. A latched caller denial/cancellation or genuine native allocator failure preserves its original typed cause and admitted prefix before later cancellation, publishes no partial key, and retains the allocator request separately from malformed input. Malformed, limit, latched unsupported and other non-admission outcomes, as well as success, retain their original post-action cancellation precedence. | Test |
 
 ## Dependencies
 

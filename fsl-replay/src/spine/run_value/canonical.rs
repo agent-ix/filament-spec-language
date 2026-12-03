@@ -113,7 +113,206 @@ impl Position<'_> {
                 Json::Null | Json::Bool(_) | Json::Number(_) => {}
             }
         }
-        Ok(value.clone())
+        Ok(clone_form(value))
+    }
+}
+
+#[cfg(test)]
+mod canonical_oracle;
+#[cfg(test)]
+mod conversion_stack_tests;
+
+/// Completed forms must also be disposed iteratively when a later sibling refuses.
+struct ConvertedJson(Json);
+
+impl ConvertedJson {
+    fn take(&mut self) -> Json {
+        std::mem::take(&mut self.0)
+    }
+}
+
+impl Drop for ConvertedJson {
+    fn drop(&mut self) {
+        fsl_foundation::node_wire::discard_node_json(self.take());
+    }
+}
+
+enum CanonicalNode<'a> {
+    Value(&'a Json, &'a ValueType, ReadEdge<'a>),
+    Entry(&'a Json, &'a MapType, usize),
+    Field(
+        &'a Json,
+        &'a filament_semantic_value::declaration::FieldDeclaration,
+        usize,
+        u64,
+    ),
+}
+
+enum CanonicalBuild<'a> {
+    Present,
+    Collection(&'static str, Vec<Json>),
+    Map(Vec<Json>),
+    Entry,
+    Field(Presence),
+    Record(
+        String,
+        &'a [filament_semantic_value::declaration::FieldDeclaration],
+    ),
+    Tuple(String, Vec<Json>),
+    Union(String, &'a str, Vec<Json>),
+}
+
+struct CanonicalFrame<'a> {
+    base: usize,
+    build: CanonicalBuild<'a>,
+}
+
+struct CanonicalValues<'a, 'f, 'p, 'r> {
+    forms: &'a Forms<'f>,
+    path: &'p mut Path,
+    position: &'p mut Position<'r>,
+}
+
+impl<'a> fsl_foundation::walk::Fold for CanonicalValues<'a, '_, '_, '_> {
+    type Node = CanonicalNode<'a>;
+    type Frame = CanonicalFrame<'a>;
+    type Out = ConvertedJson;
+    type Err = ReadStop;
+
+    #[implements("FR-650-AC-11", "FR-650-AC-13", "FR-650-AC-20")]
+    fn enter(
+        &mut self,
+        node: Self::Node,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, Self::Node>,
+    ) -> Result<fsl_foundation::walk::Entered<Self::Frame, ConvertedJson>, ReadStop> {
+        use fsl_foundation::walk::Entered;
+        let base = self.path.0.len();
+        let build = match node {
+            CanonicalNode::Value(form, declared, edge) => {
+                edge.push(self.path);
+                return self.forms.canonical_value(
+                    form,
+                    declared,
+                    self.path,
+                    self.position,
+                    kids,
+                    base,
+                );
+            }
+            CanonicalNode::Entry(form, map, index) => {
+                self.path.push(&index.to_string());
+                let entry = identity_form::closed(form, &["key", "value"], self.path)?;
+                kids.push(CanonicalNode::Value(
+                    &entry["key"],
+                    map.key(),
+                    ReadEdge::Name("key"),
+                ));
+                kids.push(CanonicalNode::Value(
+                    &entry["value"],
+                    map.values(),
+                    ReadEdge::Name("value"),
+                ));
+                CanonicalBuild::Entry
+            }
+            CanonicalNode::Field(form, field, index, parent) => {
+                self.path.push(&index.to_string());
+                let entry = identity_form::closed(form, &["name", "value"], self.path)?;
+                if let Some(name) = entry["name"].as_str() {
+                    self.position.charge(
+                        parent,
+                        filament_semantic_value::supplied_stop::SuppliedEvent::DescriptorQuery,
+                        name.len(),
+                    )?;
+                }
+                if entry["name"].as_str() != Some(field.name()) {
+                    return Err(defect_below(
+                        Code::InvalidRuntimeInput,
+                        "invalid-value",
+                        self.path,
+                        &["name"],
+                    ));
+                }
+                if field.presence() == Presence::Optional && entry["value"].is_null() {
+                    self.path.0.truncate(base);
+                    return Ok(Entered::Done(ConvertedJson(single(
+                        "absent",
+                        Json::Object(Map::new()),
+                    ))));
+                }
+                kids.push(CanonicalNode::Value(
+                    &entry["value"],
+                    field.value_type(),
+                    ReadEdge::Name("value"),
+                ));
+                CanonicalBuild::Field(field.presence())
+            }
+        };
+        Ok(Entered::Open(CanonicalFrame { base, build }))
+    }
+
+    #[implements("FR-650-AC-11", "FR-650-AC-13")]
+    fn exit(
+        &mut self,
+        frame: Self::Frame,
+        kids: &mut [ConvertedJson],
+    ) -> Result<ConvertedJson, ReadStop> {
+        let value = match frame.build {
+            CanonicalBuild::Present => single("present", kids[0].take()),
+            CanonicalBuild::Field(presence) => {
+                let value = kids[0].take();
+                if presence == Presence::Optional {
+                    single("present", value)
+                } else {
+                    value
+                }
+            }
+            CanonicalBuild::Collection(tag, mut values) => {
+                values.extend(kids.iter_mut().map(ConvertedJson::take));
+                single(tag, Json::Array(values))
+            }
+            CanonicalBuild::Map(mut values) => {
+                values.extend(kids.iter_mut().map(ConvertedJson::take));
+                single("map", Json::Array(values))
+            }
+            CanonicalBuild::Entry => pair([("key", kids[0].take()), ("value", kids[1].take())]),
+            CanonicalBuild::Record(name, fields) => {
+                let members = fields
+                    .iter()
+                    .zip(kids)
+                    .map(|(field, value)| (field.name().to_owned(), value.take()))
+                    .collect();
+                single(
+                    "record",
+                    pair([
+                        ("type", Json::String(name.to_owned())),
+                        ("fields", Json::Object(members)),
+                    ]),
+                )
+            }
+            CanonicalBuild::Tuple(name, mut values) => {
+                values.extend(kids.iter_mut().map(ConvertedJson::take));
+                single(
+                    "tuple",
+                    pair([
+                        ("type", Json::String(name.to_owned())),
+                        ("components", Json::Array(values)),
+                    ]),
+                )
+            }
+            CanonicalBuild::Union(name, case, mut values) => {
+                values.extend(kids.iter_mut().map(ConvertedJson::take));
+                let mut payload = Map::from_iter([
+                    ("type".to_owned(), Json::String(name.to_owned())),
+                    ("case".to_owned(), Json::String(case.to_owned())),
+                ]);
+                if !values.is_empty() {
+                    payload.insert("components".to_owned(), Json::Array(values));
+                }
+                single("variant", Json::Object(payload))
+            }
+        };
+        self.path.0.truncate(frame.base);
+        Ok(ConvertedJson(value))
     }
 }
 
@@ -127,7 +326,10 @@ impl Forms<'_> {
         run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
     ) -> Result<Value, ReadStop> {
         self.read_canonical_with_form(form, declared, argument, run)
-            .map(|(value, _)| value)
+            .map(|(value, normalized)| {
+                fsl_foundation::node_wire::discard_node_json(normalized);
+                value
+            })
     }
 
     /// The value a canonical `form` spells, with the native form it was read
@@ -140,7 +342,7 @@ impl Forms<'_> {
         argument: usize,
         run: &std::sync::Mutex<filament_semantic_value::supplied_stop::SuppliedRun>,
     ) -> Result<(Value, Json), ReadStop> {
-        let normalized = self.canonical_input(
+        let mut normalized = ConvertedJson(self.canonical_input(
             form,
             declared,
             &mut Path::new(),
@@ -149,21 +351,22 @@ impl Forms<'_> {
                 next: 0,
                 run,
             },
-        )?;
+        )?);
         let value = self
-            .read(&normalized, declared)
+            .read(&normalized.0, declared)
             .map_err(|stop| match stop {
                 ReadStop::Defect(mut defect) => {
-                    defect.path = canonical_pointer(form, &normalized, &defect.path);
+                    defect.path = canonical_pointer(form, &normalized.0, &defect.path);
                     ReadStop::Defect(defect)
                 }
                 fault @ ReadStop::Fault(_) => fault,
                 refusal @ ReadStop::Refusal(_) => refusal,
             })?;
-        Ok((value, normalized))
+        Ok((value, normalized.take()))
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-650-AC-11", "FR-650-AC-13", "FR-650-AC-20")]
     fn canonical_input(
         &self,
         form: &Json,
@@ -171,239 +374,283 @@ impl Forms<'_> {
         path: &mut Path,
         position: &mut Position,
     ) -> Result<Json, ReadStop> {
-        let node = position.next;
-        position.preflight(form, node)?;
-        position.next = position
-            .next
-            .checked_add(1)
-            .ok_or(ReadStop::Fault("canonical-preorder-fits-u64"))?;
-        if matches!(declared, ValueType::Population(_)) {
-            // A tagged canonical value or a non-object is another kind than the
-            // Population selection (FR-650: a form of another kind, or a `type`
-            // naming another declaration, is wrong-value-kind).
-            if !form.is_object() || form.get("type").is_some() {
+        let base = path.0.len();
+        let result = fsl_foundation::walk::fold(
+            &mut CanonicalValues {
+                forms: self,
+                path,
+                position,
+            },
+            CanonicalNode::Value(form, declared, ReadEdge::Root),
+        );
+        path.0.truncate(base);
+        result.map(|mut out| out.take())
+    }
+
+    #[implements("FR-650-AC-13", "FR-650-AC-20")]
+    fn canonical_value<'s>(
+        &'s self,
+        form: &'s Json,
+        declared: &'s ValueType,
+        path: &mut Path,
+        position: &mut Position,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, CanonicalNode<'s>>,
+        base: usize,
+    ) -> Result<fsl_foundation::walk::Entered<CanonicalFrame<'s>, ConvertedJson>, ReadStop> {
+        let mut plan = None;
+        let leaf = (|| {
+            let node = position.next;
+            position.preflight(form, node)?;
+            position.next = position
+                .next
+                .checked_add(1)
+                .ok_or(ReadStop::Fault("canonical-preorder-fits-u64"))?;
+            if matches!(declared, ValueType::Population(_)) {
+                // A tagged canonical value or a non-object is another kind than the
+                // Population selection (FR-650: a form of another kind, or a `type`
+                // naming another declaration, is wrong-value-kind).
+                if !form.is_object() || form.get("type").is_some() {
+                    return Err(wrong_kind(path));
+                }
+                identity_form::closed(form, &["population"], path)?;
+                return Ok(single(
+                    "population",
+                    position.copied_selector(&form["population"], node)?,
+                ));
+            }
+            let object = form.as_object().ok_or_else(|| wrong_kind(path))?;
+            let tag = object
+                .get("type")
+                .and_then(Json::as_str)
+                .ok_or_else(|| wrong_kind(path))?;
+            let wanted = match declared {
+                ValueType::Boolean => "boolean",
+                ValueType::Integer | ValueType::Int(_) => "integer",
+                ValueType::Rational(_)
+                | ValueType::Quantity(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::CarriedQuantity(_) => "rational",
+                ValueType::Decimal(_) => "decimal",
+                ValueType::Float(float) => match float.width() {
+                    IeeeWidth::Binary32 => "float32",
+                    IeeeWidth::Binary64 => "float64",
+                },
+                ValueType::Text(_) => "text",
+                ValueType::String => "string",
+                ValueType::Bytes => "bytes",
+                ValueType::JsonObject => "json_object",
+                ValueType::Uuid => "uuid",
+                ValueType::Timestamp => "timestamp",
+                ValueType::Option(_) => "option",
+                ValueType::Collection(collection) => collection_tag(collection.kind()),
+                ValueType::Map(_) => "map",
+                ValueType::Enum(_) => "enum",
+                ValueType::Reference(_) => "reference",
+                ValueType::Composite(key) => match self
+                    .types
+                    .composite(key.clone())
+                    .ok_or(ReadStop::Fault("composite-declaration"))?
+                    .shape()
+                {
+                    CompositeShape::Record(_) => "record",
+                    CompositeShape::Tuple(_) => "tuple",
+                    CompositeShape::Union(_) => "union",
+                },
+                ValueType::ClockReference => return Err(wrong_kind(path)),
+                ValueType::Population(_) => return Err(ReadStop::Fault("population-already-read")),
+            };
+            // FSpec FR-181-AC-20: a Quantity is also read from its decimal form.
+            let quantity_decimal = tag == "decimal"
+                && matches!(
+                    declared,
+                    ValueType::Quantity(_)
+                        | ValueType::BoundedQuantity(_)
+                        | ValueType::CarriedQuantity(_)
+                );
+            if tag != wanted && !quantity_decimal {
                 return Err(wrong_kind(path));
             }
-            identity_form::closed(form, &["population"], path)?;
-            return Ok(json!({"population": position.copied_selector(&form["population"], node)?}));
-        }
-        let object = form.as_object().ok_or_else(|| wrong_kind(path))?;
-        let tag = object
-            .get("type")
-            .and_then(Json::as_str)
-            .ok_or_else(|| wrong_kind(path))?;
-        let wanted = match declared {
-            ValueType::Boolean => "boolean",
-            ValueType::Integer | ValueType::Int(_) => "integer",
-            ValueType::Rational(_)
-            | ValueType::Quantity(_)
-            | ValueType::BoundedQuantity(_)
-            | ValueType::CarriedQuantity(_) => "rational",
-            ValueType::Decimal(_) => "decimal",
-            ValueType::Float(float) => match float.width() {
-                IeeeWidth::Binary32 => "float32",
-                IeeeWidth::Binary64 => "float64",
-            },
-            ValueType::Text(_) => "text",
-            ValueType::String => "string",
-            ValueType::Bytes => "bytes",
-            ValueType::JsonObject => "json_object",
-            ValueType::Uuid => "uuid",
-            ValueType::Timestamp => "timestamp",
-            ValueType::Option(_) => "option",
-            ValueType::Collection(collection) => collection_tag(collection.kind()),
-            ValueType::Map(_) => "map",
-            ValueType::Enum(_) => "enum",
-            ValueType::Reference(_) => "reference",
-            ValueType::Composite(key) => match self
-                .types
-                .composite(key.clone())
-                .ok_or(ReadStop::Fault("composite-declaration"))?
-                .shape()
-            {
-                CompositeShape::Record(_) => "record",
-                CompositeShape::Tuple(_) => "tuple",
-                CompositeShape::Union(_) => "union",
-            },
-            ValueType::ClockReference => return Err(wrong_kind(path)),
-            ValueType::Population(_) => return Err(ReadStop::Fault("population-already-read")),
-        };
-        // FSpec FR-181-AC-20: a Quantity is also read from its decimal form.
-        let quantity_decimal = tag == "decimal"
-            && matches!(
-                declared,
-                ValueType::Quantity(_)
-                    | ValueType::BoundedQuantity(_)
-                    | ValueType::CarriedQuantity(_)
-            );
-        if tag != wanted && !quantity_decimal {
-            return Err(wrong_kind(path));
-        }
-        match declared {
-            ValueType::Boolean | ValueType::Integer | ValueType::Int(_) => {
-                closed(object, &["type", "value"], path)?;
-                if matches!(declared, ValueType::Boolean) {
-                    if !object["value"].is_boolean() {
-                        return Err(wrong_kind_at(path, "value"));
+            match declared {
+                ValueType::Boolean | ValueType::Integer | ValueType::Int(_) => {
+                    closed(object, &["type", "value"], path)?;
+                    if matches!(declared, ValueType::Boolean) {
+                        if !object["value"].is_boolean() {
+                            return Err(wrong_kind_at(path, "value"));
+                        }
+                    } else {
+                        integer_text(&object["value"], path, "value")?;
                     }
-                } else {
-                    integer_text(&object["value"], path, "value")?;
+                    Ok(json!({wanted: object["value"]}))
                 }
-                Ok(json!({wanted: object["value"]}))
-            }
-            ValueType::Rational(_) => {
-                closed(object, &["type", "numerator", "denominator"], path)?;
-                integer_text(&object["numerator"], path, "numerator")?;
-                integer_text(&object["denominator"], path, "denominator")?;
-                Ok(native_form(object, "rational"))
-            }
-            ValueType::Decimal(_) => {
-                closed(object, &["type", "coefficient", "scale"], path)?;
-                integer_text(&object["coefficient"], path, "coefficient")?;
-                integer_text(&object["scale"], path, "scale")?;
-                let mut value = native_form(object, "decimal");
-                let _ = integer_text(&object["scale"], path, "scale")?;
-                value["scale"] = object["scale"].clone();
-                Ok(value)
-            }
-            ValueType::Float(_) => {
-                closed(object, &["type", "bits"], path)?;
-                string_member(object, "bits", path)?;
-                Ok(native_form(object, wanted))
-            }
-            ValueType::Text(_) | ValueType::String | ValueType::Uuid => {
-                closed(object, &["type", "value"], path)?;
-                string_member(object, "value", path)?;
-                let kind = match declared {
-                    ValueType::String => "string",
-                    ValueType::Uuid => "uuid",
-                    _ => "text",
-                };
-                Ok(json!({"kind": kind, "text": object["value"]}))
-            }
-            ValueType::Bytes | ValueType::JsonObject => {
-                closed(object, &["type", "value"], path)?;
-                let text = string_member(object, "value", path)?;
-                if matches!(declared, ValueType::JsonObject) {
-                    canonical_json_result(text, JsonObject::from_json_text(text), path)?;
+                ValueType::Rational(_) => {
+                    closed(object, &["type", "numerator", "denominator"], path)?;
+                    integer_text(&object["numerator"], path, "numerator")?;
+                    integer_text(&object["denominator"], path, "denominator")?;
+                    Ok(native_form(object, "rational"))
                 }
-                Ok(json!({"kind": wanted, "text": object["value"]}))
-            }
-            ValueType::Timestamp => {
-                closed(object, &["type", "nanoseconds"], path)?;
-                integer_text(&object["nanoseconds"], path, "nanoseconds")?;
-                Ok(native_form(object, wanted))
-            }
-            ValueType::Option(payload) => {
-                closed(object, &["type", "value"], path)?;
-                if object["value"].is_null() {
-                    Ok(json!({"absent": {}}))
-                } else {
-                    let value =
-                        self.canonical_child(&object["value"], payload, path, "value", position)?;
-                    Ok(json!({"present": value}))
-                }
-            }
-            ValueType::Collection(collection) => {
-                closed(object, &["type", "elements"], path)?;
-                let values = self.canonical_elements(
-                    &object["elements"],
-                    collection.element(),
-                    path,
-                    "elements",
-                    position,
-                )?;
-                Ok(json!({wanted: values}))
-            }
-            ValueType::Map(map) => {
-                closed(object, &["type", "entries"], path)?;
-                let entries = object["entries"]
-                    .as_array()
-                    .ok_or_else(|| wrong_kind_at(path, "entries"))?;
-                let mut normalized = position.array(entries.len())?;
-                path.push("entries");
-                for (index, entry) in entries.iter().enumerate() {
-                    path.push(&index.to_string());
-                    let entry = identity_form::closed(entry, &["key", "value"], path)?;
-                    let key =
-                        self.canonical_child(&entry["key"], map.key(), path, "key", position)?;
-                    let value = self.canonical_child(
-                        &entry["value"],
-                        map.values(),
-                        path,
-                        "value",
-                        position,
-                    )?;
-                    normalized.push(json!({"key": key, "value": value}));
-                    path.pop();
-                }
-                path.pop();
-                Ok(json!({"map": normalized}))
-            }
-            ValueType::Enum(shape) => {
-                closed(object, &["type", "name", "member"], path)?;
-                let (name, members) = self.enum_cases(shape)?;
-                let owner = members
-                    .variants()
-                    .next()
-                    .ok_or(ReadStop::Fault("enum-has-members"))?
-                    .owner();
-                if object["name"] != declaration_form(owner)? {
-                    return Err(wrong_kind_at(path, "name"));
-                }
-                Ok(json!({"variant": {"type": name, "case": object["member"]}}))
-            }
-            ValueType::Composite(key) => self.canonical_composite(object, key, path, position),
-            ValueType::Quantity(_)
-            | ValueType::BoundedQuantity(_)
-            | ValueType::CarriedQuantity(_) => {
-                if quantity_decimal {
-                    closed(object, &["type", "coefficient", "scale", "unit"], path)?;
+                ValueType::Decimal(_) => {
+                    closed(object, &["type", "coefficient", "scale"], path)?;
                     integer_text(&object["coefficient"], path, "coefficient")?;
                     integer_text(&object["scale"], path, "scale")?;
+                    let mut value = native_form(object, "decimal");
+                    let _ = integer_text(&object["scale"], path, "scale")?;
+                    value["scale"] = object["scale"].clone();
+                    Ok(value)
+                }
+                ValueType::Float(_) => {
+                    closed(object, &["type", "bits"], path)?;
+                    string_member(object, "bits", path)?;
+                    Ok(native_form(object, wanted))
+                }
+                ValueType::Text(_) | ValueType::String | ValueType::Uuid => {
+                    closed(object, &["type", "value"], path)?;
+                    string_member(object, "value", path)?;
+                    let kind = match declared {
+                        ValueType::String => "string",
+                        ValueType::Uuid => "uuid",
+                        _ => "text",
+                    };
+                    Ok(json!({"kind": kind, "text": object["value"]}))
+                }
+                ValueType::Bytes | ValueType::JsonObject => {
+                    closed(object, &["type", "value"], path)?;
+                    let text = string_member(object, "value", path)?;
+                    if matches!(declared, ValueType::JsonObject) {
+                        canonical_json_result(text, JsonObject::from_json_text(text), path)?;
+                    }
+                    Ok(json!({"kind": wanted, "text": object["value"]}))
+                }
+                ValueType::Timestamp => {
+                    closed(object, &["type", "nanoseconds"], path)?;
+                    integer_text(&object["nanoseconds"], path, "nanoseconds")?;
+                    Ok(native_form(object, wanted))
+                }
+                ValueType::Option(payload) => {
+                    closed(object, &["type", "value"], path)?;
+                    if object["value"].is_null() {
+                        Ok(single("absent", Json::Object(Map::new())))
+                    } else {
+                        kids.push(CanonicalNode::Value(
+                            &object["value"],
+                            payload,
+                            ReadEdge::Name("value"),
+                        ));
+                        plan = Some(CanonicalBuild::Present);
+                        Ok(Json::Null)
+                    }
+                }
+                ValueType::Collection(collection) => {
+                    closed(object, &["type", "elements"], path)?;
+                    let values = object["elements"]
+                        .as_array()
+                        .ok_or_else(|| wrong_kind_at(path, "elements"))?;
+                    path.push("elements");
+                    let reserved = position.array(values.len())?;
+                    kids.extend(values.iter().enumerate().map(|(index, value)| {
+                        CanonicalNode::Value(value, collection.element(), ReadEdge::Index(index))
+                    }));
+                    plan = Some(CanonicalBuild::Collection(
+                        collection_tag(collection.kind()),
+                        reserved,
+                    ));
+                    Ok(Json::Null)
+                }
+                ValueType::Map(map) => {
+                    closed(object, &["type", "entries"], path)?;
+                    let entries = object["entries"]
+                        .as_array()
+                        .ok_or_else(|| wrong_kind_at(path, "entries"))?;
+                    let reserved = position.array(entries.len())?;
+                    path.push("entries");
+                    kids.extend(
+                        entries
+                            .iter()
+                            .enumerate()
+                            .map(|(index, entry)| CanonicalNode::Entry(entry, map, index)),
+                    );
+                    plan = Some(CanonicalBuild::Map(reserved));
+                    Ok(Json::Null)
+                }
+                ValueType::Enum(shape) => {
+                    closed(object, &["type", "name", "member"], path)?;
+                    let (name, members) = self.enum_cases(shape)?;
+                    let owner = members
+                        .variants()
+                        .next()
+                        .ok_or(ReadStop::Fault("enum-has-members"))?
+                        .owner();
+                    if object["name"] != declaration_form(owner)? {
+                        return Err(wrong_kind_at(path, "name"));
+                    }
+                    Ok(single(
+                        "variant",
+                        pair([
+                            ("type", Json::String(name.to_owned())),
+                            ("case", clone_form(&object["member"])),
+                        ]),
+                    ))
+                }
+                ValueType::Composite(key) => {
+                    plan = Some(self.canonical_composite(object, key, path, position, kids)?);
+                    Ok(Json::Null)
+                }
+                ValueType::Quantity(_)
+                | ValueType::BoundedQuantity(_)
+                | ValueType::CarriedQuantity(_) => {
+                    if quantity_decimal {
+                        closed(object, &["type", "coefficient", "scale", "unit"], path)?;
+                        integer_text(&object["coefficient"], path, "coefficient")?;
+                        integer_text(&object["scale"], path, "scale")?;
+                        let unit = string_member(object, "unit", path)?;
+                        let unit = crate::id_text::unit_from_text(unit)
+                            .and_then(|unit| self.unit_name(&unit))
+                            .ok_or_else(|| wrong_kind_at(path, "unit"))?;
+                        return Ok(json!({"kind": "quantity", "unit": unit,
+                        "magnitude": {"kind": "decimal", "coefficient": object["coefficient"], "scale": object["scale"]}}));
+                    }
+                    closed(object, &["type", "numerator", "denominator", "unit"], path)?;
                     let unit = string_member(object, "unit", path)?;
                     let unit = crate::id_text::unit_from_text(unit)
                         .and_then(|unit| self.unit_name(&unit))
                         .ok_or_else(|| wrong_kind_at(path, "unit"))?;
-                    return Ok(json!({"kind": "quantity", "unit": unit,
-                        "magnitude": {"kind": "decimal", "coefficient": object["coefficient"], "scale": object["scale"]}}));
+                    Ok(pair([
+                        ("kind", Json::String("quantity".into())),
+                        ("unit", Json::String(unit)),
+                        (
+                            "magnitude",
+                            pair([
+                                ("kind", Json::String("rational".into())),
+                                ("numerator", clone_form(&object["numerator"])),
+                                ("denominator", clone_form(&object["denominator"])),
+                            ]),
+                        ),
+                    ]))
                 }
-                closed(object, &["type", "numerator", "denominator", "unit"], path)?;
-                let unit = string_member(object, "unit", path)?;
-                let unit = crate::id_text::unit_from_text(unit)
-                    .and_then(|unit| self.unit_name(&unit))
-                    .ok_or_else(|| wrong_kind_at(path, "unit"))?;
-                Ok(json!({"kind": "quantity", "unit": unit,
-                    "magnitude": {"kind": "rational", "numerator": object["numerator"], "denominator": object["denominator"]}}))
+                ValueType::Reference(_) => self.canonical_reference(
+                    form,
+                    object,
+                    declared,
+                    path,
+                    &mut Position {
+                        argument: position.argument,
+                        next: node,
+                        run: position.run,
+                    },
+                ),
+                ValueType::ClockReference => Err(wrong_kind(path)),
+                ValueType::Population(_) => Err(ReadStop::Fault("population-already-read")),
             }
-            ValueType::Reference(_) => self.canonical_reference(
-                form,
-                object,
-                declared,
-                path,
-                &mut Position {
-                    argument: position.argument,
-                    next: node,
-                    run: position.run,
-                },
-            ),
-            ValueType::ClockReference => Err(wrong_kind(path)),
-            ValueType::Population(_) => Err(ReadStop::Fault("population-already-read")),
+        })()?;
+        match plan {
+            Some(build) => Ok(fsl_foundation::walk::Entered::Open(CanonicalFrame {
+                base,
+                build,
+            })),
+            None => {
+                path.0.truncate(base);
+                Ok(fsl_foundation::walk::Entered::Done(ConvertedJson(leaf)))
+            }
         }
-    }
-
-    fn canonical_child(
-        &self,
-        form: &Json,
-        declared: &ValueType,
-        path: &mut Path,
-        segment: &str,
-        position: &mut Position,
-    ) -> Result<Json, ReadStop> {
-        path.push(segment);
-        let value = self.canonical_input(form, declared, path, position);
-        path.pop();
-        value
     }
 
     fn canonical_reference(
@@ -427,7 +674,11 @@ impl Forms<'_> {
             if let ReadStop::Refusal(ref mut refusal) = error {
                 if let super::super::RunRefusal::Reference(ref mut reference) = **refusal {
                     let pointer = match reference.as_mut() {
-                        crate::reference_codec::ReferenceCodecError::IdentityCopy {
+                        crate::reference_codec::ReferenceCodecError::HelperUnavailable {
+                            pointer,
+                            ..
+                        }
+                        | crate::reference_codec::ReferenceCodecError::IdentityCopy {
                             pointer,
                             ..
                         }
@@ -455,39 +706,15 @@ impl Forms<'_> {
         Ok(reference_form(&reference))
     }
 
-    fn canonical_elements(
-        &self,
-        form: &Json,
-        declared: &ValueType,
-        path: &mut Path,
-        segment: &str,
-        position: &mut Position,
-    ) -> Result<Vec<Json>, ReadStop> {
-        let values = form
-            .as_array()
-            .ok_or_else(|| wrong_kind_at(path, segment))?;
-        path.push(segment);
-        let mut normalized = position.array(values.len())?;
-        for (index, value) in values.iter().enumerate() {
-            normalized.push(self.canonical_child(
-                value,
-                declared,
-                path,
-                &index.to_string(),
-                position,
-            )?);
-        }
-        path.pop();
-        Ok(normalized)
-    }
-
-    fn canonical_composite(
-        &self,
-        object: &Map<String, Json>,
+    #[implements("FR-650-AC-13", "FR-650-AC-20")]
+    fn canonical_composite<'s>(
+        &'s self,
+        object: &'s Map<String, Json>,
         declared: &NodeKey,
         path: &mut Path,
         position: &mut Position,
-    ) -> Result<Json, ReadStop> {
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, CanonicalNode<'s>>,
+    ) -> Result<CanonicalBuild<'s>, ReadStop> {
         let name = object.get("name").ok_or_else(|| {
             defect_below(Code::InvalidRuntimeInput, "missing-member", path, &["name"])
         })?;
@@ -496,9 +723,6 @@ impl Forms<'_> {
             .composites()
             .find(|candidate| declaration_form(&candidate.key()).is_ok_and(|form| &form == name))
             .filter(|candidate| {
-                // Union declarations do not participate in composite
-                // generalization, but a value of the exact declared union
-                // type remains a valid argument of that type.
                 (candidate.key() == *declared
                     && matches!(candidate.shape(), CompositeShape::Union(_)))
                     || self
@@ -521,7 +745,6 @@ impl Forms<'_> {
                         &["fields"],
                     ));
                 }
-                let mut normalized = Map::new();
                 let parent = position.next.saturating_sub(1);
                 position.charge(
                     parent,
@@ -529,52 +752,21 @@ impl Forms<'_> {
                     entries.len(),
                 )?;
                 path.push("fields");
-                for (index, (entry, field)) in entries.iter().zip(fields).enumerate() {
-                    path.push(&index.to_string());
-                    let entry = identity_form::closed(entry, &["name", "value"], path)?;
-                    if let Some(name) = entry["name"].as_str() {
-                        position.charge(
-                            parent,
-                            filament_semantic_value::supplied_stop::SuppliedEvent::DescriptorQuery,
-                            name.len(),
-                        )?;
-                    }
-                    if entry["name"].as_str() != Some(field.name()) {
-                        return Err(defect_below(
-                            Code::InvalidRuntimeInput,
-                            "invalid-value",
-                            path,
-                            &["name"],
-                        ));
-                    }
-                    let value = match (field.presence(), entry["value"].is_null()) {
-                        (Presence::Optional, true) => json!({"absent": {}}),
-                        (presence, _) => {
-                            let value = self.canonical_child(
-                                &entry["value"],
-                                field.value_type(),
-                                path,
-                                "value",
-                                position,
-                            )?;
-                            if presence == Presence::Optional {
-                                json!({"present": value})
-                            } else {
-                                value
-                            }
-                        }
-                    };
-                    normalized.insert(field.name().to_owned(), value);
-                    path.pop();
-                }
-                path.pop();
-                Ok(json!({"record": {"type": legacy_name, "fields": normalized}}))
+                kids.extend(entries.iter().zip(fields).enumerate().map(
+                    |(index, (entry, field))| CanonicalNode::Field(entry, field, index, parent),
+                ));
+                Ok(CanonicalBuild::Record(legacy_name, fields))
             }
             CompositeShape::Tuple(positions) => {
                 closed(object, &["type", "name", "components"], path)?;
-                let values =
-                    self.canonical_positions(&object["components"], positions, path, position)?;
-                Ok(json!({"tuple": {"type": legacy_name, "components": values}}))
+                let reserved = Self::canonical_positions(
+                    &object["components"],
+                    positions,
+                    path,
+                    position,
+                    kids,
+                )?;
+                Ok(CanonicalBuild::Tuple(legacy_name, reserved))
             }
             CompositeShape::Union(members) => {
                 closed(object, &["type", "name", "member", "components"], path)?;
@@ -590,29 +782,25 @@ impl Forms<'_> {
                             &["member"],
                         )
                     })?;
-                let values = self.canonical_positions(
+                let reserved = Self::canonical_positions(
                     &object["components"],
                     member.positions(),
                     path,
                     position,
+                    kids,
                 )?;
-                if values.is_empty() {
-                    Ok(json!({"variant": {"type": legacy_name, "case": name}}))
-                } else {
-                    Ok(
-                        json!({"variant": {"type": legacy_name, "case": name, "components": values}}),
-                    )
-                }
+                Ok(CanonicalBuild::Union(legacy_name, name, reserved))
             }
         }
     }
 
-    fn canonical_positions(
-        &self,
-        form: &Json,
-        positions: &[ValueType],
+    #[implements("FR-650-AC-13", "FR-650-AC-20")]
+    fn canonical_positions<'s>(
+        form: &'s Json,
+        positions: &'s [ValueType],
         path: &mut Path,
         position: &mut Position,
+        kids: &mut fsl_foundation::walk::Kids<'_, '_, CanonicalNode<'s>>,
     ) -> Result<Vec<Json>, ReadStop> {
         let values = form
             .as_array()
@@ -626,18 +814,17 @@ impl Forms<'_> {
             ));
         }
         path.push("components");
-        let mut normalized = position.array(values.len())?;
-        for (index, (value, declared)) in values.iter().zip(positions).enumerate() {
-            normalized.push(self.canonical_child(
-                value,
-                declared,
-                path,
-                &index.to_string(),
-                position,
-            )?);
-        }
-        path.pop();
-        Ok(normalized)
+        let reserved = position.array(values.len())?;
+        kids.extend(
+            values
+                .iter()
+                .zip(positions)
+                .enumerate()
+                .map(|(index, (value, declared))| {
+                    CanonicalNode::Value(value, declared, ReadEdge::Index(index))
+                }),
+        );
+        Ok(reserved)
     }
 
     pub(crate) fn write_canonical(&self, value: &Value) -> Result<Json, WriteStop> {

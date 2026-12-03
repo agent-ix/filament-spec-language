@@ -9,8 +9,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, below_three, bounded, counter_request, counter_snapshot, label, request_over,
-    staying_counter_request, Workspace, HANDOFF,
+    analyze, below_three, bounded, counter_request, counter_snapshot, label,
+    package_selection_named_with_mode, request_over, staying_counter_request, Workspace,
 };
 use crate::counter::{document, unit_text, CONTRACT};
 
@@ -141,25 +141,12 @@ fn kernel_package_request(ws: &Workspace, body: &str, items: Value) -> std::path
         serde_json::from_slice(&std::fs::read(&request_path).expect("the analyze request exists"))
             .expect("the analyze request is JSON");
     let request = envelope["request"].clone();
-    let compile = json!({"format": "native-compile/1", "request": {
-        "models": request["models"],
-        "program": request["program"],
-        "check_mode": "kernel",
-        "handoff": {"directory": HANDOFF, "package_name": "analyze-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
-    }});
-    let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
-    let bytes = fsl_command::command::compile(&compile_path).expect("the Kernel program compiles");
-    let handed_off = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
-        .expect("the handoff holds its package");
-    assert_eq!(handed_off, bytes, "the handoff holds the compiled package");
-
-    let mut selected = request;
-    selected
-        .as_object_mut()
-        .expect("an analyze request object")
-        .remove("program");
-    selected["package"] = json!({"directory": HANDOFF});
+    let (selected, _) = package_selection_named_with_mode(
+        ws,
+        &request,
+        "analyze-unit",
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
     let document = json!({"format": "native-analyze/1", "request": selected});
     ws.write("analyze-package.json", document.to_string().as_bytes())
 }

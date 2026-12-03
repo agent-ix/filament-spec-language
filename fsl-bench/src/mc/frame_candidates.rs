@@ -111,8 +111,11 @@ impl<'a> Prepared<'a> {
         let mut request = world.simulation();
         request.expansion.max_candidates = max_candidates;
         let system = ModelSystem::new(request).map_err(|error| fail("system", error))?;
-        let [initial] = <[_; 1]>::try_from(system.initial())
-            .map_err(|states| fail("one initial state", states))?;
+        let initial = system
+            .try_initial()
+            .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
+        let [initial] =
+            <[_; 1]>::try_from(initial).map_err(|states| fail("one initial state", states))?;
         Ok(Self { system, initial })
     }
 

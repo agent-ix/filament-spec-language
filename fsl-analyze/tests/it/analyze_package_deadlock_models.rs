@@ -44,13 +44,28 @@ enum Reads {
 /// `test/vault-other` as `N`, whose subject reads `reads`, for `items`, and
 /// its package request.
 fn world(name: &str, vault: Vault, reads: Reads, terminals: &str, items: &Value) -> World {
+    world_with_items(name, vault, reads, terminals, Some(items))
+}
+
+/// The same source and package world with FR-620's default item selection.
+fn world_without_items(name: &str, vault: Vault, reads: Reads, claims: &str) -> World {
+    world_with_items(name, vault, reads, claims, None)
+}
+
+fn world_with_items(
+    name: &str,
+    vault: Vault,
+    reads: Reads,
+    claims: &str,
+    items: Option<&Value>,
+) -> World {
     let first = hyper_world::document(false, false);
     let other = hyper_world::other_document(&first);
     let unit = hyper_world::unit_text(
         (!matches!(reads, Reads::One)).then_some(&other[..]),
         vault,
         false,
-        terminals,
+        claims,
     );
     let mut snapshots = fsl_semantics::model::observation::DocumentProvision::new();
     let at = [(KEY, (0, 0))];
@@ -82,13 +97,11 @@ fn world(name: &str, vault: Vault, reads: Reads, terminals: &str, items: &Value)
             "formal_revision": 1}}),
         );
     }
-    let path = request_over(
-        &ws,
-        &unit,
-        &first,
-        &[snapshot],
-        json!({"models": models, "items": items}),
-    );
+    let mut extra = json!({"models": models});
+    if let Some(items) = items {
+        extra["items"] = items.clone();
+    }
+    let path = request_over(&ws, &unit, &first, &[snapshot], extra);
     let source = analyze(&path);
     let request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
@@ -169,6 +182,7 @@ fn a_reachable_deadlock_over_one_of_two_models_refutes_as_the_source_route() {
 /// FR-124-AC-12: with no reachable deadlock the item is proved on both routes.
 #[trace("TC-519", "FR-124-AC-12")]
 #[trace("TC-2410", "FR-850-AC-2")]
+#[trace("FR-620-AC-17")]
 #[test]
 fn a_deadlock_free_model_of_two_proves_as_the_source_route() {
     let (source, package) = both_routes(
@@ -203,6 +217,224 @@ fn a_subject_reading_both_models_settles_unsupported_as_the_source_route() {
         source.document()
     );
     assert_equal(&source, &package);
+}
+
+/// A package default run with no requested items must keep the source route's
+/// item list when the hyper subject selects multiple models.
+#[trace("TC-519", "FR-124-AC-12")]
+#[trace("FSpec-FR-368-AC-22")]
+#[test]
+fn a_default_run_over_multiple_models_does_not_invent_deadlock_items() {
+    let world = world_without_items(
+        "package-deadlock-two-models-default",
+        Vault::Terminal,
+        Reads::Both,
+        "temporal Saves using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.h >= 0) }",
+    );
+    let package = world.package_run();
+
+    let source_document = world.source.document();
+    let source_items = source_document["items"].as_array().unwrap();
+    let source_claims: Vec<_> = source_items
+        .iter()
+        .map(|item| item["claim_name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        source_claims,
+        ["Fresh", "Step", "Saves"],
+        "{}",
+        source_document
+    );
+    let package_document = package.document();
+    let package_claims: Vec<_> = package_document["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|item| item["claim_name"].as_str().unwrap())
+        .collect();
+    assert!(
+        package_claims == source_claims,
+        "default package run must preserve the source route's items: {}",
+        package_document
+    );
+}
+
+/// Default derivation uses the one model the subject reads, including its
+/// own opt-out; an imported model's opt-out does not affect it.
+#[trace("FR-124-AC-12", "FSpec-FR-368-AC-22", "FR-620-AC-5")]
+#[test]
+fn default_deadlock_items_follow_the_read_model_and_its_opt_out() {
+    for (name, reads, vault, terminals, expected) in [
+        (
+            "first-refuted",
+            Reads::First,
+            Vault::Terminal,
+            "",
+            Some("refuted"),
+        ),
+        (
+            "first-proved",
+            Reads::First,
+            Vault::Secure,
+            "",
+            Some("proved"),
+        ),
+        (
+            "other-opts-out",
+            Reads::First,
+            Vault::Terminal,
+            "terminal Halt using v on N any;",
+            Some("refuted"),
+        ),
+        (
+            "first-opts-out",
+            Reads::First,
+            Vault::Terminal,
+            "terminal Halt using v on V any;",
+            None,
+        ),
+        (
+            "one-refuted",
+            Reads::One,
+            Vault::Terminal,
+            "",
+            Some("refuted"),
+        ),
+        (
+            "one-opts-out",
+            Reads::One,
+            Vault::Terminal,
+            "terminal Halt using v on V any;",
+            None,
+        ),
+    ] {
+        let claims = format!(
+            "{terminals}\ntemporal Saves using inf over (v: V::Vault) \
+             clock \"model-steps\" on origin {{ always holds(v.h >= 0) }}"
+        );
+        let world = world_without_items(&format!("default-deadlock-{name}"), vault, reads, &claims);
+        let package = world.package_run();
+        let source_document = world.source.document();
+        let source_claims: Vec<_> = source_document["items"]
+            .as_array()
+            .expect("source items")
+            .iter()
+            .map(|item| item["claim_name"].as_str().expect("claim name"))
+            .collect();
+        let mut expected_claims = if matches!(vault, Vault::Secure) {
+            vec!["Step", "Saves"]
+        } else {
+            vec!["Fresh", "Step", "Saves"]
+        };
+        if let Some(expected) = expected {
+            let derived_index = expected_claims.len();
+            expected_claims.push("");
+            assert_eq!(source_claims, expected_claims, "{name}: {source_document}");
+            assert_eq!(
+                label(&world.source.item(derived_index)),
+                expected,
+                "{name}: {source_document}"
+            );
+            assert_eq!(
+                world.source.item(derived_index)["request"]["temporal"]["item_kind"],
+                "deadlock-freedom",
+                "{name}: {source_document}"
+            );
+        }
+        assert_eq!(source_claims, expected_claims, "{name}: {source_document}");
+        assert_equal(&world.source, &package);
+    }
+}
+
+/// An explicit or default model-subject deadlock item needs no function
+/// invocation on either the source or checked-package route.
+#[trace("FR-124-AC-12", "FR-620-AC-17")]
+#[test]
+fn a_default_model_deadlock_item_needs_no_function_invocation() {
+    let world = world_without_items(
+        "default-model-deadlock-without-function-invocation",
+        Vault::Secure,
+        Reads::One,
+        "temporal Saves using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(v.h >= 0) }",
+    );
+    let package = world.package_run();
+
+    assert_eq!(
+        label(&world.source.item(2)),
+        "proved",
+        "{}",
+        world.source.document()
+    );
+    assert_eq!(label(&package.item(2)), "proved", "{}", package.document());
+    assert_equal(&world.source, &package);
+}
+
+/// Several imported models do not prevent selected hyper claims from
+/// contributing the one derived item of their shared alias subject.
+#[trace("FR-173-AC-4", "FR-620-AC-5")]
+#[test]
+fn hyper_claims_keep_their_per_alias_deadlock_item() {
+    let claims = "hyper Same using inf over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V { always holds(v.h @ a = v.h @ b) }\n\
+        hyper Different using inf over behaviours (v: V::Vault) \
+        forall trace a of V forall trace b of V { always holds(v.h @ a != v.h @ b) }";
+    let items = json!([{"claim": "Same"}, {"claim": "Different"}]);
+    for explicit in [false, true] {
+        let world = world_with_items(
+            &format!("deadlock-hyper-alias-{explicit}"),
+            Vault::Secure,
+            Reads::Both,
+            claims,
+            explicit.then_some(&items),
+        );
+        let package = world.package_run();
+        let document = package.document();
+        let package_claims: Vec<_> = document["items"]
+            .as_array()
+            .expect("package items")
+            .iter()
+            .map(|item| item["claim_name"].as_str().expect("claim name"))
+            .collect();
+        let expected = if explicit {
+            vec!["Same", "Different", ""]
+        } else {
+            vec!["Step", "Same", "Different", ""]
+        };
+        assert_eq!(package_claims, expected, "{document}");
+        let first = usize::from(!explicit);
+        assert_eq!(label(&package.item(first)), "proved", "{document}");
+        assert_eq!(label(&package.item(first + 1)), "refuted", "{document}");
+        assert_eq!(label(&package.item(first + 2)), "proved", "{document}");
+        assert_eq!(
+            package.item(first + 2)["request"]["temporal"]["item_kind"],
+            "deadlock-freedom",
+            "{document}"
+        );
+        assert_eq!(
+            package.item(first + 2)["request"]["claim"]["node"]["package"],
+            PACKAGE,
+            "{document}"
+        );
+        if explicit {
+            let source_document = world.source.document();
+            let source_claims: Vec<_> = source_document["items"]
+                .as_array()
+                .expect("source items")
+                .iter()
+                .map(|item| item["claim_name"].as_str().expect("claim name"))
+                .collect();
+            assert_eq!(source_claims, package_claims, "{source_document}");
+            for index in 0..expected.len() {
+                for member in ["record", "counterexample", "replay"] {
+                    assert_eq!(
+                        package.item(index)[member],
+                        world.source.item(index)[member],
+                        "item {index} {member}: {document}"
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// A subject that reads the second model alone settles as the source route

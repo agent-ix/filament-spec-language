@@ -11,6 +11,7 @@
 
 mod bound;
 mod dbm;
+pub mod graph_evidence;
 mod rational;
 mod state;
 mod transition;
@@ -25,7 +26,9 @@ pub use state::{state_key_from_text, state_key_text, StateLocus};
 pub(crate) use transition::{
     identity_digits, identity_from_wire, identity_octets, write_reference_identities,
 };
-pub use transition::{typed_value_wire, TransitionIdentity};
+pub use transition::{
+    protocol_send_record_wire, protocol_transition_wire, typed_value_wire, TransitionIdentity,
+};
 
 /// Why a shared wire value is not one.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

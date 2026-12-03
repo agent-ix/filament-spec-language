@@ -193,12 +193,12 @@ fn analyzed(world: &World) -> fsl_analyze::analyze::AnalyzeRecord {
             reductions: &reductions,
         },
         certificate: fsl_replay::ZoneCertificateRequest {
-            simulation: world.request(),
+            subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
+                .expect("the zone subject names its package"),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
+                claim: fsl_replay::node_occurrence(node),
             },
         },
         certificate_limits: CertificateCheckLimits::default(),

@@ -1,0 +1,29 @@
+{
+  "format": "native-run/1",
+  "request": {
+    "models": [{
+      "format": "semantic-ir/2.0.0",
+      "source": {
+        "file": "model.semantic-ir.json",
+        "authority": "agent-ix",
+        "identity": "example:planning/o3-production-schedule/model.semantic-ir.json",
+        "document": "PlanningModel",
+        "formal_revision": 1
+      }
+    }],
+    "program": {
+      "source": {
+        "file": "unit.native",
+        "authority": "agent-ix",
+        "identity": "example:planning/o3-production-schedule/unit.native",
+        "document": "PlanningUnit",
+        "formal_revision": 1
+      }
+    },
+    "synthesis": {
+      "declaration": "Reach",
+      "initial": "snapshot.json",
+      "policy": []
+    }
+  }
+}

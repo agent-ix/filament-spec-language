@@ -179,7 +179,7 @@ fn refused(temporal: &[&str], formula: &str) -> (String, TemporalCause) {
     let text = source(temporal, "Counter", formula);
     match check(&assemble(&text)) {
         Err(StageFailure::Refused(SemanticCheckRefusal { cause, .. })) => match *cause {
-            CheckCause::Temporal(cause) => (text, *cause),
+            CheckCause::Temporal(cause) => (text, cause.into_inner()),
             cause => panic!("{formula}: temporal refusal, got {cause:?}"),
         },
         other => panic!("{formula}: a temporal refusal, not {other:?}"),
@@ -407,9 +407,8 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
     assert_eq!(event, key(EVENT));
 }
 
-/// FR-326 "Requirement record": a type position with no finite bound in the
+/// "Requirement record": a type position with no finite bound in the
 /// `over` parameter's type is an unbounded domain beside the formula's.
-#[trace("FR-326")]
 #[test]
 fn the_over_parameters_unbounded_positions_join_the_record() {
     let text = source(&[INFINITE], "Loose", "eventually holds(c.n = 3)");
@@ -445,8 +444,7 @@ fn the_over_parameters_unbounded_positions_join_the_record() {
     assert_eq!(domains.len(), 1);
 }
 
-/// FR-326: an `over` type that names nothing refuses at its type form.
-#[trace("FR-326")]
+/// an `over` type that names nothing refuses at its type form.
 #[test]
 fn an_unresolved_over_type_refuses_at_the_type() {
     let text = source(&[EVENT], "Missing", "eventually[0,1] holds(true)");
@@ -479,10 +477,10 @@ fn package_refusal(text: &str) -> TemporalCause {
     (**cause).clone()
 }
 
-/// FR-326, FR-337: a clause that activates `on origin` or `on each`, with or
+/// FR-337: a clause that activates `on origin` or `on each`, with or
 /// without a capture, checks and compiles into the package, keeping its
 /// captures; a clause that does not check reports its own refusal.
-#[trace("FR-326", "FR-337-AC-7")]
+#[trace("FR-337-AC-7")]
 #[test]
 fn the_package_check_refuses_a_clause_no_emission_writes() {
     let origin = source(&[INFINITE], "Counter", "eventually holds(c.level = 3)");
@@ -767,7 +765,8 @@ fn aggregate_atoms_are_checked_and_admitted() {
         "Int[0,9]",
         "quantile 1 of c over past[5,2 s] min_count 0 <= 1",
     );
-    let TemporalCause::Multiple { causes } = package_refusal(&several_faults) else {
+    let refusal = package_refusal(&several_faults);
+    let TemporalCause::Multiple { causes } = &refusal else {
         panic!("all aggregate faults must be reported");
     };
     assert_eq!(
@@ -1154,9 +1153,8 @@ fn an_on_each_guard_is_kept_with_the_emitted_clause() {
     }
 }
 
-/// FR-325 and FR-337: S2 preserves indexed-read syntax, while an ordinary
+/// and S2 preserves indexed-read syntax, while an ordinary
 /// temporal clause has no bound trace variable and refuses it at S3.
-#[trace("FR-325", "FR-337")]
 #[test]
 fn ordinary_temporal_hyper_read_refuses_outside_a_hyper_clause() {
     let text = source(&[INFINITE], "Counter", "holds(c.level @ a = 3)");
@@ -1178,10 +1176,9 @@ fn ordinary_temporal_hyper_read_refuses_outside_a_hyper_clause() {
     );
 }
 
-/// FR-337: a `holds` condition is typed over the clause's `over` parameter
+/// a `holds` condition is typed over the clause's `over` parameter
 /// as a Boolean: a condition naming no binding refuses at its own source,
 /// and a non-Boolean condition refuses as a non-Boolean root.
-#[trace("FR-337")]
 #[test]
 fn a_holds_condition_is_typed_over_the_over_parameter() {
     let text = source(&[INFINITE], "Counter", "eventually holds(d.level = 3)");
@@ -1355,7 +1352,7 @@ fn a_unit_spelled_or_model_binding_role_over_a_trace_subject_is_refused() {
             let text = with_clock(&[profile], role, formula);
             let cause = match check(&assemble(&text)) {
                 Err(StageFailure::Refused(SemanticCheckRefusal { cause, .. })) => match *cause {
-                    CheckCause::Temporal(cause) => *cause,
+                    CheckCause::Temporal(cause) => cause.into_inner(),
                     cause => panic!("{profile} {role}: temporal refusal, got {cause:?}"),
                 },
                 other => panic!("{profile} {role}: a temporal refusal, not {other:?}"),
@@ -1431,4 +1428,35 @@ fn an_unwritten_clock_is_the_default_role() {
         assert_eq!(clause.clock(), "default", "{profile}");
         assert_eq!(clause.horizon(), written.horizon(), "{profile}");
     }
+}
+
+/// A clock binding is `["clock-binding", form, clock]` and, for a timed
+/// binding, its unit, at ordinal 0: the producer's own output against a
+/// hand-written key.
+#[test]
+fn a_clock_binding_is_tag_form_clock_and_unit() {
+    let text = |value: &str| filament_exact::PathSegment::Text(value.to_owned());
+    assert_eq!(
+        clock_binding("p", "c", "model-time", Some("ms")).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![
+                text("clock-binding"),
+                text("model-time"),
+                text("c"),
+                text("ms")
+            ],
+            0
+        )
+        .unwrap()
+    );
+    assert_eq!(
+        clock_binding("p", "c", "model-steps", None).unwrap(),
+        NodeKey::new(
+            "p",
+            vec![text("clock-binding"), text("model-steps"), text("c")],
+            0
+        )
+        .unwrap()
+    );
 }

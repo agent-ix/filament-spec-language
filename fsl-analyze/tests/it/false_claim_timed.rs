@@ -94,8 +94,8 @@ fn two_clock_world(third_floor: &str) -> World {
 /// scheduler is false, because `first` at 1/2 ms and `third` at 6/5 ms meet
 /// both strict guards, which gives value 1. The reference fires that witness
 /// here, and analysis refutes the claim. The checker half of the seed is the
-/// test below; FR-1051-AC-17 is only half met by this seed, so neither test
-/// carries its tag.
+/// test below; each test carries the FR-1051-AC-17 tag for its part.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3444_the_reference_fires_the_strict_witness_and_analysis_refutes_the_claim() {
     let falsity = two_clock_world("1 ms");
@@ -267,6 +267,7 @@ fn settle_tampered(
 /// checker rejects it by `InequalityFails`, a one-step equation that does not
 /// hold: a target state must be worth 1, and the claim does not settle
 /// `proved`.
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3444_a_certificate_of_maximum_zero_is_rejected_for_the_strict_two_clock_claim() {
     let falsity = two_clock_world("1 ms");
@@ -352,6 +353,7 @@ fn assert_initial_value_rejected(world: &World, claim: &str, value: Rational) {
 /// reads a position at the 2 ms instant inside the delay, is rejected by the
 /// checker's own window monitor, and the claim does not settle `proved`.
 #[trace("FR-204-AC-21")]
+#[trace("FR-1051-AC-17")]
 #[test]
 fn seed_qsl_3324_a_value_one_at_the_initial_key_is_rejected_for_the_closed_step() {
     let world = closed_step("NoTarget", ">= 0.99");
@@ -542,28 +544,151 @@ fn the_concrete_witness_run_of_a_window_key_is_read_on_the_model_clocks_only() {
     assert!(!witness.paths.is_empty(), "the reproduced witness is kept");
 }
 
-/// Seed QSL-3445 (FR-1051 seed table, R-17 timed product, digital), the
-/// analysis half. The reference half is `false_claim_corpus`'s QSL-3445 test:
-/// the claim's value is 0, below the 0.4 quantile, so it is false. Analysis
-/// refutes it and does not settle it `proved`. No certificate is built: the
-/// digital route declines the later-anchored elapsed form (ADR-038) and the
-/// region route refutes it with a witness, so a forged certificate for this
-/// claim has no check entry to be offered to (see QSL-3550's report).
-#[trace("FR-1051")]
-#[test]
-fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
+/// QSL-3445's world: the elapsed quantile `0.4 ... <= 1 ms` of
+/// `elapsed from holds(c.inflight) until holds(c.late) within 4 ms` over
+/// every scheduler, on the `Skew` subject (a 1:1 draw at `first`).
+pub(crate) fn seed_3445_world() -> World {
     use crate::timed_oracle::models;
     let measure = "elapsed from holds(c.inflight) until holds(c.late) within 4 ms";
     let text = models::every("Quantile", &format!("quantile 0.4 of ({measure}) <= 1 ms"))
         + &models::formula("Flying", "holds(c.inflight)")
         + &models::formula("Late", "holds(c.late)");
-    let world = models::skew(&text);
+    models::skew(&text)
+}
+
+/// Seed QSL-3445 (FR-1051 seed table, R-18 region route), the analysis leg of
+/// FR-1051-AC-17: the claim's value is 0, below the 0.4 quantile, so it is
+/// false (hand derivation in `false_claim_corpus`). Analysis refutes it, never
+/// settles it `proved`, and its refutation carries no proving certificate:
+/// a `proved` result or a proving certificate fails the criterion.
+#[trace("FR-1051-AC-17")]
+#[test]
+fn seed_qsl_3445_the_elapsed_quantile_is_refuted_and_never_proved() {
+    let world = seed_3445_world();
     let record = settle(&world, "Quantile");
     assert!(!is_proved(&record));
     assert!(matches!(
         record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Refuted)
     ));
+    assert!(
+        record
+            .terminal()
+            .and_then(|terminal| terminal.exact_certificate_document())
+            .is_none(),
+        "a refutation carries no certificate"
+    );
+}
+
+/// Seed QSL-3445, the decline leg of FR-1051-AC-17: the route of the seed is
+/// the region route (R-18), and the digital route declines. The conditions are
+/// read from THIS claim by EN-5's own reader (`route_conditions`, a
+/// test-support visibility change, no behaviour change): a free subject, an
+/// elapsed quantile of the form `M <= c`, read from a later position
+/// (`elapsed from holds(c.inflight)` starts after position 0). ADR-038's
+/// route admission table takes those conditions off the digital route with
+/// the typed reason `RegionCause::LaterPosition` (`later-position`), and the
+/// region route is the one built: the analysis reports no unbuilt-route
+/// cause and the checker's route for the claim is `Region`.
+#[trace("FR-1051-AC-17")]
+#[test]
+fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
+    use fsl_analyze::exact_probabilistic::route_conditions;
+    use fsl_eval::simulation::model::{
+        en5_admission, en5_route, Admission, ClaimForm, DelayClass, ReadFrom, RegionCause,
+        RouteChoice, TimedSystem,
+    };
+    let world = seed_3445_world();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Quantile")
+        .expect("the claim checks");
+    let conditions = route_conditions(&system, &timed, claim, &Cancel::new())
+        .expect("the route conditions read without a native expansion stop")
+        .expect("the claim's delays are not continuous");
+    assert_eq!(conditions.delays, DelayClass::Free);
+    assert_eq!(conditions.form, ClaimForm::ElapsedAtMost);
+    assert_eq!(conditions.read_from, ReadFrom::Later);
+    assert!(conditions.elapsed_quantile && !conditions.fairness);
+    assert_eq!(
+        en5_admission(conditions),
+        Admission::Region(RegionCause::LaterPosition)
+    );
+    assert_eq!(RegionCause::LaterPosition.as_str(), "later-position");
+    assert_eq!(
+        en5_route(conditions, || Ok::<_, ()>(false)),
+        Ok(RouteChoice::Region)
+    );
+    let record = settle(&world, "Quantile");
+    assert_eq!(
+        record.region_cause, None,
+        "no unbuilt-route cause: the region route built the claim"
+    );
+    let route = world.checker().timed_certificate_route(
+        claim,
+        fsl_replay::ProbabilityDocumentLimits {
+            bytes: 1_000_000,
+            storage_bytes: 16_000_000,
+            states: 4096,
+            edges: 65_536,
+            scalar_bits: 128,
+            accounting: fsl_replay::AccountingLimits::default().0,
+        },
+        &Cancel::new(),
+    );
+    assert!(
+        matches!(route, Ok(fsl_replay::TimedProbabilityRoute::Region)),
+        "{route:?}"
+    );
+}
+
+/// Seed QSL-3445, the witness part of FR-1051-AC-17: the region route's
+/// refutation keeps a witness its checker reproduced, and it is the seed's
+/// hand witness, `first` at 1/2 ms.
+///
+/// Hand derivation: `first` at `t` in (0, 1) draws lost or kept with 1/2.
+/// Lost: `inflight` holds from `t` and `late` from 2 ms (`left` needs
+/// `y >= 2`, the invariant `y <= 2`), so the measure is `2 - t`. Kept:
+/// `inflight` holds from 1 ms (`start` needs `y >= 1`, the invariant `y <=
+/// 1`) and `late` from `t + 2` ms (`right` needs `x >= 2` after the reset at
+/// `t`), so the measure is `1 + t`. At `t = 1/2` both are 3/2 ms, above 1 ms,
+/// so the mass at or below 1 ms is 0, below the 0.4 quantile bound: the value
+/// is 0. The witness paths are checked against that: each takes `first` at
+/// 1/2 ms and measures 3/2 ms from `inflight` to `late`.
+#[trace("FR-1051-AC-17")]
+#[test]
+fn seed_qsl_3445_the_region_witness_takes_first_at_a_half_and_measures_three_halves() {
+    let world = seed_3445_world();
+    let witness = refuting_witness(&world, "Quantile");
+    assert_eq!(witness.paths.len(), 2, "the lost and the kept draw");
+    let half = rational(1, 2);
+    for path in &witness.paths {
+        let mut now = rational(0, 1);
+        let (mut first_at, mut start_at, mut late_at) = (None, None, None);
+        for step in &path.steps {
+            now = now.add(&step.elapsed);
+            let Some(action) = &step.action else {
+                continue;
+            };
+            let slot = if action.operation.contains("Call/first") {
+                &mut first_at
+            } else if action.operation.contains("Call/start") {
+                &mut start_at
+            } else {
+                &mut late_at
+            };
+            assert!(slot.is_none(), "{:?}", action.operation);
+            *slot = Some(now.clone());
+        }
+        assert_eq!(first_at, Some(half.clone()), "first at 1/2 ms");
+        let inflight = start_at.unwrap_or_else(|| half.clone());
+        let late = late_at.expect("the path reaches late");
+        assert_eq!(late.sub(&inflight), rational(3, 2), "the measure is 3/2 ms");
+    }
 }
 
 /// FR-204's `Retx` on the digital route: `send(lost)` needs `x >= 1 ms`,
@@ -638,4 +763,53 @@ fn r17_a_digital_certificate_for_a_delivery_bound_above_its_hand_value_is_reject
     assert_eq!(format!("{rule:?}"), "ThresholdMissed");
     let holds = retx_world("0.99");
     assert!(is_proved(&settle(&holds, "Delivery")));
+}
+
+/// FR-1051-AC-17, seed QSL-3445, the checker leg on the region route (R-18).
+/// The claim `quantile 0.4 ... <= 1 ms` is false (reference value 0, below).
+/// The region certificate of the claim's own graph is built even though the
+/// bound fails (the test-support tamper hook of the elapsed route), and every
+/// row is rewritten to the margin 1/10, a lie that makes the minimum
+/// non-negative and so the claim `proved` if the checker took it. The
+/// checker rejects the self-consistent forgery by `InequalityFails` at one
+/// product state of the document, the first equation of its own product that
+/// fails, and the claim does not settle `proved`. The rule and the position
+/// are the same for the lies 0 and 1: the position does not follow the value.
+#[trace("FR-1051-AC-17")]
+#[test]
+fn seed_qsl_3445_a_forged_region_certificate_of_margin_one_tenth_is_rejected() {
+    let world = seed_3445_world();
+    let mut positions = Vec::new();
+    for lie in [rational(1, 10), rational(0, 1), rational(1, 1)] {
+        let rows = RefCell::new(Vec::new());
+        let record = settle_tampered(&world, "Quantile", |certificate| {
+            for entry in &mut certificate.values {
+                entry.value = lie.clone();
+                rows.borrow_mut().push(entry.state.clone());
+            }
+        });
+        assert!(
+            !is_proved(&record),
+            "a forged region certificate must not prove the false claim: {record:#?}"
+        );
+        let terminal = record.terminal().expect("the claim settles");
+        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
+            terminal.value()
+        else {
+            panic!("the forged certificate is rejected: {:?}", terminal.value());
+        };
+        assert_eq!(*rule, CertificateRule::InequalityFails, "lie {lie:?}");
+        let CertificateLocus::ProbabilityProductState(key) = at else {
+            panic!("the rejection names a product state: {at:?}");
+        };
+        assert!(
+            rows.into_inner().contains(key),
+            "the rejected state is a row of the forged document"
+        );
+        positions.push(key.clone());
+    }
+    assert!(
+        positions.windows(2).all(|pair| pair[0] == pair[1]),
+        "the same state fails for every lie"
+    );
 }

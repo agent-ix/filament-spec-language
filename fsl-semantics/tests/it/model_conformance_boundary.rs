@@ -1398,7 +1398,7 @@ fn c07_second_selection_denial_withholds_first_failures() {
 
 // ------------------------------------------------------------------ misc
 
-#[trace("FR-082-AC-4", "FR-104", "FSpec-TC-196")]
+#[trace("FR-082-AC-4", "FSpec-TC-196")]
 #[test]
 fn admitted_clause_failures_precede_the_conformance_stage() {
     let bytes = chain(3);
@@ -1415,7 +1415,7 @@ fn admitted_clause_failures_precede_the_conformance_stage() {
     }
 }
 
-#[trace("FR-082-AC-4", "FR-104", "FSpec-TC-196")]
+#[trace("FR-082-AC-4", "FSpec-TC-196")]
 #[test]
 fn an_unrelated_or_removed_guard_cannot_prove_an_owning_writer() {
     for (body, extra_owner) in [

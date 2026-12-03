@@ -36,7 +36,7 @@ struct Unit {
 
 fn unit() -> Unit {
     let source = format!("language \"ix:native\" edition \"1-draft\";\n{PROFILE}{SOURCE}");
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     Unit { source, compiled }
 }
 
@@ -169,7 +169,10 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         "defaulting does not change request identity"
     );
     assert_eq!(
-        omitted.to_wire().supplied_limits,
+        omitted
+            .to_wire()
+            .expect("the request has an external replay target")
+            .supplied_limits,
         Some(SuppliedLimits::default())
     );
 
@@ -804,7 +807,7 @@ fn tree_unit() -> Unit {
          union Tree {{ Leaf(Integer), Branch(Integer, Option<Tree>) }}\n\
          function weigh using v(t: Tree): Boolean pure {{ false }}\n"
     );
-    let compiled = spine(&source, &BTreeMap::new());
+    let compiled = spine(&source, &fsl_semantics::model::intake::PackageInput::new());
     Unit { source, compiled }
 }
 

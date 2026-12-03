@@ -27,6 +27,8 @@ use crate::refinement_aux::{
 fn run(world: &World<'_>) -> SafetyOutcome {
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -73,7 +75,11 @@ fn replay(
 
 fn settle(world: &World<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
     let certified = SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -84,6 +90,7 @@ fn settle(world: &World<'_>, outcome: &SafetyOutcome) -> ModelCheckRecord {
         &Cancel::new(),
         |payload| replay(world, payload),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 fn reproduced(world: &World<'_>, payload: &TemporalCounterexample) -> RefinementFailure {
@@ -366,6 +373,8 @@ fn the_product_key_holds_the_candidate_set() {
     let world = unit.world(&coin_refines_extended(""));
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -400,7 +409,11 @@ fn a_certificate_position_carries_its_history() {
         panic!("the refinement holds");
     };
     let request = SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -449,12 +462,12 @@ fn a_certificate_position_carries_its_history() {
     assert!(edge < certificate.successors[position].len());
 }
 
-/// FR-630 "Request item", FR-144: with no abstract subject the hidden `side`
+/// "Request item", FR-144: with no abstract subject the hidden `side`
 /// ranges over the values the abstract constraint admits, so one concrete
 /// coin gives one abstract initial state for each `side`, and the refinement
 /// holds for every one of them; the mapped `side` row fixes it to a single
 /// state and is refuted as before.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open() {
     let unit = Unit::coin(1);
@@ -466,9 +479,18 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
         fsl_replay::AbstractInitial::Mapped,
     )
     .expect("the subjects open");
-    assert_eq!(systems.abstract_system.initial_states().len(), 2);
+    assert_eq!(
+        systems
+            .abstract_system
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .len(),
+        2
+    );
     let RefinementOutcome { safety, .. } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: hidden.refinement(),
             concrete: ModelSubject {
                 simulation: hidden.concrete_request(UNLIMITED),
@@ -487,12 +509,12 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
     assert!(matches!(safety, SafetyOutcome::Holds { .. }), "{safety:?}");
 }
 
-/// FR-630 "Request item", FSpec FR-378: the abstract initial states the
+/// "Request item", FSpec FR-378: the abstract initial states the
 /// mapping leaves open count against `max_candidates`, one budget across the
 /// whole opening, so a bound below the `side` assignments stops the run
 /// `resource-incomplete` naming `max_candidates` and its setting, not
 /// `declined`.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn the_open_field_assignments_count_against_the_candidate_bound() {
     let unit = Unit::coin(1);
@@ -501,6 +523,8 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
     concrete.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 };
     let RefinementOutcome { safety, liveness } = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: concrete,

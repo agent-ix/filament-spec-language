@@ -14,6 +14,7 @@
 //! canonical bounded state yet (Remaining work: QSL-878).
 
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::automaton::{AutomatonStateKey, BoundedState, BoundedTranslation, StateContext};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -29,7 +30,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::counter::{reference, subject, value, Letters, UNLIMITED};
-use crate::lasso_support::{bounded_fixture, bounded_fixture_on};
+use crate::lasso_support::{bounded_fixture, bounded_fixture_on, bounded_fixture_over_with_mode};
 use crate::liveness_support::Fixture;
 
 /// The letters of a clause over the one counter `c`: its `holds` atom and,
@@ -102,6 +103,32 @@ fn bounded(formula: &str, atom: fn(i64) -> Option<bool>) -> Bounded {
     }
 }
 
+/// A clause whose authored atom or activation is allowed to be partial at runtime.
+fn partial(
+    formula: &str,
+    atom: fn(i64) -> Option<bool>,
+    activation: &str,
+    when: fn(i64) -> Option<bool>,
+) -> Bounded {
+    let contract = format!(
+        "function partial_truth using v(n: Int[0, 3]): Boolean pure {{ 6 mod (2 - n) >= 0 }}\n{}",
+        crate::counter::CONTRACT,
+    );
+    Bounded {
+        fixture: bounded_fixture_over_with_mode(
+            crate::counter::document(false),
+            &contract,
+            activation,
+            formula,
+            CheckMode::Kernel,
+        ),
+        letters: Condition {
+            atoms: Letters { atom },
+            when,
+        },
+    }
+}
+
 /// The same clause activated `on each` of the counter, with no `when`.
 fn each(formula: &str, atom: fn(i64) -> Option<bool>) -> Bounded {
     Bounded {
@@ -142,14 +169,19 @@ impl Bounded {
         let fixture = &self.fixture;
         CertificateRequest {
             temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: subject(
+            subject: fsl_analyze::analyze::checked_model_subject(&subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
-            ),
-            item: self.item(),
+            ))
+            .expect("the subject names its package"),
+            item: fsl_analyze::model_check::ModelCheckRequest::check_item(
+                &self.item(),
+                Some(&fixture.claims[0]),
+            )
+            .expect("the package lists the clause"),
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
         }
     }
@@ -162,6 +194,8 @@ impl Bounded {
         let fixture = &self.fixture;
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &fixture.temporal_clock_selections,
                 subject: subject(
@@ -218,7 +252,10 @@ impl Bounded {
             .simulation,
         )
         .expect("the subject admits");
-        let mut state: ModelSimState = system.initial().remove(0);
+        let mut state: ModelSimState = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         while value(&state, "c") != v {
             state = system
                 .successors(&state)
@@ -338,7 +375,8 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
 }
 
@@ -437,14 +475,24 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
     fn undefined_at_two(v: i64) -> Option<bool> {
         (v != 2).then_some(v >= 1)
     }
-    let unread = bounded("eventually[0,1] holds(c.value >= 1)", undefined_at_two);
+    let unread = partial(
+        "eventually[0,1] holds(c.value >= 1 and partial_truth(c.value))",
+        undefined_at_two,
+        "on origin",
+        |_| Some(true),
+    );
     let proof = certificate(&unread.run());
     assert_eq!(
         check(&unread.request(), &proof),
         TemporalCertificateCheck::Accepted
     );
 
-    let read = bounded("eventually[0,2] holds(c.value >= 1)", undefined_at_two);
+    let read = partial(
+        "eventually[0,2] holds(c.value >= 1 and partial_truth(c.value))",
+        undefined_at_two,
+        "on origin",
+        |_| Some(true),
+    );
     assert!(matches!(read.run(), ModelCheckOutcome::Violated { .. }));
     let held = read.certificate_of(&[
         (0, open(2)),
@@ -594,7 +642,8 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
     // The tampered certificates: each stutter state is a reached state, and
     // a state held under another monitor state is the one it was read to
@@ -693,7 +742,8 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
     expected
 }
@@ -1043,10 +1093,10 @@ fn a_guarded_each_condition_that_reads_undefined_is_rejected() {
     fn undefined_at_two(v: i64) -> Option<bool> {
         (v != 2).then_some(false)
     }
-    let clause = guarded(
+    let clause = partial(
         "eventually[0,1] holds(c.value = 3)",
         is_three,
-        "q.value >= 2",
+        "on each (q: M::Counter) when (not partial_truth(q.value))",
         undefined_at_two,
     );
     assert!(matches!(clause.run(), ModelCheckOutcome::Violated { .. }));
@@ -1146,6 +1196,7 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.label, ResultLabel::Proved);
 }

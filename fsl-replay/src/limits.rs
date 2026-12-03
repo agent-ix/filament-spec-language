@@ -787,6 +787,8 @@ mod tests {
         for (setting, bound) in [
             (Setting::S1Tokens, 100_000),
             (Setting::EmitOutputBytes, 16_777_216),
+            (Setting::EmitUseLocationWorkUnits, 16_777_216),
+            (Setting::EmitUseLocationStorage, 16_777_216),
             (Setting::ZoneCheckMaxSymbolicStates, 1_048_576),
             (Setting::ZoneCheckMaxCheckWork, 100_000),
             (Setting::AnalysisRetainedBytes, 4_294_967_296),

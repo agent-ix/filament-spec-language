@@ -31,8 +31,8 @@ use crate::protocol_view::{
     ControlOperation, ViewRefusal,
 };
 use crate::reader_protocol_projection::{
-    node_value_type, BareWalker, FunctionSelector, ReaderProtocolProjection, TypeError, TypeReader,
-    UnsupportedView, WalkFailure,
+    declared_value_type, node_value_type, BareWalker, FunctionSelector, ReaderProtocolProjection,
+    TypeError, TypeReader, UnsupportedView, WalkFailure,
 };
 use crate::source_operation::SourceOperationClause;
 use crate::wire_form::{has_tag, WireTag};
@@ -202,6 +202,46 @@ pub struct BareSlot {
     sources: Vec<BareSource>,
 }
 
+/// The checker premise selected at a repeat decision, outside the FR-390 slot API.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ProtocolProofKind {
+    /// The Boolean invariant premise.
+    Invariant,
+    /// The typed decreasing variant premise.
+    Variant,
+}
+
+impl ProtocolProofKind {
+    #[implements("FR-1048-AC-4")]
+    fn member(self) -> &'static str {
+        match self {
+            Self::Invariant => "proof.invariant",
+            Self::Variant => "proof.variant",
+        }
+    }
+}
+
+/// A checker-owned proof expression selected from an admitted repeat.
+#[derive(Clone, Debug)]
+pub struct BareProtocolProof {
+    expression: BareSlot,
+    value_type: ValueType,
+}
+
+impl BareProtocolProof {
+    /// The exact admitted binder inventory of this premise.
+    #[implements("FR-1048-AC-4")]
+    pub fn sources(&self) -> &[BareSource] {
+        self.expression.sources()
+    }
+
+    /// The checker-admitted value type, including the variant's ordering type.
+    #[implements("FR-1048-AC-4")]
+    pub fn value_type(&self) -> &ValueType {
+        &self.value_type
+    }
+}
+
 impl BareSlot {
     /// The structural key of the slot expression's root node.
     pub fn root(&self) -> &NodeKey {
@@ -272,6 +312,7 @@ fn names(node: &Node) -> Vec<&str> {
 /// site names come from `fsl_semantics::check::protocol_site`, the one
 /// registry the emitter writes them with.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-1")]
 fn slot_term<'n>(
     node: &'n Node,
     op: ControlOperation,
@@ -291,7 +332,7 @@ fn slot_term<'n>(
             | (Op::Choice, "cases.guard" | "visible")
             | (Op::Repeat, "visible")
             | (
-                Op::Send | Op::Receive | Op::Attempt | Op::Effect | Op::Event,
+                Op::Send | Op::Receive | Op::Attempt | Op::Recommend | Op::Effect | Op::Event,
                 "related.from" | "related.to",
             )
     );
@@ -428,7 +469,7 @@ fn slot_term<'n>(
             "constraint",
         ) => (arg("constraint")?, exact(ProtocolSite::ControlBody(&path))),
         (
-            Op::Send | Op::Receive | Op::Attempt | Op::Effect | Op::Event,
+            Op::Send | Op::Receive | Op::Attempt | Op::Recommend | Op::Effect | Op::Event,
             "related.from" | "related.to",
         ) => {
             let (end, side) = if member == "related.from" {
@@ -466,6 +507,7 @@ struct Resolved<'p> {
 /// rank order of FR-533 rule 4: the `visible` entries, then a `repeat`'s
 /// guard.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1048-AC-4")]
 fn tied_order<'n>(
     node: &'n Node,
     op: ControlOperation,
@@ -484,7 +526,44 @@ fn tied_order<'n>(
     if slot_term(node, op, &guard, package).is_ok() {
         slots.push(guard);
     }
+    if op == ControlOperation::Repeat {
+        slots.extend(
+            [ProtocolProofKind::Invariant, ProtocolProofKind::Variant]
+                .map(|kind| ProtocolSlotDescriptor::new(key.clone(), kind.member(), None)),
+        );
+    }
     slots
+}
+
+#[implements("FR-1048-AC-4")]
+fn expression_term<'n>(
+    node: &'n Node,
+    op: ControlOperation,
+    descriptor: &ProtocolSlotDescriptor,
+    package: &'n CheckedPackageV2,
+    checker: bool,
+) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
+    if checker && op == ControlOperation::Repeat && descriptor.index().is_none() {
+        let name = match descriptor.member() {
+            "proof.invariant" => Some("invariant"),
+            "proof.variant" => Some("variant"),
+            _ => None,
+        };
+        if let Some(name) = name {
+            let term = argument(node, "proof")
+                .and_then(|proof| group_member(proof, name))
+                .ok_or_else(|| absent(descriptor))?;
+            let names = names(node);
+            let protocol = names.first().ok_or_else(|| absent(descriptor))?;
+            let path = control_site_path(package, protocol, &node.node_id)
+                .map_err(|_| SlotSelectionFailure::MalformedNode(descriptor.node().clone()))?;
+            return Ok((
+                term,
+                Site::Spanned(protocol_site(protocol, ProtocolSite::Control(&path))),
+            ));
+        }
+    }
+    slot_term(node, op, descriptor, package)
 }
 
 impl<'p> BarePackage<'p> {
@@ -659,9 +738,32 @@ impl<'p> BarePackage<'p> {
     }
 
     /// The value type of one admitted protocol binder node (FR-531).
+    #[implements("FR-940-AC-6")]
     pub fn protocol_parameter_type(
         &self,
         binder: &CheckedNodeId,
+    ) -> Result<ValueType, BareSelectionFailure> {
+        self.read_protocol_parameter_type(binder, false)
+    }
+
+    /// The admitted activation record type, including declared bounds and
+    /// wrappers whose enumerability the protocol constructor checks.
+    ///
+    /// # Errors
+    /// Retains the original selection or declaration-type reader refusal.
+    #[implements("FR-1048-AC-5")]
+    pub fn protocol_activation_record_type(
+        &self,
+        binder: &CheckedNodeId,
+    ) -> Result<ValueType, BareSelectionFailure> {
+        self.read_protocol_parameter_type(binder, true)
+    }
+
+    #[implements("FR-1048-AC-5")]
+    fn read_protocol_parameter_type(
+        &self,
+        binder: &CheckedNodeId,
+        read_declaration: bool,
     ) -> Result<ValueType, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -680,7 +782,17 @@ impl<'p> BarePackage<'p> {
             projections: self.exact_type_projections(),
             source_object_ids: None,
         };
-        match node_value_type(&reader, binder) {
+        // A carrier's exact projection can be unavailable while its admitted
+        // type declaration has a native reader (for example Text bounds or
+        // Option<Integer>). Reuse that reader without widening its refusals.
+        let value_type = match node_value_type(&reader, binder) {
+            Err(TypeError::Unsupported) if read_declaration => match nodes.get(binder) {
+                Some(parameter) => declared_value_type(&reader, &parameter.semantic_type),
+                None => Err(TypeError::Unsupported),
+            },
+            result => result,
+        };
+        match value_type {
             Ok(value_type) => Ok(value_type),
             Err(TypeError::Unsupported) => {
                 let key = graph
@@ -706,6 +818,53 @@ impl<'p> BarePackage<'p> {
     pub fn select_protocol_slot(
         &self,
         descriptor: &ProtocolSlotDescriptor,
+    ) -> Result<BareSlot, BareSelectionFailure> {
+        self.select_protocol_expression(descriptor, false)
+    }
+
+    /// Select a checker premise from its admitted repeat without admitting a
+    /// `proof.*` member through the ordinary protocol-slot interface.
+    ///
+    /// # Errors
+    /// Returns the original identity, typed projection or expression-origin refusal.
+    #[implements("FR-1048-AC-4")]
+    pub fn select_protocol_proof(
+        &self,
+        repeat: &NodeKey,
+        kind: ProtocolProofKind,
+    ) -> Result<BareProtocolProof, BareSelectionFailure> {
+        let expression = self.select_protocol_expression(
+            &ProtocolSlotDescriptor::new(repeat.clone(), kind.member(), None),
+            true,
+        )?;
+        let projection = self.project_protocol_slot(&expression)?;
+        let value_type = projection
+            .value_type(projection.root())
+            .cloned()
+            .ok_or_else(|| fault("checker-proof-has-its-admitted-value-type"))?;
+        Ok(BareProtocolProof {
+            expression,
+            value_type,
+        })
+    }
+
+    /// Project a checker-owned admitted premise with its original application locations.
+    ///
+    /// # Errors
+    /// Returns the original package projection refusal.
+    #[implements("FR-1048-AC-4")]
+    pub fn project_protocol_proof(
+        &self,
+        proof: &BareProtocolProof,
+    ) -> Result<ReaderProtocolProjection, BareSelectionFailure> {
+        self.project_protocol_slot(&proof.expression)
+    }
+
+    #[implements("FR-1048-AC-1", "FR-1048-AC-4")]
+    fn select_protocol_expression(
+        &self,
+        descriptor: &ProtocolSlotDescriptor,
+        checker: bool,
     ) -> Result<BareSlot, BareSelectionFailure> {
         let package = self.package();
         let (_supply, identities) = self.witness()?;
@@ -754,7 +913,7 @@ impl<'p> BarePackage<'p> {
         };
         let resolve =
             |descriptor: &ProtocolSlotDescriptor| -> Result<Resolved<'_>, BareSelectionFailure> {
-                let (term, site) = slot_term(node, op, descriptor, package)?;
+                let (term, site) = expression_term(node, op, descriptor, package, checker)?;
                 let root = reference(term)
                     .ok_or_else(|| fault("selected-protocol-expression-has-a-keyed-root"))?;
                 // The binders: `value`/`parameter` nodes of the root's
@@ -926,6 +1085,7 @@ impl<'p> BarePackage<'p> {
     /// # Errors
     ///
     /// [`BareSelectionFailure`], the first unsupported projection.
+    #[implements("FR-940-AC-6")]
     pub fn project_protocol_slot(
         &self,
         slot: &BareSlot,
@@ -938,7 +1098,8 @@ impl<'p> BarePackage<'p> {
             self.exact_type_projections(),
             self.dependency_views(),
         )
-        .map_err(SlotSelectionFailure::Fault)?;
+        .map_err(SlotSelectionFailure::Fault)?
+        .with_populations(self);
         let binders: Vec<NodeKey> = slot
             .sources()
             .iter()

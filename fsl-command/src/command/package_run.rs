@@ -144,6 +144,7 @@ fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
 
 /// The request-stage refusal of a package the strict reader refused, with
 /// the reader's pointer under `/request/package` (FR-1039).
+#[implements("FR-1039-AC-7", "FR-110-AC-16", "FR-255-AC-51", "FR-286-AC-42")]
 #[ix_trace_rs::string_edge]
 fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
     if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
@@ -169,6 +170,17 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
             message: format!("operation-catalog-unavailable: {error}"),
         };
     }
+    if let Some(limit) = refusal.limit {
+        let pointer = refusal
+            .pointer
+            .map(|pointer| format!("/request/package{pointer}"));
+        let location = pointer.as_deref().unwrap_or("/request/package");
+        return RunCause::PackageReadLimit {
+            message: format!("stage_limit_exceeded at {location}: {limit}"),
+            limit,
+            pointer,
+        };
+    }
     let cause = refusal.reader_cause();
     let fsl_package::PackageAdmissionRefusal {
         code,
@@ -176,15 +188,6 @@ fn package_refusal(refusal: fsl_package::PackageAdmissionRefusal) -> RunCause {
         identity,
         ..
     } = refusal;
-    // FR-1039-AC-7: a `temporal_profile` law naming a profile outside the closed
-    // set is the catalogue's `unknown_profile`, as the other profile selections
-    // of a request answer.
-    let code =
-        if code == fsl_foundation::Code::InvalidPackage && cause == Some("unsupported-selection") {
-            fsl_foundation::Code::UnknownProfile
-        } else {
-            code
-        };
     let label = match &cause {
         Some(cause) => format!("{}/{cause}", code.as_str()),
         None => code.as_str().to_owned(),
@@ -322,6 +325,7 @@ pub(super) fn prepare(
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
+            admission_limits: overrides.population_admission_limits(),
             relationship_selection: call.relationships.clone(),
             relationship_extents,
             relationship_navigation: admitted.relationship_navigation.clone(),
@@ -528,11 +532,13 @@ fn prepare_clause(
 
 /// Run the clause of a prepared `clause` request over the package's own
 /// nodes and evaluator.
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
 fn execute_clause(
     bare: &fsl_package::BarePackage<'_>,
     packages: &fsl_semantics::model::intake::PackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     sources: &[fsl_foundation::Source],
+    native_join_budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     work: ClauseWork,
 ) -> Result<RunResult> {
     let not_read = |reason: String| invalid("clause.selection", reason);
@@ -542,6 +548,10 @@ fn execute_clause(
         fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
     }
     .map_err(|refusal| not_read(refusal.to_string()))?;
+    let model = model.with_reference_budget(
+        std::sync::Arc::clone(&native_join_budget),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let package = bare.package();
     let found = package_binding(package, &work.name)?
         .claim
@@ -552,12 +562,12 @@ fn execute_clause(
                     claim,
                     filament_semantic_value::checking::CheckingLimits::default().nodes(),
                 )
-                .map_err(|refusal| not_read(refusal.to_string()))?;
+                .map_err(clause_form_not_read)?;
             Ok::<_, RunCause>((source_clause, claim.node().clone()))
         })
         .transpose()?;
     let report = match &work.over {
-        None => *fsl_replay::spine::run_package_sampled_authenticated(
+        None => *fsl_replay::spine::run_package_sampled_authenticated_with_budget(
             &fsl_replay::spine::PackageSampledRequest {
                 package: bare,
                 sources,
@@ -571,6 +581,7 @@ fn execute_clause(
                 accounting: work.accounting,
             },
             bare.package(),
+            native_join_budget,
         )
         .map_err(selection_not_read)?,
         Some(over) => {
@@ -609,30 +620,42 @@ fn package_binding(
         .ok_or_else(|| RunCause::TlFault("an admitted clause node has a key".to_owned()))
 }
 
+#[implements("FR-531-AC-69")]
+fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
+    use fsl_eval::simulation::model::PendingClauseForm;
+    let error = match refusal {
+        PendingClauseForm::Use(refusal) => {
+            fsl_replay::ReferenceOutputError::UseForm(Box::new(refusal))
+        }
+        PendingClauseForm::BudgetUnavailable => fsl_replay::ReferenceOutputError::BudgetUnavailable,
+        other => return invalid("clause.selection", other.to_string()),
+    };
+    let code = error.catalog_code();
+    RunCause::AnalyzePackage {
+        code: fsl_foundation::Code::from_code(code.code())
+            .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+        cause: Some(code.cause().to_owned()),
+        pointer: Some(error.pointer().to_owned()),
+        message: error.to_string(),
+    }
+}
+
+#[implements("FR-531-AC-69")]
 fn selection_not_read(refusal: fsl_replay::spine::PackageSelectionNotRead) -> RunCause {
     use fsl_replay::spine::PackageSelectionNotRead;
     match refusal {
         PackageSelectionNotRead::Selection { member, reason } => invalid(member, reason),
         PackageSelectionNotRead::Run(refusal) => RunCause::SpineRun(refusal),
-        PackageSelectionNotRead::Attribution(failure) => match &failure.reason {
-            fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownNode
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownRegion
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::MissingRegion
-            | fsl_package::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion => {
-                RunCause::AnalyzePackage {
-                    code: fsl_foundation::Code::InvalidPackage,
-                    cause: Some("invalid-value".to_owned()),
-                    pointer: Some(failure.pointer),
-                    message: format!("package source attribution: {}", failure.reason),
-                }
+        PackageSelectionNotRead::Attribution(failure) => {
+            let code = failure.reason.catalog_code();
+            RunCause::AnalyzePackage {
+                code: fsl_foundation::Code::from_code(code.code())
+                    .unwrap_or(fsl_foundation::Code::RuntimeInvariant),
+                cause: Some(code.cause().to_owned()),
+                pointer: Some(failure.pointer),
+                message: format!("package source attribution: {}", failure.reason),
             }
-            fsl_package::occurrence_source::OccurrenceSourceRefusal::Body(_) => {
-                RunCause::ClauseOutput(
-                    fsl_replay::spine::NativeRunResultError::SourceAttributionInvariant(failure),
-                )
-            }
-        },
+        }
     }
 }
 
@@ -759,6 +782,7 @@ pub(super) fn admit(
 /// [`admit`] reading the observation files `files` beside the package, as the
 /// source route reads the observations of a `clause` request: each file once,
 /// counted against the same selected-file and byte ceilings.
+#[implements("FR-255-AC-51")]
 pub(super) fn admit_files(
     directory: &Path,
     request: &wire::Request,
@@ -882,10 +906,7 @@ pub(super) fn admit_files(
                 &std::collections::BTreeMap::new(),
             )
             .map_err(package_refusal)?;
-            let mut budget = limits
-                .native_join_limits()
-                .budget()
-                .with_read_storage_limit(u64::MAX);
+            let mut budget = limits.native_join_budget();
             let admitted = fsl_package::admit_checked_package_with_catalog(
                 &bytes,
                 &evidence,
@@ -1099,18 +1120,35 @@ fn execute_inner(
         models,
         sources,
     } = prepared;
-    // A `{file}` selection carries no handoff rows: its call reads only the
-    // declarations the package's own nodes give (FR-1039 "a `call` runs from
-    // either form").
-    let identities = identities.unwrap_or_else(|| {
-        fsl_package::ReadIdentityRows::of_rows(
-            &package,
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-            Vec::new(),
-        )
-    });
+    // A `{file}` selection has no handoff rows. Reuse the selected-model
+    // admission producer for the package's declared models so bare function
+    // projection sees the same authenticated declaration identities as the
+    // source call route. Propagate its original typed refusal before any
+    // projection rows are constructed.
+    let identities = match identities {
+        Some(identities) => identities,
+        None => {
+            let selections: Vec<_> = package
+                .selected_model_packages()
+                .map(|identity| fsl_foundation::selection::ModelSelection {
+                    alias: identity.to_owned(),
+                    identity: identity.to_owned(),
+                    span: fsl_foundation::Span { start: 0, end: 0 },
+                    identity_span: fsl_foundation::Span { start: 0, end: 0 },
+                })
+                .collect();
+            let selected =
+                fsl_semantics::model::intake::admit_unit(&selections, &packages, model_limits)
+                    .map_err(|refusal| RunCause::UnitIntake(Box::new(refusal)))?;
+            fsl_package::ReadIdentityRows::of_rows(
+                &package,
+                selected.exact_declaration_rows().to_vec(),
+                selected.exact_field_rows().to_vec(),
+                Vec::new(),
+                Vec::new(),
+            )
+        }
+    };
     let bare = fsl_package::BarePackage::new(&package)
         .with_dependency_artifacts(&dependencies, &mut budget)
         .and_then(|package| {
@@ -1128,7 +1166,14 @@ fn execute_inner(
     let (call, requirements) = match work {
         Work::Call(call, requirements) => (*call, requirements),
         Work::Clause(work) => {
-            let mut result = execute_clause(&bare, &packages, model_limits, &sources, *work)?;
+            let mut result = execute_clause(
+                &bare,
+                &packages,
+                model_limits,
+                &sources,
+                std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                *work,
+            )?;
             result.sources = crate::Sources::from_sources(models.into_iter().chain(sources));
             return Ok(result);
         }
@@ -1479,6 +1524,7 @@ fn settle_value_call(
             limits,
             budget,
             certification,
+            invocation: None,
         },
         function,
         &items,

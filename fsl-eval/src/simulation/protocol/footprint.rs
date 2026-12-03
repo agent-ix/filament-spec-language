@@ -77,6 +77,7 @@
 //! read-modify-write that applies as a load keeps the read-modify-write's
 //! larger footprint.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use filament_checked::model::protocol::AccessClass;
@@ -115,6 +116,10 @@ pub struct ParallelInstance {
 /// A location of a protocol state (ADR-027 §5).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ProtocolLocation {
+    /// Conservative state-free footprint for a protocol step whose exact
+    /// effect depends on live instance or memory state. It meets every
+    /// model and protocol location and is used only by POR's identity hook.
+    Global,
     /// `ctl(t)`: thread `t`'s rest point and disposition.
     Control(ThreadPath),
     /// The `ctl` of the thread and of every thread below it, with the record
@@ -198,6 +203,7 @@ impl ProtocolLocation {
     /// and an entry of its binder environment.
     pub fn meets(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Global, _) | (_, Self::Global) => true,
             (Self::Control(holder), Self::Binder { thread, .. })
             | (Self::Binder { thread, .. }, Self::Control(holder)) => holder == thread,
             (Self::Subtree(root), Self::Binder { thread, .. })
@@ -273,6 +279,9 @@ pub enum ProtocolFootprintError {
     /// The attempt's application has no model footprint.
     #[error(transparent)]
     Model(#[from] FootprintError),
+    /// An admitted package stage predicate has no projection or footprint rule.
+    #[error(transparent)]
+    PackageExpression(#[from] crate::simulation::model::ProtocolNodeReadError),
     /// The state's enabled weak-access classification could not be derived.
     #[error("cannot derive the state's enabled access footprints: {0:?}")]
     Expansion(ExpansionStop),
@@ -377,6 +386,15 @@ fn control(thread: &ThreadPath) -> Location {
     protocol(ProtocolLocation::Control(thread.clone()))
 }
 
+fn global_footprint() -> Footprint {
+    let global = protocol(ProtocolLocation::Global);
+    Footprint {
+        reads: BTreeSet::from([global.clone()]),
+        writes: BTreeSet::from([global.clone()]),
+        enabling: BTreeSet::from([global]),
+    }
+}
+
 /// Why a step reads a binder: its enabledness reads it, or only the
 /// settling after it does (FO-1, FO-2).
 #[derive(Clone, Copy)]
@@ -410,6 +428,69 @@ impl Builder {
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// FR-162's state-free POR footprint. Attempt identities in a sequentially
+    /// consistent protocol can use their checked operation and contract
+    /// footprints directly. Other steps, and attempts whose effect depends
+    /// on state (weak-memory classification, a role, compensation, scope, or
+    /// branch settlement), receive a conservative universal location so
+    /// they cannot be mistaken for independent steps.
+    #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
+    pub fn por_footprint(
+        &self,
+        step: &ProtocolTransition,
+    ) -> Result<Footprint, ProtocolFootprintError> {
+        let Some(path) = step.thread() else {
+            return Ok(global_footprint());
+        };
+        if step.kind() != StepKind::Attempt
+            || self
+                .memory
+                .models()
+                .iter()
+                .any(|model| *model != filament_semantic_value::memory::MemoryModelName::Sc)
+            || !self.program.templates.is_empty()
+            || self.program.acting.values().any(|_| true)
+            || self
+                .program
+                .replicated
+                .iter()
+                .any(|role| matches!(role.lifetime, super::program::Lifetime::Scope))
+        {
+            return Ok(global_footprint());
+        }
+        let Some((node, attempt)) = self.program.attempts.iter().find_map(|(node, attempt)| {
+            (self.program.text(*node).ok() == step.node()).then_some((*node, attempt))
+        }) else {
+            return Ok(global_footprint());
+        };
+        let application = step
+            .application()
+            .ok_or(ProtocolFootprintError::UnknownStep)?;
+        // An attempt that settles its enclosing branch writes the shared
+        // parallel disposition. Keep it dependent with every protocol step.
+        let after_attempt = self
+            .program
+            .settle_walk(super::program::Cursor::Exit(node))?;
+        if after_attempt.ends {
+            return Ok(global_footprint());
+        }
+        let model = self
+            .model
+            .footprint_selecting(application, Some(&attempt.contracts))?;
+        let mut built = Builder::default();
+        built.footprint.reads.extend(model.reads);
+        built.footprint.writes.extend(model.writes);
+        built.footprint.enabling.extend(model.enabling);
+        let own = control(path);
+        built.enabling(own.clone());
+        built.write(own);
+        self.binders_read(&mut built, path, node, Read::Enabling)?;
+        if attempt.binds.is_some() || self.program.binder_of.contains_key(&node) {
+            built.write(self.binder(node, path)?);
+        }
+        Ok(built.footprint)
+    }
+
     /// ADR-027 FT-5's claim reads at `state`: the locations the `holds`
     /// atoms `atoms` of `clause` read for the instance `over` of its `over`
     /// parameter (FR-156 "Atom footprints"), each location read through the
@@ -914,6 +995,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// holds the commit's occurrence and the captures its retry relation
     /// reads; for a `cend`, its registration `reg(c, r)`, whose status it
     /// sets. Its recovery predicate reads no model state (FR-381).
+    #[implements("FR-1048-AC-3")]
     fn compensation_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -964,7 +1046,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             // The attempt's outcome is appended to this registration.
             built.read(registration.clone());
             built.write(registration.clone());
-            for location in self.model.record_reads(template.attempt_type) {
+            for location in self.model.record_reads(&template.attempt_type) {
                 built.enabling(location);
             }
         }
@@ -1058,6 +1140,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the ordinal and the bound and writes, the control of the root thread
     /// it creates, the membership its trigger records range over and the
     /// model locations its guard reads.
+    #[implements("FR-1048-AC-5")]
     fn activate_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1073,12 +1156,19 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for location in self.model.record_reads(&activation.record_type) {
             built.enabling(location);
         }
-        if let Some(guard) = activation.guard {
-            let parameters = self.slot_parameters(&[self.program.activation_slot, Some(0)])?;
-            let protocol = self
-                .protocol
-                .ok_or_else(|| ProtocolRefusal::fault("a-source-activation-has-a-protocol"))?;
-            for location in self.model.slot_reads(&protocol.name, &parameters, guard)? {
+        if let Some(guard) = &activation.guard {
+            let locations = match guard {
+                super::program::Expression::Source(body) => {
+                    let parameters =
+                        self.slot_parameters(&[self.program.activation_slot, Some(0)])?;
+                    self.model
+                        .slot_reads(&self.protocol_name, &parameters, body)?
+                }
+                super::program::Expression::Package { slot, .. } => {
+                    self.model.package_slot_reads(&self.protocol_name, slot)?
+                }
+            };
+            for location in locations {
                 built.enabling(location);
             }
         }
@@ -1089,6 +1179,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// instance the step names: `role(r)` in both, and, for a `retire`, the
     /// model locations its `until(p)` predicate reads. Its settling may end
     /// the scope of another role.
+    #[implements("FR-1048-AC-5", "FR-216-AC-6", "FR-940-AC-6")]
     fn role_footprint(
         &self,
         state: &ProtocolState<M>,
@@ -1109,20 +1200,47 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         built.write(location);
         self.scope_writes(&mut built, instance, ordinal)?;
         if let (StepKind::Retire, Some(role)) = (step.kind(), self.program.replicated.get(index)) {
-            if let super::program::Lifetime::Until(predicate) = role.lifetime {
+            if let super::program::Lifetime::Until(predicate) = &role.lifetime {
                 let object = self
                     .program
                     .replicated
                     .get(index)
                     .map(|role| role.object.clone());
-                let mut roots = vec![Some(0), self.program.activation_slot];
-                roots.extend(self.program.capture_slots.iter().copied().map(Some));
-                let mut parameters = self.slot_parameters(&roots)?;
-                parameters.push((
-                    role.name.clone(),
-                    filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
-                ));
-                for location in self.model.slot_reads(&role.name, &parameters, predicate)? {
+                let locations = match predicate {
+                    super::program::Expression::Source(body) => {
+                        let mut roots = vec![Some(0), self.program.activation_slot];
+                        roots.extend(self.program.capture_slots.iter().copied().map(Some));
+                        let mut parameters = self.slot_parameters(&roots)?;
+                        parameters.push((
+                            role.name.clone(),
+                            filament_exact::ValueType::Reference(object.ok_or_else(unknown)?),
+                        ));
+                        self.model.slot_reads(&role.name, &parameters, body)?
+                    }
+                    super::program::Expression::Package { slot, .. } => {
+                        let admitted = self.model.input().admitted_package().ok_or_else(|| {
+                            ProtocolRefusal::fault("a-package-footprint-has-an-admitted-package")
+                        })?;
+                        self.model.package_slot_reads(&role.name, slot).map_err(
+                            |error| match error {
+                                crate::simulation::model::ProtocolNodeReadError::Selection(
+                                    failure,
+                                ) => ProtocolRefusal::PackageNodeFootprint {
+                                    package: admitted.name().to_owned(),
+                                    node: role.name.clone(),
+                                    failure,
+                                },
+                                crate::simulation::model::ProtocolNodeReadError::Footprint(
+                                    refusal,
+                                ) => ProtocolRefusal::NodeFootprint {
+                                    node: role.name.clone(),
+                                    refusal,
+                                },
+                            },
+                        )?
+                    }
+                };
+                for location in locations {
                     built.enabling(location);
                 }
             }

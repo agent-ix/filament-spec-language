@@ -57,7 +57,11 @@ pub(crate) fn timed_route(
     limits: &ExactProbLimits,
     cancel: &Cancel,
 ) -> Option<TimedRoute> {
-    let conditions = conditions(system, timed, claim, cancel)?;
+    let conditions = match conditions(system, timed, claim, cancel) {
+        Ok(Some(conditions)) => conditions,
+        Ok(None) => return None,
+        Err(stop) => return Some(TimedRoute::Stopped(ProductStop::NativeConstruction(stop))),
+    };
     let lock = || match time_lock(timed, limits, cancel) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
@@ -89,7 +93,9 @@ pub(crate) fn region_product(
     cancel: &Cancel,
 ) -> Result<bool, ProductStop> {
     let strict = digital::region_route(timed, claim);
-    let Some(conditions) = conditions(system, timed, claim, cancel) else {
+    let Some(conditions) =
+        conditions(system, timed, claim, cancel).map_err(ProductStop::NativeConstruction)?
+    else {
         return Ok(strict);
     };
     let lock = || match time_lock(timed, limits, cancel) {
@@ -106,30 +112,35 @@ pub(crate) fn region_product(
 
 /// Each condition a row of the table tests, as EN-5 reads it.
 #[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
-fn conditions(
+pub(crate) fn conditions(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     cancel: &Cancel,
-) -> Option<RouteConditions> {
-    let delays = delay_class(system, claim)?;
+) -> Result<Option<RouteConditions>, fsl_eval::simulation::ExpansionStop> {
+    let Some(delays) = delay_class(system, claim) else {
+        return Ok(None);
+    };
     let (form, takes_event_maximum) = claim_form(claim);
     let read_from = match &claim.activation {
         ClaimActivation::Origin => match elapsed_from(claim) {
-            Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel) => {
+            Some(from) if !holds_at_every_initial(system, timed, claim, from, cancel)? => {
                 ReadFrom::Later
             }
             _ => ReadFrom::Origin,
         },
         _ => ReadFrom::Later,
     };
-    let evaluator_claim = system
+    let Some(evaluator_claim) = system
         .input()
         .probabilistic
         .claims()
         .iter()
-        .find(|candidate| candidate.name() == claim.name)?;
-    Some(RouteConditions {
+        .find(|candidate| candidate.name() == claim.name)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(RouteConditions {
         // FR-204 "Strict constraints" and FR-877 (`M < c`): strictness only,
         // as the certificate checker reads it. A closed formula the region
         // process alone reads is named by `form`.
@@ -148,7 +159,7 @@ fn conditions(
                 ..
             }
         ),
-    })
+    }))
 }
 
 /// Whether every operation of `claim`'s subject has a `discrete` delay, so
@@ -160,10 +171,22 @@ pub(crate) fn every_delay_given(
     matches!(delay_class(system, claim), Some(DelayClass::Given))
 }
 
+/// Whether no operation of the subject has a delay line (every delay is free).
+pub(crate) fn every_delay_free(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> bool {
+    matches!(delay_class(system, claim), Some(DelayClass::Free))
+}
+
 /// `given` when every operation of the subject has a `discrete` delay,
 /// `free` when none has a delay, `mixed` otherwise; `None` for a continuous
 /// delay.
-fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> Option<DelayClass> {
+#[implements("FR-877-AC-20", "FR-877-AC-21")]
+pub(super) fn delay_class(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Option<DelayClass> {
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         let operation = delay.operation();
@@ -350,69 +373,52 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     depth >= 2 && matches!(nodes.get(at), Some(FormulaNode::Holds { .. }))
 }
 
-/// Whether the root is an `and` or `or` (to any depth) whose every leaf is a
-/// state predicate or one bounded timed window, and at least one leaf is a
-/// window: a Boolean combination of windows, read by the same FR-196 window
-/// monitor as a nested one (FR-204-AC-21). A step-bounded, past or unbounded
-/// operand is no window, so the formula is not a combination.
-#[implements("FR-204-AC-21")]
+/// Whether the formula is a Boolean combination of bounded timed windows:
+/// every node under the root is a state predicate, a constant, `not`, `and`,
+/// `or`, `implies`, or a timed `eventually`, `always` or `until` with an
+/// upper end, and at least one node is such a window. That covers `and` and
+/// `or` of windows, `not` and `implies` over windows, and a window over a
+/// combination, all read by the same FR-196 window monitor as a nested window
+/// (FR-204-AC-21, FR-204-AC-58). A step-bounded, past, unbounded or `release`
+/// operand is no window, so the formula is not a combination. The walk keeps
+/// its stack on the heap, so a formula of any depth is read.
+#[implements("FR-204-AC-58")]
 fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let formula = formula.formula();
     let nodes = formula.nodes();
     let bounded = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(interval)) if interval.upper().is_some());
-    // The window under `index`, an `eventually`, `always` or `until` chain
-    // over one state predicate (or two for the `until`).
-    let window = |index: usize| {
-        let mut at = index;
-        loop {
-            match nodes.get(at) {
-                Some(FormulaNode::Unary {
-                    operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-                    interval,
-                    operand,
-                }) if bounded(interval) => at = operand.index(),
-                Some(FormulaNode::Binary {
-                    operator: BinaryTemporal::Until,
-                    interval,
-                    left,
-                    right,
-                }) if bounded(interval) => {
-                    return [left, right].iter().all(|id| {
-                        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
-                    });
-                }
-                Some(FormulaNode::Holds { .. }) => return at != index,
-                _ => return false,
+    let mut pending = vec![formula.root().index()];
+    let mut windows = 0_usize;
+    while let Some(at) = pending.pop() {
+        match nodes.get(at) {
+            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
+            Some(FormulaNode::Not(inner)) => pending.push(inner.index()),
+            Some(
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right),
+            ) => pending.extend([left.index(), right.index()]),
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval,
+                operand,
+            }) if bounded(interval) => {
+                windows += 1;
+                pending.push(operand.index());
             }
-        }
-    };
-    // Whether every leaf under `index` reads, counting the windows found.
-    fn leaves(
-        nodes: &[FormulaNode],
-        index: usize,
-        window: &dyn Fn(usize) -> bool,
-        windows: &mut usize,
-    ) -> bool {
-        match nodes.get(index) {
-            Some(FormulaNode::And(left, right) | FormulaNode::Or(left, right)) => {
-                leaves(nodes, left.index(), window, windows)
-                    && leaves(nodes, right.index(), window, windows)
+            Some(FormulaNode::Binary {
+                operator: BinaryTemporal::Until,
+                interval,
+                left,
+                right,
+            }) if bounded(interval) => {
+                windows += 1;
+                pending.extend([left.index(), right.index()]);
             }
-            Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => true,
-            Some(_) if window(index) => {
-                *windows += 1;
-                true
-            }
-            _ => false,
+            _ => return false,
         }
     }
-    let root = formula.root().index();
-    let mut windows = 0_usize;
-    matches!(
-        nodes.get(root),
-        Some(FormulaNode::And(..) | FormulaNode::Or(..))
-    ) && leaves(nodes, root, &window, &mut windows)
-        && windows > 0
+    windows > 0
 }
 
 /// A formula that is no single event: a step-bounded one reads only the
@@ -466,37 +472,40 @@ fn holds_at_every_initial(
     claim: &CheckedProbabilisticClaim,
     from: &CheckedPredicate,
     cancel: &Cancel,
-) -> bool {
+) -> Result<bool, fsl_eval::simulation::ExpansionStop> {
     let bindings = match &claim.over {
         None => vec![None],
         Some(over) => {
             let ValueType::Reference(object) = &over.value_type else {
-                return false;
+                return Ok(false);
             };
             let Ok(instances) = system.instances(&over.value_type) else {
-                return false;
+                return Ok(false);
             };
             let mut bindings = Vec::with_capacity(instances.len());
             for instance in instances {
                 let Ok(reference) = system.written_reference(object.clone(), &instance) else {
-                    return false;
+                    return Ok(false);
                 };
                 bindings.push(Some(reference));
             }
             bindings
         }
     };
-    timed.initial().iter().all(|initial| {
-        bindings.iter().all(|binding| {
-            system
-                .state_predicates_with_cancel(
-                    initial.discrete(),
-                    &[(from, binding.as_ref())],
-                    cancel,
-                )
-                .is_ok_and(|readings| !readings.contains(&PredicateReading::False))
-        })
-    })
+    for initial in timed.initial()? {
+        for binding in &bindings {
+            match system.state_predicates_with_cancel(
+                initial.discrete(),
+                &[(from, binding.as_ref())],
+                cancel,
+            ) {
+                Ok(readings) if !readings.contains(&PredicateReading::False) => {}
+                Err(stop) if stop.allocation_requested.is_some() => return Err(stop),
+                _ => return Ok(false),
+            }
+        }
+    }
+    Ok(true)
 }
 
 enum TimeLockFact {
@@ -553,6 +562,9 @@ fn time_lock(
     );
     let stopped = |limit, value| TimeLockFact::Stopped(ProductStop::Limit { limit, value });
     match outcome {
+        Err(crate::zone_check::ZoneCheckRefusal::NativeConstruction(stop)) => {
+            TimeLockFact::Stopped(ProductStop::NativeConstruction(stop))
+        }
         Ok(
             ZoneCheckOutcome::Holds { .. }
             | ZoneCheckOutcome::Undecided {

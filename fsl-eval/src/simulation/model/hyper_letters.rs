@@ -294,6 +294,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
     /// of its system; and [`AtomStop::Fault`] when `atom` is no `holds` atom
     /// of the clause, `states` or `instance` do not fit the clause, an
     /// instance key names no reference, or the evaluator faults.
+    #[implements("FR-090-AC-27")]
     fn atom(
         &self,
         atom: FormulaNodeId,
@@ -344,7 +345,7 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                 CallFailure::Fault(internal) => AtomStop::Fault(internal),
                 _ => fault("the-evaluation-is-admitted"),
             })?;
-        match verdict(&evaluation.outcome) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::True => Ok(AtomReading::True),
             Verdict::False => Ok(AtomReading::False),
             Verdict::Undecided(outcome) => {
@@ -352,6 +353,8 @@ impl HyperLetters for CheckedHyperLetters<'_, '_> {
                     Ok(AtomReading::Undefined(cause))
                 } else if let ClauseOutcome::Incomplete(incomplete) = outcome {
                     Err(AtomStop::Incomplete(incomplete))
+                } else if let ClauseOutcome::FamilyIncomplete(cause) = outcome {
+                    Err(AtomStop::FamilyIncomplete(cause))
                 } else {
                     Err(AtomStop::Refused(outcome))
                 }

@@ -137,6 +137,24 @@ pub struct PlanRunOutcome {
     pub dispositions: Option<Vec<StepDisposition>>,
 }
 
+impl Drop for PlanRunOutcome {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        if let Some(document) = self.document.take() {
+            fsl_foundation::node_wire::discard_node_json(document);
+        }
+    }
+}
+
+impl Drop for StepDisposition {
+    #[implements("FR-356-AC-14")]
+    fn drop(&mut self) {
+        if let Some(result) = self.result.take() {
+            fsl_foundation::node_wire::discard_node_json(result);
+        }
+    }
+}
+
 impl PlanRunOutcome {
     /// The step names in `failed_steps`, in source order.
     #[must_use]
@@ -179,6 +197,7 @@ impl PlanRunOutcome {
 
     /// The `filament.verification-plan-outcome/v1` document.
     #[must_use]
+    #[implements("FSpec-FR-824-AC-1", "FR-1038-AC-1")]
     pub fn document(&self) -> Value {
         let dispositions = self.dispositions.as_ref().map(|steps| {
             steps
@@ -186,11 +205,11 @@ impl PlanRunOutcome {
                 .map(|step| (step.name.clone(), step_value(step)))
                 .collect::<serde_json::Map<_, _>>()
         });
-        json!({
+        let mut document = json!({
             "format": "filament.verification-plan-outcome/v1",
             "package": self.package,
             "plan": self.plan,
-            "document": self.document,
+            "document": null,
             "status": self.status(),
             "inputs": {
                 "initial": self.initial,
@@ -198,20 +217,30 @@ impl PlanRunOutcome {
                 "max_trace_length": self.max_trace_length.map(|length| length.to_string()),
                 "max_value_bits": self.max_value_bits,
             },
-            "dispositions": dispositions,
+            "dispositions": null,
             "failed_steps": self.failed_steps(),
-        })
+        });
+        document["document"] = self.document.as_ref().map_or(Value::Null, |value| {
+            crate::unique_json::Deep::copy(value).into_inner()
+        });
+        document["dispositions"] = dispositions.map_or(Value::Null, Value::Object);
+        document
     }
 }
 
+#[implements("FSpec-FR-824-AC-1", "FR-1038-AC-1")]
 fn step_value(step: &StepDisposition) -> Value {
-    json!({
+    let mut value = json!({
         "status": step.status.name(),
         "method": step.method,
         "evidence": step.evidence,
         "blocked_by": step.blocked_by,
-        "result": step.result,
-    })
+        "result": null,
+    });
+    value["result"] = step.result.as_ref().map_or(Value::Null, |result| {
+        crate::unique_json::Deep::copy(result).into_inner()
+    });
+    value
 }
 
 /// The coordinator's dispositions as the document writes them, in source
@@ -270,6 +299,7 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// decision at `verdict.decision.type`, simulation runs as FR-181 writes
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
+#[implements("FR-262-AC-14")]
 fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json::Error> {
     Ok(match result {
         PlanResult::Analysis(record) => {
@@ -287,6 +317,26 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
+        PlanResult::NativeEvaluation(original) => match original {
+            fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
+                fsl_replay::Operation::Analyze,
+                *requested,
+                location.as_ref(),
+            ))?,
+            _ => {
+                return Err(serde::ser::Error::custom(
+                    "the original native failure is not an allocation outcome",
+                ))
+            }
+        },
+        PlanResult::ReferenceOutput(error) => {
+            let code = error.catalog_code();
+            json!({"refusal": {"code":code.code(), "cause":code.cause(),
+                "pointer":error.pointer(), "message":error.to_string()}})
+        }
         PlanResult::ModelBasedTest(record) => serde_json::to_value(
             super::super::model_based_test::result_record(record, package)
                 .map_err(|_| serde::ser::Error::custom("the run selected no clause node"))?,
@@ -318,6 +368,47 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-824-AC-1", "FR-1038-AC-1", "FR-356-AC-14")]
+    fn plan_document_and_step_result_copy_and_release_deep_native_payloads() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut document = Value::Null;
+                let mut result = Value::Bool(true);
+                for _ in 0..100_000 {
+                    document = Value::Array(vec![document]);
+                    result = Value::Array(vec![result]);
+                }
+                let mut run = outcome(Some(vec![step(
+                    "safe",
+                    StepStatus::Proved,
+                    Some("proof"),
+                    result,
+                )]));
+                run.document = Some(document);
+                let copied = crate::unique_json::Deep::new(run.document());
+                let value: &Value = &copied;
+                assert_eq!(value["status"], "passed");
+                for (mut value, leaf) in [
+                    (&value["document"], Value::Null),
+                    (&value["dispositions"]["safe"]["result"], Value::Bool(true)),
+                ] {
+                    let mut depth = 0;
+                    while let Value::Array(items) = value {
+                        assert_eq!(items.len(), 1);
+                        value = &items[0];
+                        depth += 1;
+                    }
+                    assert_eq!(depth, 100_000);
+                    assert_eq!(value, &leaf);
+                }
+            })
+            .expect("small-stack worker starts")
+            .join()
+            .expect("native copies and both owners release normally");
+    }
 
     /// A settled node; the `requires` gate that decides which nodes run is
     /// the coordinator's (`fsl_analyze::plan`), so each case states the

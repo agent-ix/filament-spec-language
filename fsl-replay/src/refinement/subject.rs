@@ -22,6 +22,7 @@ use fsl_semantics::check::AbstractSide;
 
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, SelectedAnchor};
 use fsl_semantics::model::state::ModelState;
+use ix_trace_rs::implements;
 
 use crate::refinement::history::initial_history;
 use crate::refinement::map::{map_state, subject_models};
@@ -267,6 +268,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
         let initial = systems
             .abstract_system
             .initial_states()
+            .map_err(SubjectRefusal::Stopped)?
             .iter()
             .map(|state| Ok((state.state().clone(), state.required_anchor()?.clone())))
             .collect::<Result<Vec<_>, ExpansionStop>>()
@@ -283,6 +285,7 @@ pub fn open_protocol_systems_with_initial_limit<'a>(
     Ok(systems)
 }
 
+#[implements("FR-940-AC-61")]
 fn open_systems_inner<'a>(
     refinement: &dyn RefinementRead,
     concrete: &ModelSimulationRequest<'a>,
@@ -314,12 +317,37 @@ fn open_systems_inner<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let admit = |failure| SubjectRefusal::Admission(Box::new(failure));
+    let mut concrete_request = concrete.clone();
+    concrete_request
+        .input
+        .prepare_normalized_models(concrete.packages, concrete.normalization)
+        .map_err(admit)?;
+    let concrete = &concrete_request;
     let (snapshots, mapped) = match abstract_initial {
         AbstractInitial::Snapshots(snapshots) => (snapshots, false),
         AbstractInitial::Mapped => (Vec::new(), true),
     };
+    let mut abstract_input = abstract_package.refinement_input();
+    let same_source = concrete
+        .input
+        .reference_source_owner()
+        .zip(abstract_input.reference_source_owner())
+        .is_some_and(|(concrete, abstract_owner)| std::ptr::eq(concrete, abstract_owner));
+    let same_package = concrete
+        .input
+        .package_owner()
+        .zip(abstract_input.package_owner())
+        .is_some_and(|(concrete, abstract_owner)| std::ptr::eq(concrete, abstract_owner));
+    if same_source || same_package {
+        abstract_input = concrete.input.clone();
+    } else if let Some((budget, identity)) = concrete.input.reference_budget() {
+        // A foreign declaration owner keeps its own semantic tables and
+        // normalization. Only the invocation's resource policy is shared.
+        abstract_input =
+            abstract_input.with_reference_budget(std::sync::Arc::clone(budget), identity);
+    }
     let abstract_request = ModelSimulationRequest {
-        input: abstract_package.refinement_input(),
+        input: abstract_input,
         packages: concrete.packages,
         normalization: concrete.normalization,
         snapshots: concrete.snapshots,
@@ -369,7 +397,11 @@ fn mapped_initial(
             + '_,
     > = match max_states {
         Some(limit) => Box::new(concrete.initial_for_check(limit)),
-        None => Box::new(concrete.generated_initial().map(Ok)),
+        None => Box::new(
+            concrete
+                .generated_initial()
+                .map(|state| state.map_err(InitialStateRefusal::Expansion)),
+        ),
     };
     for initial in initial_states {
         let initial = match initial {

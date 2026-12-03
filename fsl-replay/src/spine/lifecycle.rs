@@ -2734,12 +2734,18 @@ pub struct PackageLimits {
     /// Inclusive canonical bytes of one emitted package, set by
     /// `emit.output_bytes`. Defaults to 16777216.
     pub output_bytes: u64,
+    /// Cumulative work of one consuming-use metadata producer.
+    pub use_location_work_units: u64,
+    /// Cumulative logical ownership of its rows and scratch state.
+    pub use_location_storage: u64,
 }
 
 impl Default for PackageLimits {
     fn default() -> Self {
         Self {
             output_bytes: super::EMIT_OUTPUT_BYTES_DEFAULT,
+            use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
+            use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
         }
     }
 }
@@ -2756,6 +2762,7 @@ impl PackageLimits {
     #[must_use]
     pub const fn emit(self) -> fsl_package::EmitLimits {
         fsl_package::EmitLimits::new(self.output_bytes)
+            .with_use_location_limits(self.use_location_work_units, self.use_location_storage)
     }
 }
 
@@ -2769,6 +2776,8 @@ impl fsl_foundation::SettingLimits for PackageLimits {
         let mut emit = self.emit();
         let changed = emit.set_bound(setting, bound);
         self.output_bytes = emit.output_bytes;
+        self.use_location_work_units = emit.use_location_work_units;
+        self.use_location_storage = emit.use_location_storage;
         changed
     }
 }
@@ -3704,7 +3713,7 @@ fn parse_type_invariants(
         })
 }
 
-/// FR-103: parses each kept `quire`-language `requires` and `ensures` clause
+/// FR-103: parses each kept `filament`-language `requires` and `ensures` clause
 /// of `model`'s operations with the unit clause production, and hands the
 /// parsed expressions to the assembler on the model. The first clause that
 /// does not parse refuses, located at the operation's `Operation.pre[k]` or

@@ -310,22 +310,6 @@ pub(crate) struct World {
     source_universe: Option<PopulationUniverse>,
 }
 
-/// Require the independent workload, rather than the stochastic subject,
-/// to be the declaration that prevents whole-unit emission.
-pub(crate) fn assert_unemittable_workload(refusal: &fsl_package::EmitRefusal) {
-    assert!(
-        matches!(
-            refusal,
-            fsl_package::EmitRefusal::ProbabilisticModelNotEmitted {
-                declaration,
-                feature: fsl_semantics::check::ProbabilisticFeature::Workload,
-                ..
-            } if declaration == "Both"
-        ),
-        "the independent Both workload refuses emission: {refusal:?}"
-    );
-}
-
 /// The evaluation budget: ample for every fixture.
 pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
     integer_bits: 1 << 20,
@@ -388,9 +372,10 @@ impl World {
         )
     }
 
-    /// `model` with an independent, S4-refused workload. The stochastic
-    /// model, its selected workload and its initial binding are unchanged.
-    pub(crate) fn with_unemittable_workload(model: &Model) -> Self {
+    /// `model` with a workload selected from an independent package. The
+    /// stochastic model, its selected workload and its initial binding are
+    /// unchanged.
+    pub(crate) fn with_mixed_workload(model: &Model) -> Self {
         Self::try_build_with_mode_and_evaluator(
             model,
             &[model.key],
@@ -557,21 +542,21 @@ impl World {
         value_profile: bool,
         mode: CheckMode,
         evaluator: &dyn RewardEvaluator,
-        unemittable_workload: bool,
+        mixed_workload: bool,
     ) -> Result<Self, Vec<SemanticCheckRefusal>> {
         let document = model.document(symmetric);
         let mut documents = vec![document.as_slice()];
-        if unemittable_workload {
+        if mixed_workload {
             documents.push(
                 include_bytes!("../../../fsl-conformance/cases/mixed-workload-package.json")
                     .as_slice(),
             );
         }
         let packages = package_input(documents).expect("the fixture model packages admit");
-        let (selection, supplement) = if unemittable_workload {
+        let (selection, supplement) = if mixed_workload {
             (
-                "model Unemittable = \"test/mixed-workload\";\n",
-                "workload Both on Unemittable { weight A::step = 1; weight B::step = 1; }\n",
+                "model Other = \"test/mixed-workload\";\n",
+                "workload Both on Other { weight A::step = 1; weight B::step = 1; }\n",
             )
         } else {
             ("", "")
@@ -581,6 +566,7 @@ impl World {
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n\
              profile ev = \"filament.temporal.event-position.false-extension/v1\";\n\
              profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile sup = \"filament.temporal.infinite-trace/v1\";\n\
              {time_profile}profile d = \"filament.value.integer-division.euclidean/v1\";\n{}\
              model M = \"{}\";\n{selection}{}\n{supplement}",
             if value_profile {
@@ -1563,6 +1549,69 @@ pub(crate) fn fair_drift(extra: &str) -> Model {
         initial: json!({
             "s": {"boolean": true},
             "u": {"boolean": false},
+            "g": {"boolean": false},
+            "f": {"boolean": false},
+        }),
+    }
+}
+
+/// FR-1041-AC-9's `W`: `wait` loops at `s` and `go` reaches the delivered `g`
+/// with weight `hit` or the undelivered terminal `f` with weight `miss`.
+pub(crate) fn fair_weighted_w(hit: u32, miss: u32, extra: &str) -> Model {
+    const EVEN: &str = "random W::go(success) ~ { true: 1, false: 1 };";
+    let mut model = fair_bounds_w(extra);
+    assert!(model.body.contains(EVEN), "fair_bounds_w draws go evenly");
+    model.body = model.body.replace(
+        EVEN,
+        &format!("random W::go(success) ~ {{ true: {hit}, false: {miss} }};"),
+    );
+    model
+}
+
+/// FR-1041-AC-8's `R`: from `s`, `wait` loops and `go` draws `d`, reaching
+/// the undelivered terminal `f` with 3/4, the delivered `g` with 1/8 or the
+/// retry state `t` with 1/8; `t`'s only action `back` returns to `s` with
+/// 1/3 or ends at `f` with 2/3. The fair minimum at `s` is 3/23.
+pub(crate) fn fair_retry(extra: &str) -> Model {
+    fair_retry_weighted(6, 1, 1, extra)
+}
+
+/// `R` with `go`'s weights to `f` (`miss`), `g` (`hit`) and `t` (`retry`).
+pub(crate) fn fair_retry_weighted(miss: u32, hit: u32, retry: u32, extra: &str) -> Model {
+    const PACKAGE: &str = "test/fair-retry";
+    Model {
+        package: PACKAGE,
+        object: "W",
+        population: "ws",
+        key: "w",
+        integers: vec![("Outcome", 0, 2)],
+        fields: vec![
+            ("s", BOOLEAN.to_owned()),
+            ("t", BOOLEAN.to_owned()),
+            ("g", BOOLEAN.to_owned()),
+            ("f", BOOLEAN.to_owned()),
+        ],
+        operations: vec![
+            Operation { name: "wait", parameters: vec![], modifies: vec!["s"], deletes: false },
+            Operation { name: "go", parameters: vec![("d", int(PACKAGE, "Outcome"))], modifies: vec!["s", "t", "g", "f"], deletes: false },
+            Operation { name: "back", parameters: vec![("ok", BOOLEAN.to_owned())], modifies: vec!["s", "t", "f"], deletes: false },
+        ],
+        body: format!(
+            "pre WaitAtS using v on M::W::wait {{ self.s }}\n\
+             post Waited using v on M::W::wait {{ self.s = true }}\n\
+             pre GoAtS using v on M::W::go {{ self.s }}\n\
+             post Went using v on M::W::go {{ self.s = false and self.f = (d = 0) and self.g = (d = 1) and self.t = (d = 2) }}\n\
+             pre BackAtT using v on M::W::back {{ self.t }}\n\
+             post Backed using v on M::W::back {{ self.t = false and self.s = ok and self.f = not ok }}\n\
+             random W::go(d) ~ {{ 0: {miss}, 1: {hit}, 2: {retry} }};\n\
+             random W::back(ok) ~ {{ true: 1, false: 2 }};\n\
+             terminal Stop using v on M when {{ self.g or self.f }};\n\
+             workload Equal on M {{ weight W::wait = 1; weight W::go = 1; weight W::back = 1; }}\n\
+             {extra}"
+        ),
+        initial: json!({
+            "s": {"boolean": true},
+            "t": {"boolean": false},
             "g": {"boolean": false},
             "f": {"boolean": false},
         }),

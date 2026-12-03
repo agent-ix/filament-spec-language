@@ -38,6 +38,36 @@ pub(super) struct Region {
 }
 
 impl Region {
+    /// Append the race timer, initially zero, with its greatest support plus one.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
+    pub(super) fn with_timer(&self, cap: u64) -> Option<Self> {
+        let mut caps = self.caps.clone();
+        let mut places = self.places();
+        caps.push(cap);
+        places.push(ClockPlace::Integer(0));
+        Self::of(&caps, &places)
+    }
+
+    /// Project away the race timer and compact the remaining fraction classes.
+    pub(super) fn without_timer(&self) -> Self {
+        let mut next = self.clone();
+        if let Some(clock) = next.caps.len().checked_sub(1) {
+            next.caps.pop();
+            next.integer.pop();
+            next.zero.remove(&clock);
+            next.saturated.remove(&clock);
+            for group in &mut next.open {
+                group.remove(&clock);
+            }
+        }
+        next.normalized()
+    }
+
+    /// The cap associated with each current live coordinate.
+    pub(super) fn caps(&self) -> &[u64] {
+        &self.caps
+    }
+
     /// The region of the given places, or `None` when a place is outside its
     /// cap or the classes are not `1..=K` without a gap.
     pub(super) fn of(caps: &[u64], places: &[ClockPlace]) -> Option<Self> {
@@ -97,6 +127,12 @@ impl Region {
             }
         }
         places
+    }
+
+    /// Whether a delay reaching this region lands on one instant (some clock
+    /// is at an integer), not on an open stretch of time.
+    pub(super) fn is_instant(&self) -> bool {
+        !self.zero.is_empty()
     }
 
     /// Whether every clock is saturated: time passes and the region stays.
@@ -202,6 +238,110 @@ impl Region {
                     .collect()
             })
             .collect()
+    }
+
+    /// A unit-time corner move within this actual region. The caller separately
+    /// establishes source delay admissibility and supplies only live clocks.
+    #[implements("FR-922-AC-13")]
+    pub(super) fn unit_corner(&self, corner: &[u64]) -> Option<Vec<u64>> {
+        let corners = self.corners();
+        if !corners.iter().any(|candidate| candidate == corner) {
+            return None;
+        }
+        let next = corner
+            .iter()
+            .enumerate()
+            .map(|(clock, value)| {
+                if self.saturated.contains(&clock) {
+                    Some(*value)
+                } else {
+                    value.checked_add(1)
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
+        corners.contains(&next).then_some(next)
+    }
+
+    /// The actual immediate successor sharing this closure corner. A common
+    /// closed endpoint never substitutes for the successor's region label.
+    #[implements("FR-922-AC-13")]
+    pub(super) fn successor_at_corner(&self, corner: &[u64]) -> Option<Self> {
+        if !self.corners().iter().any(|candidate| candidate == corner) {
+            return None;
+        }
+        let successor = self.successor();
+        successor
+            .corners()
+            .iter()
+            .any(|candidate| candidate == corner)
+            .then_some(successor)
+    }
+
+    /// Image of a qualified simultaneous old-coordinate map, followed by
+    /// integer resets, on the target's live coordinate family. `origins` uses
+    /// indices in this region; a newly live slot needs an explicit reset.
+    /// The caller authenticates the map and admits its storage/work first.
+    #[implements("FR-922-AC-14")]
+    pub(super) fn post_at_corner(
+        &self,
+        corner: &[u64],
+        caps: &[u64],
+        origins: &[Option<usize>],
+        resets: &[(usize, u64)],
+    ) -> Option<(Self, Vec<u64>)> {
+        if caps.len() != origins.len()
+            || caps.contains(&0)
+            || !self.corners().iter().any(|candidate| candidate == corner)
+            || resets.iter().any(|(at, _)| *at >= caps.len())
+        {
+            return None;
+        }
+        let source = self.places();
+        let mut places = Vec::with_capacity(caps.len());
+        let mut target_corner = Vec::with_capacity(caps.len());
+        for (at, (cap, origin)) in caps.iter().zip(origins).enumerate() {
+            // Resets override carries, and repeated resets use their authored
+            // last value, as the qualified physical post does.
+            let reset = resets.iter().rev().find(|(target, _)| *target == at);
+            let (place, coordinate) = if let Some((_, value)) = reset {
+                (ClockPlace::Integer(*value), *value)
+            } else {
+                let from = (*origin)?;
+                let place = *source.get(from)?;
+                if matches!(place, ClockPlace::Saturated) && *self.caps.get(from)? < *cap {
+                    return None;
+                }
+                (place, *corner.get(from)?)
+            };
+            let place = match place {
+                ClockPlace::Integer(value) if value >= *cap => ClockPlace::Saturated,
+                ClockPlace::Open { integer, .. } if integer >= cap - 1 => ClockPlace::Saturated,
+                other => other,
+            };
+            target_corner.push(if matches!(place, ClockPlace::Saturated) {
+                cap - 1
+            } else {
+                coordinate
+            });
+            places.push(place);
+        }
+        let surviving: BTreeSet<_> = places
+            .iter()
+            .filter_map(|place| match place {
+                ClockPlace::Open { class, .. } => Some(*class),
+                _ => None,
+            })
+            .collect();
+        for place in &mut places {
+            if let ClockPlace::Open { class, .. } = place {
+                *class = u32::try_from(surviving.range(..=*class).count()).ok()?;
+            }
+        }
+        let target = Self::of(caps, &places)?;
+        target
+            .corners()
+            .contains(&target_corner)
+            .then_some((target, target_corner))
     }
 
     fn normalized(mut self) -> Self {
@@ -319,6 +459,138 @@ mod tests {
             vec![vec![0, 1, 2, 2], vec![0, 0, 2, 2], vec![0, 0, 1, 2]],
             "each vertex switches the ordered open classes from upper to lower",
         );
+    }
+
+    #[trace("FR-922-AC-14")]
+    #[test]
+    fn general_post_image_keeps_simultaneous_carries_resets_and_live_ranks() {
+        let source = Region::of(
+            &[4, 4, 4],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+                ClockPlace::Saturated,
+            ],
+        )
+        .unwrap();
+        let (swapped, corner) = source
+            .post_at_corner(&[0, 1, 3], &[4, 4], &[Some(1), Some(0)], &[])
+            .expect("simultaneous old-coordinate swap");
+        assert_eq!(
+            swapped.places(),
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+            ]
+        );
+        assert_eq!(corner, vec![1, 0]);
+        let (post, corner) = source
+            .post_at_corner(
+                &[0, 1, 3],
+                &[4, 4, 2, 2],
+                &[Some(1), Some(0), Some(2), None],
+                &[(1, 1), (3, 0)],
+            )
+            .expect("qualified resets and smaller destination cap");
+        assert_eq!(
+            post.places(),
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+                ClockPlace::Integer(1),
+                ClockPlace::Saturated,
+                ClockPlace::Integer(0),
+            ]
+        );
+        assert_eq!(corner, vec![1, 1, 1, 0]);
+        let (reset, corner) = source
+            .post_at_corner(&[0, 1, 3], &[4], &[None], &[(0, 1), (0, 2)])
+            .expect("last authored reset overrides an absent origin");
+        assert_eq!(reset.places(), vec![ClockPlace::Integer(2)]);
+        assert_eq!(corner, vec![2]);
+    }
+
+    #[trace("FR-922-AC-14")]
+    #[test]
+    fn general_post_image_refuses_unknown_live_ages_and_lost_saturated_order() {
+        let source = Region::of(&[3], &[ClockPlace::Saturated]).unwrap();
+        assert!(source.post_at_corner(&[2], &[4], &[Some(0)], &[]).is_none());
+        assert!(source.post_at_corner(&[2], &[3], &[None], &[]).is_none());
+        assert!(source.post_at_corner(&[1], &[3], &[Some(0)], &[]).is_none());
+        assert!(source.post_at_corner(&[2], &[3], &[], &[]).is_none());
+        assert!(source.post_at_corner(&[2], &[3], &[Some(1)], &[]).is_none());
+        assert!(source.post_at_corner(&[2], &[0], &[Some(0)], &[]).is_none());
+        assert!(source
+            .post_at_corner(&[2], &[3], &[Some(0)], &[(1, 0)])
+            .is_none());
+    }
+
+    #[trace("FR-922-AC-13")]
+    #[test]
+    fn general_wait_primitives_keep_the_actual_region_and_positive_plateaus() {
+        let open = Region::of(
+            &[2, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+            ],
+        )
+        .expect("two ordered live fractions");
+        assert_eq!(open.unit_corner(&[0, 0]), Some(vec![1, 1]));
+        assert_eq!(open.unit_corner(&[0, 1]), None);
+        assert_eq!(open.unit_corner(&[1]), None);
+        assert_eq!(open.unit_corner(&[u64::MAX, u64::MAX]), None);
+        let boundary = open
+            .successor_at_corner(&[1, 1])
+            .expect("top fraction hits first");
+        assert_eq!(
+            boundary.places(),
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+                ClockPlace::Integer(1)
+            ]
+        );
+        assert_eq!(open.successor_at_corner(&[0, 0]), None);
+        let mixed = Region::of(
+            &[3, 2],
+            &[
+                ClockPlace::Saturated,
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+            ],
+        )
+        .expect("mixed live region");
+        assert_eq!(mixed.unit_corner(&[2, 0]), Some(vec![2, 1]));
+        assert_eq!(mixed.unit_corner(&[2, 1]), None);
+        let saturated = Region::of(&[3], &[ClockPlace::Saturated]).expect("saturated");
+        assert_eq!(saturated.unit_corner(&[2]), Some(vec![2]));
+        let empty = Region::of(&[], &[]).expect("no live clocks");
+        assert_eq!(empty.unit_corner(&[]), Some(vec![]));
     }
 
     /// A successor that jumps every clock to its next integer skips the

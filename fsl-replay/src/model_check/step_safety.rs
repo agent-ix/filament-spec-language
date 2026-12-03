@@ -19,7 +19,7 @@ use filament_exact::{Cancel, NodeKey};
 
 use crate::certificate::closure::CertificateRejection;
 use crate::certificate::smt::{
-    check_refinement_smt_proof, RefinementSmtCertificate, SmtProofCheck,
+    check_refinement_smt_proof, RefinementSmtCertificate, RefinementSmtRequest, SmtProofCheck,
 };
 use crate::certificate::zone_certificate::CertificateCheckLimits;
 use crate::certificate::{CertificateLocus, QueryPart};
@@ -34,7 +34,6 @@ use crate::outcome::ItemLabel;
 use crate::proof_result::{
     Certification, IncompleteCause, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
 };
-use fsl_eval::smt::RefinementCertificateRequest;
 
 /// What the SMT backend returned for one per-step simulation record, before
 /// the refinement's certificate is checked.
@@ -71,9 +70,9 @@ impl StepRecordVerdict {
             TerminalValue::Unsupported(cause) => {
                 Self::Other(OtherBackendResult::Unsupported(cause.clone()))
             }
-            TerminalValue::Failed | TerminalValue::ToolFailed(_) => {
-                Self::Other(OtherBackendResult::Failed)
-            }
+            TerminalValue::Failed
+            | TerminalValue::SpillStorageFailed(_)
+            | TerminalValue::ToolFailed(_) => Self::Other(OtherBackendResult::Failed),
             TerminalValue::Tested | TerminalValue::Measured(_) | TerminalValue::Declined { .. } => {
                 return None
             }
@@ -97,8 +96,9 @@ impl StepCertification {
     pub fn of_check(
         check: Option<Result<SmtProofCheck, CertificateRejection>>,
         rows: usize,
-    ) -> Self {
+    ) -> Result<Self, fsl_eval::simulation::ExpansionStop> {
         let standing = match &check {
+            Some(Ok(SmtProofCheck::NativeConstruction(stop))) => return Err(*stop),
             None => BackendCertificate::Absent,
             Some(Ok(SmtProofCheck::Verified)) => BackendCertificate::Verified,
             Some(Ok(SmtProofCheck::Unverifiable { .. } | SmtProofCheck::Unencodable { .. }))
@@ -118,7 +118,7 @@ impl StepCertification {
             }
             _ => None,
         };
-        Self { standing, rejected }
+        Ok(Self { standing, rejected })
     }
 
     /// The certificate standing of record `index` (0 the `Initial` record,
@@ -148,13 +148,17 @@ fn record_of(part: &QueryPart, rows: usize) -> Option<usize> {
 
 /// FR-146: check `certificate` for the refinement `request` names, whose
 /// `steps` has `rows` rows; no certificate leaves every record `Uncertified`.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn certify_step_records(
-    request: &RefinementCertificateRequest<'_>,
+    request: &RefinementSmtRequest<'_>,
     certificate: Option<&RefinementSmtCertificate>,
     rows: usize,
     limits: &CertificateCheckLimits,
     cancel: &Cancel,
-) -> StepCertification {
+) -> Result<StepCertification, fsl_eval::simulation::ExpansionStop> {
     StepCertification::of_check(
         certificate
             .map(|certificate| check_refinement_smt_proof(request, certificate, limits, cancel)),
@@ -177,12 +181,16 @@ pub struct StepRecordsSettlement {
 /// and its item's result, in the records' `hypotheses` order). A
 /// counterexample to the `Initial` record settles `refuted` only when
 /// `replay_initial` (FR-145) reproduces it.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 pub fn settle_step_records(
     verdicts: &[StepRecordVerdict],
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> StepRecordsSettlement {
+) -> Result<StepRecordsSettlement, fsl_eval::simulation::ExpansionStop> {
     let records: Vec<_> = verdicts
         .iter()
         .enumerate()
@@ -203,8 +211,8 @@ pub fn settle_step_records(
         certification,
         hypotheses,
         replay_initial,
-    );
-    StepRecordsSettlement { records, safety }
+    )?;
+    Ok(StepRecordsSettlement { records, safety })
 }
 
 /// The settlement of `row`.
@@ -229,20 +237,22 @@ fn safety_of(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> StepSimulationSettlement {
-    if let Some(row) = decisive_row(verdicts, certification, hypotheses, replay_initial) {
-        return settled(row);
+) -> Result<StepSimulationSettlement, fsl_eval::simulation::ExpansionStop> {
+    if let Some(row) = decisive_row(verdicts, certification, hypotheses, replay_initial)? {
+        return Ok(settled(row));
     }
     // Every rule before it has passed, so a record that is not `proved` is
     // another result: no candidate, a backend's other result, or a
     // certificate check that a limit stopped or that faulted.
-    match records
-        .iter()
-        .find(|record| !matches!(record.value, TerminalValue::Proved { .. }))
-    {
-        Some(record) => record.clone(),
-        None => settled(proof_row(records, hypotheses)),
-    }
+    Ok(
+        match records
+            .iter()
+            .find(|record| !matches!(record.value, TerminalValue::Proved { .. }))
+        {
+            Some(record) => record.clone(),
+            None => settled(proof_row(records, hypotheses)),
+        },
+    )
 }
 
 /// The first of FR-468's rules before "Other backend results" that applies.
@@ -251,9 +261,9 @@ fn decisive_row(
     certification: &StepCertification,
     hypotheses: &[(NodeKey, TerminalValue)],
     replay_initial: impl FnOnce() -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> Option<Row> {
+) -> Result<Option<Row>, fsl_eval::simulation::ExpansionStop> {
     if verdicts.first() == Some(&StepRecordVerdict::Counterexample) {
-        return Some(match replay_initial() {
+        return Ok(Some(match replay_initial() {
             Ok(RefinementTraceSettlement::Reproduced { .. }) => {
                 Row::refuted(SettlementBasis::DecisiveCounterexample)
             }
@@ -263,33 +273,37 @@ fn decisive_row(
             Ok(RefinementTraceSettlement::Stopped(reached)) => {
                 Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
             }
-            Err(refusal) => Row::refused(&refusal),
-        });
+            Err(refusal) => Row::refused(&refusal)?,
+        }));
     }
     if let Some((hypothesis, result)) = hypotheses
         .iter()
         .map(|(hypothesis, value)| (hypothesis, ItemLabel::of(value)))
         .find(|(_, result)| *result != ItemLabel::Proved)
     {
-        return Some(Row::inconclusive(
+        return Ok(Some(Row::inconclusive(
             InconclusiveCause::HypothesesNotEstablished {
                 hypothesis: hypothesis.clone(),
                 result,
             },
-        ));
+        )));
     }
     if verdicts.contains(&StepRecordVerdict::Counterexample) {
-        return Some(Row::inconclusive(InconclusiveCause::InductionNotClosed {
-            depth: STEP_INDUCTION_DEPTH,
-        }));
+        return Ok(Some(Row::inconclusive(
+            InconclusiveCause::InductionNotClosed {
+                depth: STEP_INDUCTION_DEPTH,
+            },
+        )));
     }
     if let Some((rejection, _)) = &certification.rejected {
-        return Some(Row::inconclusive(InconclusiveCause::CertificateRejected {
-            rule: rejection.rule,
-            at: rejection.at.clone(),
-        }));
+        return Ok(Some(Row::inconclusive(
+            InconclusiveCause::CertificateRejected {
+                rule: rejection.rule,
+                at: rejection.at.clone(),
+            },
+        )));
     }
-    None
+    Ok(None)
 }
 
 /// The proof: `Certified` only when every record and hypothesis item is.

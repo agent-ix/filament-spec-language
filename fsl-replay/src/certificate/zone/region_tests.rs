@@ -84,7 +84,7 @@ fn grid(dim: usize, top: i64) -> Vec<Vec<i64>> {
 
 /// Case 1: `x in [3, 7]`, subtract 2 under `2 <= x <= 5`, gives `[1, 3]`.
 /// Hand-computed, as the engine's `subtract_bounded` gives.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn subtract_bounded_shifts_the_guarded_part_of_one_clock() {
     let mut z = zone(2, &[(1, 0, 7, false), (0, 1, -3, false)]);
@@ -96,7 +96,7 @@ fn subtract_bounded_shifts_the_guarded_part_of_one_clock() {
 /// Case 2: strictness survives, and a clock below the amount has no
 /// successor. `x in (3, 7)`, subtract 3 under `3 <= x <= 6` gives `(0, 3)`;
 /// `x in [0, 1]` subtract 2 is empty.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn subtract_bounded_keeps_strictness_and_empties_below_the_amount() {
     let mut z = zone(2, &[(1, 0, 7, true), (0, 1, -3, true)]);
@@ -113,7 +113,7 @@ fn subtract_bounded_keeps_strictness_and_empties_below_the_amount() {
 /// differences move. `x in [2, 6]`, `y in [1, 5]`, `x - y = 1`; subtract 2
 /// from `x` under `2 <= x <= 4` gives `x in [0, 2]`, `y in [1, 3]`,
 /// `x - y = -1`, `y - x = 1`.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn subtract_bounded_moves_the_differences_of_the_subtracted_clock() {
     let mut z = zone(
@@ -136,7 +136,7 @@ fn subtract_bounded_moves_the_differences_of_the_subtracted_clock() {
     assert_eq!(bound(&z, 2, 1), Some((1, false)));
 }
 
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn subtract_bounded_refuses_what_it_cannot_subtract_and_changes_nothing() {
     let original = zone(2, &[(1, 0, 7, false)]);
@@ -159,7 +159,7 @@ fn subtract_bounded_refuses_what_it_cannot_subtract_and_changes_nothing() {
 /// The subtraction agrees point-wise with its definition on seeded zones:
 /// `p` is a successor exactly when `p + amount` on that clock is in the zone
 /// and within the guard. Grid scale 2, so strict bounds are exercised.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn subtract_bounded_agrees_with_its_definition_on_a_grid() {
     const S: i64 = 2;
@@ -193,7 +193,7 @@ fn subtract_bounded_agrees_with_its_definition_on_a_grid() {
 }
 
 /// Bounds of any size subtract exactly (FR-418-AC-4).
-#[trace("TC-371", "FR-418-AC-4")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-4")]
 #[test]
 fn subtract_bounded_is_exact_beyond_machine_integers() {
     let big = Integer::power_of_ten(40);
@@ -208,7 +208,7 @@ fn subtract_bounded_is_exact_beyond_machine_integers() {
     );
 }
 
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn constrain_diagonal_is_constrain_over_two_real_clocks() {
     let mut z = zone(3, &[(1, 0, 6, false), (2, 0, 4, false)]);
@@ -240,7 +240,7 @@ fn constrain_diagonal_is_constrain_over_two_real_clocks() {
 /// `((0, 1), (0, 1))` splits, three ways by fraction order (`<`, `=`,
 /// `>`), so 18 regions. The diagonal `x - y <= 0` splits only the
 /// saturated pair `(> 1, > 1)`, so 19.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn the_universe_of_two_clocks_has_the_hand_counted_regions() {
     let all = Zone::universe(3);
@@ -268,7 +268,7 @@ fn the_universe_of_two_clocks_has_the_hand_counted_regions() {
 /// region for ceiling 2, `x in (0, 2]` is four (`(0,1)`, `1`, `(1,2)`, `2`),
 /// a clock above its ceiling is one saturated region wherever it is, and
 /// `x = 0.5, y = 0.25` lies in the one region `0 < y < x < 1`.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn regions_keep_integer_part_zero_fraction_order_and_saturate() {
     let ceil2 = ceilings(&[2]);
@@ -298,7 +298,7 @@ fn regions_keep_integer_part_zero_fraction_order_and_saturate() {
 
 /// A successor with a saturated clock is covered by a target that holds
 /// the whole saturated class, and not by one that cuts it.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn saturation_decides_coverage_above_the_ceiling() {
     let ceil = ceilings(&[2]);
@@ -317,7 +317,7 @@ fn saturation_decides_coverage_above_the_ceiling() {
 /// one region keeps the two truths apart: the closure of `x = y = 3`
 /// (ceilings 1) is the saturated square without the predicate and its
 /// `x - y <= 0` half with it.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn diagonal_truth_decides_coverage() {
     let ceil = ceilings(&[1, 1]);
@@ -349,7 +349,7 @@ fn diagonal_truth_decides_coverage() {
 /// Normalization is idempotent and its regions partition the zone's
 /// points, and `region_covers` is inclusion for a target that is a union
 /// of whole regions, on seeded zones.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn normalize_is_idempotent_and_covers_is_inclusion_after_normalization() {
     const S: i64 = 4;
@@ -421,7 +421,7 @@ fn normalize_is_idempotent_and_covers_is_inclusion_after_normalization() {
     assert!(aligned > 20, "enough sampled targets are unions of regions");
 }
 
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn region_operations_refuse_malformed_arguments() {
     let z = Zone::universe(3);
@@ -481,7 +481,7 @@ impl CoveredBy for Zone {
 /// `x in (1, 2)`, `y in (0, 1)`, ceilings 2: the fraction order splits the
 /// box in three, `frac x < frac y` (`x - y < 1`), `=` (`x - y = 1`) and `>`
 /// (`x - y > 1`). Hand-computed bounds of each region.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn fraction_order_splits_boxes_with_different_integer_parts() {
     let boxed = zone(
@@ -550,7 +550,7 @@ fn region_key(
 /// Point by point: with a grid of quarters, two points are in one region
 /// exactly when their definition keys agree. A partition that cut fraction
 /// order the other way, or merged integer parts, fails here.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn regions_are_the_definitions_classes_on_a_grid_of_quarters() {
     const S: i64 = 4;
@@ -595,7 +595,7 @@ fn regions_are_the_definitions_classes_on_a_grid_of_quarters() {
 }
 
 /// `region_covers` stops at the first region the target does not include.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn region_covers_stops_at_the_first_uncovered_region() {
     let ceil = ceilings(&[3, 3]);
@@ -622,7 +622,7 @@ fn region_covers_stops_at_the_first_uncovered_region() {
 
 /// For a target stated to be a union of whole regions no region is walked:
 /// one unit of work answers by inclusion.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn region_covers_uses_inclusion_for_a_union_of_regions() {
     let ceil = ceilings(&[2, 2]);
@@ -659,7 +659,7 @@ fn region_covers_uses_inclusion_for_a_union_of_regions() {
 
 /// A spent budget is `Exhausted`, never `Covered`, on both paths, and the
 /// same test with enough work is covered.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn region_covers_reports_an_exhausted_budget_never_covered() {
     let ceil = ceilings(&[2, 2]);
@@ -694,7 +694,7 @@ fn region_covers_reports_an_exhausted_budget_never_covered() {
 }
 
 /// A zone that admits a negative clock is refused, not cut at 0.
-#[trace("TC-371")]
+#[trace("FSpec-TC-371")]
 #[test]
 fn a_zone_admitting_a_negative_clock_is_refused() {
     let negative = Zone::from_matrix(
@@ -753,25 +753,30 @@ fn a_deep_run_of_diagonals_walks_on_a_small_stack() {
     assert_eq!(deep, expected);
 }
 
-/// Choosing the classes of 120 clocks, one level per clock, walks on a
-/// 32 KiB stack (FR-356-AC-5). Cost, not method, caps the clock count: the
-/// zone holds `(clocks + 1)^2` bounds and every level scans them, so 100,000
-/// clocks would need 10^10 cells; the stack is cut to 32 KiB instead.
+/// Choosing the classes of 120 clocks, one level per clock, walks on
+/// a 32 KiB stack of its own (FR-356-AC-5). Cost, not method, caps the clock
+/// count: the zone holds `(clocks + 1)^2` bounds and every level scans them,
+/// so 100,000 clocks would need 10^10 cells; the stack is cut to 32 KiB
+/// instead, plus the fixed cost below.
 #[trace("FR-356-AC-5", "TC-902")]
 #[test]
 fn a_walk_over_many_clocks_runs_on_a_small_stack() {
-    let flow = std::thread::Builder::new()
-        .stack_size(32 * 1024)
-        .spawn(|| {
-            let clocks = 120;
-            Zone::<Integer>::universe(clocks + 1)
-                .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
-                    Ok(false)
-                })
-                .expect("the walk completes")
-        })
-        .expect("the thread starts")
-        .join()
-        .expect("the walk does not overflow the stack");
-    assert!(matches!(flow, super::Flow::Stop));
+    use crate::hybrid_replay::deep::on_stack;
+    /// What a new thread needs before its closure runs in the lib test
+    /// binary, whose global allocator is `allocation-counter` (d26d7ef552).
+    /// Its table is only about 3 KiB; the rest is debug-mode temporaries at
+    /// the thread's first allocation. Measured on a no-op thread
+    /// (QSL-3988): the smallest passing stack is 37 KiB. A constant too small
+    /// aborts the whole binary with a stack overflow instead of failing this
+    /// test. 48 KiB leaves 11 KiB spare.
+    const THREAD_START_OVERHEAD: usize = 48 * 1024;
+    on_stack(32 * 1024 + THREAD_START_OVERHEAD, || {
+        let clocks = 120;
+        let flow = Zone::<Integer>::universe(clocks + 1)
+            .walk_regions(&ceilings(&vec![1; clocks]), &[], &mut || true, &mut |_| {
+                Ok(false)
+            })
+            .expect("the walk completes");
+        assert!(matches!(flow, super::Flow::Stop));
+    });
 }

@@ -67,8 +67,8 @@ use fsl_semantics::check::{CheckedHyperClause, HyperForm, TemporalProfile};
 use ix_trace_rs::implements;
 
 use super::{
-    fault, instances, retain, tree_path, widen, FairModel, HyperGraph, HyperRefusal, Positions,
-    ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
+    fault, instances, retain_with_fingerprint, tree_path, widen, FairModel, HyperGraph,
+    HyperRefusal, Positions, ProductStateId, RetainedEdge, Totals, BOUND_POSITIONS,
 };
 use crate::model_check::check::not_simulated;
 use crate::model_check::fair_walk::fairness_constraints;
@@ -91,6 +91,10 @@ pub struct SingleExistentialRequest<'a> {
     /// The run's caller-raisable budgets, `witness_samples` among them
     /// (FR-166, FR-184).
     pub limits: ModelCheckLimits,
+    /// Opt-in inexact identity for each possible-family product (FR-126-AC-33).
+    pub fingerprint: Option<super::super::FingerprintOptions>,
+    /// Positive resident frontier and seen-set ceiling.
+    pub spill_memory_ceiling_bytes: Option<u64>,
     /// The search horizon, a method parameter and never a limit; it bounds
     /// each phase 0 walk too.
     pub max_depth: Option<usize>,
@@ -118,10 +122,12 @@ pub struct SingleExistentialRun {
 /// [`ModelCheckRefusal`] as [`check_model`](crate::model_check::check_model)
 /// returns it for a subject that does not admit or has an unbounded root, and
 /// [`HyperRefusal`] for a clause that is not HP-5.
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     cancel: &Cancel,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+    super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
         return Err(HyperRefusal::NotSingleExistential {
@@ -218,6 +224,7 @@ struct Walked {
 struct Product<'x, 'a> {
     product: HyperProduct<'x, 'a>,
     graph: HyperGraph,
+    fingerprint_key_inputs: u64,
     /// Whether the search horizon cut the exploration short.
     horizon_cut: bool,
 }
@@ -310,7 +317,7 @@ impl<'a> Run<'_, 'a> {
                 Explored::Product(product, end) => {
                     let initials = self
                         .system
-                        .initial()
+                        .try_initial().map_err(|stop| not_simulated(fsl_eval::simulation::NotSimulated::native_construction(stop)))?
                         .iter()
                         .map(|state| {
                             self.system
@@ -342,11 +349,16 @@ impl<'a> Run<'_, 'a> {
                     .enumerate()
                     .map(|(index, member)| {
                         let state = product.state_at(ProductStateId(index))?;
-                        let key = fsl_replay::ProductStateKey(
-                            fsl_eval::simulation::StateKey::from_canonical_bytes(
-                                member.key.clone(),
-                            ),
-                        );
+                        let key = match &member.key {
+                            Some(bytes) => {
+                                fsl_eval::simulation::StateKey::from_canonical_bytes(bytes.clone())
+                            }
+                            None => product
+                                .product
+                                .encoded_state_key(&state, IdentityLimits::default())
+                                .map_err(ModelCheckRefusal::Encoding)?,
+                        };
+                        let key = fsl_replay::ProductStateKey(key);
                         Ok((key, state.property, member.findings.clone()))
                     })
                     .collect::<Result<Vec<_>, ModelCheckRefusal>>()?;
@@ -713,6 +725,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Explore `instance`'s product under the limits `shared` leaves, adding
     /// its counts to `shared` and to `mine`.
+    #[implements("FR-126-AC-34")]
     fn explore<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
@@ -748,11 +761,13 @@ impl<'a> Run<'_, 'a> {
             return Ok(Explored::Halted(self.halt_end(&product)?));
         }
         let spent = limits.limits;
-        let exploration = retain(
+        let exploration = retain_with_fingerprint(
             &product,
             shared.remaining(spent),
             IdentityLimits::default(),
             self.request.max_depth,
+            self.request.fingerprint,
+            self.request.spill_memory_ceiling_bytes,
             || self.cancel.poll() && self.cancel.cause().is_some(),
         )
         .map_err(|error| error.model_refusal(IdentityLimits::default()))?;
@@ -764,8 +779,18 @@ impl<'a> Run<'_, 'a> {
             | Outcome::Stopped { stats, .. } => stats.transitions,
         };
         let automaton = widen(product.automaton().reached_states());
-        shared.add(&exploration.graph, transitions, automaton);
-        mine.add(&exploration.graph, transitions, automaton);
+        shared.add(
+            &exploration.graph,
+            transitions,
+            automaton,
+            exploration.fingerprint_key_inputs,
+        );
+        mine.add(
+            &exploration.graph,
+            transitions,
+            automaton,
+            exploration.fingerprint_key_inputs,
+        );
         let (end, horizon_cut) = match &exploration.outcome {
             Outcome::Exhaustive(_) => (RunEnd::Completed, false),
             Outcome::BoundReached { .. } => (RunEnd::Completed, true),
@@ -792,6 +817,7 @@ impl<'a> Run<'_, 'a> {
             Box::new(Product {
                 product,
                 graph: exploration.graph,
+                fingerprint_key_inputs: exploration.fingerprint_key_inputs,
                 horizon_cut,
             }),
             end,
@@ -822,6 +848,10 @@ impl<'a> Run<'_, 'a> {
             ),
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
+                limit: None,
+            },
+            ProductHalt::ConstraintFamilyIncomplete(cause) => Halt {
+                cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
                 limit: None,
             },
             ProductHalt::Automaton(limit) => stopped(ModelCheckLimit::MaxAutomatonStates, limit),
@@ -956,12 +986,23 @@ impl<'a> Decision<'_, '_, 'a> {
         match (undefined, trap) {
             (Some(at), Some((_, rank))) if at <= rank => self.undefined(ProductStateId(at)),
             (Some(at), None) => self.undefined(ProductStateId(at)),
-            (_, Some((initial, _))) => Ok(ExistentialOutcome::Trapped {
-                stem: ModelPath {
-                    initial: u32::try_from(initial).map_err(|_| fault("initial-index-fits-u32"))?,
-                    steps: Vec::new(),
-                },
-            }),
+            (_, Some((initial, _))) => {
+                if let Some(options) = self.run.request.fingerprint {
+                    Ok(ExistentialOutcome::FingerprintComplete {
+                        fingerprint_bits: options.bits.get(),
+                        fingerprint_seed: options.seed.bytes(),
+                        fingerprint_key_inputs: self.product.fingerprint_key_inputs,
+                    })
+                } else {
+                    Ok(ExistentialOutcome::Trapped {
+                        stem: ModelPath {
+                            initial: u32::try_from(initial)
+                                .map_err(|_| fault("initial-index-fits-u32"))?,
+                            steps: Vec::new(),
+                        },
+                    })
+                }
+            }
             (None, None) => Ok(match wanted.into_iter().collect::<Option<Vec<_>>>() {
                 Some(lassos) if self.open.is_empty() && *self.end == RunEnd::Completed => {
                     ExistentialOutcome::Witnessed { lassos }
@@ -1560,7 +1601,14 @@ fn decide_closed(
     };
     stats.product_states = widen(executions.len());
     stats.depth = depth;
-    let initials = system.initial().len();
+    let initials = system
+        .try_initial()
+        .map_err(|stop| {
+            not_simulated(fsl_eval::simulation::NotSimulated::native_construction(
+                stop,
+            ))
+        })?
+        .len();
     let matcher = Unmatched;
     let mut outcomes = Vec::with_capacity(bindings.len());
     for binding in bindings {
@@ -1635,6 +1683,14 @@ fn decide_closed(
                         ));
                         break 'initials;
                     }
+                    ClosedVerdict::NativeConstruction(outcome) => {
+                        return Err(match outcome.allocation_stop() {
+                            Some(stop) => not_simulated(
+                                fsl_eval::simulation::NotSimulated::native_construction(stop),
+                            ),
+                            None => fault("a-native-construction-outcome-retains-its-allocation"),
+                        });
+                    }
                     ClosedVerdict::Fault(internal) => {
                         return Err(ModelCheckRefusal::Fault(internal));
                     }
@@ -1650,6 +1706,13 @@ fn decide_closed(
                                     value: fsl_replay::meter_bound(&request.meter, counter),
                                 }),
                             },
+                        });
+                        break 'initials;
+                    }
+                    ClosedVerdict::FamilyIncomplete(cause) => {
+                        stopped = Some(RunEnd::Stopped {
+                            cause: IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                            limit: None,
                         });
                         break 'initials;
                     }

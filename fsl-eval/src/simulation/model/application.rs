@@ -119,7 +119,7 @@ impl<'a> ModelSystem<'a> {
         {
             // A Clock reference in the record ranges over this universe's
             // declared places, never over nothing; no candidates, no domain.
-            let Some(clock_references) = self.clock_references_for(value_type, None) else {
+            let Some(clock_references) = self.clock_references_for(value_type, None)? else {
                 return Ok(None);
             };
             return super::domain::composite_values_with_clock_references(
@@ -131,7 +131,7 @@ impl<'a> ModelSystem<'a> {
                 || budget.charge(),
             );
         }
-        let Some(domain) = self.value_domain(value_type, &references) else {
+        let Some(domain) = self.value_domain(value_type, &references)? else {
             return Ok(None);
         };
         let mut values = Vec::new();
@@ -146,9 +146,14 @@ impl<'a> ModelSystem<'a> {
 
     /// Whether [`Self::values_of`] enumerates `value_type`: a type FR-120
     /// enumerates, or an enum, record, tuple or union of finite fields.
-    pub(crate) fn enumerates(&self, value_type: &filament_exact::ValueType) -> bool {
-        super::domain::enumerable_in(value_type, self.types)
-            && self.clock_candidates_exist(value_type)
+    pub(crate) fn enumerates(
+        &self,
+        value_type: &filament_exact::ValueType,
+    ) -> Result<bool, ExpansionStop> {
+        if !super::domain::enumerable_in(value_type, self.types) {
+            return Ok(false);
+        }
+        self.clock_candidates_exist(value_type)
     }
 
     /// The child-index paths of the leaves of `value_type` that
@@ -156,16 +161,16 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn unenumerable_paths(
         &self,
         value_type: &filament_exact::ValueType,
-    ) -> Vec<Vec<u32>> {
+    ) -> Result<Vec<Vec<u32>>, ExpansionStop> {
         let mut paths = super::domain::unenumerable_paths(value_type, self.types);
-        if !self.clock_candidates_exist(value_type) {
+        if !self.clock_candidates_exist(value_type)? {
             // The Clock leaves cannot be ranged here (no declaration authority,
             // or too many places), so they are the unenumerable ones.
             paths.extend(super::domain::clock_reference_paths(value_type, self.types));
             paths.sort();
             paths.dedup();
         }
-        paths
+        Ok(paths)
     }
 
     /// The candidate budget of one expansion (FR-120 "Post-states").
@@ -672,6 +677,7 @@ impl<'a> ModelSystem<'a> {
                 clock_selectors: None,
                 post_presence: None,
                 candidate_visitor: None,
+                omitted_preconditions: None,
                 visitor_stopped: std::cell::Cell::new(false),
                 retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
             }),

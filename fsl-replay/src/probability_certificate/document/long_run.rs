@@ -6,6 +6,9 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Sink, Writer};
 use std::cell::RefCell;
 
+mod general;
+pub(super) use general::{approximation_rate_bound, positive_core_elapsed};
+
 /// Actual long-run checking phase entered under the caller's control.
 #[cfg(feature = "test-support")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,14 +80,21 @@ pub enum LongRunOptimization {
     Minimum,
     /// `under every scheduler` with a `<=` bound.
     Maximum,
+    /// A General delay-weighted workload with residual minimum choices.
+    WorkloadMinimum,
+    /// A General delay-weighted workload with residual maximum choices.
+    WorkloadMaximum,
 }
 
 impl LongRunOptimization {
-    fn as_str(self) -> &'static str {
+    #[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
+    pub(super) fn as_str(self) -> &'static str {
         match self {
             Self::Workload => "workload",
             Self::Minimum => "minimum",
             Self::Maximum => "maximum",
+            Self::WorkloadMinimum => "workload-minimum",
+            Self::WorkloadMaximum => "workload-maximum",
         }
     }
 
@@ -631,11 +641,18 @@ impl Encode for Events<'_> {
 }
 
 /// Write only the canonical, structurally admitted long-run representation.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_long_run_probability_certificate(
     document: &LongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document,
@@ -654,11 +671,18 @@ pub fn write_long_run_probability_certificate(
 }
 
 /// Write a canonical weighted long-run document; construction grants no verdict.
+#[implements("FR-920-AC-12", "FSpec-FR-725-AC-13")]
 pub fn write_weighted_long_run_probability_certificate(
     document: &WeightedLongRunProbabilityDocument,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    if matches!(
+        document.certificate.optimization,
+        LongRunOptimization::WorkloadMinimum | LongRunOptimization::WorkloadMaximum
+    ) {
+        return Err(ProbabilityDocumentError::OptimizationMismatch);
+    }
     poll(cancel)?;
     let events = Events {
         document: &document.certificate,
@@ -1142,10 +1166,11 @@ fn subject(
         &mut |error| issue = Some(error),
     );
     if let Some(error) = stopped.borrow_mut().take() {
-        return Err(error);
+        return Err(error.retain_reference_output(system, cancel));
     }
     if let Some(issue) = issue {
-        return Err(ProbabilityDocumentError::Build(Box::new(issue)));
+        return Err(ProbabilityDocumentError::Build(Box::new(issue))
+            .retain_reference_output(system, cancel));
     }
     let mut graph = graph.map_err(|error| match error {
         ExactProbabilityGraphError::LimitReached => exceeded(
@@ -1333,7 +1358,7 @@ fn induced_graph(
         return Ok(None);
     };
     let mut states = BTreeMap::new();
-    let mut pending = VecDeque::from([graph.initial.clone()]);
+    let mut pending = VecDeque::from(graph.initial_states.clone());
     while let Some(key) = pending.pop_front() {
         cx.work(1)?;
         if states.contains_key(&key) {
@@ -1375,6 +1400,7 @@ fn induced_graph(
     }
     Ok(Some(Induced {
         graph: CheckerGraph {
+            initial_states: graph.initial_states.clone(),
             initial: graph.initial,
             states,
             scheduler_actions: Default::default(),
@@ -1962,8 +1988,26 @@ fn check_graph(
             ));
         }
     }
-    let initial = values
-        .get(&graph.initial)
+    let (initial_state, initial) = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| values.get(key).map(|value| (key, value)))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
         .ok_or(ProbabilityDocumentError::Malformed)?;
     let threshold = match bound {
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
@@ -1988,7 +2032,7 @@ fn check_graph(
         } else {
             ProbabilityCertificateRule::ThresholdMissed
         };
-        return Ok(rejected(rule, graph.initial.clone()));
+        return Ok(rejected(rule, initial_state.clone()));
     }
     poll(cx.cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
@@ -2014,11 +2058,32 @@ fn check_graph(
 /// drop every action that leaves its state's component, drop states left with
 /// no action, and repeat until nothing changes. Components are ordered by
 /// their least state.
+#[implements("FR-199-AC-6", "FR-921-AC-33")]
 fn maximal_end_components(
     actions: &[Vec<Vec<usize>>],
     cx: &mut Context<'_>,
 ) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
+    reconstructed_end_components(actions, &mut || cx.work(1))
+}
+
+/// Existing checker MEC refinement over a separately reconstructed timed
+/// graph, charged to the caller's original work scope.
+#[implements("FR-199-AC-6", "FR-921-AC-33")]
+pub(super) fn reconstructed_end_components(
+    actions: &[Vec<Vec<usize>>],
+    work: &mut impl FnMut() -> Result<(), ProbabilityDocumentError>,
+) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
     let count = actions.len();
+    for state in actions {
+        for action in state {
+            for successor in action {
+                work()?;
+                if *successor >= count {
+                    return Err(ProbabilityDocumentError::Malformed);
+                }
+            }
+        }
+    }
     let mut alive_state = vec![true; count];
     let mut alive_action = actions
         .iter()
@@ -2030,7 +2095,7 @@ fn maximal_end_components(
         loop {
             let mut again = false;
             for state in 0..count {
-                cx.work(1)?;
+                work()?;
                 if !alive_state[state] {
                     continue;
                 }
@@ -2063,20 +2128,20 @@ fn maximal_end_components(
                     continue;
                 }
                 for &next in successors {
-                    cx.work(1)?;
+                    work()?;
                     edges[state].push(next);
                     reverse[next].push(state);
                 }
             }
         }
         let (component_of, components, _) =
-            super::super::bottom_components(&edges, &reverse, &mut |_| cx.work(1))?;
+            super::super::bottom_components(&edges, &reverse, &mut |_| work())?;
         for state in 0..count {
             if !alive_state[state] {
                 continue;
             }
             for (index, successors) in actions[state].iter().enumerate() {
-                cx.work(1)?;
+                work()?;
                 if alive_action[state][index]
                     && successors
                         .iter()
@@ -2649,9 +2714,27 @@ fn check_mdp(
             ));
         }
     }
-    let initial = values[*positions
-        .get(&graph.initial)
-        .ok_or(ProbabilityDocumentError::Malformed)?];
+    let (initial_state, initial) = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| positions.get(key).map(|position| (key, values[*position])))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
+        .ok_or(ProbabilityDocumentError::Malformed)?;
     let threshold = match bound {
         Bound::AtLeast(v) | Bound::AtMost(v) => v,
     };
@@ -2663,7 +2746,7 @@ fn check_mdp(
     if !holds {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_state.clone(),
         ));
     }
     poll(cx.cancel)?;

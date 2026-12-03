@@ -233,6 +233,9 @@ pub struct ModelBasedContractEvidence {
     /// The clause's `claim` occurrence origin, the one the contract checker
     /// writes in `violated`, set with the anchor.
     pub claim: Option<filament_exact::Origin>,
+    /// The FR-181 `reference` of the context object: the receiver the
+    /// operation was applied to, `null` for an operation with none.
+    pub context_object: Option<serde_json::Value>,
     /// The pre-state's typed `record`.
     pub pre_state: serde_json::Value,
     /// One `(parameter declaration identity text, typed value)` per
@@ -728,19 +731,36 @@ fn run_selected_clause(
     {
         return Err(refuse("max_value_bits", "invalid-value"));
     }
-    let graph = package.graph();
-    // FSpec FR-485 "Forms": an operation's `frame` clause is named by its
-    // `state`/`operation_anchor` node, when its frame has an effect set.
-    let frame = graph
-        .operation_frame_by_anchor(identity.clone())
+    let declaring_packages =
+        std::iter::once(package).chain(package.dependencies().values().map(std::sync::Arc::as_ref));
+    // FSpec FR-190 accepts the FR-322 `state`/`frame` identity. Retain the
+    // earlier anchor identity accepted by FR-485's frame route as well.
+    let frame = declaring_packages
+        .clone()
+        .find_map(|declaring| {
+            declaring
+                .graph()
+                .operation_frame_by_identity(identity.clone())
+                .or_else(|| {
+                    declaring
+                        .graph()
+                        .operation_frame_by_anchor(identity.clone())
+                })
+        })
         .map(|frame| frame.operation())
         .filter(|operation| !operation.declaration.effect().is_empty());
     let is_state = frame.is_some()
-        || graph.state_clause_by_identity(identity.clone()).is_some()
-        || graph
-            .temporal_clauses()
-            .iter()
-            .any(|clause| clause.identity() == *identity);
+        || declaring_packages.clone().any(|declaring| {
+            declaring
+                .graph()
+                .state_clause_by_identity(identity.clone())
+                .is_some()
+                || declaring
+                    .graph()
+                    .temporal_clauses()
+                    .iter()
+                    .any(|clause| clause.identity() == *identity)
+        });
     // A value clause of a directly imported package runs over the package
     // that declares it.
     let value_package = std::iter::once(package)
@@ -1064,6 +1084,21 @@ pub enum ModelBasedTestError {
     NotSimulated(#[from] crate::simulation::NotSimulated),
 }
 
+impl ModelBasedTestError {
+    /// The FR-331 tool-failure defect this stop settles as, when it is one:
+    /// FR-190 "Refusals" writes a run stopped by it as `failed`, never as a
+    /// refusal of the request. State-model and value-clause runs share it.
+    fn tool_failure_defect(&self) -> Option<ModelBasedTestDefect> {
+        match self {
+            Self::Shrink(ModelShrinkError::NotCounterexample) => {
+                Some(ModelBasedTestDefect::InvalidShrink)
+            }
+            Self::OracleDisagreement { .. } => Some(ModelBasedTestDefect::OracleDisagreement),
+            _ => None,
+        }
+    }
+}
+
 /// Run seeded model-based cases for the invariant named by clause.
 ///
 /// The model expansion evaluates invariant bodies through FR-181. A failing
@@ -1246,7 +1281,9 @@ fn run_model_based_test_with_system_and_admission(
     );
     let reached = match &outcome {
         Err(ModelBasedTestError::Expansion(ExpansionStop {
-            limit: Some(limit), ..
+            allocation_requested: None,
+            limit: Some(limit),
+            ..
         })) => Some((
             *limit,
             match *limit {
@@ -1282,14 +1319,12 @@ fn run_model_based_test_with_system_and_admission(
             ));
         }
     }
-    let defect = match &outcome {
-        Err(ModelBasedTestError::Shrink(ModelShrinkError::NotCounterexample)) => {
-            ModelBasedTestDefect::InvalidShrink
-        }
-        Err(ModelBasedTestError::OracleDisagreement { .. }) => {
-            ModelBasedTestDefect::OracleDisagreement
-        }
-        _ => return outcome,
+    let Some(defect) = outcome
+        .as_ref()
+        .err()
+        .and_then(ModelBasedTestError::tool_failure_defect)
+    else {
+        return outcome;
     };
     let Some(name) = clause_name(system, identity) else {
         return outcome;
@@ -1747,6 +1782,38 @@ fn caseless_record(
     }
 }
 
+/// The record of a value-clause run a tool defect stopped: `failed` with the
+/// `tool-failure` cause, and no case.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "the tool-failure record preserves the exact request limits"
+)]
+#[implements("FSpec-FR-190-AC-35")]
+fn value_tool_failure_record(
+    limits: ModelBasedRunLimits,
+    clause: String,
+    sampler: &DefinitionRef,
+    seed: u64,
+    max_cases: u64,
+    max_trace_length: usize,
+    max_value_bits: Option<u64>,
+    defect: ModelBasedTestDefect,
+) -> ModelBasedTestResult {
+    let mut record = caseless_record(
+        limits,
+        clause,
+        sampler,
+        seed,
+        max_cases,
+        max_trace_length,
+        max_value_bits,
+        ModelBasedTestEvidence::Failed,
+        ModelBasedTestCause::ToolFailure { defect },
+    );
+    record.state_model = false;
+    record
+}
+
 fn model_size_bounded_roots(
     system: &ModelSystem<'_>,
     max_value_bits: Option<u64>,
@@ -1876,6 +1943,19 @@ fn run_model_based_value_function_entry(
             ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
             incomplete.limit,
         )),
+        Err(error) => match error.tool_failure_defect() {
+            Some(defect) => Ok(value_tool_failure_record(
+                limits,
+                name,
+                sampler,
+                seed,
+                max_cases,
+                trace_length,
+                max_value_bits,
+                defect,
+            )),
+            None => Err(error),
+        },
         result => result,
     }
 }
@@ -2578,21 +2658,23 @@ fn run_model_based_contract_clause(
         &stops,
     ) {
         Ok(partitions) => partitions,
-        Err(ModelBasedTestError::OracleDisagreement { .. }) => {
-            return tool_failure_record(
-                system,
-                &clause.name,
-                sampler,
-                seed,
-                max_cases,
-                max_trace_length,
-                max_value_bits,
-                position_limit,
-                reachability_limits,
-                ModelBasedTestDefect::OracleDisagreement,
-            );
-        }
-        Err(error) => return Err(error),
+        Err(error) => match error.tool_failure_defect() {
+            Some(defect) => {
+                return tool_failure_record(
+                    system,
+                    &clause.name,
+                    sampler,
+                    seed,
+                    max_cases,
+                    max_trace_length,
+                    max_value_bits,
+                    position_limit,
+                    reachability_limits,
+                    defect,
+                );
+            }
+            None => return Err(error),
+        },
     };
     run_model_based_with_oracle(
         system,
@@ -3284,9 +3366,13 @@ fn contract_result(
                     if !undefined {
                         detail.replace(Some(contract_evidence(
                             system,
+                            ContractSite {
+                                identity,
+                                context: &clause.context,
+                                declaring,
+                                operation,
+                            },
                             trace,
-                            declaring,
-                            operation,
                             &case.transition,
                             state,
                             None,
@@ -3427,9 +3513,13 @@ fn contract_result(
                     if failure.is_none() {
                         detail.replace(Some(contract_evidence(
                             system,
+                            ContractSite {
+                                identity,
+                                context: &clause.context,
+                                declaring,
+                                operation,
+                            },
                             trace,
-                            declaring,
-                            operation,
                             &step.transition,
                             &states[index],
                             Some(&states[index + 1]),
@@ -3456,25 +3546,37 @@ fn contract_result(
     })
 }
 
+/// A contract clause: its identity, and where it is declared: the context
+/// object type and the operation (declaring type and name) it constrains.
+struct ContractSite<'a> {
+    identity: &'a NodeKey,
+    context: &'a EffectiveId,
+    declaring: &'a EffectiveId,
+    operation: &'a str,
+}
+
 /// FSpec FR-485 "Counterexample" for the clause undefined at `pre`, applying
 /// `transition`: the states as FR-181 typed `record` values, the arguments
 /// beside their parameter declarations, and the typed result when a
 /// `post`-state was read.
 fn contract_evidence(
     system: &ModelSystem<'_>,
+    site: ContractSite<'_>,
     trace: &ModelTrace,
-    declaring: &EffectiveId,
-    operation: &str,
     transition: &ModelTransition,
     pre: &ModelSimState,
     post: Option<&ModelSimState>,
 ) -> Result<ModelBasedTraceEvidence, ModelBasedTestError> {
+    let ContractSite {
+        identity,
+        context,
+        declaring,
+        operation,
+    } = site;
     let receiver = ModelSystem::transition_receiver(transition);
-    let record = |state: &ModelSimState| {
-        system
-            .contract_state_record(state.state(), receiver.as_ref())
-            .ok_or(ModelBasedTestError::Unspelled)
-    };
+    let context = system
+        .declaration_key_of_type(context)
+        .ok_or(ModelBasedTestError::Unspelled)?;
     let parameters = system
         .operation_parameter_identities(declaring, operation)
         .ok_or(ModelBasedTestError::Unspelled)?;
@@ -3493,19 +3595,37 @@ fn contract_evidence(
         .map(serde_json::from_str)
         .transpose()
         .map_err(|_| ModelBasedTestError::Unspelled)?;
+    // The one assembly of the FR-485 execution, shared with the contract
+    // checker's document.
+    let parts = system
+        .contract_execution(super::ContractExecutionSource {
+            context: &context,
+            receiver: receiver.as_ref(),
+            pre_state: pre.state(),
+            post_state: post.map(ModelSimState::state),
+            arguments,
+            result,
+            abstract_arguments: None,
+            reads: &system
+                .contract_clause_reads(identity)
+                .map_err(|_| ModelBasedTestError::Unspelled)?,
+        })
+        .map_err(|_| ModelBasedTestError::Unspelled)?;
+    let contract = ModelBasedContractEvidence {
+        operation: (declaring.clone(), operation.to_owned()),
+        operation_anchor: None,
+        claim: None,
+        context_object: parts.context_object,
+        pre_state: parts.pre_state,
+        arguments: parts.arguments,
+        result: parts.result,
+        post_state: parts.post_state,
+    };
     Ok(ModelBasedTraceEvidence {
         initial_state: initial_state_index(system, trace)?,
         over: None,
         terminal_stutter: false,
-        contract: Some(ModelBasedContractEvidence {
-            operation: (declaring.clone(), operation.to_owned()),
-            operation_anchor: None,
-            claim: None,
-            pre_state: record(pre)?,
-            arguments,
-            result,
-            post_state: post.map(record).transpose()?,
-        }),
+        contract: Some(contract),
     })
 }
 
@@ -4705,6 +4825,7 @@ fn temporal_result(
             states: &states,
             node,
             capture_values: BTreeMap::new(),
+            selected_activation: None,
         };
         let mut meter = Meter::new(system.meter_limits());
         let outcome = if open {
@@ -4850,6 +4971,7 @@ pub fn read_clause(
             states,
             node,
             capture_values: BTreeMap::new(),
+            selected_activation: None,
         };
         let outcome = if closed
             && fsl_semantics::evaluator::temporal_profile(node.clause().profile())
@@ -4905,6 +5027,8 @@ struct ModelTemporalLetters<'l, 's, 'a> {
     node: &'l TemporalClauseNode,
     /// Capture values fixed at each origin or activating position.
     capture_values: BTreeMap<u64, Vec<Value>>,
+    /// The on-each activation whose captures subsequent atoms read.
+    selected_activation: Option<u64>,
 }
 
 impl ModelTemporalLetters<'_, '_, '_> {
@@ -4940,8 +5064,10 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
         let capture_position = match self.node.clause().capture_site() {
             fsl_semantics::source::CaptureSite::Origin => 0,
-            fsl_semantics::source::CaptureSite::Never
-            | fsl_semantics::source::CaptureSite::Activations => position.index(),
+            fsl_semantics::source::CaptureSite::Never => position.index(),
+            fsl_semantics::source::CaptureSite::Activations => {
+                self.selected_activation.unwrap_or_else(|| position.index())
+            }
         };
         let captures = self
             .capture_values
@@ -4977,6 +5103,24 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
             .map_err(crate::temporal::LetterStop::from)?;
         self.capture_values.insert(position.index(), values);
         Ok(reading)
+    }
+
+    #[implements("FSpec-FR-803-AC-2")]
+    fn select_activation(
+        &mut self,
+        activation: crate::temporal::TemporalPosition,
+    ) -> Result<(), crate::temporal::LetterStop> {
+        let position = activation.index();
+        if !self.capture_values.contains_key(&position) {
+            return Err(crate::temporal::LetterStop::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "model-based-test",
+                    "captured-activation-has-retained-values",
+                ),
+            ));
+        }
+        self.selected_activation = Some(position);
+        Ok(())
     }
 
     fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {

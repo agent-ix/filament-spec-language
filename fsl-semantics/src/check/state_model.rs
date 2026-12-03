@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-300: static model-expression decisions under the enclosing S3 context.
 
+use crate::check::Edge;
 use filament_checked::node::NodeKind;
 use filament_exact::{
     CardinalityBound, CollectionKind, CollectionType, IllTypedCause, Presence, ValueType,
@@ -22,7 +23,6 @@ use super::refusal::{
 use crate::family::{CheckContext, CheckOutcome, FamilyContract, FamilyKind};
 
 /// A located refusal attributed to the model form that produced it.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct StateModelRefusal {
     /// The original static question's typed cause, retaining its raw vocabulary.
     pub cause: CheckCause,
@@ -40,26 +40,50 @@ impl StateModelRefusal {
         FamilyKind::StateModel
     }
 
+    /// The one decision table of this refusal: the code and cause tag it
+    /// decides itself, or `None` to take the wrapped cause's own.
+    fn decided(&self) -> Option<(fsl_foundation::diagnostic::Code, &'static str)> {
+        use fsl_foundation::diagnostic::Code;
+        match (&self.cause, self.absent_dereferenced_model_field) {
+            (CheckCause::UnknownField { .. }, true) => {
+                Some((Code::MissingDeclaration, "missing-name"))
+            }
+            (CheckCause::UnknownField { .. }, false) => Some((Code::IllTyped, "type-mismatch")),
+            _ => None,
+        }
+    }
+
     /// The diagnostic code for the wrapped cause and its owning model field.
     #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn code(&self) -> fsl_foundation::diagnostic::Code {
-        match (&self.cause, self.absent_dereferenced_model_field) {
-            (CheckCause::UnknownField { .. }, true) => {
-                fsl_foundation::diagnostic::Code::MissingDeclaration
-            }
-            (CheckCause::UnknownField { .. }, false) => fsl_foundation::diagnostic::Code::IllTyped,
-            (cause, _) => cause.code(),
+        self.decided()
+            .map_or_else(|| self.cause.code(), |(code, _)| code)
+    }
+
+    /// One hand-over of [`CheckCause::code`]: the wrapped cause, or the code
+    /// this refusal decides itself.
+    pub(super) fn code_step(&self) -> super::refusal::Step<'_, fsl_foundation::diagnostic::Code> {
+        use super::refusal::Step;
+        match self.decided() {
+            Some((code, _)) => Step::Done(code),
+            None => Step::Next(&self.cause),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::cause`].
+    pub(super) fn cause_step(&self) -> super::refusal::TagStep<'_> {
+        use super::refusal::TagStep;
+        match self.decided() {
+            Some((_, tag)) => TagStep::Done(Some(tag)),
+            None => TagStep::Next(&self.cause),
         }
     }
 
     /// The diagnostic cause tag, when this refusal has one.
     #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
     pub fn cause_tag(&self) -> Option<&'static str> {
-        match (&self.cause, self.absent_dereferenced_model_field) {
-            (CheckCause::UnknownField { .. }, true) => Some("missing-name"),
-            (CheckCause::UnknownField { .. }, false) => Some("type-mismatch"),
-            (cause, _) => cause.cause(),
-        }
+        self.decided()
+            .map_or_else(|| self.cause.cause(), |(_, tag)| Some(tag))
     }
 
     /// The published code and cause, attributed only when rendered.
@@ -263,7 +287,7 @@ impl FamilyContract for StateModelFamily {
         let location = &request.location;
         let refuse = |at: &Location, cause| SemanticCheckRefusal {
             location: at.clone(),
-            cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+            cause: Box::new(CheckCause::StateModel(Edge::new(StateModelRefusal {
                 cause,
                 absent_dereferenced_model_field: false,
                 receiver: None,
@@ -271,7 +295,7 @@ impl FamilyContract for StateModelFamily {
         };
         let refuse_absent_dereferenced_model_field = |at: &Location, cause| SemanticCheckRefusal {
             location: at.clone(),
-            cause: Box::new(CheckCause::StateModel(Box::new(StateModelRefusal {
+            cause: Box::new(CheckCause::StateModel(Edge::new(StateModelRefusal {
                 cause,
                 absent_dereferenced_model_field: true,
                 receiver: None,

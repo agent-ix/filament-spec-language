@@ -18,6 +18,7 @@
 //! captures or the activation from being checked, and the refusals come
 //! back in source order.
 
+use crate::check::Edge;
 use filament_checked::node::NodeKind;
 mod cause;
 #[cfg(all(test, not(feature = "test-heavy")))]
@@ -460,7 +461,7 @@ fn refusal(cause: ObligationCause) -> SemanticCheckRefusal {
         // `region::DeclarationRegions::refusal_region` reads the cause's own
         // span, so this `Location` is never resolved.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::ProtocolObligation(Box::new(cause))),
+        cause: Box::new(CheckCause::ProtocolObligation(Edge::new(cause))),
     }
 }
 

@@ -13,6 +13,7 @@ fn record(case: &Case) -> fsl_replay::ModelCheckRecord {
         &Cancel::new(),
         |witness| replay(case, witness.clone()),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 #[trace("FR-124-AC-3", "FR-127-AC-1", "FR-128-AC-2")]
@@ -48,10 +49,13 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             let witness = counterexample(&case);
             assert_eq!(witness.kind, CounterexampleKind::Deadlock);
             assert_eq!(witness.prefix.len(), 1);
-            let system =
-                ModelSystem::new(case.request().subject.simulation).expect("the model admits");
+            let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
             let expansion = system
-                .successors(&system.initial()[0])
+                .successors(
+                    &system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[0],
+                )
                 .expect("the enabled state expands");
             let [(transition, state)] = expansion.successors.as_slice() else {
                 panic!("one actual inc successor")
@@ -108,8 +112,10 @@ fn a_returned_counterexample_rejects_an_out_of_range_initial_state() {
 fn a_returned_counterexample_rejects_a_different_real_post_state_as_content_mismatch() {
     let case = case(CONTRACT, &[2]);
     let returned = counterexample(&case);
-    let system = ModelSystem::new(case.request().subject.simulation).expect("the model admits");
-    let initial = system.initial();
+    let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let mut wrong_target = returned;
     wrong_target.prefix[0].post_state = StateKey::from_canonical_bytes(
         system
@@ -167,7 +173,8 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     let outcome = check_model(item.request, &Cancel::new()).expect("the request admits");
     let settled = settle_model_check(&outcome, &limits, &plain.request(), &Cancel::new(), |_| {
         panic!("a limit carries no counterexample to replay")
-    });
+    })
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         settled.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -192,9 +199,13 @@ const CHOOSING_INC: &str = "pre CanInc using v on M::Counter::inc { self.value <
 fn a_recorded_post_state_selects_among_the_successors_of_one_transition_identity() {
     let case = case(CHOOSING_INC, &[1]);
     let returned = counterexample(&case);
-    let system = ModelSystem::new(case.request().subject.simulation).expect("the model admits");
+    let system = ModelSystem::new(case.subject().simulation).expect("the model admits");
     let expansion = system
-        .successors(&system.initial()[0])
+        .successors(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the enabled state expands");
     assert_eq!(
         expansion.successors.len(),

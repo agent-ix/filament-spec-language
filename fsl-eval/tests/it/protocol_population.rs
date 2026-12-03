@@ -446,7 +446,12 @@ fn an_undefined_missing_lookup_in_a_protocol_capture_keeps_absent_key() {
         )
         .expect("the selected model declares node-1");
     let observation = model
-        .observe(model.initial_states()[0].state())
+        .observe(
+            model
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0]
+                .state(),
+        )
         .expect("initial state is observable");
     let protocol = package
         .graph()
@@ -563,7 +568,7 @@ fn all_instances_in_a_check_guard_is_refused_at_checking() {
 }
 
 /// Provenance: QSL-2216.
-#[trace("TC-2507", "FR-883")]
+#[trace("TC-2507")]
 #[test]
 fn event_and_finish_constraints_resolve_named_model_populations() {
     let _ = package(EVENT_AND_FINISH_SOURCE);

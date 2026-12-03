@@ -37,7 +37,7 @@ fn with_closure<T>(refinement: &str, body: impl FnOnce(&CheckedClosureHandle, &W
             path: "refinement.native",
             bytes: text.as_bytes(),
         },
-        documents.values().map(Vec::as_slice),
+        documents.values().map(|bytes| bytes.as_slice()),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -181,8 +181,12 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
                     .clear();
             }
         }
-        *bytes = serde_json::to_vec(&document).expect("operation-free fixture document");
+        *bytes = std::sync::Arc::new(
+            serde_json::to_vec(&document).expect("operation-free fixture document"),
+        );
     }
+    let documents = fsl_semantics::model::intake::package_input_shared(documents.values().cloned())
+        .expect("operation-free fixture documents admit");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -201,7 +205,7 @@ fn with_zero_step_request(body: impl FnOnce(&RefinementQueryRequest<'_>)) {
             path: "zero.native",
             bytes: text.as_bytes(),
         },
-        documents.values().map(Vec::as_slice),
+        documents.values().map(|bytes| bytes.as_slice()),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),
@@ -643,7 +647,7 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
             path: "missing.native",
             bytes: source.as_bytes(),
         },
-        documents.values().map(Vec::as_slice),
+        documents.values().map(|bytes| bytes.as_slice()),
         &DependencyInput::default(),
         StageLimits::default(),
         ReplayLimits::default(),

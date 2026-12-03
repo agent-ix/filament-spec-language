@@ -31,11 +31,11 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::ReductionKind;
 use fsl_replay::{
-    settle_model_check, AppliedReduction, CertificateRequest, Certification, CounterexampleKind,
-    IncompleteCause, InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit,
-    ReductionCause, ResultLabel, RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal,
-    TerminalValue, UnavailabilityCause, UndefinedLocus,
+    settle_model_check, AppliedReduction, Certification, CounterexampleKind, IncompleteCause,
+    InconclusiveCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
+    ModelTraceSettlement, ModelTraceValue, ProofBasis, ReachedLimit, ReductionCause, ResultLabel,
+    RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
+    UnavailabilityCause, UndefinedLocus,
 };
 use fsl_route::model_request::ModelRequest;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
@@ -768,7 +768,9 @@ fn group(classes: &[&[&str]]) -> SymmetryGroup {
 fn the_sort_canonicaliser_orders_each_class_by_its_objects() {
     let world = cycle(true, &[[0, 1, 0], [0, 0, 1], [2, 0, 1]], &[]);
     let system = world.system();
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let stabiliser = group(&[&["b", "c"]]);
     let (canonical, permutation) = system
         .canonicalise(&initial[0], &stabiliser)
@@ -789,7 +791,9 @@ fn the_sort_canonicaliser_orders_each_class_by_its_objects() {
 /// Every state of the §7.1 subject, all 27 value triples.
 fn every_state(system: &ModelSystem<'_>) -> Vec<ModelSimState> {
     let mut seen = BTreeMap::new();
-    let mut frontier = system.initial();
+    let mut frontier = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     while let Some(state) = frontier.pop() {
         let key = system
             .state_key(
@@ -910,7 +914,9 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
     }
     let world = World::new(shape, "", &[], &starts, &KEYS);
     let system = world.system();
-    let states = system.initial();
+    let states = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs");
     let full = group(&[&["a", "b", "c"]]);
     let key = |state: &ModelSimState| {
         system
@@ -978,7 +984,9 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
 fn canonicalisation_is_a_function_of_the_state_and_the_group() {
     let world = cycle(true, &[[2, 0, 1]], &[]);
     let system = world.system();
-    let state = &system.initial()[0];
+    let state = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let full = group(&[&["a", "b", "c"]]);
     let (once, first) = system.canonicalise(state, &full).expect("canonical");
     let (twice, second) = system.canonicalise(state, &full).expect("canonical");
@@ -1489,7 +1497,9 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
     let system = world.system();
     let offered = system.offered_reductions();
     assert!(offered.symmetry && offered.partial_order && offered.constraint);
-    let state = &system.initial()[0];
+    let state = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let successors = system.successors(state).expect("the state expands");
     for (transition, _) in &successors.successors {
         assert!(matches!(
@@ -1562,15 +1572,18 @@ fn settle(world: &World, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckR
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: world.subject(),
-            item: ModelCheckItem::DeadlockFreedom,
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &world.subject(),
+            &[],
+            &ModelCheckItem::DeadlockFreedom,
+            None,
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |_| panic!("a reduced outcome settles without a replay"),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-160-AC-1's safety rows: §7.1's instance under `[[a, b, c]]` settles

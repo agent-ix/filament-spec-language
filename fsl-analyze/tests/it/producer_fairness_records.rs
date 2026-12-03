@@ -484,7 +484,10 @@ fn long_run_document_members_match_hand_written_and_checker_readings() {
     let binding = fsl_analyze::analyze::claim_binding(&system, claim)
         .unwrap()
         .expect("an `over` binding");
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let actions = system
         .actions_with_cancel(&initial, &cancel)
         .unwrap()

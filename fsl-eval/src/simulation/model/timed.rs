@@ -32,7 +32,7 @@
 use std::sync::Arc;
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{EffectiveId, Integer, ObjectReference, Rational};
+use filament_exact::{EffectiveId, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -543,12 +543,13 @@ pub enum TimedSite {
     },
 }
 
-/// Why a timed move could not be decided.
+/// Why a timed move or a successor relation could not be decided.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
-    /// A timed member's predicate had no truth value at the state.
+    /// A timed member's predicate had no truth value, or the successor
+    /// relation was refused, at the state.
     Undecided(Box<UndecidedReading>),
     /// The state's live clocks exceed `max_clocks` (FR-230 "Clock
     /// collections", FSpec FR-415 "Cardinality bound"): the analysis stops
@@ -1645,33 +1646,32 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The initial timed states: each initial model state with every clock 0.
-    pub fn initial(&self) -> Vec<TimedState> {
+    pub fn initial(&self) -> Result<Vec<TimedState>, ExpansionStop> {
+        let initial = self.system.initial_states()?;
         if self.free_delay {
-            return self
-                .system
-                .initial_states()
+            return Ok(initial
                 .iter()
                 .cloned()
                 .map(|discrete| TimedState::new(discrete, ClockValuation::new(Vec::new())))
-                .collect();
+                .collect());
         }
         // A slot the initial state does not hold is not live; its value is
         // reset when the slot becomes live.
         let zero = ClockValuation(vec![zero(); self.places.len()]);
         let mut discrete: Vec<(u64, ModelSimState)> = Vec::new();
-        for state in self.system.initial_states() {
+        for state in initial {
             discrete.extend(self.unbounded_counts(state));
         }
         // Ascending count (FR-230 "Initial element count"), each base
         // state's own order kept among equal counts.
         discrete.sort_by_key(|(added, _)| *added);
-        discrete
+        Ok(discrete
             .into_iter()
             .map(|(_, discrete)| TimedState {
                 discrete,
                 clocks: zero.clone(),
             })
-            .collect()
+            .collect())
     }
 
     /// `state` with each element count of a pure-clock collection with no
@@ -1975,8 +1975,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedStop`] when the state cannot be expanded or a predicate has no
-    /// truth value.
+    /// [`TimedStop`] when the state cannot be expanded, a predicate has no
+    /// truth value, or a refused guard leaves urgency undecided.
+    #[implements("FR-231-AC-2")]
     pub fn is_urgent(&self, state: &ModelSimState) -> Result<bool, TimedStop> {
         if self.free_delay {
             return Ok(false);
@@ -2000,9 +2001,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         if self.urgent_operations.is_empty() {
             return Ok(false);
         }
-        // An undefined guard reads as a disabled step here; the route that
-        // verdicts the state refutes it (ADR-018 UE-6).
-        Ok(self.guarded_expansion(state)?.steps.iter().any(|step| {
+        // Undefined guards may be read as disabled by routes that refute
+        // them; refused guards leave the successor relation unknown (V-6).
+        let expanded = self.guarded_expansion(state)?;
+        if let Some(finding) = expanded.refused {
+            return Err(self.refused_stop(finding));
+        }
+        Ok(expanded.steps.iter().any(|step| {
             !step.parts.is_empty()
                 && self
                     .urgent_operations
@@ -2027,17 +2032,54 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TimedStop`] when the state cannot be expanded or a guard part's
-    /// predicate has no truth value.
+    /// [`TimedStop`] when the state cannot be expanded, a guard part's predicate
+    /// has no truth value, or a guard evaluation was refused.
     #[implements("FR-852-AC-9", "FR-852-AC-13")]
     pub fn guarded_steps(&self, state: &ModelSimState) -> Result<Vec<GuardedStep>, TimedStop> {
         let GuardedSteps {
-            steps, undefined, ..
+            steps,
+            undefined,
+            refused,
         } = self.guarded_expansion(state)?;
         match undefined {
             Some(finding) => Err(self.undefined_stop(finding)),
-            None => Ok(steps),
+            None => match refused {
+                Some(finding) => Err(self.refused_stop(finding)),
+                None => Ok(steps),
+            },
         }
+    }
+
+    /// Derive the timed move for one invocation already admitted by a native
+    /// plan cursor. This evaluates only that invocation's guard and reset
+    /// rules; it does not expand the model relation a second time.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn steps_for_candidate(
+        &self,
+        state: &TimedState,
+        invocation: &ModelTransition,
+        receiver: &ObjectReference,
+        arguments: &[Value],
+        post: &ModelSimState,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+        let guarded = self.guarded_steps_for_candidate(
+            state.discrete(),
+            invocation,
+            receiver,
+            arguments,
+            post,
+        )?;
+        self.steps_over(guarded, state)
+    }
+
+    /// Apply an already derived candidate's guard and reset data at `state`.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn steps_over_candidates(
+        &self,
+        candidates: Vec<GuardedStep>,
+        state: &TimedState,
+    ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+        self.steps_over(candidates, state)
     }
 
     /// The stop an undefined finding of an expansion is. A contract
@@ -2059,6 +2101,17 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             })),
             None => TimedStop::Undefined(Box::new(finding)),
         }
+    }
+
+    /// The undecided stop for a refused expansion finding (ADR-018 V-6).
+    #[must_use]
+    pub fn refused_stop(&self, finding: super::ModelFinding) -> TimedStop {
+        let clause = match &finding {
+            super::ModelFinding::ContractUndetermined { clause, .. } => clause.clone(),
+            super::ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.clone(),
+            _ => "successor relation".to_owned(),
+        };
+        TimedStop::undecided(TimedSite::Guard { clause }, None, None)
     }
 
     /// Concrete data actions evaluated with this timed subject's authenticated
@@ -2214,6 +2267,236 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             .map(|entry| entry.candidates)
     }
 
+    /// Rebuild one admitted native invocation's guard and reset metadata.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    pub fn guarded_steps_for_candidate(
+        &self,
+        state: &ModelSimState,
+        invocation: &ModelTransition,
+        receiver: &ObjectReference,
+        arguments: &[Value],
+        post: &ModelSimState,
+    ) -> Result<Vec<GuardedStep>, TimedStop> {
+        let application = self
+            .system
+            .applications
+            .values()
+            .flatten()
+            .find(|application| application.text == invocation.operation())
+            .ok_or_else(|| stop(BROKEN))?;
+        let parameters = application.declaration.parameters();
+        if parameters.len() != arguments.len() {
+            return Err(TimedStop::Expansion(stop(BROKEN)));
+        }
+        let vector = super::frames::EnabledVector {
+            transition: invocation.clone(),
+            receiver: receiver.clone(),
+            declaring: application.declaring.clone(),
+            name: application.name.clone(),
+            operation: application.text.clone(),
+            args: parameters
+                .iter()
+                .zip(arguments)
+                .map(|((name, _), value)| (name.clone(), value.clone()))
+                .collect(),
+            successors: 0..1,
+        };
+        self.within_max_clocks(post)?;
+        let mut steps = Vec::new();
+        for instance in self.instances(&vector, state) {
+            if let Some(step) =
+                self.guarded_step_for_candidate(&vector, &instance, state, invocation, post)?
+            {
+                steps.push(step);
+            }
+        }
+        Ok(steps)
+    }
+
+    /// Derive one admitted transition's timed guard, reset, carry and task
+    /// metadata. Both full expansions and candidate replay use this path.
+    #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]
+    fn guarded_step_for_candidate(
+        &self,
+        vector: &super::frames::EnabledVector,
+        instance: &[(usize, usize)],
+        state: &ModelSimState,
+        transition: &ModelTransition,
+        post: &ModelSimState,
+    ) -> Result<Option<GuardedStep>, TimedStop> {
+        if !self.bits_follow(vector, instance, state, post) {
+            return Ok(None);
+        }
+        let transition = self
+            .instance_transition(transition, instance)
+            .ok_or_else(|| stop(BROKEN))?;
+        let task_releases = self.task_releases_for(transition.operation())?;
+        let mut parts = vec![Vec::new()];
+        let mut guards = Vec::new();
+        for guard in self.model.into_iter().flat_map(|model| model.guards()) {
+            let operation = guard.operation();
+            if operation.declaring != vector.declaring
+                || operation.declaration.name() != vector.name
+            {
+                continue;
+            }
+            guards.push(guard.clause().to_owned());
+            let mut clause_parts = Vec::new();
+            for part in guard.parts() {
+                if !self.presences_hold(state, &vector.receiver, part.presences().iter().copied())
+                    || !self.element_presences_hold(
+                        state,
+                        &vector.receiver,
+                        part.element_presences(),
+                    )
+                {
+                    continue;
+                }
+                let data = match (
+                    part.data(),
+                    self.elements(state, &vector.receiver, part.elements()),
+                ) {
+                    (None, _) => true,
+                    (Some(_), None) => false,
+                    (Some(data), Some(elements)) => {
+                        self.about_one(state, data, &vector.receiver, elements, || {
+                            TimedSite::Guard {
+                                clause: guard.clause().to_owned(),
+                            }
+                        })?
+                    }
+                };
+                if data {
+                    let Some(base) =
+                        self.bound(state, &vector.receiver, part.clocks(), instance)?
+                    else {
+                        continue;
+                    };
+                    clause_parts.extend(self.instantiated(
+                        state,
+                        &vector.receiver,
+                        part.families(),
+                        base,
+                        &|| TimedSite::Guard {
+                            clause: guard.clause().to_owned(),
+                        },
+                    )?);
+                }
+            }
+            parts = parts
+                .iter()
+                .flat_map(|left| {
+                    clause_parts
+                        .iter()
+                        .map(move |right| left.iter().chain(right).cloned().collect::<Vec<_>>())
+                })
+                .collect();
+        }
+
+        let mut resets = Vec::new();
+        let mut carries = self.written(&vector.receiver, post, &mut resets);
+        let (whole, unwritten) = (resets.len(), {
+            self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
+            resets.len()
+        });
+        for (clause, reset) in self
+            .model()
+            .resets()
+            .iter()
+            .filter(|resets| {
+                resets.operation().declaring == vector.declaring
+                    && resets.operation().declaration.name() == vector.name
+            })
+            .flat_map(|resets| resets.resets().iter().map(|reset| (resets.clause(), reset)))
+        {
+            let Some(selection) = reset.selection() else {
+                let place = match reset.parameter() {
+                    Some(parameter) => instance
+                        .iter()
+                        .find(|(position, _)| *position == parameter)
+                        .map(|(_, place)| *place)
+                        .filter(|place| {
+                            self.places
+                                .get(*place)
+                                .is_some_and(|held| held.clock == reset.clock())
+                        }),
+                    None if !reset.slots().is_empty() => {
+                        self.place_at(&vector.receiver, reset.clock(), reset.slots())
+                    }
+                    None => self.place(&vector.receiver, reset.clock()),
+                };
+                if let Some(place) = place {
+                    resets.push((place, reset.value().clone()));
+                }
+                continue;
+            };
+            for slot in 0_u64.. {
+                let Some(place) = self.place_at(&vector.receiver, reset.clock(), &[slot]) else {
+                    break;
+                };
+                let binding = ElementBinding::new(
+                    selection.name().to_owned(),
+                    selection.path().to_vec(),
+                    SlotRef::Held(slot),
+                );
+                let Some(elements) =
+                    self.elements(post, &vector.receiver, std::slice::from_ref(&binding))
+                else {
+                    continue;
+                };
+                if selection.presence_condition()
+                    && !self
+                        .places
+                        .get(place)
+                        .is_some_and(|held| self.live(held, post))
+                {
+                    continue;
+                }
+                let selected = match selection.predicate() {
+                    None => true,
+                    Some(predicate) => {
+                        self.about_one(post, predicate, &vector.receiver, elements, || {
+                            TimedSite::Reset {
+                                clause: clause.to_owned(),
+                            }
+                        })?
+                    }
+                };
+                if selected {
+                    resets.push((place, reset.value().clone()));
+                }
+            }
+        }
+        let writes: Vec<usize> = resets[..whole]
+            .iter()
+            .chain(&resets[unwritten..])
+            .map(|(place, _)| *place)
+            .collect();
+        if !self.slot_bits_follow(state, post, &writes) {
+            return Ok(None);
+        }
+        for (place, clock) in self.places.iter().enumerate() {
+            if !self.live(clock, state)
+                && self.live(clock, post)
+                && resets.iter().all(|(reset, _)| *reset != place)
+                && carries.iter().all(|(carried, _)| *carried != place)
+            {
+                resets.push((place, zero()));
+            }
+        }
+        Ok(Some(GuardedStep {
+            transition,
+            receiver: vector.receiver.clone(),
+            operation: vector.operation.clone(),
+            post: post.clone(),
+            parts,
+            resets,
+            carries,
+            guards,
+            task_releases,
+        }))
+    }
+
     #[implements("FR-231-AC-1")]
     fn compute_guarded_expansion(
         &self,
@@ -2251,204 +2534,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 };
                 self.within_max_clocks(post)?;
                 for instance in &instances {
-                    if !self.bits_follow(&vector, instance, state, post) {
-                        continue;
-                    }
-                    let transition = &self
-                        .instance_transition(transition, instance)
-                        .ok_or_else(|| stop(BROKEN))?;
-                    let task_releases = self.task_releases_for(transition.operation())?;
-                    let mut parts = vec![Vec::new()];
-                    let mut guards = Vec::new();
-                    for guard in self.model.into_iter().flat_map(|model| model.guards()) {
-                        let operation = guard.operation();
-                        if operation.declaring != vector.declaring
-                            || operation.declaration.name() != vector.name
-                        {
-                            continue;
-                        }
-                        guards.push(guard.clause().to_owned());
-                        let mut clause_parts = Vec::new();
-                        for part in guard.parts() {
-                            if !self.presences_hold(
-                                state,
-                                &vector.receiver,
-                                part.presences().iter().copied(),
-                            ) || !self.element_presences_hold(
-                                state,
-                                &vector.receiver,
-                                part.element_presences(),
-                            ) {
-                                continue;
-                            }
-                            let data = match (
-                                part.data(),
-                                self.elements(state, &vector.receiver, part.elements()),
-                            ) {
-                                (None, _) => true,
-                                // A part reading a slot the collection does not
-                                // hold is not enabled.
-                                (Some(_), None) => false,
-                                (Some(data), Some(elements)) => {
-                                    self.about_one(state, data, &vector.receiver, elements, || {
-                                        TimedSite::Guard {
-                                            clause: guard.clause().to_owned(),
-                                        }
-                                    })?
-                                }
-                            };
-                            if data {
-                                // A part reading a `Clock` parameter bound to a
-                                // place of another clock is not this instance's.
-                                let Some(base) =
-                                    self.bound(state, &vector.receiver, part.clocks(), instance)?
-                                else {
-                                    continue;
-                                };
-                                clause_parts.extend(self.instantiated(
-                                    state,
-                                    &vector.receiver,
-                                    part.families(),
-                                    base,
-                                    &|| TimedSite::Guard {
-                                        clause: guard.clause().to_owned(),
-                                    },
-                                )?);
-                            }
-                        }
-                        parts = parts
-                            .iter()
-                            .flat_map(|left| {
-                                clause_parts.iter().map(move |right| {
-                                    left.iter().chain(right).cloned().collect::<Vec<_>>()
-                                })
-                            })
-                            .collect();
-                    }
-                    // The clocks the step carries with their elements and the
-                    // fresh elements' zeros first: a reset of the post-state
-                    // then writes the element the post-state holds.
-                    let mut resets: Vec<(usize, Rational)> = Vec::new();
-                    let mut carries = self.written(&vector.receiver, post, &mut resets);
-                    // The fresh elements a frame enumerates are no write.
-                    let (whole, unwritten) = (resets.len(), {
-                        self.matched(&vector.receiver, state, post, &mut resets, &mut carries);
-                        resets.len()
-                    });
-                    for (clause, reset) in self
-                        .model()
-                        .resets()
-                        .iter()
-                        .filter(|resets| {
-                            resets.operation().declaring == vector.declaring
-                                && resets.operation().declaration.name() == vector.name
-                        })
-                        .flat_map(|resets| {
-                            resets.resets().iter().map(|reset| (resets.clause(), reset))
-                        })
+                    if let Some(step) =
+                        self.guarded_step_for_candidate(&vector, instance, state, transition, post)?
                     {
-                        let Some(selection) = reset.selection() else {
-                            let place = match reset.parameter() {
-                                Some(parameter) => instance
-                                    .iter()
-                                    .find(|(position, _)| *position == parameter)
-                                    .map(|(_, place)| *place)
-                                    .filter(|place| {
-                                        self.places
-                                            .get(*place)
-                                            .is_some_and(|held| held.clock == reset.clock())
-                                    }),
-                                None if !reset.slots().is_empty() => {
-                                    self.place_at(&vector.receiver, reset.clock(), reset.slots())
-                                }
-                                None => self.place(&vector.receiver, reset.clock()),
-                            };
-                            if let Some(place) = place {
-                                resets.push((place, reset.value().clone()));
-                            }
-                            continue;
-                        };
-                        // Each slot the post-state holds whose element the
-                        // selection's predicate admits: the postcondition reads
-                        // the collection the step leaves.
-                        for slot in 0_u64.. {
-                            let Some(place) =
-                                self.place_at(&vector.receiver, reset.clock(), &[slot])
-                            else {
-                                break;
-                            };
-                            let binding = ElementBinding::new(
-                                selection.name().to_owned(),
-                                selection.path().to_vec(),
-                                SlotRef::Held(slot),
-                            );
-                            let Some(elements) = self.elements(
-                                post,
-                                &vector.receiver,
-                                std::slice::from_ref(&binding),
-                            ) else {
-                                continue;
-                            };
-                            // `present(e) implies e = c` resets the elements
-                            // present in the post-state alone: an absent
-                            // element is no write and stays absent (FSpec
-                            // FR-322 `SD-02`).
-                            if selection.presence_condition()
-                                && !self
-                                    .places
-                                    .get(place)
-                                    .is_some_and(|held| self.live(held, post))
-                            {
-                                continue;
-                            }
-                            let selected = match selection.predicate() {
-                                None => true,
-                                Some(predicate) => self.about_one(
-                                    post,
-                                    predicate,
-                                    &vector.receiver,
-                                    elements,
-                                    || TimedSite::Reset {
-                                        clause: clause.to_owned(),
-                                    },
-                                )?,
-                            };
-                            if selected {
-                                resets.push((place, reset.value().clone()));
-                            }
-                        }
+                        steps.push(step);
                     }
-                    let writes: Vec<usize> = resets[..whole]
-                        .iter()
-                        .chain(&resets[unwritten..])
-                        .map(|(place, _)| *place)
-                        .collect();
-                    if !self.slot_bits_follow(state, post, &writes) {
-                        continue;
-                    }
-                    // A clock whose object or slot the step makes live takes
-                    // the constant of its write, 0 when the step writes none
-                    // (FSpec FR-181 "Timed subjects").
-                    for (place, clock) in self.places.iter().enumerate() {
-                        if !self.live(clock, state)
-                            && self.live(clock, post)
-                            && resets.iter().all(|(reset, _)| *reset != place)
-                            && carries.iter().all(|(carried, _)| *carried != place)
-                        {
-                            resets.push((place, zero()));
-                        }
-                    }
-                    steps.push(GuardedStep {
-                        transition: transition.clone(),
-                        receiver: vector.receiver.clone(),
-                        operation: vector.operation.clone(),
-                        post: post.clone(),
-                        parts,
-                        resets,
-                        carries,
-                        guards,
-                        task_releases,
-                    });
                 }
             }
         }
@@ -2660,26 +2750,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     }
 
     /// The place at index `place` as an opaque `clock_place` document.
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
     fn place_enc(&self, place: usize) -> Option<super::encode::Enc> {
         let place = self.places.get(place)?;
         let field = self.model?.clock(place.clock)?;
-        let mut slots = place.slots.iter();
-        Some(super::encode::Enc::tagged(
-            "clock_place",
-            vec![
-                ("object", super::encode::reference_enc(&place.object)),
-                ("field", super::encode::declaration_enc(field.field())),
-                (
-                    "path",
-                    super::encode::Enc::Array(
-                        field
-                            .path()
-                            .iter()
-                            .map(|step| place_step_enc(step, &mut slots))
-                            .collect(),
-                    ),
-                ),
-            ],
+        Some(super::encode::clock_place_enc(
+            &place.object,
+            field.field(),
+            field.path(),
+            &place.slots,
         ))
     }
 
@@ -2692,6 +2771,121 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 super::identity_limits().input_bytes,
             ))
             .ok()
+    }
+
+    /// Original clock-place identity bytes under the actual caller's key
+    /// admission. The field and resolved path are the same projection used by
+    /// bound Clock arguments and the legacy identity accessor.
+    ///
+    /// # Errors
+    /// Unknown original places and the caller's cancellation, storage, work,
+    /// integer-representation, byte-limit or allocator refusal remain typed.
+    #[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn clock_place_identity_bytes_with_budget(
+        &self,
+        place: usize,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, super::ModelKeyError> {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause));
+        }
+        let place = self
+            .places
+            .get(place)
+            .ok_or(super::ModelKeyError::Unsupported("original clock place"))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or(super::ModelKeyError::Unsupported(
+                "original clock place field",
+            ))?;
+        super::encode::bounded::clock_place_bytes(
+            &place.object,
+            field.field(),
+            field.path(),
+            &place.slots,
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
+    /// Write the source clock identity through the caller's admitted canonical
+    /// writer, borrowing its original object, declaration and resolved path.
+    ///
+    /// # Errors
+    /// The writer's resource/encoding refusal, or an absent source clock place.
+    pub fn encode_clock_place<S: quire_canonical::Sink + ?Sized>(
+        &self,
+        place: usize,
+        writer: &mut quire_canonical::Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let place = self
+            .places
+            .get(place)
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock place".into()))?;
+        let field = self
+            .model
+            .and_then(|model| model.clock(place.clock))
+            .ok_or_else(|| quire_canonical::Error::Serialize("source clock declaration".into()))?;
+        writer.begin_object()?;
+        writer.name("type")?;
+        writer.string("clock_place")?;
+        writer.name("object")?;
+        super::encode::encode_reference(&place.object, writer)?;
+        writer.name("field")?;
+        super::encode::encode_declaration(field.field(), writer)?;
+        writer.name("path")?;
+        writer.begin_array()?;
+        let mut slots = place.slots.iter();
+        for step in field.path() {
+            writer.begin_object()?;
+            writer.name("type")?;
+            match step {
+                PlaceStep::Field(name) => {
+                    writer.string("field")?;
+                    writer.name("name")?;
+                    writer.string(name.as_str())?;
+                }
+                PlaceStep::Union(case) => {
+                    writer.string("union")?;
+                    writer.name("case")?;
+                    writer.string(case.as_str())?;
+                }
+                PlaceStep::Slot(_) => {
+                    writer.string("slot")?;
+                    writer.name("index")?;
+                    if let Some(slot) = slots.next() {
+                        // A usize has at most 20 decimal digits on supported
+                        // targets; formatting into stack storage cannot allocate.
+                        let mut digits = [0_u8; 20];
+                        let mut position = digits.len();
+                        let mut value = *slot;
+                        loop {
+                            position -= 1;
+                            digits[position] =
+                                b'0' + u8::try_from(value % 10).expect("a decimal digit fits u8");
+                            value /= 10;
+                            if value == 0 {
+                                break;
+                            }
+                        }
+                        writer.string(
+                            std::str::from_utf8(&digits[position..])
+                                .expect("decimal digits are ASCII"),
+                        )?;
+                    } else {
+                        writer.string("")?;
+                    }
+                }
+            }
+            writer.end_object()?;
+        }
+        writer.end_array()?;
+        writer.end_object()
     }
 
     /// [`Self::placed`] for an instance: a constraint reading a `Clock`
@@ -3329,16 +3523,22 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// [`Self::steps`] reading an undefined guard as a disabled step: for a
     /// route that refutes the undefined guard where it enters `state`
-    /// (ADR-018 UE-6) and reads the steps after only for divergence.
+    /// (ADR-018 UE-6) and reads the steps after only for divergence. A
+    /// refused guard remains undecided (ADR-018 V-6).
     ///
     /// # Errors
     ///
-    /// As [`Self::steps`], except for an undefined finding.
+    /// As [`Self::steps`], except for an undefined finding, which is read as
+    /// disabled. A refused finding remains undecided.
     pub fn steps_reading_undefined_as_disabled(
         &self,
         state: &TimedState,
     ) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
-        let guarded = self.guarded_expansion(&state.discrete)?.steps;
+        let expanded = self.guarded_expansion(&state.discrete)?;
+        if let Some(finding) = expanded.refused {
+            return Err(self.refused_stop(finding));
+        }
+        let guarded = expanded.steps;
         self.steps_over(guarded, state)
     }
 
@@ -3816,29 +4016,17 @@ fn is_case(value: &filament_exact::Value, case: &str) -> bool {
 /// One step of a clock place's path in the state key's byte form: a
 /// field by name, a union case by name, a slot by its index, taken from
 /// `slots` in path order.
+#[implements("FR-196-AC-28", "FSpec-FR-725-AC-14")]
 fn place_step_enc<'s>(
     step: &PlaceStep,
     slots: &mut impl Iterator<Item = &'s usize>,
 ) -> super::encode::Enc {
-    match step {
-        PlaceStep::Field(name) => super::encode::Enc::tagged(
-            "field",
-            vec![("name", super::encode::Enc::text(name.as_str()))],
-        ),
-        PlaceStep::Union(case) => super::encode::Enc::tagged(
-            "union",
-            vec![("case", super::encode::Enc::text(case.as_str()))],
-        ),
-        PlaceStep::Slot(_) => super::encode::Enc::tagged(
-            "slot",
-            vec![(
-                "index",
-                super::encode::Enc::text(
-                    slots.next().map_or_else(String::new, ToString::to_string),
-                ),
-            )],
-        ),
-    }
+    let slot = if matches!(step, PlaceStep::Slot(_)) {
+        slots.next().copied()
+    } else {
+        None
+    };
+    super::encode::clock_place_step_enc(step, slot)
 }
 
 /// Every vector of slot indices below `maxima`, one index per collection,
@@ -3873,20 +4061,98 @@ fn at_slot(binding: &ElementBinding, slot: u64) -> ElementBinding {
 
 /// Every way to distribute `total` over `parts` counts, in lexicographic
 /// order.
+///
+/// An odometer: each distribution is the next one in lexicographic order,
+/// found from the right, so no native stack is used per part.
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
-    let Some(rest) = parts.checked_sub(1) else {
+    let Some(last) = parts.checked_sub(1) else {
         return if total == 0 {
             vec![Vec::new()]
         } else {
             Vec::new()
         };
     };
+    // The least distribution: everything in the last count.
+    let mut current = vec![0_u64; parts];
+    current[last] = total;
     let mut all = Vec::new();
-    for first in 0..=total {
-        for mut tail in distributions(total - first, rest) {
-            tail.insert(0, first);
-            all.push(tail);
+    loop {
+        all.push(current.clone());
+        // The rightmost count before the last that can grow is the first
+        // whose later counts hold something; it takes one from them, and the
+        // rest goes to the last count, the least suffix.
+        let mut later = current[last];
+        let mut grows = None;
+        for at in (0..last).rev() {
+            if later > 0 {
+                grows = Some(at);
+                break;
+            }
+            later += current[at];
+        }
+        let Some(at) = grows else {
+            return all;
+        };
+        current[at] += 1;
+        current[at + 1..last].fill(0);
+        current[last] = later - 1;
+    }
+}
+
+#[cfg(test)]
+mod distribution_tests {
+    use super::distributions;
+    use ix_trace_rs::trace;
+
+    /// The recursive body [`distributions`] replaced.
+    fn recursive(total: u64, parts: usize) -> Vec<Vec<u64>> {
+        let Some(rest) = parts.checked_sub(1) else {
+            return if total == 0 {
+                vec![Vec::new()]
+            } else {
+                Vec::new()
+            };
+        };
+        let mut all = Vec::new();
+        for first in 0..=total {
+            for mut tail in recursive(total - first, rest) {
+                tail.insert(0, first);
+                all.push(tail);
+            }
+        }
+        all
+    }
+
+    /// Every distribution, in lexicographic order, equals the recursive
+    /// body's for every total up to 6 over up to 6 parts.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_match_the_recursive_body() {
+        for total in 0..=6 {
+            for parts in 0..=6 {
+                assert_eq!(
+                    distributions(total, parts),
+                    recursive(total, parts),
+                    "{total} over {parts}"
+                );
+            }
         }
     }
-    all
+
+    /// Nothing over 100,000 parts is one distribution, all zero, on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn distributions_take_100000_parts_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let none = distributions(0, 100_000);
+                assert_eq!(none.len(), 1);
+                assert!(none[0].len() == 100_000 && none[0].iter().all(|count| *count == 0));
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("no stack overflow on a 512 KiB stack");
+    }
 }

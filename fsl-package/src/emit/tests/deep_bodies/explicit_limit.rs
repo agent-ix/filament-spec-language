@@ -488,7 +488,9 @@ fn row_preflight_names_the_first_unpaid_byte_and_legacy_whole_path_refuses() {
 #[trace("FR-531-AC-41", "TC-3133", "FSpec-FR-322-AC-510")]
 #[trace("TC-738", "FR-264-AC-8")]
 #[test]
+#[ignore = "QSL-2809: make explicit-limit-qualification runs the large 100,000-step wire/native qualification explicitly"]
 fn two_100000_step_families_measure_complete_wire_and_native_work() {
+    let _heavy = crate::heavy_test::heavy_test();
     on_small_stack(100_000, true);
 }
 
@@ -613,15 +615,36 @@ fn read_heap_while_fsl_objects_are_live(family: Family, count: usize) -> ReadHea
 /// QSL-2894: emitting a deep chain holds a bounded heap per step, allocates
 /// a bounded number of bytes per step, and returns an emission (which the
 /// package remembers) that holds the bytes and the source map but not the
-/// typed nodes. The live-peak and retained ceilings are the values measured
-/// at 5,000 steps with about 12% headroom (Sum: live peak 34.5 KB, retained
-/// 7.1 KB; Lets: 62.3 KB, 14.2 KB per step). A live peak over them means the
-/// final encode holds typed bodies again, or the source map an ordered tree
-/// per node. Doubling the chain must not raise the bytes allocated per step
-/// beyond 10%, which a per-node rebuild of a growing prefix would.
+/// typed nodes. NFR-141-AC-29 fixes the per-step byte budgets below. The
+/// allocation counter is thread-local, while native key destruction can be
+/// drained by another thread through its shared drop queue. A fresh process
+/// keeps concurrent library tests from changing this measurement's ownership.
 #[trace("NFR-141-AC-29")]
 #[test]
 fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
+    const CHILD: &str = "QSL4145_EMIT_HEAP_CHILD";
+    const TEST: &str = "emit::tests::deep_bodies::explicit_limit::deep_chain_emission_heap_and_allocation_per_step_are_bounded";
+    const FINISHED: &str = "QSL4145_EMIT_HEAP_CHECKED_ALL_FOUR_ROWS";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", TEST, "--nocapture", "--test-threads=4"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        eprint!("{stderr}");
+        assert!(
+            output.status.success(),
+            "isolated emission heap control failed: {}\n{stdout}\n{stderr}",
+            output.status
+        );
+        assert!(
+            stdout.lines().any(|line| line == FINISHED),
+            "isolated emission heap control did not check all four rows: {stdout}"
+        );
+        return;
+    }
     // (family, live peak, retained, allocated) in bytes per step.
     for (family, peak, retained, total) in [
         (Family::Sum, 38_600, 7_900, 375_000),
@@ -629,6 +652,8 @@ fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
     ] {
         let single = emit_heap(family, 2_500);
         let double = emit_heap(family, 5_000);
+        eprintln!("EMIT_HEAP family={family:?} count=2500 measured={single:?}");
+        eprintln!("EMIT_HEAP family={family:?} count=5000 measured={double:?}");
         for measured in [&single, &double] {
             // A counter that saw nothing would pass every ceiling below.
             assert!(
@@ -654,6 +679,7 @@ fn deep_chain_emission_heap_and_allocation_per_step_are_bounded() {
             "{family:?}: allocation per step grows with the chain: {single:?} then {double:?}"
         );
     }
+    println!("{FINISHED}");
 }
 
 #[trace("NFR-141-AC-28")]

@@ -130,3 +130,101 @@ pub(super) fn analyse(
         },
     )))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schedulability::test_support::{assert_responses, id, n, run, subject, task};
+    use fsl_replay::{Arrival, SchedulingPolicy, Wcet};
+    use ix_trace_rs::trace;
+
+    fn hi_task(name: &str, lo: i64, hi: i64, period: i64, deadline: i64, priority: u64) -> Task {
+        Task {
+            wcet: Wcet::Dual {
+                lo: n(lo),
+                hi: n(hi),
+            },
+            criticality: Criticality::Hi,
+            ..task(name, lo, period, deadline, priority)
+        }
+    }
+
+    fn sporadic(tasks: Vec<Task>) -> Vec<Task> {
+        tasks
+            .into_iter()
+            .map(|task| Task {
+                arrival: Arrival::Sporadic {
+                    min_interarrival: task.arrival.interval().clone(),
+                },
+                ..task
+            })
+            .collect()
+    }
+
+    // Bate, Burns and Davis, A Bailout Protocol for Mixed Criticality Systems
+    // (ECRTS 2015), Section IV's unnumbered four-task table, PDF p. 4:
+    // https://www-users.york.ac.uk/~rd17/papers/BailoutECRTS2015.pdf
+    // (criticality,CLO,CHI,T,D), in descending priority:
+    // (LO,8,-,24,12),(LO,4,-,26,12),(HI,4,10,48,24),(HI,8,8,32,32).
+    // Published AMC-rtb acceptance, low R=(8,12,16,24), high R=(22,30).
+    #[trace("TC-702", "FR-247-AC-12")]
+    #[test]
+    fn bate_burns_davis_bailout_example_has_published_amc_bounds() {
+        let claim = subject(
+            "BateBailoutExample",
+            sporadic(vec![
+                task("tau1", 8, 24, 12, 1),
+                task("tau2", 4, 26, 12, 2),
+                hi_task("tau3", 4, 10, 48, 24, 3),
+                hi_task("tau4", 8, 8, 32, 32, 4),
+            ]),
+            SchedulingPolicy::Amc,
+        );
+        let outcome = run(&claim);
+        let ClosedFormOutcome::Schedulable(ClosedFormEvidence::Amc(evidence)) = outcome else {
+            panic!("expected published AMC-rtb acceptance: {outcome:?}");
+        };
+        assert_responses(
+            &evidence.low,
+            &[("tau1", 8), ("tau2", 12), ("tau3", 16), ("tau4", 24)],
+        );
+        assert_responses(&evidence.high, &[("tau3", 22), ("tau4", 30)]);
+        assert_eq!(evidence.failing, None);
+    }
+
+    // Bate, Burns and Davis, RTAS 2022, Appendix A, pp. 12-13 of the PDF:
+    // https://eprints.whiterose.ac.uk/186541/1/AMCR_RTAS.pdf
+    // (criticality,CLO,CHI,T,D): (LO,1,-,2,2),(HI,1,5,10,10),(HI,4,4,100,18).
+    // Published R3LO=10, R2HI=6, AMC-rtb R3HI=19>D3=18. This feasible set
+    // fails the sufficient test; it is not a proven deadline miss.
+    // Prefix low responses: R1=1, R2=1+ceil(2/2)*1=2. High task 3's working:
+    // LO carry=ceil(10/2)*1=5; w0=4+5=9; w1=9+ceil(9/10)*5=14;
+    // w2=9+ceil(14/10)*5=19, the first iterate beyond deadline 18.
+    #[trace("TC-702", "FR-247-AC-13")]
+    #[test]
+    fn bate_burns_davis_appendix_a_conservatively_rejects_bound_19() {
+        let claim = subject(
+            "BateAppendixA",
+            sporadic(vec![
+                task("tau1", 1, 2, 2, 1),
+                hi_task("tau2", 1, 5, 10, 10, 2),
+                hi_task("tau3", 4, 4, 100, 18, 3),
+            ]),
+            SchedulingPolicy::Amc,
+        );
+        let outcome = run(&claim);
+        let ClosedFormOutcome::SufficientTestFailed(ClosedFormEvidence::Amc(evidence)) = outcome
+        else {
+            panic!("expected conservative AMC-rtb failure, not Miss: {outcome:?}");
+        };
+        assert_responses(&evidence.low, &[("tau1", 1), ("tau2", 2), ("tau3", 10)]);
+        assert_responses(&evidence.high, &[("tau2", 6)]);
+        assert_eq!(
+            evidence.failing,
+            Some(HighModeMiss {
+                task: id("tau3"),
+                iterates: vec![n(9), n(14), n(19)],
+            })
+        );
+    }
+}

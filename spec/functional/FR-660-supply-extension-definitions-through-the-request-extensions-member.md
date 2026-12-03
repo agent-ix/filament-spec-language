@@ -113,9 +113,15 @@ and its capability ids; or a typed refusal.
   keeps its `invalid_package` refusal below.
 - Definition validation SHALL follow FSpec FR-467 "Validation" through
   FR-354 "Definition validation": the first violated rule of
-  `missing-member`, `conflicting-definition` and `definition-cycle` refuses
-  `invalid_package` naming the definitions involved, at stage `compile`,
-  exit 20, and no later rule is reported.
+  `missing-member`, `conflicting-definition` and `definition-cycle` refuse
+  `invalid_package` naming the definitions involved during the compile operation,
+  at outcome stage `assembly`, exit 20, and no later rule is reported.
+- A `missing-member` refusal caused by an extension definition document SHALL
+  carry an input locus (FR-095) for the exact request operand and the
+  definition file named by that request entry. Its pointer SHALL be the
+  RFC 6901 pointer to the first missing member (for example,
+  `/typed_node_schema`); FR-267 SHALL write this as an `input` locus. It SHALL
+  preserve the refusal's code, cause, message, stage and exit status.
 - A unit that uses an extension form without selecting the extension SHALL
   keep the existing refusal of an unselected form (FR-354 "Admission"),
   whether or not the request supplies the definition.
@@ -130,7 +136,7 @@ and its capability ids; or a typed refusal.
 | --- | --- | --- |
 | FR-660-AC-1 | A `native-compile/1` request whose `extensions` member supplies `agent-ix`/`ext.retention` with FSpec FR-467-AC-1's `retention` document, over a `1-draft` unit whose header selects `profile r = "ext.retention";` and which declares `retention Audit { subject: "audit", days: 30 }`, compiles with exit 0, and the package holds one `extension` node of node kind `retention` and a `definition_selections` row `{agent-ix, ext.retention}`. The same unit run through a `native-run/1` clause or function request with the same member compiles the same package. | Test (TC-1740) |
 | FR-660-AC-2 | The AC-1 unit compiled with no `extensions` member, and with an `extensions` member that supplies only `agent-ix`/`ext.other`, each refuse `unknown_profile`/`unsupported-selection` at the span of the literal `"ext.retention"`, exit 20. | Test (TC-1741) |
-| FR-660-AC-3 | With AC-1's request, a definition document missing `typed_node_schema` refuses `invalid_package`/`missing-member` naming `ext.retention` and the member; a production whose leading keyword is `function` refuses `invalid_package`/`conflicting-definition` naming `ext.retention`, the core grammar and `function`; two entries `ext.a` and `ext.b` whose `depends_on` name each other, both selected, refuse `invalid_package`/`definition-cycle` naming both in path order; each exits 20 at stage `compile`. | Test (TC-1741) |
+| FR-660-AC-3 | With AC-1's request, a definition document missing `typed_node_schema` refuses `invalid_package`/`missing-member` naming `ext.retention` and the member; its outcome has an `input` locus whose operand is the exact request operand, whose member is the extension entry's `file`, and whose pointer is `/typed_node_schema`. A production whose leading keyword is `function` refuses `invalid_package`/`conflicting-definition` naming `ext.retention`, the core grammar and `function`; two entries `ext.a` and `ext.b` whose `depends_on` name each other, both selected, refuse `invalid_package`/`definition-cycle` naming both in path order; each exits 20 at outcome stage `assembly` of the compile operation. | Test (TC-1741) |
 | FR-660-AC-4 | An `extensions` member that is `null`, an entry with an unknown member `version`, an entry missing `file`, an entry with a blank `identity`, and two entries with one `{authority, identity}` each refuse before any compile: the first four `invalid-request` at stage `request` naming the member, the last `invalid_package`/`conflicting-definition` naming both entry indices; with every program and model file absent, none of them reads a file other than the request. | Test (TC-1741) |
 | FR-660-AC-5 | An entry whose `file` makes the request's dependent files one byte over `dependent_bytes` settles `incomplete` with `resource_exhausted` (FR-026 Outputs) naming `dependent_bytes`, and with the ceiling raised to the total the same request compiles. | Test (TC-1741) |
 | FR-660-AC-6 | The `parse` operation over the AC-1 unit with a catalog holding `ext.retention` returns an admissible `ParsedSource` holding one `retention` form; without the catalog the form refuses as an unselected extension form. | Test (TC-1740) |
@@ -143,3 +149,4 @@ and its capability ids; or a typed refusal.
 - [FR-111](FR-111-link-a-complete-v1-definition-bundle.md): the catalog and the definition identity.
 - [FR-027](FR-027-export-compiled-native-package.md), [FR-100](FR-100-run-a-named-function-through-the-spine.md): the request envelopes that carry the member.
 - FSpec FR-467: the definition document's members; FSpec FR-562: the entry form and the CLI option that names the same entries.
+- [FR-095](FR-095-occurrence-keyed-source-map-and-locus.md), [FR-267](FR-267-write-run-results-as-native-run-result-2.md): the caller-input locus and its output representation.

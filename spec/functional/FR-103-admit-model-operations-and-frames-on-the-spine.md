@@ -70,6 +70,14 @@ operation `pre`/`post` text is shape-checked and not kept (QSL-726).
 
 ## Behavior
 
+- Normalization SHALL apply FR-366's closed clause-language admission to
+  caller-constructed operation `pre` and `post` clauses as well as type clause
+  records. An invalid language SHALL refuse
+  `invalid_model_binding`/`malformed-declaration` at
+  `Operation.pre[k].language` or `Operation.post[k].language`, retaining the
+  operation identity and the clause's available artifact and span. This check
+  follows the existing operation owner, signature, frame and redefinition checks
+  and precedes its duplicate-key check, without adding normalization charges.
 - Intake SHALL resolve each `modifies` entry to a field declaration or a
   navigation relationship of the package, and each `creates` and `deletes` entry to an object type or process
   declaration, under FSpec `model-complete.md`'s Frames row, checking the
@@ -166,13 +174,14 @@ evaluates it; it is not discarded and it is not shape-checked only.
   clause's `origin`. The resolved operation clause's language and text come
   from the declaration named by the id; the `ClauseRef` language is copied
   from that declaration. If no clause in that same type's `clauses[]` has the
-  referenced id, intake SHALL refuse
-  `invalid_model_binding`/`malformed-declaration` at that exact `pre[i]` or
-  `post[i]` entry, retaining its source locus. Intake SHALL NOT guess a
-  language or synthesize a clause. Intake SHALL NOT parse the text. A package
-  whose operation declares no `pre` or `post` entry keeps an empty list for
-  it, as it does today.
-- The spine `compile` driver SHALL parse each kept `quire`-language clause
+  referenced id, intake SHALL refuse `missing_declaration`/`missing-name` at
+  that exact `pre[i]` or `post[i]` entry, retaining its source locus. This
+  includes an id declared only by an ancestor or another type; operation
+  contract clause ids resolve only in the type that declares the operation.
+  Intake SHALL NOT guess a language or synthesize a clause. Intake SHALL NOT
+  parse the text. A package whose operation declares no `pre` or `post` entry
+  keeps an empty list for it, as it does today.
+- The spine `compile` driver SHALL parse each kept `filament`-language clause
   text at S1/S2 with the FR-146 expression parser that the unit `pre`/`post`
   clause path uses (FR-102), and SHALL hand the parsed `Expression`s to the S3
   assembler with each clause's kept source identity. The assembler consumes
@@ -182,10 +191,10 @@ evaluates it; it is not discarded and it is not shape-checked only.
   position: a `requires` clause as a precondition and an `ensures` clause as a
   postcondition. The operation's receiver (`self`), its parameters by name
   and, for `ensures`, `result` bind as FR-104's state contract states. A
-  clause in a language other than `quire` is kept verbatim and is not
+  clause in a language other than `filament` is kept verbatim and is not
   parsed or checked.
 - A kept clause names no `using` profile, so none is selected for it. A
-  domain-package invariant written `language: quire` (TC-235 M13 and M14) has
+  domain-package invariant written `language: filament` (TC-235 M13 and M14) has
   no profile concept either; FR-366 classifies, checks and evaluates it.
   A kept operation clause is therefore checked under the typer's
   profile-independent defaults, with the unit's profile selections playing no
@@ -240,13 +249,14 @@ evaluates it; it is not discarded and it is not shape-checked only.
 | FR-103-AC-4 | A package holding `Address { street: Text[0, 64; nfc] }` and object `Account { address: Address }` assembles both declarations beside an object operation. A clause that reads `deref(a).address.street` checks against the record's effective fields, and checked-package emission types `Account.address` by the self-typed `model`/`record_value_type` node with its `ModelOwner`. No `UnsupportedModelMember` names `Address`, and no `Reference<Address>` is emitted. | Test |
 | FR-103-AC-5 | Admission is deterministic: admitting the ConfigVersion package twice, and admitting it with its operation and population records reordered in the document, gives equal `PackageDeclarations` and equal effect key lists. | Test |
 | FR-103-AC-6 | A frame modifying `Account.address` and a frame entry naming `Address.street` bind distinct declaration-and-field pairs; a record subtype's inherited field resolves through its effective fields. An operation parameter and result typed `Address` retain record value typing through check and emission; a record node supplied as an object-reference target refuses the FSpec FR-322 derived-shape check. | Test |
-| FR-103-AC-7 | K2's `OrderLifecycle` with operation `place` given `ensures` `self.placed` admits after the same 21 charges as K2 and adds no declaration. The `OperationMemberRecord` of `place` holds one `ensures` clause with language `quire`, text `self.placed`, position 0, and the source identity of its `origin` (operation key, artifact id, span), and no `requires` clause; `self.placed` is bound as the postcondition of `place`. A domain package whose operation declares no `pre` and `post` keeps empty lists. | Test (TC-993) |
+| FR-103-AC-7 | K2's `OrderLifecycle` with operation `place` given `ensures` `self.placed` admits after the same 21 charges as K2 and adds no declaration. The `OperationMemberRecord` of `place` holds one `ensures` clause with language `filament`, text `self.placed`, position 0, and the source identity of its `origin` (operation key, artifact id, span), and no `requires` clause; `self.placed` is bound as the postcondition of `place`. A domain package whose operation declares no `pre` and `post` keeps empty lists. | Test (TC-993) |
 | FR-103-AC-8 | K2 with `OrderLifecycle` given field `cancelled`, and `place` given `requires` `pre(self.placed) = false`, refuses `wrong_snapshot`/`forbidden-pre-read` naming `ix://test/orders/OrderLifecycle/place` at `Operation.pre[0]`, with no checked package. A kept clause is checked under no profile: integer `div` in it refuses `profile_prohibited_operator`. The same package with `requires` `not self.placed` and `ensures` `self.placed and not self.cancelled` checks, and an `ensures` that reads `pre(self.placed)` checks. | Test (TC-993) |
 | FR-103-AC-9 | A domain operation's `requires` and `ensures` texts do not become unit clauses or bodies: with domain texts `false` on `A.size` and `B.size` and unit `pre`/`post` clauses `true`, the retained unit clauses are `true`, and `has_body` is set only by the unit `operation-body` declarations. | Test (TC-986) |
 | FR-103-AC-10 | Intake reads an operation's inline `redefines` property as the key of the operation it redefines: in a package where `Sub.size` declares `redefines` `ConfigVersion/size`, the admitted record of `Sub.size` names `ConfigVersion/size`, and `ConfigVersion.size`, which declares none, redefines nothing. | Test |
 | FR-103-AC-11 | A package declaring interface `Flow`, object types `Sys` and `Pump`, part `SysPump` (owner `Sys`, declared type `Pump`, multiplicity `[1, 1]`), port `PumpOut` (owner `SysPump`, interface type `Flow`, direction `out`, multiplicity `[1, 1]`) and allocation `PumpAlloc` (source `PumpOut`, target `SysPump`) admits and assembles with no `UnsupportedModelMember` refusal and no type-environment declaration for the three records. Intake reads `SysPump` as a Part record with that owner, type and multiplicity, `PumpOut` as a Port record with that owning part, interface type, direction and multiplicity, and `PumpAlloc` as an Allocation record with that source and target. A unit `model N` over it whose protocol declares `role r on N::PumpOut` checks, and the role's model member is `PumpOut`'s declaration key with `N`'s package selection. | Test (TC-3013) |
 | FR-103-AC-12 | Over FSpec TC-2054's `test/refunds` unit, `pre NoteBy using v on R::Order::note { present(secondApprover) }` checks; `present(secondApprover) implies deref(value(secondApprover)).badge > 0` checks; an unguarded `value(secondApprover) = firstApprover` refuses `undefined_expression`/`unproved-presence`; `deref(secondApprover).badge > 0` refuses `ill_typed`/`type-mismatch` at `deref(secondApprover)`. A `Desk` invariant calling `deref(self.order).note(self.staff)` checks and lowers to the same `semantic_graph` nodes and `checked_term_data` as `deref(self.order).note(self.staff, absent)`, its `dispatch_call` carrying the `none` literal as the third operand; `deref(self.order).note(self.staff, Some(self.staff))` checks; `deref(self.order).note()` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 0; the bare argument in `deref(self.order).note(self.staff, self.staff)` refuses `ill_typed`/`type-mismatch` at the second argument; and `deref(self.order).note(self.staff, absent, self.staff)` refuses `ill_typed`/`type-mismatch` at the call naming `note` and position 2 (FSpec FR-151-AC-20, FR-322-AC-476). | Test (TC-3040) |
-| FR-103-AC-13 | For K2's `OrderLifecycle/place`, intake resolves each `pre` and `post` id in `OrderLifecycle.clauses[]`, retaining the referenced clause's `language`, exact `text` and source origin in the corresponding `requires` or `ensures` record and preserving list order and position. The resolved language is copied from the declaration named by the id. A `pre` or `post` id absent from that same `clauses[]` refuses `invalid_model_binding`/`malformed-declaration` at the exact indexed operation entry (`Operation.pre[i]` or `Operation.post[i]`) and admits no operation record, even when another type declares the same id. An operation with no references keeps empty lists. | Test (TC-993) |
+| FR-103-AC-13 | For K2's `OrderLifecycle/place`, intake resolves each `pre` and `post` id in `OrderLifecycle.clauses[]`, retaining the referenced clause's `language`, exact `text` and source origin in the corresponding `requires` or `ensures` record and preserving list order and position. The resolved language is copied from the declaration named by the id. A `pre` or `post` id absent from that same `clauses[]` refuses `missing_declaration`/`missing-name` at the exact indexed operation entry (`Operation.pre[i]` or `Operation.post[i]`) and admits no operation record, even when an ancestor or another type declares the same id. An operation with no references keeps empty lists. | Test (TC-993) |
+| FR-103-AC-14 | Public normalization of caller-constructed operation `pre` and `post` lists refuses every invalid language in FR-366-AC-12, both alone and beside a valid `filament` clause, as `invalid_model_binding`/`malformed-declaration` at `Operation.pre[k].language` or `Operation.post[k].language`, retaining the operation identity and the clause's available artifact/span. The admitted foreign languages remain unchanged and are not parsed as Filament. Existing operation checks retain their order and declaration-record charges precede refusal. | Test |
 
 ## Dependencies
 

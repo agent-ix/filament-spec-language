@@ -215,7 +215,7 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
     }));
 }
 
-/// Trace: FR-895 control obligations.
+/// Trace: control obligations.
 #[trace("FR-895-AC-1")]
 #[test]
 fn a_false_control_guard_on_a_second_instance_refutes() {
@@ -255,7 +255,7 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
     }));
 }
 
-/// Trace: FR-895 closed-history scope.
+/// Trace: closed-history scope.
 #[trace("FR-895-AC-3")]
 #[test]
 fn an_empty_closed_recording_does_not_prove_vacuously() {
@@ -510,7 +510,7 @@ fn a_declared_but_wrongly_owned_role_is_an_unexpected_observation() {
     );
 }
 
-/// Trace: FR-895 enabledness.
+/// Trace: enabledness.
 #[trace("FR-895-AC-1")]
 #[test]
 fn a_node_repeated_outside_a_repeat_is_unexpected() {
@@ -534,7 +534,7 @@ fn a_node_repeated_outside_a_repeat_is_unexpected() {
     }));
 }
 
-/// Trace: FR-895 choice exclusivity.
+/// Trace: choice exclusivity.
 #[trace("FR-895-AC-1")]
 #[test]
 fn two_cases_of_one_choice_are_not_a_single_decision() {
@@ -596,7 +596,7 @@ fn a_send_in_an_unselected_choice_branch_is_unexpected() {
     );
 }
 
-/// Trace: FR-895 closed-path reachability.
+/// Trace: closed-path reachability.
 #[trace("FR-895-AC-1")]
 #[test]
 fn a_closed_path_does_not_require_actions_in_an_unselected_case() {
@@ -1037,7 +1037,7 @@ fn compensation_windows_are_assessed_for_each_instance() {
     );
 }
 
-/// Trace: FR-895 compensation obligations.
+/// Trace: compensation obligations.
 #[trace("FR-895-AC-1")]
 #[test]
 fn a_registered_compensation_with_no_attempts_is_still_an_obligation() {
@@ -1068,7 +1068,7 @@ fn a_registered_compensation_with_no_attempts_is_still_an_obligation() {
     );
 }
 
-/// Trace: FR-895 closed-path reachability.
+/// Trace: closed-path reachability.
 #[trace("FR-895-AC-1")]
 #[test]
 fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed() {
@@ -1193,7 +1193,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     );
 }
 
-/// Trace: FR-895 control obligations.
+/// Trace: control obligations.
 #[trace("FR-895-AC-1")]
 #[test]
 fn repeat_control_reports_a_run_over_its_checked_maximum() {
@@ -1228,7 +1228,7 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
     );
 }
 
-/// Trace: FR-895 repeat bounds.
+/// Trace: repeat bounds.
 #[trace("FR-895-AC-1")]
 #[test]
 fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
@@ -1261,7 +1261,7 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
     );
 }
 
-/// Trace: FR-895 repeated choice ambiguity.
+/// Trace: repeated choice ambiguity.
 #[trace("FR-895-AC-1")]
 #[test]
 fn mixed_cases_across_repeat_iterations_remain_pending() {
@@ -1383,7 +1383,7 @@ fn repeated_same_case_checks_each_guard_observation() {
     );
 }
 
-/// Trace: FR-895 control obligations.
+/// Trace: control obligations.
 #[trace("FR-895-AC-1")]
 #[test]
 fn parallel_join_obligation_reads_branch_closure_premises() {
@@ -1417,7 +1417,7 @@ fn parallel_join_obligation_reads_branch_closure_premises() {
     );
 }
 
-/// Trace: FR-895 check control.
+/// Trace: check control.
 #[trace("FR-895-AC-1")]
 #[test]
 fn check_control_evaluates_its_checked_body_against_prior_recorded_state() {
@@ -1450,7 +1450,7 @@ fn check_control_evaluates_its_checked_body_against_prior_recorded_state() {
     }
 }
 
-/// Trace: FR-895 join control.
+/// Trace: join control.
 #[trace("FR-895-AC-1")]
 #[test]
 fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
@@ -1500,7 +1500,7 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
     );
 }
 
-/// Trace: FR-895 channel premises.
+/// Trace: channel premises.
 #[trace("FR-895-AC-1")]
 #[test]
 fn fifo_channel_premise_detects_reversed_delivery_order() {
@@ -1533,7 +1533,7 @@ fn fifo_channel_premise_detects_reversed_delivery_order() {
     );
 }
 
-/// Trace: FR-895 closure.
+/// Trace: closure.
 #[trace("FR-895-AC-3")]
 #[test]
 fn closure_workflow_premise_is_retained_as_recorded_fact() {

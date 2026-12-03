@@ -276,14 +276,21 @@ pub fn replay_frame(
         emit: limits.spine.package.emit(),
     };
     let FrameCheck {
-        report, documents, ..
+        mut report,
+        documents,
+        ..
     } = check_frame(&run, context, operation_frame, &payload.invocation);
 
-    let (replayed, value, found) = match report.disposition {
-        ClauseDisposition::FrameViolation(witness) => (
+    let (replayed, value, found) = match &mut report.disposition {
+        ClauseDisposition::FrameViolation(_) => (
             Category::Violation,
             Some(EvaluatedValue::Boolean(false)),
-            Some(*witness),
+            Some(
+                report
+                    .disposition
+                    .take_frame_witness()
+                    .expect("matched frame witness disposition"),
+            ),
         ),
         ClauseDisposition::OperationContractViolation(_) => {
             return Err(ReplayRefusal::Fault(InternalFault::new(
@@ -310,6 +317,7 @@ pub fn replay_frame(
         ClauseDisposition::Evaluate(CallOutcome::Refused(_)) => (Category::Refusal, None, None),
         ClauseDisposition::Evaluate(
             CallOutcome::Incomplete(_)
+            | CallOutcome::FamilyIncomplete(_)
             | CallOutcome::RelationshipIncomplete(_)
             | CallOutcome::RelationshipLimit(_),
         ) => (Category::Incomplete, None, None),
@@ -317,14 +325,27 @@ pub fn replay_frame(
         ClauseDisposition::Evaluate(CallOutcome::Undefined { .. }) => {
             (Category::Inconclusive, None, None)
         }
-        ClauseDisposition::Admit(failure) => return Err(ReplayRefusal::Admission(failure)),
-        ClauseDisposition::SnapshotAdmission { failure, .. } => {
-            return Err(ReplayRefusal::Admission(failure))
+        ClauseDisposition::Admit(_) | ClauseDisposition::SnapshotAdmission { .. } => {
+            return Err(ReplayRefusal::Admission(
+                report
+                    .disposition
+                    .take_admission()
+                    .expect("matched admission disposition"),
+            ))
         }
-        ClauseDisposition::EvaluateFault(fault) => return Err(ReplayRefusal::Fault(fault)),
+        ClauseDisposition::EvaluateFault(_) => {
+            return Err(ReplayRefusal::Fault(
+                report
+                    .disposition
+                    .take_fault()
+                    .expect("matched fault disposition"),
+            ))
+        }
         // `check_frame` reports only admission or evaluation: the compile,
         // selection and argument stages are behind it.
-        ClauseDisposition::Compile(_)
+        ClauseDisposition::UseSource { .. }
+        | ClauseDisposition::ConsumingSlot { .. }
+        | ClauseDisposition::Compile(_)
         | ClauseDisposition::UnknownLanguage { .. }
         | ClauseDisposition::ExtractionClauseCount { .. }
         | ClauseDisposition::MissingName { .. }
@@ -373,6 +394,7 @@ pub fn replay_frame(
             Vec::new(),
             charges,
         )),
+        EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };
     Ok(FrameReplayResult {
         result,

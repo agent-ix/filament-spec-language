@@ -21,6 +21,7 @@
 //! `claim`/`state_graph` node (`lowering::state_graph`), and its requirement
 //! record is keyed by that node.
 
+use crate::check::Edge;
 use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
@@ -500,7 +501,7 @@ fn refusal(cause: StateGraphCause) -> SemanticCheckRefusal {
         // refusal_region` reads it directly, so this `Location` is never
         // resolved.
         location: Location::root(Origin::Expression),
-        cause: Box::new(CheckCause::StateGraph(Box::new(cause))),
+        cause: Box::new(CheckCause::StateGraph(Edge::new(cause))),
     }
 }
 

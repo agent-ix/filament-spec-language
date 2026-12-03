@@ -231,6 +231,8 @@ mod tests {
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: world.subject(UNLIMITED),
@@ -336,6 +338,7 @@ mod tests {
         let _script = Scripted::install(move |state| {
             (versions(state) == (1, 1)).then(|| {
                 Script::Stop(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: Some(ExpansionLimit::MaxCandidates),
                 })
@@ -356,6 +359,7 @@ mod tests {
         let _script = Scripted::install(move |state| {
             (versions(state) == (1, 1)).then(|| {
                 Script::Stop(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: Some(ExpansionLimit::MaxCandidates),
                 })

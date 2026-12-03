@@ -46,6 +46,40 @@ fn compile_named(directory: &Path, unit: &str, package_name: &str) {
     std::fs::remove_file(directory.join("unit.native")).unwrap();
 }
 
+fn compile_temporal_package(directory: &Path) -> Value {
+    let unit = "language \"ix:native\" edition \"1-draft\";\n\
+        profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
+        model Config = \"example/config-version\";\n\
+        temporal Budgeted using ep over (c: Config::ConfigVersion) clock \"model-steps\" on origin {\n\
+          always[0,1] holds(c.versionNumber >= 0)\n\
+        }\n";
+    std::fs::write(directory.join("unit.native"), unit).unwrap();
+    std::fs::write(
+        directory.join("model.semantic-ir.json"),
+        crate::config_version_spine::spine::DOMAIN_PACKAGE,
+    )
+    .unwrap();
+    let request = json!({"format": "native-compile/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": {
+            "file": "model.semantic-ir.json", "authority": "agent-ix",
+            "identity": "example/config-version", "document": "ConfigVersion",
+            "formal_revision": 1}}],
+        "program": {"source": source("unit.native")},
+        "output": {"package": "package.json"},
+        "handoff": {"directory": "handoff", "package_name": "test:package-run-unit",
+            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+    }});
+    let path = directory.join("compile.json");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fsl_command::command::compile(&path).expect("the temporal package compiles");
+    let package: Value =
+        serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
+    let bindings = package["temporal_bindings"].as_array().unwrap();
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0]["clock"]["kind"], "event_position");
+    bindings[0]["clock"].clone()
+}
+
 /// Runs `request` as a `native-run/1` request in `directory`: the exit code
 /// and the result or refusal document.
 fn run(directory: &Path, request: Value) -> (u8, Value) {
@@ -59,6 +93,110 @@ fn run(directory: &Path, request: Value) -> (u8, Value) {
         Ok(result) => (result.exit_code, result.value.as_value().clone()),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
     }
+}
+
+fn run_with_read_storage_limit(
+    directory: &Path,
+    request: Value,
+    bound: u64,
+) -> (u8, Value, Option<Value>) {
+    use std::collections::BTreeMap;
+
+    let path = directory.join("read-storage-request.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+    )
+    .unwrap();
+    let limits = BTreeMap::from([(fsl_foundation::Setting::I2ReadStorageBytes, bound)]);
+    let overrides = fsl_command::command::RequestOverrides {
+        limits: Some(&limits),
+        ..Default::default()
+    };
+    match fsl_command::command::run_with_overrides(&path, &overrides, &crate::negotiation::Fr290) {
+        Ok(result) => (result.exit_code, result.value.as_value().clone(), None),
+        Err(error) => {
+            let outcome =
+                serde_json::to_value(error.outcome_document(fsl_replay::Operation::Execute))
+                    .unwrap();
+            (
+                error.category().exit_code(),
+                error.value().unwrap(),
+                Some(outcome),
+            )
+        }
+    }
+}
+
+fn has_read_storage_refusal(value: &Value) -> bool {
+    value["details"]["setting"] == "i2.read_storage_bytes"
+        || value["diagnostics"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|diagnostic| diagnostic["details"]["setting"] == "i2.read_storage_bytes")
+}
+
+fn read_storage_details(value: &Value) -> &Value {
+    if value["details"]["setting"] == "i2.read_storage_bytes" {
+        &value["details"]
+    } else {
+        &value["diagnostics"][0]["details"]
+    }
+}
+
+fn minimum_read_storage_bound(mut is_refused: impl FnMut(u64) -> bool) -> u64 {
+    let mut high = 1_u64;
+    while is_refused(high) {
+        assert!(
+            high < 16_777_216,
+            "fixture exceeds the published byte default"
+        );
+        high *= 2;
+    }
+    let mut low = 0;
+    while low + 1 < high {
+        let middle = low + (high - low) / 2;
+        if is_refused(middle) {
+            low = middle;
+        } else {
+            high = middle;
+        }
+    }
+    high
+}
+
+fn assert_read_storage_bound_results(
+    directory: &Path,
+    request: Value,
+    minimum: u64,
+    expect_admitted: impl Fn(u8, &Value),
+) {
+    for bound in [0, minimum - 1] {
+        let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
+        assert_eq!(exit, 22, "{value}");
+        let details = read_storage_details(&value);
+        assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
+        assert_eq!(details["bound"], bound.to_string(), "{value}");
+        assert!(details["actual"].as_str().is_some(), "{value}");
+        assert_eq!(details["kind"], "input-bytes-exceeded", "{value}");
+        let outcome = outcome.expect("strict-read refusal outcome document");
+        super::cli_contract::assert_outcome_schema(&outcome);
+        let diagnostic_details = &outcome["diagnostics"][0]["details"];
+        assert_eq!(diagnostic_details, details, "{outcome}");
+        if let Some(path) = details.get("path") {
+            assert!(
+                path.as_str().is_some_and(|path| path.starts_with('/')),
+                "package pointer must remain an RFC 6901 path: {value}"
+            );
+        }
+    }
+    let (exit, value, _) = run_with_read_storage_limit(directory, request, minimum);
+    assert!(
+        !has_read_storage_refusal(&value),
+        "exact byte bound: {value}"
+    );
+    expect_admitted(exit, &value);
 }
 
 fn names(value: &Value, text: &str) {
@@ -127,6 +265,47 @@ fn a_package_only_call_runs_under_the_recorded_law_without_source() {
     assert_eq!(exit, 20, "{value}");
     assert_eq!(value["stage"], "request", "{value}");
     names(&value, "program");
+}
+
+/// FR-255-AC-51: package-run and package synthesis each charge the checked
+/// package's measured strict-read heap bytes to the caller's named setting.
+#[test]
+#[trace("TC-721", "TC-3300", "FR-255-AC-51", "FR-286-AC-42")]
+fn package_run_and_synthesis_honor_exact_strict_read_storage_bounds() {
+    let directory = tempfile::tempdir().unwrap();
+    compile(directory.path(), FLOOR_HALF);
+
+    let package_run = json!({"models": [], "package": {"file": "package.json"},
+        "call": {"function": "half", "arguments": []}});
+    let run_minimum = minimum_read_storage_bound(|bound| {
+        let (_, value, _) =
+            run_with_read_storage_limit(directory.path(), package_run.clone(), bound);
+        has_read_storage_refusal(&value)
+    });
+    assert!(run_minimum > 0);
+    assert_read_storage_bound_results(directory.path(), package_run, run_minimum, |exit, value| {
+        assert_eq!(exit, 0, "{value}");
+        assert_eq!(value["outcome"]["value"]["value"], "-4", "{value}");
+    });
+
+    let synthesis = json!({"models": [], "package": {"file": "package.json"},
+        "synthesis": {"declaration": "missing"}});
+    let synthesis_minimum = minimum_read_storage_bound(|bound| {
+        let (_, value, _) = run_with_read_storage_limit(directory.path(), synthesis.clone(), bound);
+        has_read_storage_refusal(&value)
+    });
+    assert!(synthesis_minimum > 0);
+    assert_read_storage_bound_results(
+        directory.path(),
+        synthesis,
+        synthesis_minimum,
+        |exit, value| {
+            assert_ne!(
+                exit, 22,
+                "the strict read was admitted before synthesis validation: {value}"
+            );
+        },
+    );
 }
 
 /// FR-110-AC-16: analyze package admission uses the request catalog when it
@@ -592,6 +771,61 @@ fn a_prepared_package_call_runs_through_its_executor() {
         "{}",
         result.value
     );
+}
+
+/// FR-531-AC-65/66/67: the production package-run route propagates its
+/// already-charged native ledger into the package model input before exact
+/// temporal source attribution reads the admitted use-location graph.
+#[test]
+#[trace("TC-1331", "FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
+fn package_temporal_run_uses_the_prepared_caller_budget_for_source_attribution() {
+    let directory = tempfile::tempdir().unwrap();
+    let clock = compile_temporal_package(directory.path());
+    let snapshot = |identity: &str, version: &str| {
+        json!({"format": "filament.state.snapshot/v1",
+            "identity": {"authority": "agent-ix", "identity": identity},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": "example/config-version"},
+            "populations": [{"population": "ix://example/config-version/config_history",
+                "complete": true, "objects": [{"key": "child",
+                    "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": version},
+                        "parent": {"absent": {}}}}]}]})
+    };
+    for (file, identity, version) in [
+        ("first.json", "test:package-run:first", "1"),
+        ("second.json", "test:package-run:second", "2"),
+    ] {
+        std::fs::write(
+            directory.path().join(file),
+            serde_json::to_vec(&snapshot(identity, version)).unwrap(),
+        )
+        .unwrap();
+    }
+    let (exit, value) = run(
+        directory.path(),
+        json!({"models": [{"format": "semantic-ir/2.0.0", "source": {
+            "file": "model.semantic-ir.json", "authority": "agent-ix",
+            "identity": "example/config-version", "document": "ConfigVersion",
+            "formal_revision": 1}}],
+            "package": {"directory": "handoff"},
+            "sources": [source("unit.native")],
+            "clause": {"selection": {"temporal": {
+                "name": "Budgeted",
+                "trace": {"progressed": {
+                    "positions": ["first", "second"],
+                    "progress": {"watermark": 1, "completeness": {"complete": {"through": 1}},
+                        "scope": "closed", "execution": "closed"},
+                    "lower_boundary": "authoritative-origin",
+                    "binding": {"profile": "filament.temporal.event-position.false-extension/v1",
+                        "clock": "model-steps", "parameters": clock}}},
+                "over": {"reference": {"population": "ix://example/config-version/config_history",
+                    "key": "child"}}}},
+                "observations": {"first": "first.json", "second": "second.json"}}}),
+    );
+    assert_eq!(exit, 0, "{value}");
+    assert!(value.to_string().contains("versionNumber >= 0"), "{value}");
 }
 
 /// FR-945-AC-2: a function the package does not declare refuses

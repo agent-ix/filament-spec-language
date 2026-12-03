@@ -9,7 +9,7 @@ use filament_exact::ValueType;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
 
-use crate::check::refusal::{type_fault_class, CheckCause};
+use crate::check::refusal::{type_fault_class, CheckCause, Step, TagStep};
 use crate::check::type_form::TypeFormFault;
 
 /// The stage whose expression a refusal is about (FR-381 "Names a stage may
@@ -95,7 +95,6 @@ impl ReadClass {
 
 /// Why S3 refused a role, an activation, a capture or a compensation
 /// template.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ObligationCause {
     /// `missing_declaration`/`missing-name`: a stage read a name it may not.
     StageRead {
@@ -273,6 +272,23 @@ pub enum ObligationCause {
 }
 
 impl ObligationCause {
+    /// One hand-over of [`CheckCause::code`]: the cause a `Clause` holds, or
+    /// the code this cause decides itself.
+    pub(in crate::check) fn code_step(&self) -> Step<'_, Code> {
+        match self {
+            Self::Clause { cause, .. } => Step::Next(cause),
+            other => Step::Done(other.code()),
+        }
+    }
+
+    /// One hand-over of [`CheckCause::cause`].
+    pub(in crate::check) fn cause_step(&self) -> TagStep<'_> {
+        match self {
+            Self::Clause { cause, .. } => TagStep::Next(cause),
+            other => TagStep::Done(other.tag()),
+        }
+    }
+
     /// The refusal's own span.
     pub fn span(&self) -> Span {
         match self {

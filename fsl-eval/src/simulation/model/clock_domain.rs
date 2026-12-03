@@ -4,6 +4,7 @@
 //! admitted owner populations and the selector range, never from a map key,
 //! an allocation ordinal or a state-node id.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -17,6 +18,7 @@ use super::domain::{
     clock_reference_as_object, clock_reference_paths, ClockSelectorMaxima, Domain,
 };
 use super::ModelSystem;
+use crate::simulation::ExpansionStop;
 
 /// Why a `Reference<Clock>` domain cannot be enumerated. None of these is an
 /// empty domain: a caller never ranges a hidden field or parameter over fewer
@@ -48,6 +50,8 @@ pub enum ClockDomainRefusal {
     MissingAuthority,
     /// An admitted clock-place value cannot be represented as a model identity.
     InvalidAdmittedSeed,
+    /// The original native constructor failed after semantic admission.
+    NativeConstruction(filament_exact::ClockPlaceReferenceError),
 }
 
 type Candidates = Result<Vec<ClockPlaceReference>, ClockDomainRefusal>;
@@ -99,41 +103,76 @@ impl ModelSystem<'_> {
     /// The candidates under the exploration-derived `selectors` when the caller
     /// has them, else the declared maxima. Cached per distinct selector set, so
     /// two timed subjects with different bounds never share one.
+    #[implements("FR-1040-AC-13")]
     pub(super) fn clock_reference_candidates(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
+    ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
+        self.clock_reference_candidates_using(
+            selectors,
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
+        )
+    }
+
+    #[implements("FR-1040-AC-13")]
+    fn clock_reference_candidates_using(
+        &self,
+        selectors: Option<&ClockSelectorMaxima>,
+        allocation: &mut dyn filament_exact::Reservation,
     ) -> Result<Arc<Vec<ClockPlaceReference>>, ClockDomainRefusal> {
         let mut cache = self
             .clock_candidates
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache
-            .entry(selectors.cloned())
-            .or_insert_with(|| {
-                self.build_clock_reference_candidates(selectors)
-                    .map(Arc::new)
-            })
-            .clone()
+        if let Some(cached) = cache.get(&selectors.cloned()) {
+            return cached.clone();
+        }
+        let result = self
+            .build_clock_reference_candidates(selectors, allocation)
+            .map(Arc::new);
+        if !matches!(&result, Err(ClockDomainRefusal::NativeConstruction(_))) {
+            cache.insert(selectors.cloned(), result.clone());
+        }
+        result
     }
 
     /// The typed clock-place candidates when `value_type` contains one;
     /// `None` when those candidates cannot be enumerated.
+    #[implements("FR-1040-AC-13")]
     pub(super) fn clock_references_for(
         &self,
         value_type: &ValueType,
         selectors: Option<&ClockSelectorMaxima>,
-    ) -> Option<Arc<Vec<ClockPlaceReference>>> {
+    ) -> Result<Option<Arc<Vec<ClockPlaceReference>>>, ExpansionStop> {
         if clock_reference_paths(value_type, self.types).is_empty() {
-            return Some(Arc::new(Vec::new()));
+            return Ok(Some(Arc::new(Vec::new())));
         }
-        self.clock_reference_candidates(selectors).ok()
+        match self.clock_reference_candidates(selectors) {
+            Ok(candidates) => Ok(Some(candidates)),
+            Err(ClockDomainRefusal::NativeConstruction(
+                filament_exact::ClockPlaceReferenceError::Reservation(
+                    filament_exact::ClockPlaceReferenceReserveError::Allocation { requested },
+                ),
+            )) => Err(ExpansionStop::allocation(requested)),
+            Err(ClockDomainRefusal::NativeConstruction(_)) => Err(super::walk::stop(super::BROKEN)),
+            Err(
+                ClockDomainRefusal::UnboundedSlot { .. }
+                | ClockDomainRefusal::UnparseableMaximum { .. }
+                | ClockDomainRefusal::TooMany { .. }
+                | ClockDomainRefusal::MissingAuthority
+                | ClockDomainRefusal::InvalidAdmittedSeed,
+            ) => Ok(None),
+        }
     }
 
     /// Whether `value_type` holds no Clock reference, or this universe's Clock
     /// reference candidates can be enumerated for it.
-    pub(super) fn clock_candidates_exist(&self, value_type: &ValueType) -> bool {
-        clock_reference_paths(value_type, self.types).is_empty()
-            || self.clock_reference_candidates(None).is_ok()
+    pub(super) fn clock_candidates_exist(
+        &self,
+        value_type: &ValueType,
+    ) -> Result<bool, ExpansionStop> {
+        self.clock_references_for(value_type, None)
+            .map(|candidates| candidates.is_some())
     }
 
     /// FR-120's domain of `value_type` over `objects`, with the Clock
@@ -144,35 +183,41 @@ impl ModelSystem<'_> {
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
-    ) -> Option<Domain> {
-        let clocks = self.clock_references_for(value_type, None)?;
-        Domain::of_with_clock_references(
+    ) -> Result<Option<Domain>, ExpansionStop> {
+        let Some(clocks) = self.clock_references_for(value_type, None)? else {
+            return Ok(None);
+        };
+        Ok(Domain::of_with_clock_references(
             value_type,
             objects,
             &clocks,
             self.types,
             &self.record_orders,
-        )
+        ))
     }
 
     pub(super) fn map_size_with_clocks(
         &self,
         value_type: &ValueType,
         objects: &[ObjectReference],
-    ) -> Option<u128> {
-        let clocks = self.clock_references_for(value_type, None)?;
-        Domain::map_size_with_clock_references(
+    ) -> Result<Option<u128>, ExpansionStop> {
+        let Some(clocks) = self.clock_references_for(value_type, None)? else {
+            return Ok(None);
+        };
+        Ok(Domain::map_size_with_clock_references(
             value_type,
             objects,
             &clocks,
             self.types,
             &self.record_orders,
-        )
+        ))
     }
 
+    #[implements("FR-1040-AC-13")]
     fn build_clock_reference_candidates(
         &self,
         selectors: Option<&ClockSelectorMaxima>,
+        allocation: &mut dyn filament_exact::Reservation,
     ) -> Candidates {
         let Some(table) = self.input.clock_declarations else {
             return Err(ClockDomainRefusal::MissingAuthority);
@@ -237,11 +282,18 @@ impl ModelSystem<'_> {
                         let Ok(reference) = encode_identity(&owner, &identity, limits) else {
                             continue;
                         };
-                        let Ok(reference) = ClockPlaceReference::new(
+                        let reference = match ClockPlaceReference::new(
                             owner.universe().clone(),
                             reference.object().as_str(),
-                        ) else {
-                            continue;
+                            &mut *allocation,
+                        ) {
+                            Ok(reference) => reference,
+                            Err(filament_exact::ClockPlaceReferenceError::Construction(_)) => {
+                                continue;
+                            }
+                            Err(failure) => {
+                                return Err(ClockDomainRefusal::NativeConstruction(failure));
+                            }
                         };
                         if seen.insert(reference.clone()) {
                             found.push(reference);
@@ -259,7 +311,13 @@ impl ModelSystem<'_> {
                 .flat_map(|objects| objects.values())
             {
                 for value in object.fields.values() {
-                    collect_clock_references(value, &mut admitted, &mut charged, limit)?;
+                    collect_clock_references_using(
+                        value,
+                        &mut admitted,
+                        &mut charged,
+                        limit,
+                        allocation,
+                    )?;
                 }
             }
         }
@@ -277,66 +335,84 @@ impl ModelSystem<'_> {
 /// seeds are candidates even when they lie outside an exploration selector
 /// maximum; converting them back to the model identity form preserves their
 /// universe and canonical place id.
+///
+/// The values are visited in pre-order from an explicit heap stack, so a
+/// value of any nesting depth uses a fixed native stack.
 fn collect_clock_references(
     value: &Value,
     references: &mut Vec<ClockPlaceReference>,
     work: &mut u128,
     limit: u64,
 ) -> Result<(), ClockDomainRefusal> {
-    match value {
-        Value::ClockReference(reference) => {
-            charge_seed(work, limit)?;
-            references.push(reference.clone());
-        }
-        Value::Reference(reference) if is_clock_type(reference.object_type()) => {
-            charge_seed(work, limit)?;
-            references.push(
-                ClockPlaceReference::new(reference.universe().clone(), reference.object().as_str())
-                    .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
-            );
-        }
-        Value::Option(option) => {
-            if let Some(payload) = option.payload() {
-                collect_clock_references(payload, references, work, limit)?;
+    collect_clock_references_using(
+        value,
+        references,
+        work,
+        limit,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+fn collect_clock_references_using(
+    value: &Value,
+    references: &mut Vec<ClockPlaceReference>,
+    work: &mut u128,
+    limit: u64,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<(), ClockDomainRefusal> {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        // Children are pushed in reverse, so the first child is visited next.
+        let first_child = pending.len();
+        match value {
+            Value::ClockReference(reference) => {
+                charge_seed(work, limit)?;
+                references.push(reference.clone());
             }
-        }
-        Value::Collection(collection) => {
-            for element in collection.elements() {
-                collect_clock_references(element, references, work, limit)?;
+            Value::Reference(reference) if is_clock_type(reference.object_type()) => {
+                charge_seed(work, limit)?;
+                references.push(
+                    ClockPlaceReference::new(
+                        reference.universe().clone(),
+                        reference.object().as_str(),
+                        &mut *allocation,
+                    )
+                    .map_err(|failure| match failure {
+                        filament_exact::ClockPlaceReferenceError::Construction(_) => {
+                            ClockDomainRefusal::InvalidAdmittedSeed
+                        }
+                        failure => ClockDomainRefusal::NativeConstruction(failure),
+                    })?,
+                );
             }
-        }
-        Value::Composite(composite) => {
-            for slot in composite.slots() {
-                if let FieldValue::Present(value) = slot {
-                    collect_clock_references(value, references, work, limit)?;
-                }
+            Value::Option(option) => pending.extend(option.payload()),
+            Value::Collection(collection) => pending.extend(collection.elements()),
+            Value::Composite(composite) => {
+                pending.extend(composite.slots().iter().filter_map(|slot| match slot {
+                    FieldValue::Present(value) => Some(value),
+                    FieldValue::Absent | FieldValue::Null => None,
+                }));
             }
+            Value::Union(union) => pending.extend(union.payload()),
+            Value::Map(map) => pending.extend(map.entries().iter().map(|(_, value)| value)),
+            Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::Text(_)
+            | Value::String(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Reference(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_)
+            | Value::Enum(_)
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => {}
         }
-        Value::Union(union) => {
-            for value in union.payload() {
-                collect_clock_references(value, references, work, limit)?;
-            }
-        }
-        Value::Map(map) => {
-            for (_, value) in map.entries() {
-                collect_clock_references(value, references, work, limit)?;
-            }
-        }
-        Value::Boolean(_)
-        | Value::Integer(_)
-        | Value::Rational(_)
-        | Value::Decimal(_)
-        | Value::Float(_)
-        | Value::Quantity(_)
-        | Value::Text(_)
-        | Value::String(_)
-        | Value::Bytes(_)
-        | Value::JsonObject(_)
-        | Value::Reference(_)
-        | Value::Uuid(_)
-        | Value::Timestamp(_)
-        | Value::Enum(_)
-        | Value::Population(_) => {}
+        pending[first_child..].reverse();
     }
     Ok(())
 }
@@ -417,6 +493,52 @@ mod tests {
 
     use super::{collect_clock_references, ClockDomainRefusal};
 
+    /// A permitted reservation still forwards the SDK's real allocation
+    /// failure; no partial candidate domain is published or cached.
+    #[trace("FR-1040-AC-13")]
+    #[test]
+    fn ordinary_clock_domain_preserves_real_allocation_and_retry() {
+        let checked = crate::test_native_clock::checked();
+        let package = fsl_package::CheckedPackage::link(checked.graph);
+        let snapshots = crate::test_native_clock::snapshots();
+        let system = super::super::ModelSystem::new(crate::test_native_clock_model::request(
+            &package,
+            &checked.packages,
+            &snapshots,
+        ))
+        .expect("the original complete snapshot admits");
+        let expected = system
+            .build_clock_reference_candidates(
+                None,
+                &mut fsl_foundation::native_allocation::NoQuotaReservation,
+            )
+            .expect("the native Clock domain is available");
+        assert!(
+            !expected.is_empty(),
+            "actual declared Clock places are produced"
+        );
+        assert!(system.clock_candidates.lock().expect("cache").is_empty());
+
+        let failed = system.clock_reference_candidates_using(
+            None,
+            &mut crate::test_native_clock::FailNativeAllocation,
+        );
+        let requested =
+            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
+        assert!(matches!(failed,
+            Err(ClockDomainRefusal::NativeConstruction(
+                filament_exact::ClockPlaceReferenceError::Reservation(
+                    filament_exact::ClockPlaceReferenceReserveError::Allocation { requested: actual }
+                )
+            )) if actual == requested
+        ));
+        assert!(system.clock_candidates.lock().expect("cache").is_empty());
+        let retry = system
+            .clock_reference_candidates(None)
+            .expect("disarmed retry returns the complete original domain");
+        assert_eq!(retry.as_ref(), &expected);
+    }
+
     /// Repeated seed references are still charged during traversal, so a
     /// duplicate-heavy input cannot evade the candidate work bound.
     #[trace("FR-106-AC-80", "TC-3084")]
@@ -481,5 +603,123 @@ mod tests {
             .expect("the map value seed fits the bound");
         assert_eq!(references.len(), 1);
         assert_eq!(references[0].text(), value.text());
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use filament_exact::{ClockPlaceReference, FieldValue, Value};
+    use ix_trace_rs::trace;
+
+    use super::super::frames::shapes::{self, on_small_stack, Rng};
+    use super::{charge_seed, collect_clock_references, is_clock_type, ClockDomainRefusal};
+
+    /// The recursive body [`collect_clock_references`] replaced.
+    fn recursive(
+        value: &Value,
+        references: &mut Vec<ClockPlaceReference>,
+        work: &mut u128,
+        limit: u64,
+    ) -> Result<(), ClockDomainRefusal> {
+        match value {
+            Value::ClockReference(reference) => {
+                charge_seed(work, limit)?;
+                references.push(reference.clone());
+            }
+            Value::Reference(reference) if is_clock_type(reference.object_type()) => {
+                charge_seed(work, limit)?;
+                references.push(
+                    ClockPlaceReference::new(
+                        reference.universe().clone(),
+                        reference.object().as_str(),
+                        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+                    )
+                    .map_err(|_| ClockDomainRefusal::InvalidAdmittedSeed)?,
+                );
+            }
+            Value::Option(option) => {
+                if let Some(payload) = option.payload() {
+                    recursive(payload, references, work, limit)?;
+                }
+            }
+            Value::Collection(collection) => {
+                for element in collection.elements() {
+                    recursive(element, references, work, limit)?;
+                }
+            }
+            Value::Composite(composite) => {
+                for slot in composite.slots() {
+                    if let FieldValue::Present(value) = slot {
+                        recursive(value, references, work, limit)?;
+                    }
+                }
+            }
+            Value::Union(union) => {
+                for value in union.payload() {
+                    recursive(value, references, work, limit)?;
+                }
+            }
+            Value::Map(map) => {
+                for (_, value) in map.entries() {
+                    recursive(value, references, work, limit)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn leaf(rng: &mut Rng) -> Value {
+        match rng.below(3) {
+            0 => Value::Boolean(false),
+            _ => crate::test_clock_reference::clock_reference_of(&format!("c{}", rng.below(20))),
+        }
+    }
+
+    /// The seeds gathered, their order, the work charged and the refusal at
+    /// the work bound equal the recursive body's on random nested values,
+    /// under bounds that stop part of them.
+    #[trace("FR-106-AC-80", "TC-902")]
+    #[test]
+    fn seed_traversal_matches_the_recursive_body() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let mut refused = 0;
+        for _ in 0..2000 {
+            let depth = 1 + rng.below(8);
+            let value = shapes::value(&mut rng, depth, &mut leaf);
+            let limit = u64::try_from(rng.below(12)).expect("small");
+            let (mut expected, mut actual) = (Vec::new(), Vec::new());
+            let (mut expected_work, mut actual_work) = (0, 0);
+            let expected_result = recursive(&value, &mut expected, &mut expected_work, limit);
+            assert_eq!(
+                collect_clock_references(&value, &mut actual, &mut actual_work, limit),
+                expected_result
+            );
+            assert_eq!(actual, expected);
+            assert_eq!(actual_work, expected_work);
+            refused += usize::from(expected_result.is_err());
+        }
+        assert!(refused > 100, "the bounds stop some walks: {refused}");
+    }
+
+    /// A seed under 100,000 options, and one under 100,000 sequences, is
+    /// gathered and charged once on a 512 KiB stack.
+    #[trace("FR-106-AC-80", "TC-902")]
+    #[test]
+    fn seed_traversal_takes_a_100000_deep_value_on_a_small_stack() {
+        on_small_stack(|| {
+            let seed = crate::test_clock_reference::clock_reference_of("deep");
+            for value in [
+                shapes::option_chain(100_000, seed.clone()),
+                shapes::sequence_chain(100_000, seed.clone()),
+            ] {
+                let mut references = Vec::new();
+                let mut work = 0;
+                collect_clock_references(&value, &mut references, &mut work, 1)
+                    .expect("one seed fits the bound");
+                assert_eq!(work, 1);
+                assert_eq!(references.len(), 1);
+            }
+        });
     }
 }

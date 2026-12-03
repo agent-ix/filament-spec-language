@@ -3,14 +3,14 @@
 //! synthesis's `satisfies` block and objective read.
 //!
 //! The declaration's name denotes a record with `length`, `final`, `initial`
-//! and `steps`. A model state (`final`, `initial`, a step's `before` and
+//! and `steps`, plus `elapsed` for a timed model. A model state (`final`, `initial`, a step's `before` and
 //! `after`) is a record of one collection per population of the model, each
 //! element a record of that object type's attributes, and the attributes of
 //! the grammar's object type itself, which read like the model object of the
 //! grammar when the state holds exactly one. A step record carries `index`,
 //! `operation` (a value of the model's operation enum `Alias::Op`),
 //! `receiver` (a generated union of typed references), `arguments`, `before`,
-//! `after` and an optional `outcome_ordinal`.
+//! `after` and an optional `outcome_ordinal`; timed steps also carry `delay`.
 //!
 //! Every type is declared in a copy of the unit's scope that only the plan
 //! synthesis reads, so no declaration of the checked package changes.
@@ -19,15 +19,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    CollectionKind, CollectionType, EffectiveId, Identifier, NodeKey, PathSegment, Presence,
-    ValueType,
+    CollectionKind, CollectionType, EffectiveId, Identifier, Integer, IntegerInterval, NodeKey,
+    OriginalDeclarationKey, Presence, RationalDomain, ValueType,
 };
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
 };
 use filament_semantic_value::location::ExpressionLocation as Location;
+use ix_trace_rs::implements;
 
 use super::check::{EnumBinding, NamedScope};
+use super::node_path;
 use super::{CheckCause, Scope, SemanticCheckRefusal};
 use crate::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -47,6 +49,9 @@ pub struct PlanOperation {
     /// Every declared parameter, in declaration order; those whose type a
     /// step record's `arguments` can carry are `argument_fields`.
     pub parameters: Vec<(String, ValueType)>,
+    /// Positions of parameters drawn by the model rather than selected by
+    /// the plan (FSpec FR-809).
+    pub random_parameters: Vec<usize>,
 }
 
 /// One population of the plan's model: the `state` record's collection field
@@ -66,6 +71,8 @@ pub struct PlanPopulation {
 pub struct PlanShape {
     /// The plan record: `length`, `final`, `initial`, `steps`.
     pub plan: NodeKey,
+    /// The plan's exact goal probability.
+    pub probability: NodeKey,
     /// The model state record.
     pub state: NodeKey,
     /// The step record: index, operation, receiver, optional outcome ordinal,
@@ -82,6 +89,9 @@ pub struct PlanShape {
     /// The grammar's object type, whose attributes a state record carries
     /// directly.
     pub grammar: EffectiveId,
+    /// Whether this is FR-819's hybrid schedule record rather than a
+    /// state-model plan (FR-800).
+    pub hybrid: bool,
     /// The attribute names of the grammar's object type a state record
     /// carries directly.
     pub inline: Vec<String>,
@@ -95,6 +105,8 @@ pub struct PlanShape {
     pub operations: Vec<PlanOperation>,
     /// The `Alias::Op` enum: one case per operation name.
     pub operation_enum: EnumBinding,
+    /// The model's time source, when this plan is timed (FR-808).
+    pub time_source: Option<super::temporal_clause::ModelTimeSource>,
     argument_fields: Vec<(String, ValueType)>,
 }
 
@@ -136,14 +148,8 @@ fn unsupported(location: &Location) -> SemanticCheckRefusal {
 }
 
 fn key(path: &[&str]) -> Option<NodeKey> {
-    NodeKey::new(
-        PLAN_PACKAGE,
-        path.iter()
-            .map(|segment| PathSegment::Text((*segment).to_owned()))
-            .collect(),
-        0,
-    )
-    .ok()
+    let path = node_path::plan_path(path).ok()?;
+    node_path::node_key(PLAN_PACKAGE, path, 0).ok()
 }
 
 /// Whether a step's `arguments` record can carry a parameter of
@@ -197,16 +203,29 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 /// # Errors
 /// [`CheckCause::UnsupportedFeature`] at `location` when the unit's type
 /// environment cannot take the declarations.
+#[implements("FR-663-AC-4")]
 #[ix_trace_rs::string_edge]
+#[implements(
+    "FSpec-FR-808-AC-1",
+    "FSpec-FR-808-AC-2",
+    "FSpec-FR-808-AC-3",
+    "FSpec-FR-809-AC-1",
+    "FSpec-FR-809-AC-2"
+)]
 pub(crate) fn declare(
     scope: &Scope,
-    named: &NamedScope,
-    form: &fsl_forms::SynthesisForm,
-    grammar: &EffectiveId,
-    source: &fsl_foundation::source::provenance::RawSourceRef,
-    package_name: &str,
-    location: &Location,
+    context: PlanValueContext<'_>,
 ) -> Result<CheckedPlan, SemanticCheckRefusal> {
+    let PlanValueContext {
+        named,
+        form,
+        grammar,
+        random_parameters,
+        time_source,
+        source,
+        package_name,
+        location,
+    } = context;
     let types = scope.types();
     let synthesis = form.name.name.as_str();
     let alias = form
@@ -371,21 +390,12 @@ pub(crate) fn declare(
                     .plan_parameter_origins
                     .get(&(declaring.clone(), name.clone(), parameter.clone()))
                     .and_then(|origin| {
-                        let source = origin.get("source")?;
-                        let path = source.get("path")?.as_str()?;
-                        let artifact = source.get("sourceIdentity")?.as_str()?;
-                        let point = |line, column| {
-                            Some(fsl_foundation::SourcePoint {
-                                line: core::num::NonZeroU64::new(source.get(line)?.as_u64()?)?,
-                                column: core::num::NonZeroU64::new(source.get(column)?.as_u64()?)?,
-                            })
-                        };
-                        let start = point("startLine", "startColumn")?;
-                        let end = point("endLine", "endColumn").unwrap_or(start);
+                        let (path, artifact, span) =
+                            super::refusal::imported_source_location(origin)?;
                         Some(Box::new(super::refusal::PlanParameterOrigin {
                             artifact: artifact.to_owned(),
                             path: path.to_owned(),
-                            span: fsl_foundation::SourceCoordinates { start, end },
+                            span,
                             original: origin.clone(),
                         }))
                     });
@@ -438,6 +448,10 @@ pub(crate) fn declare(
             declaring: declaring.clone(),
             name: name.clone(),
             parameters: operation.parameters().to_vec(),
+            random_parameters: random_parameters
+                .get(&(declaring.clone(), name.clone()))
+                .cloned()
+                .unwrap_or_default(),
         });
     }
     let enum_name = match &alias {
@@ -528,37 +542,78 @@ pub(crate) fn declare(
             FieldDeclaration::new("receiver", receiver.clone(), Presence::Required),
         );
     }
+    if let Some(time_source) = time_source {
+        step_fields.push(FieldDeclaration::new(
+            "delay",
+            ValueType::Quantity(filament_exact::UnitId::declared(
+                time_source.unit_node.clone(),
+            )),
+            Presence::Required,
+        ));
+    }
     composites.push(CompositeDeclaration::new(
         step.clone(),
         "step",
         CompositeShape::Record(step_fields),
     ));
     let plan = key(&[synthesis, "plan"]).ok_or_else(|| unsupported(location))?;
+    let probability =
+        key(&[synthesis, "plan", "probability"]).ok_or_else(|| unsupported(location))?;
+    let mut plan_fields = vec![
+        FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
+        FieldDeclaration::new(
+            "final",
+            ValueType::Composite(state.clone()),
+            Presence::Required,
+        ),
+        FieldDeclaration::new(
+            "initial",
+            ValueType::Composite(state.clone()),
+            Presence::Required,
+        ),
+        FieldDeclaration::new(
+            "steps",
+            ValueType::collection(CollectionType::new(
+                CollectionKind::Sequence,
+                ValueType::Composite(step.clone()),
+                None,
+            )),
+            Presence::Required,
+        ),
+    ];
+    if let Some(time_source) = time_source {
+        plan_fields.push(FieldDeclaration::new(
+            "elapsed",
+            ValueType::Quantity(filament_exact::UnitId::declared(
+                time_source.unit_node.clone(),
+            )),
+            Presence::Required,
+        ));
+    }
+    let probability_type = ValueType::Rational(
+        filament_exact::RationalDomain::new(
+            filament_exact::IntegerInterval::new(
+                filament_exact::Integer::zero(),
+                filament_exact::Integer::one(),
+            )
+            .map_err(|_| unsupported(location))?,
+            filament_exact::IntegerInterval::new(
+                filament_exact::Integer::one(),
+                filament_exact::Integer::from(u64::MAX),
+            )
+            .map_err(|_| unsupported(location))?,
+        )
+        .map_err(|_| unsupported(location))?,
+    );
+    plan_fields.push(FieldDeclaration::new(
+        "probability",
+        probability_type,
+        Presence::Required,
+    ));
     composites.push(CompositeDeclaration::new(
         plan.clone(),
         "plan",
-        CompositeShape::Record(vec![
-            FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
-            FieldDeclaration::new(
-                "final",
-                ValueType::Composite(state.clone()),
-                Presence::Required,
-            ),
-            FieldDeclaration::new(
-                "initial",
-                ValueType::Composite(state.clone()),
-                Presence::Required,
-            ),
-            FieldDeclaration::new(
-                "steps",
-                ValueType::collection(CollectionType::new(
-                    CollectionKind::Sequence,
-                    ValueType::Composite(step.clone()),
-                    None,
-                )),
-                Presence::Required,
-            ),
-        ]),
+        CompositeShape::Record(plan_fields),
     ));
 
     let scope = scope
@@ -567,6 +622,7 @@ pub(crate) fn declare(
     Ok(CheckedPlan {
         shape: PlanShape {
             plan,
+            probability,
             state,
             step,
             arguments,
@@ -574,12 +630,164 @@ pub(crate) fn declare(
             receiver_union,
             receiver_cases,
             grammar: grammar.clone(),
+            hybrid: false,
             inline,
             objects,
             populations,
             operations,
             operation_enum,
+            time_source: time_source.cloned(),
             argument_fields,
+        },
+        scope,
+    })
+}
+
+/// Inputs from synthesis checking used to declare one checked plan value.
+pub(crate) struct PlanValueContext<'a> {
+    pub(crate) named: &'a NamedScope,
+    pub(crate) form: &'a fsl_forms::SynthesisForm,
+    pub(crate) grammar: &'a EffectiveId,
+    pub(crate) random_parameters: &'a BTreeMap<(EffectiveId, String), Vec<usize>>,
+    pub(crate) time_source: Option<&'a super::temporal_clause::ModelTimeSource>,
+    pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
+    pub(crate) package_name: &'a str,
+    pub(crate) location: &'a Location,
+}
+
+/// Declare the generated plan record for a hybrid grammar (FSpec FR-819).
+/// Hybrid plans carry a mode at each boundary and an exact dwell at each
+/// transition; they do not have the object populations or operation records
+/// of a state-model plan.
+#[implements("FR-1021-AC-3")]
+pub(crate) fn declare_hybrid(
+    scope: &Scope,
+    form: &fsl_forms::SynthesisForm,
+    hybrid: &fsl_forms::HybridForm,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
+    package_name: &str,
+    location: &Location,
+) -> Result<CheckedPlan, SemanticCheckRefusal> {
+    let synthesis = form.name.name.as_str();
+    let mut cases = hybrid
+        .modes
+        .iter()
+        .map(|mode| mode.name.name.clone())
+        .collect::<Vec<_>>();
+    cases.sort();
+    cases.dedup();
+    let mode_name = format!("{}::Mode", hybrid.name.name);
+    let mode_enum = operation_enum(&mode_name, synthesis, cases, source, package_name)
+        .ok_or_else(|| unsupported(location))?;
+
+    let state = key(&[synthesis, "hybrid", "state"]).ok_or_else(|| unsupported(location))?;
+    let step = key(&[synthesis, "hybrid", "step"]).ok_or_else(|| unsupported(location))?;
+    let plan = key(&[synthesis, "hybrid", "plan"]).ok_or_else(|| unsupported(location))?;
+    let probability =
+        key(&[synthesis, "hybrid", "plan", "probability"]).ok_or_else(|| unsupported(location))?;
+    let composites = vec![
+        CompositeDeclaration::new(
+            state.clone(),
+            format!("{synthesis}::hybrid::state"),
+            CompositeShape::Record(vec![FieldDeclaration::new(
+                "mode",
+                ValueType::Enum(mode_enum.shape()),
+                Presence::Required,
+            )]),
+        ),
+        CompositeDeclaration::new(
+            step.clone(),
+            format!("{synthesis}::hybrid::step"),
+            CompositeShape::Record(vec![
+                FieldDeclaration::new(
+                    "delay",
+                    ValueType::Rational(
+                        RationalDomain::new(
+                            IntegerInterval::new(Integer::from(0_i64), Integer::from(i64::MAX))
+                                .map_err(|_| unsupported(location))?,
+                            IntegerInterval::new(Integer::from(1_i64), Integer::from(i64::MAX))
+                                .map_err(|_| unsupported(location))?,
+                        )
+                        .map_err(|_| unsupported(location))?,
+                    ),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "target",
+                    ValueType::Enum(mode_enum.shape()),
+                    Presence::Required,
+                ),
+            ]),
+        ),
+        CompositeDeclaration::new(
+            plan.clone(),
+            format!("{synthesis}::hybrid::plan"),
+            CompositeShape::Record(vec![
+                FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
+                FieldDeclaration::new(
+                    "final",
+                    ValueType::Composite(state.clone()),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "initial",
+                    ValueType::Composite(state.clone()),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "steps",
+                    ValueType::collection(CollectionType::new(
+                        CollectionKind::Sequence,
+                        ValueType::Composite(step.clone()),
+                        None,
+                    )),
+                    Presence::Required,
+                ),
+                FieldDeclaration::new(
+                    "probability",
+                    ValueType::Rational(
+                        RationalDomain::new(
+                            IntegerInterval::new(Integer::zero(), Integer::one())
+                                .map_err(|_| unsupported(location))?,
+                            IntegerInterval::new(Integer::one(), Integer::from(u64::MAX))
+                                .map_err(|_| unsupported(location))?,
+                        )
+                        .map_err(|_| unsupported(location))?,
+                    ),
+                    Presence::Required,
+                ),
+            ]),
+        ),
+    ];
+    let scope = scope
+        .with_plan_types(composites, mode_enum.clone())
+        .ok_or_else(|| unsupported(location))?;
+    Ok(CheckedPlan {
+        shape: PlanShape {
+            plan,
+            probability,
+            state,
+            step,
+            arguments: key(&[synthesis, "hybrid", "arguments"])
+                .ok_or_else(|| unsupported(location))?,
+            receiver_type: None,
+            receiver_union: None,
+            receiver_cases: Vec::new(),
+            grammar: EffectiveId::new(
+                None,
+                OriginalDeclarationKey::new(
+                    "filament.plan-value",
+                    format!("{synthesis}::hybrid::grammar"),
+                ),
+            ),
+            hybrid: true,
+            inline: Vec::new(),
+            objects: BTreeMap::new(),
+            populations: Vec::new(),
+            operations: Vec::new(),
+            operation_enum: mode_enum,
+            time_source: None,
+            argument_fields: Vec::new(),
         },
         scope,
     })
@@ -622,4 +830,27 @@ fn operation_enum(
         declaration,
         members,
     })
+}
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::{key, PLAN_PACKAGE};
+
+    /// A plan node keys as its text segments under the plan package, ordinal
+    /// 0; the producer's own output is compared with a hand-written key.
+    #[test]
+    fn a_plan_key_is_its_text_segments() {
+        let expected = NodeKey::new(
+            PLAN_PACKAGE,
+            vec![
+                PathSegment::Text("a".to_owned()),
+                PathSegment::Text("b".to_owned()),
+            ],
+            0,
+        )
+        .unwrap();
+        assert_eq!(key(&["a", "b"]), Some(expected));
+    }
 }

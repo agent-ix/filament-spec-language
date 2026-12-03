@@ -184,10 +184,20 @@ pub struct SimulationItem {
 
 /// Why a simulation item has no document.
 pub(crate) enum SimulationFault {
+    /// Original native physical failure data, not a semantic simulation finding.
+    NativeConstruction(ClauseOutcome),
     /// The subject does not admit: the whole request refuses (FR-624).
     Binding(AdmissionFailure),
+    /// The original reference owner or output policy refused conversion.
+    ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// An internal invariant broke.
     Fault,
+}
+
+impl From<fsl_replay::ReferenceCodecError> for SimulationFault {
+    fn from(cause: fsl_replay::ReferenceCodecError) -> Self {
+        Self::ReferenceOutput(Box::new(fsl_replay::ReferenceOutputError::Codec(cause)))
+    }
 }
 
 /// The `{category, cause}` of a run that ended at `end`.
@@ -301,6 +311,7 @@ fn coverage_value(coverage: &Coverage) -> Value {
 }
 
 /// FR-634: run `item` over the binding and write its item document.
+#[implements("FR-940-AC-61")]
 pub(crate) fn simulate(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
@@ -323,16 +334,52 @@ pub(crate) fn simulate(
         effective.max_steps = NonZeroU64::new(bound);
     }
     let settings = &effective;
+    match super::reference_output::with_system_context(&system, cancel, |scope| {
+        write_simulation(&system, settings, limits, item.index, cancel, Some(scope))
+    }) {
+        Ok(Some(result)) => result,
+        Ok(None) => write_simulation(&system, settings, limits, item.index, cancel, None),
+        Err(cause) => Err(SimulationFault::ReferenceOutput(Box::new(cause))),
+    }
+}
+
+#[implements("FR-940-AC-61", "FR-277-AC-14")]
+fn write_simulation(
+    system: &ModelSystem<'_>,
+    settings: &SimulationSelection,
+    limits: &AnalyzeLimits,
+    index: fsl_foundation::RequestIndex,
+    cancel: &Cancel,
+    mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
+) -> Result<(Value, Category), SimulationFault> {
     let mut document = Map::new();
-    document.insert("request_index".to_owned(), json!(item.index.get()));
+    document.insert("request_index".to_owned(), json!(index.get()));
     document.insert("kind".to_owned(), json!("simulation"));
     document.insert("simulation".to_owned(), settings.echo());
     let category = match settings.mode {
-        SimulationMode::Enumerate => enumerate(&system, settings, limits, cancel, &mut document)?,
-        SimulationMode::Sample => sample(&system, settings, limits, cancel, &mut document)?,
+        SimulationMode::Enumerate => enumerate(
+            system,
+            settings,
+            limits,
+            cancel,
+            &mut document,
+            scope.as_deref_mut(),
+        )?,
+        SimulationMode::Sample => sample(
+            system,
+            settings,
+            limits,
+            cancel,
+            &mut document,
+            scope.as_deref_mut(),
+        )?,
     };
     document.insert("category".to_owned(), json!(category.as_str()));
-    Ok((Value::Object(document), category))
+    let mut document = Value::Object(document);
+    if let Some(scope) = scope {
+        document = scope.encode_output(&document, fsl_replay::ReferenceOutputKind::Simulation)?;
+    }
+    Ok((document, category))
 }
 
 /// A refusal of the requires-bound pre-check or an encoding: the run's
@@ -391,12 +438,14 @@ impl Emission<'_> {
     }
 }
 
+#[implements("FR-940-AC-61")]
 fn enumerate(
     system: &ModelSystem<'_>,
     settings: &SimulationSelection,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
     document: &mut Map<String, Value>,
+    mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
 ) -> Result<Category, SimulationFault> {
     let bounds = EnumerationBounds {
         max_states: settings.max_states(),
@@ -409,6 +458,14 @@ fn enumerate(
     }) {
         Ok(run) => run,
         Err(refused) => {
+            if let Some(requested) = refused.allocation_requested() {
+                return Err(SimulationFault::NativeConstruction(
+                    ClauseOutcome::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ));
+            }
             let (category, cause) = not_simulated(&refused);
             document.insert("cause".to_owned(), cause);
             document.insert("traces".to_owned(), json!([]));
@@ -450,7 +507,14 @@ fn enumerate(
             .iter()
             .map(|transition| Ok(json!({"transition": transition_value(transition)?})))
             .collect::<Result<Vec<_>, SimulationFault>>()?;
-        let trace = json!({"states": states, "steps": choices});
+        let mut trace = json!({"states": states, "steps": choices});
+        if let Some(scope) = scope.as_deref_mut() {
+            trace = scope.convert_output_at(
+                &trace,
+                fsl_replay::ReferenceOutputKind::SimulationTrace,
+                &format!("/traces/{}", traces.len()),
+            )?;
+        }
         if let Err(cause) = emission.account(&trace) {
             cut = Some(cause);
             break;
@@ -542,17 +606,22 @@ fn finding_value(
     entry.insert("trace".to_owned(), json!(trace.to_string()));
     entry.insert("position".to_owned(), json!(position.to_string()));
     if let Some(evaluation) = evaluation {
-        entry.insert("cause".to_owned(), clause_cause(evaluation));
+        entry.insert("cause".to_owned(), clause_cause(evaluation)?);
     }
     Ok(Some(Value::Object(entry)))
 }
 
 /// The typed cause of an invariant clause evaluation that decided no Boolean.
-fn clause_cause(outcome: &ClauseOutcome) -> Value {
+fn clause_cause(outcome: &ClauseOutcome) -> Result<Value, SimulationFault> {
     if let Some(cause) = outcome.undefined_cause() {
-        return json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)});
+        return Ok(
+            json!({"kind": "undefined-evaluation", "code": fsl_replay::undefined_reason(&cause)}),
+        );
     }
-    match outcome {
+    Ok(match outcome {
+        outcome @ ClauseOutcome::Allocation { .. } => {
+            return Err(SimulationFault::NativeConstruction(outcome.clone()))
+        }
         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
             json!({"kind": "undefined-evaluation"})
         }
@@ -561,16 +630,25 @@ fn clause_cause(outcome: &ClauseOutcome) -> Value {
             json!({"code": code.code(), "kind": code.cause()})
         }
         ClauseOutcome::Incomplete(incomplete) => meter_cause(incomplete),
+        ClauseOutcome::FamilyIncomplete(cause) => json!({
+            "kind": "family-semantic-incomplete",
+            "code": cause.code,
+            "cause": cause.cause,
+            "fields": cause.fields,
+            "occurrence_index": cause.occurrence_index,
+        }),
         ClauseOutcome::NotBoolean => json!({"kind": "not-boolean"}),
-    }
+    })
 }
 
+#[implements("FR-940-AC-61")]
 fn sample(
     system: &ModelSystem<'_>,
     settings: &SimulationSelection,
     limits: &AnalyzeLimits,
     cancel: &Cancel,
     document: &mut Map<String, Value>,
+    mut scope: Option<&mut fsl_replay::ReferenceScope<'_, '_, '_, '_>>,
 ) -> Result<Category, SimulationFault> {
     let seed = settings.seed.unwrap_or_default();
     document.insert("seed".to_owned(), json!(seed.to_string()));
@@ -587,6 +665,14 @@ fn sample(
     }) {
         Ok(draw) => draw,
         Err(refused) => {
+            if let Some(requested) = refused.allocation_requested() {
+                return Err(SimulationFault::NativeConstruction(
+                    ClauseOutcome::Allocation {
+                        requested,
+                        location: None,
+                    },
+                ));
+            }
             let (category, cause) = not_simulated(&refused);
             document.insert("cause".to_owned(), cause);
             document.insert("traces".to_owned(), json!([]));
@@ -629,8 +715,15 @@ fn sample(
                 }
             }
         }
-        let trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
+        let mut trace = json!({"seed": seed.to_string(), "trace_index": index.to_string(),
             "states": states, "steps": steps});
+        if let Some(scope) = scope.as_deref_mut() {
+            trace = scope.convert_output_at(
+                &trace,
+                fsl_replay::ReferenceOutputKind::SimulationTrace,
+                &format!("/traces/{}", written.len()),
+            )?;
+        }
         if let Err(cause) = emission.account(&trace) {
             cut = Some(cause);
             break;
@@ -751,11 +844,11 @@ mod tests {
         }
     }
 
-    /// FR-634, FR-109: a trace is charged by its length before it is built,
+ /// FR-109: a trace is charged by its length before it is built,
     /// so a run whose leaves times depth pass `result_units` stops naming
     /// the counter, and the written traces' bytes stop at
     /// `emit.output_bytes`.
-    #[trace("TC-1594", "FR-634")]
+    #[trace("TC-1594")]
     #[test]
     fn traces_stop_at_the_result_and_emit_limits() {
         let mut meter = Meter::new(limits(5));
@@ -792,7 +885,7 @@ mod written_step_tests {
     #[test]
     fn a_trace_step_writes_a_name_identity_as_the_name() {
         let object = r#"{"node":"ix://a/b/C/d","package":"a/b"}"#;
-        for (identity, written) in [(r#""tick""#, "tick"), (object, object)] {
+        for (identity, written) in [(r#""tick""#, "tick"), (object, "ix://a/b/C/d")] {
             let transition = ModelTransition::new(
                 identity.to_owned(),
                 None,

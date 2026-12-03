@@ -30,12 +30,14 @@ pub mod diagnostic;
 pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
+pub mod native_allocation;
 mod node_identity;
 pub mod node_wire;
 pub mod reduction;
 pub mod request_index;
 pub mod scalar_wire;
 pub mod selection;
+pub mod semantic_incomplete;
 pub mod serde_object;
 pub mod setting;
 pub mod source;
@@ -71,6 +73,7 @@ pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use setting::{
     AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
+    DEFAULT_I2_READ_STORAGE_BYTES,
 };
 pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,

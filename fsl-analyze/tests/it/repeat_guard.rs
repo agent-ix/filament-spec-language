@@ -106,10 +106,13 @@ fn a_guard_over_an_entry_binder_is_pre_test_and_skips_the_body() {
     let fixture = Fixture::entry_guard();
     let outcome = check_protocol(
         ProtocolCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: fixture.subject(),
             item: fixture.item(),
+            constraint: None,
             max_depth: None,
             max_store_buffer: None,
             max_messages: None,

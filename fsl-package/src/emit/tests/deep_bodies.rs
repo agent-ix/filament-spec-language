@@ -395,6 +395,7 @@ fn deep_declarations(source: &str) -> PackageDeclarations {
 #[trace("TC-725", "FR-258-AC-1", "FR-258-AC-5")]
 #[test]
 fn a_100000_deep_body_checks_lowers_and_emits_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     for label in ["sum", "else if", "let"] {
         std::thread::Builder::new()
             .stack_size(STACK)
@@ -514,6 +515,7 @@ fn a_2000_term_sum_reads_back_verifies_clones_compares_and_drops_on_a_small_stac
                 diagnostics: u64::MAX,
                 work: u64::MAX,
                 storage: 1 << 24,
+                read_storage_bytes: 16_777_216,
             };
             let read = crate::checked_v2::read_checked_package_v2(
                 bytes,

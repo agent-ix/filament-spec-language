@@ -121,16 +121,22 @@ fn document(
         .with_cancel(cancel.clone());
     let mut storage = 0_u64;
     let LongRunSubject {
-        binding,
+        bindings,
         workload,
         weight,
         fairness,
+        ..
     } = long_run_subject(system, claim, limits, cancel, &mut meter, &mut storage)?;
+    let references = bindings
+        .iter()
+        .map(|binding| binding.reference.clone())
+        .collect::<Vec<_>>();
     let predicate_states = predicate_states(
         system,
         Question {
             target: Some(predicate),
-            binding: binding.as_ref().map(|binding| &binding.reference),
+            binding: references.first(),
+            additional_bindings: references.get(1..).unwrap_or_default(),
             workload,
             stop_at_target: false,
             visit_after_target: false,
@@ -172,7 +178,6 @@ fn predicate_states(
 ) -> Result<Vec<ProbabilityProductKey>, ProbabilityDocumentError> {
     let mut reading = Keys {
         system,
-        binding: question.binding,
         identity: question.identity,
         storage_bytes: question.storage_bytes,
         cancel,
@@ -231,7 +236,6 @@ fn graph_stop(
 /// budget.
 struct Keys<'a, 'm> {
     system: &'a ModelSystem<'m>,
-    binding: Option<&'a ObjectReference>,
     identity: IdentityLimits,
     storage_bytes: u64,
     cancel: &'a Cancel,
@@ -242,6 +246,7 @@ impl Reading for Keys<'_, '_> {
         &mut self,
         scope: &mut Scope<'_>,
         state: &ModelSimState,
+        binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         model_graph::poll(self.cancel)?;
         let mut admission = ProbabilityKeyAdmission::new(
@@ -258,7 +263,7 @@ impl Reading for Keys<'_, '_> {
                 self.cancel,
             )?;
             super::keys::model_state_key_with_budget(
-                self.binding,
+                binding,
                 &raw,
                 self.identity,
                 &mut admission,
@@ -287,6 +292,7 @@ impl Reading for Keys<'_, '_> {
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,
+        _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
         tick(self.cancel, scope.meter)
     }

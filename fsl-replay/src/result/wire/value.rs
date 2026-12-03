@@ -1060,7 +1060,8 @@ impl ScalarWire {
             | Value::Bytes(_)
             | Value::JsonObject(_)
             | Value::Uuid(_)
-            | Value::Timestamp(_) => return None,
+            | Value::Timestamp(_)
+            | Value::UnavailableSequenceOccurrence => return None,
         })
     }
 

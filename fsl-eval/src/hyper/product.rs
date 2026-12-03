@@ -647,6 +647,8 @@ pub enum Halt {
     Meter(filament_exact::LimitKind),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
+    /// A constraint evaluation returned a semantic incomplete cause.
+    ConstraintFamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// An atom gave no reading but an exhausted meter: it was refused, its
     /// state cannot be observed or the evaluator faulted (FR-487).
     Atom(crate::model_subject::AtomStop),
@@ -839,8 +841,13 @@ impl<'r, 's> HyperProduct<'r, 's> {
             .joint
             .systems
             .iter()
-            .map(|system| system.initial())
-            .collect();
+            .enumerate()
+            .map(|(component, system)| {
+                system
+                    .try_initial()
+                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+            })
+            .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         for components in cartesian(&lists) {
             if self.cut(&components)? {
@@ -888,6 +895,9 @@ impl<'r, 's> HyperProduct<'r, 's> {
                 ConstraintValue::Boundary => cut = true,
                 ConstraintValue::Undefined { cause, .. } => {
                     return Err(self.joint.record(Halt::ConstraintUndefined(cause)))
+                }
+                ConstraintValue::FamilyIncomplete(cause) => {
+                    return Err(self.joint.record(Halt::ConstraintFamilyIncomplete(cause)))
                 }
             }
         }

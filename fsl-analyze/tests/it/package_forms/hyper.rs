@@ -17,12 +17,7 @@ fn atom(
             .formula()
             .nodes()
             .iter()
-            .position(|node| {
-                matches!(
-                    node,
-                    filament_checked::model::temporal::FormulaNode::Holds
-                )
-            })
+            .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
             .expect("one holds atom"),
     )
 }
@@ -152,7 +147,7 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
 /// An absent slot retains the model evaluator's absent-object outcome and
 /// exact charge sequence independently in either component.
 /// Covers only AC-17's atom outcome/charge portion, not request parity.
-#[trace("TC-2958", "FR-940-AC-17", "FR-125")]
+#[trace("TC-2958", "FR-940-AC-17")]
 #[test]
 fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
     let (_ws, handoff, mut budget) = handoff_of("package-hyper-absent", ASYMMETRIC);

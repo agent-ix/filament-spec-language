@@ -499,9 +499,12 @@ impl<'de> Deserialize<'de> for TraceCounterexample {
                 *over = serde_json::Value::Null;
             }
         }
-        fsl_replay::replay_model_trace_document(&unbound, fsl_replay::TraceAlphabet::Model, |_| {
-            Ok(true)
-        })
+        fsl_replay::replay_model_trace_document(
+            &unbound,
+            fsl_replay::TraceAlphabet::Model,
+            &fsl_replay::OperationIdentities::default(),
+            |_| Ok(true),
+        )
         .map_err(|refusal| serde::de::Error::custom(format!("counterexample: {refusal:?}")))?;
         Ok(Self(document))
     }

@@ -17,7 +17,9 @@
 
 use std::collections::BTreeMap;
 
+use filament_contract_model::CheckedUseLocationSlot as UseSlot;
 use filament_exact::{EffectiveId, NodeKey, Origin, ValueType};
+use ix_trace_rs::implements;
 
 use super::{fault, Binder, Binders, Lowering};
 use crate::check::claims::BinderSite;
@@ -282,6 +284,12 @@ impl Lowering<'_> {
     /// Lower and key the state clause `clause`, recording its `claim`
     /// occurrence at its root and, for a `pre` or `post` clause, one
     /// `anchor` occurrence of the operation's anchor node.
+    #[implements(
+        "FR-531-AC-65",
+        "FR-569-AC-12",
+        "FSpec-FR-610-AC-5",
+        "FSpec-FR-804-AC-9"
+    )]
     pub(crate) fn state_clause(
         &mut self,
         clause: &StateClauseInput<'_>,
@@ -301,7 +309,33 @@ impl Lowering<'_> {
         }
         let mut scope = Vec::with_capacity(clause.parameters.len());
         for (level, (name, value_type)) in clause.parameters.iter().enumerate() {
-            let type_key = self.binder_type(value_type, None, location)?;
+            // Native operation slots carry a Float width, not a source
+            // rounding profile. The checked package reader derives their
+            // slot identity as `scalar_type/float32|float64`; retain that
+            // identity for the captured result/arguments while ordinary
+            // source Float binders keep their `float_rounding` type.
+            let operation_slot_type = clause.anchor.as_ref().and_then(|anchor| {
+                let has_result = clause.kind == StateClauseKind::Postcondition
+                    && anchor.operation.result().is_some();
+                if has_result && level == 1 {
+                    return anchor.operation.result();
+                }
+                let first_operation_slot = if has_result { 2 } else { 1 };
+                level
+                    .checked_sub(first_operation_slot)
+                    .and_then(|slot| anchor.operation.parameters().get(slot))
+                    .map(|(_, value_type)| value_type)
+            });
+            let type_key = match operation_slot_type {
+                Some(ValueType::Float(float)) => {
+                    let scalar = match float.width() {
+                        filament_exact::IeeeWidth::Binary32 => "float32",
+                        filament_exact::IeeeWidth::Binary64 => "float64",
+                    };
+                    self.scalar(scalar, location)?
+                }
+                _ => self.binder_type(value_type, None, location)?,
+            };
             let key = self.parameter(name, level, type_key.clone(), location)?;
             self.record(type_key.clone(), OccurrenceRole::Type, location.clone());
             self.record_binder(
@@ -322,8 +356,8 @@ impl Lowering<'_> {
             .map(|binder| super::require_admitted(binder.parameter.clone(), location))
             .collect::<Result<_, _>>()?;
         let mut binders = Binders::new(clause.body_slots, &scope);
-        let condition = self.expression(clause.body, &mut binders)?;
-        let condition = match condition {
+        let captured_condition = self.captured_expression(clause.body, &mut binders)?;
+        let condition = match captured_condition.term {
             LeafTerm::Reference { target } => target,
             LeafTerm::Literal { .. } | LeafTerm::DependencyReference { .. } => {
                 return Err(fault(
@@ -378,7 +412,13 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, location.clone());
+        let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, location)?;
+        self.capture_owner(
+            claim_record,
+            vec![(UseSlot::StateCondition, captured_condition.edge)],
+            None,
+            location,
+        )?;
         let mut population_objects = Vec::with_capacity(clause.population_types.len());
         for object in clause.population_types {
             let object = self.object_node(object.clone(), location)?;

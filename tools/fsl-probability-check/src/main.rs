@@ -590,14 +590,31 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
         ProbabilitySourceError::Document(Document::Graph(
             Graph::RequiresBound | Graph::ConflictingIdentity,
         )) => "refused",
-        ProbabilitySourceError::Document(Document::Build(issue))
-            if matches!(
-                issue.as_ref(),
-                fsl_replay::ExactProbBuildIssue::NotMarkov(_)
-                    | fsl_replay::ExactProbBuildIssue::Unsupported(_)
-            ) =>
+        ProbabilitySourceError::Document(
+            Document::Build(issue) | Document::BuildOutput { issue, .. },
+        ) if matches!(
+            issue.as_ref(),
+            fsl_replay::ExactProbBuildIssue::NotMarkov(_)
+                | fsl_replay::ExactProbBuildIssue::Unsupported(_)
+        ) =>
         {
             "unsupported"
+        }
+        ProbabilitySourceError::Document(Document::ReferenceOutput(error)) => {
+            match fsl_foundation::Code::from_code(error.catalog_code().code()) {
+                Some(code) if code.is_unsupported() => "unsupported",
+                Some(code)
+                    if !code.is_incomplete()
+                        && !matches!(
+                            code,
+                            fsl_foundation::Code::RuntimeInvariant
+                                | fsl_foundation::Code::OutputFailure
+                        ) =>
+                {
+                    "refused"
+                }
+                _ => "stopped",
+            }
         }
         ProbabilitySourceError::Compile(compile)
             if matches!(
@@ -648,7 +665,8 @@ fn source_failure(error: ProbabilitySourceError) -> Result<Value, String> {
             | Document::Accounting(_)
             | Document::IntegerText { .. }
             | Document::Graph(_)
-            | Document::Build(_),
+            | Document::Build(_)
+            | Document::BuildOutput { .. },
         )
         | ProbabilitySourceError::ProvisionLimit { .. }
         | ProbabilitySourceError::Compile(_)
@@ -783,6 +801,50 @@ mod tests {
     use filament_exact::Integer;
     use fsl_replay::{ProbabilityDocumentPathSegment, ProbabilityDocumentWireLocus};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-201-AC-86")]
+    fn reference_output_failures_keep_the_original_boundary_classification() {
+        use fsl_replay::{
+            ReferenceCodecError, ReferenceFailure, ReferenceHelper, ReferenceOutputError,
+        };
+        for (error, status, reason) in [
+            (
+                ReferenceOutputError::Codec(ReferenceCodecError::HelperUnavailable {
+                    helper: ReferenceHelper::RationalConstruction,
+                    tracking: "QSL-3916",
+                    pointer: "/certificate/rate".to_owned(),
+                }),
+                "unsupported",
+                "QSL-3916",
+            ),
+            (
+                ReferenceOutputError::Codec(ReferenceCodecError::Refused {
+                    reason: ReferenceFailure::MalformedWire,
+                    pointer: "/certificate/receiver".to_owned(),
+                }),
+                "refused",
+                "/certificate/receiver",
+            ),
+            (
+                ReferenceOutputError::BudgetUnavailable,
+                "stopped",
+                "invocation native-join ledger",
+            ),
+        ] {
+            let value = source_failure(ProbabilitySourceError::Document(
+                ProbabilityDocumentError::ReferenceOutput(Box::new(error)),
+            ))
+            .unwrap();
+            assert_eq!(value["status"], status, "{value}");
+            assert!(
+                value["reason"].as_str().unwrap().contains(reason),
+                "{value}"
+            );
+            assert!(value["limit"].is_null());
+            assert!(value.get("at").is_none());
+        }
+    }
 
     #[trace("FR-201-AC-90")]
     #[test]

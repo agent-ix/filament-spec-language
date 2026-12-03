@@ -80,13 +80,6 @@ impl ExistentialRequest<'_> {
         }
     }
 
-    fn subjects(&self) -> &[ModelSubject<'_>] {
-        match self {
-            Self::Source(request) => request.subjects,
-            Self::Package(request) => request.subjects(),
-        }
-    }
-
     fn evaluator(&self) -> &dyn ModelEvaluator {
         match self {
             Self::Source(request) => request.package,
@@ -139,7 +132,7 @@ impl ExistentialRequest<'_> {
     }
 }
 
-#[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
+#[implements("FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17", "FR-090-AC-27")]
 fn settle_existential_from(
     request: ExistentialRequest<'_>,
     instance: &ExistentialInstanceOutcome,
@@ -147,7 +140,18 @@ fn settle_existential_from(
     cancel: &Cancel,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     let clause = request.clause()?;
-    let [subject] = request.subjects() else {
+    // The checker's own subjects on the source route, built from the
+    // request's bindings over its package; the admitted originals on the
+    // package route.
+    let owned;
+    let subjects: &[ModelSubject<'_>] = match request {
+        ExistentialRequest::Source(source) => {
+            owned = source.model_subjects();
+            &owned
+        }
+        ExistentialRequest::Package(package) => package.subjects(),
+    };
+    let [subject] = subjects else {
         return Err(ProductClosureRefusal::Input("HP-5-subject"));
     };
     let alias = clause
@@ -170,9 +174,13 @@ fn settle_existential_from(
             let admitted = system
                 .claim_instances(&ValueType::Reference(parameter.object.clone()))
                 .map_err(|refusal| match refusal {
-                    NoClaimInstances::NotSimulated(_) => {
-                        ProductClosureRefusal::Input("HP-5-universe")
-                    }
+                    NoClaimInstances::NotSimulated(refusal) => match refusal.allocation_requested()
+                    {
+                        Some(requested) => ProductClosureRefusal::NativeConstruction(
+                            fsl_eval::simulation::ExpansionStop::allocation(requested),
+                        ),
+                        None => ProductClosureRefusal::Input("HP-5-universe"),
+                    },
                     NoClaimInstances::NoInitialState | NoClaimInstances::NoInstance => {
                         ProductClosureRefusal::Input("HP-5-instance")
                     }
@@ -196,7 +204,10 @@ fn settle_existential_from(
     let mut evidence = None;
     let mut undefined = None;
     let mut end = None;
-    let mut replay = |candidate: GraphEvidence, decided: Row, contract_name: Option<&str>| {
+    let mut replay = |candidate: GraphEvidence,
+                      decided: Row,
+                      contract_name: Option<&str>|
+     -> Result<Row, fsl_eval::simulation::ExpansionStop> {
         let replayed = super::graph_hyper::replay_evidence(
             &system,
             request.evaluator(),
@@ -211,7 +222,7 @@ fn settle_existential_from(
             request.meter(),
             cancel,
         );
-        match replayed {
+        Ok(match replayed {
             Ok(result) => match result.settlement {
                 GraphReplaySettlement::Reproduced => {
                     evidence = Some(candidate);
@@ -224,8 +235,8 @@ fn settle_existential_from(
                     Row::stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
             },
-            Err(refusal) => Row::refused(&refusal),
-        }
+            Err(refusal) => Row::refused(&refusal)?,
+        })
     };
     let row = match &instance.outcome {
         ExistentialOutcome::Witnessed { lassos } => {
@@ -261,7 +272,7 @@ fn settle_existential_from(
                         SettlementBasis::DecisiveWitness,
                     ),
                     None,
-                ),
+                )?,
                 ProductClosureCheck::Rejected(rejection) => {
                     Row::inconclusive(InconclusiveCause::CertificateRejected {
                         rule: rejection.rule,
@@ -269,6 +280,10 @@ fn settle_existential_from(
                     })
                 }
                 ProductClosureCheck::Stopped { cause, .. } => Row::stopped_run(cause, None),
+                ProductClosureCheck::FamilyIncomplete(cause) => Row::stopped_run(
+                    IncompleteCause::FamilySemanticIncomplete(Box::new(cause)),
+                    None,
+                ),
             }
         }
         ExistentialOutcome::WitnessedUnchecked {
@@ -297,8 +312,17 @@ fn settle_existential_from(
                         .collect(),
                 }),
                 None,
-            )
+            )?
         }
+        ExistentialOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+        } => Row::inconclusive(InconclusiveCause::FingerprintCollisionBound {
+            fingerprint_bits: *fingerprint_bits,
+            fingerprint_seed: *fingerprint_seed,
+            fingerprint_key_inputs: *fingerprint_key_inputs,
+        }),
         ExistentialOutcome::ClosedWitnessed { .. } => {
             return Err(ProductClosureRefusal::Input("HP-5-closed-witness"));
         }
@@ -310,7 +334,7 @@ fn settle_existential_from(
             },
             Row::refuted(SettlementBasis::ClosedScope),
             None,
-        ),
+        )?,
         ExistentialOutcome::Undefined {
             stem,
             undefined: finding,
@@ -340,7 +364,7 @@ fn settle_existential_from(
                     UndefinedLocus::Contract(name) => Some(name.as_str()),
                     _ => None,
                 },
-            )
+            )?
         }
         ExistentialOutcome::NoInitialState => Row::inconclusive(InconclusiveCause::NoInitialState),
         ExistentialOutcome::NoDecision {
@@ -366,6 +390,7 @@ fn settle_existential_from(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,
@@ -427,6 +452,11 @@ fn settle_closed(
         &std::collections::BTreeSet::new(),
         cancel,
     ) {
+        Err(ClosedStop::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+            requested,
+        })) => {
+            return Err(fsl_eval::simulation::ExpansionStop::allocation(requested).into());
+        }
         Err(ClosedStop::Encoding(_)) => Row::failed(),
         // A witness or trap past a contract conjunction with no value is no
         // result (ADR-018 UE-6): the engine's outcome disagrees with this
@@ -434,7 +464,12 @@ fn settle_closed(
         Err(ClosedStop::Undefined { .. }) => Row::failed(),
         Err(ClosedStop::Refused) => Row::inconclusive(InconclusiveCause::UndecidedSuccessor),
         // A state that cannot be expanded leaves the successor relation unknown.
-        Err(ClosedStop::Expansion(_)) => Row::inconclusive(InconclusiveCause::UndecidedSuccessor),
+        Err(ClosedStop::Expansion(stop)) => {
+            if stop.allocation_requested.is_some() {
+                return Err(stop.into());
+            }
+            Row::inconclusive(InconclusiveCause::UndecidedSuccessor)
+        }
         Err(ClosedStop::Executions { limit }) => Row::stopped_run(
             IncompleteCause::ResourceExhausted,
             Some(super::limits::ReachedLimit {
@@ -481,7 +516,17 @@ fn settle_closed(
                         ClosedVerdict::UniversalUnmatched
                         | ClosedVerdict::ExistentialUnmatched
                         | ClosedVerdict::Violated { .. } => {}
-                        _ => return Err(()),
+                        ClosedVerdict::NativeConstruction(
+                            fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                                requested,
+                                ..
+                            },
+                        ) => {
+                            return Err(ProductClosureRefusal::NativeConstruction(
+                                fsl_eval::simulation::ExpansionStop::allocation(requested),
+                            ));
+                        }
+                        _ => return Err(ProductClosureRefusal::Recompute("HP-5-closed-judgement")),
                     }
                 }
                 Ok(found)
@@ -502,7 +547,7 @@ fn settle_closed(
                     match all {
                         Ok(true)
                             if paths.len()
-                                == fsl_eval::simulation::TransitionSystem::initial(system)
+                                == fsl_eval::simulation::TransitionSystem::try_initial(system)?
                                     .len() =>
                         {
                             evidence = Some(GraphEvidence::Witness {
@@ -523,7 +568,10 @@ fn settle_closed(
                                 SettlementBasis::DecisiveWitness,
                             )
                         }
-                        Err(()) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
+                        Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
+                            return Err(refusal)
+                        }
+                        Err(_) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
                         _ => Row::failed(),
                     }
                 }
@@ -539,7 +587,10 @@ fn settle_closed(
                             Row::refuted(SettlementBasis::ClosedScope)
                         }
                         Ok(true) => Row::failed(),
-                        Err(()) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
+                        Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
+                            return Err(refusal)
+                        }
+                        Err(_) => Row::stopped_run(IncompleteCause::ResourceExhausted, None),
                     }
                 }
                 // `settle_existential` diverts only the two closed outcomes here.
@@ -550,6 +601,7 @@ fn settle_closed(
     Ok(ExistentialRecord {
         record: StateGraphRecord {
             value: row.value,
+            state_constraint: method.state_constraint,
             label: row.label,
             basis: row.basis,
             execution: row.execution,

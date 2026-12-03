@@ -15,6 +15,7 @@ use fsl_foundation::{
     },
 };
 use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::{
@@ -59,10 +60,11 @@ pub enum RenderCause {
 }
 
 impl CatalogCoded for RenderCause {
+    #[implements("FR-298-AC-5")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::UnsupportedForm { .. } => {
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             }
         }
     }
@@ -1060,7 +1062,7 @@ struct CompletionJson {
 #[derive(Serialize)]
 struct SimulationStateJson {
     index: usize,
-    key_hex: String,
+    key_hex: Option<String>,
     depth: usize,
     expanded: bool,
     findings: usize,
@@ -1084,7 +1086,10 @@ struct SimulationGraphJson {
 #[derive(Serialize)]
 struct ModelCheckNodeJson {
     index: usize,
-    key_hex: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    key_hex: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    identity_hex: Option<String>,
     depth: u64,
 }
 
@@ -1410,7 +1415,7 @@ where
             .enumerate()
             .map(|(index, state)| SimulationStateJson {
                 index,
-                key_hex: hex_bytes(state.key),
+                key_hex: state.key.map(hex_bytes),
                 depth: state.depth,
                 expanded: state.expanded,
                 findings: state.findings.len(),
@@ -1454,7 +1459,8 @@ fn model_check_graph_json<'a>(view: &'a ModelCheckStateGraphView<'_>) -> ModelCh
             .enumerate()
             .map(|(index, node)| ModelCheckNodeJson {
                 index,
-                key_hex: hex_bytes(node.key.as_bytes()),
+                key_hex: node.key.as_ref().map(|key| hex_bytes(key.as_bytes())),
+                identity_hex: node.identity.as_ref().map(|identity| hex_bytes(identity)),
                 depth: node.depth,
             })
             .collect(),
@@ -2344,7 +2350,7 @@ mod tests {
             let code = cause.catalog_code();
             assert_eq!(
                 code,
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             );
             let fields = cause.catalog_fields().expect("the cause carries payload");
             assert_eq!(fields["view"], kind);
@@ -2491,7 +2497,10 @@ mod tests {
         fsl_replay::RunEnd,
     ) {
         let node = |key: &[u8], depth| fsl_analyze::model_check::GraphNode {
-            key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
+            key: Some(fsl_eval::simulation::StateKey::from_canonical_bytes(
+                key.to_vec(),
+            )),
+            identity: None,
             depth,
             labels: Vec::new(),
         };
@@ -2530,6 +2539,7 @@ mod tests {
         assert_eq!(data["nodes"][1]["index"], 1);
         assert_eq!(data["nodes"][1]["depth"], 1);
         assert_eq!(data["nodes"][0]["key_hex"], hex_bytes(b"{\"a\":1}"));
+        assert!(data["nodes"][0].get("identity_hex").is_none());
         assert_eq!(data["edges"].as_array().unwrap().len(), 0);
         assert_eq!(data["end"]["kind"], "stopped");
         assert_eq!(data["end"]["limit"]["value"], 2);
@@ -2543,6 +2553,27 @@ mod tests {
         assert!(text.contains("  n0 [label=") && text.contains("  n1 [label="));
         assert!(!text.contains(" -> "));
         assert_eq!(dot, render_default(&view, RenderForm::Dot));
+    }
+
+    #[trace("FR-126-AC-32", "TC-3244")]
+    #[test]
+    fn model_check_graph_fingerprint_json_labels_identity_without_a_canonical_key() {
+        let (mut nodes, open, end) = two_node_model_check_graph();
+        nodes[0].key = None;
+        nodes[0].identity = Some(vec![0x01, 0xab]);
+        let view: V<'_> = View::ModelCheckStateGraph(ModelCheckStateGraphView {
+            states: nodes.iter().collect(),
+            transitions: Vec::new(),
+            transition_identities: &[],
+            open: &open,
+            end: &end,
+            partial: true,
+        });
+        let json = render_default(&view, RenderForm::Json);
+        let parsed: serde_json::Value = serde_json::from_str(json.as_str()).unwrap();
+        let node = &parsed["view"]["data"]["nodes"][0];
+        assert!(node.get("key_hex").is_none());
+        assert_eq!(node["identity_hex"], "01ab");
     }
 
     #[trace("TC-783", "FR-298-AC-1", "FR-298-AC-6")]

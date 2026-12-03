@@ -44,10 +44,10 @@ fn clocks() -> Value {
     json!({"events": {"kind": "event_position", "sequence_authority": "events"}})
 }
 
-/// FR-027, FR-286: a compile writes one `package` outcome at S4, success,
+/// FR-286: a compile writes one `package` outcome at S4, success,
 /// exit 0, with the checked package handed back beside it.
 #[test]
-#[trace("FR-027", "FR-286-AC-25", "FR-285-AC-1")]
+#[trace("FR-286-AC-25", "FR-285-AC-1")]
 fn compile_succeeds_with_one_package_outcome_and_a_checked_package() {
     let (_case, path) = parcel(SOURCE.as_bytes());
     let outcome = plain(&path);
@@ -157,10 +157,9 @@ fn output_override_writes_the_package_and_never_overwrites() {
     assert_eq!(std::fs::read(&target).unwrap(), bytes);
 }
 
-/// FR-810: `--output` beside a request that carries `output` refuses
+/// `--output` beside a request that carries `output` refuses
 /// `invalid-request`, exit 20, and writes neither path.
 #[test]
-#[trace("FR-810")]
 fn output_override_beside_an_output_member_refuses() {
     let case = Case::new();
     case.write("parcel.fsl", SOURCE.as_bytes());
@@ -294,10 +293,10 @@ fn ill_typed_source_refuses_at_s3() {
     assert_eq!(outcome.document["last_stage"], "S3", "{}", outcome.document);
 }
 
-/// FR-001 file errors: a missing, a directory and an empty request operand,
+/// file errors: a missing, a directory and an empty request operand,
 /// and a missing source file, each refuse with exit 20 and one diagnostic.
 #[test]
-#[trace("FR-001", "FR-285-AC-1")]
+#[trace("FR-285-AC-1")]
 fn missing_empty_and_directory_operands_refuse() {
     let case = Case::new();
     std::fs::create_dir_all(case.path("folder")).unwrap();

@@ -1628,28 +1628,71 @@ fn admit_form(
     }
 }
 
+/// Read the original canonical Integer while retaining its native allocation
+/// failure separately from defective input spelling.
+fn native_integer(spelling: &str) -> Result<Integer, AdmissionRecord> {
+    native_integer_using(
+        spelling,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+fn native_integer_using(
+    spelling: &str,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<Integer, AdmissionRecord> {
+    use filament_exact::{IntegerParseError, IntegerReserveError};
+    Integer::parse_reserved(spelling, allocation).map_err(|failure| match failure {
+        IntegerParseError::NonCanonical(_) => {
+            admission_record(Code::InvalidRuntimeInput, "invalid-value")
+        }
+        IntegerParseError::Reserve(IntegerReserveError::Allocation { requested }) => {
+            super::allocation_failed_record(requested)
+        }
+        IntegerParseError::Reserve(IntegerReserveError::Denied) => {
+            admission_record(Code::RuntimeInvariant, "established-invariant-broken")
+                .with("invariant", "ordinary-no-quota-reservation-never-denies")
+        }
+    })
+}
+
 /// A scalar form admitted as a value of `value_type`: a boolean, an integer
 /// in its declared interval, or a reference to an object of a conforming
 /// type; any other pairing is `wrong-value-kind`. `witness` is `Some` for a
 /// post-state field (FR-106 check 6.5's post-state rule): an integer outside
 /// its declared range is admitted exactly and recorded there instead of
 /// refused. `None` refuses it.
+#[implements("FR-1040-AC-13", "FR-106-AC-12")]
 fn admit_leaf(
     references: &mut References<'_>,
     form: RawForm<'_>,
     value_type: &filament_exact::ValueType,
     witness: Option<&mut Vec<RangeBreach>>,
 ) -> Result<Value, AdmissionRecord> {
+    admit_leaf_using(
+        references,
+        form,
+        value_type,
+        witness,
+        &mut fsl_foundation::native_allocation::NoQuotaReservation,
+    )
+}
+
+#[implements("FR-1040-AC-13", "FR-106-AC-12")]
+fn admit_leaf_using(
+    references: &mut References<'_>,
+    form: RawForm<'_>,
+    value_type: &filament_exact::ValueType,
+    witness: Option<&mut Vec<RangeBreach>>,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<Value, AdmissionRecord> {
     match (form, value_type) {
         (RawForm::Boolean(value), filament_exact::ValueType::Boolean) => Ok(Value::Boolean(value)),
-        (RawForm::Integer(spelling), filament_exact::ValueType::Integer) => spelling
-            .parse::<Integer>()
-            .map(Value::Integer)
-            .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value")),
+        (RawForm::Integer(spelling), filament_exact::ValueType::Integer) => {
+            native_integer_using(spelling, allocation).map(Value::Integer)
+        }
         (RawForm::Integer(spelling), filament_exact::ValueType::Int(interval)) => {
-            let value = spelling
-                .parse::<Integer>()
-                .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
+            let value = native_integer_using(spelling, allocation)?;
             if interval.contains(&value) {
                 return Ok(Value::Integer(value));
             }
@@ -1684,11 +1727,24 @@ fn admit_leaf(
                         None => record,
                     }
                 })?;
+            use filament_exact::{ClockPlaceReferenceError, ClockPlaceReferenceReserveError};
             let place = filament_exact::ClockPlaceReference::new(
                 admitted.universe().clone(),
                 admitted.object().as_str(),
+                allocation,
             )
-            .map_err(|_| admission_record(Code::InvalidRuntimeInput, "invalid-value"))?;
+            .map_err(|failure| match failure {
+                ClockPlaceReferenceError::Construction(_) => {
+                    admission_record(Code::InvalidRuntimeInput, "invalid-value")
+                }
+                ClockPlaceReferenceError::Reservation(
+                    ClockPlaceReferenceReserveError::Allocation { requested },
+                ) => super::allocation_failed_record(requested),
+                ClockPlaceReferenceError::Reservation(ClockPlaceReferenceReserveError::Denied) => {
+                    admission_record(Code::RuntimeInvariant, "established-invariant-broken")
+                        .with("invariant", "ordinary-no-quota-reservation-never-denies")
+                }
+            })?;
             Ok(Value::ClockReference(place))
         }
         (RawForm::Variant(variant), filament_exact::ValueType::Enum(slot)) => {
@@ -1772,9 +1828,7 @@ pub(super) fn rational_payload(
         admission_record(Code::InvalidRuntimeInput, "invalid-value").with("member", member)
     };
     let integer = |member: &'static str| {
-        payload_text(native, member)
-            .parse::<Integer>()
-            .map_err(|_| invalid(member))
+        native_integer(payload_text(native, member)).map_err(|record| record.with("member", member))
     };
     let numerator = integer("numerator")?;
     let denominator = integer("denominator")?;
@@ -1790,12 +1844,11 @@ pub(super) fn decimal_representation(
     let invalid = |member: &'static str| {
         admission_record(Code::InvalidRuntimeInput, "invalid-value").with("member", member)
     };
-    let coefficient = payload_text(native, "coefficient")
-        .parse::<Integer>()
-        .map_err(|_| invalid("coefficient"))?;
-    let scale = payload_text(native, "scale")
-        .parse::<Integer>()
-        .ok()
+    let coefficient = native_integer(payload_text(native, "coefficient"))
+        .map_err(|record| record.with("member", "coefficient"))?;
+    let scale = native_integer(payload_text(native, "scale"))
+        .map_err(|record| record.with("member", "scale"))?;
+    let scale = Some(scale)
         .filter(|scale| scale.to_string() == payload_text(native, "scale"))
         .and_then(|scale| scale.to_u64())
         .and_then(|scale| u32::try_from(scale).ok())
@@ -5236,47 +5289,49 @@ fn widen_ranges(types: &TypeEnvironment) -> Result<TypeEnvironment, AdmissionFai
 /// order are unchanged: an integer's canonical key does not depend on its
 /// declared range.
 fn widen_value(value: &Value) -> Value {
-    match value {
+    // `Value::fold` visits the value without native recursion (FR-356
+    // Behavior 5); only collections and options are rebuilt, every other
+    // value is kept as it is.
+    value.fold(|node, kids: &[Value]| match node {
         Value::Collection(collection) => {
             let widened = filament_exact::CollectionType::new(
                 collection.collection_type().kind(),
                 widen_range(collection.collection_type().element()),
                 collection.collection_type().bound(),
             );
-            filament_exact::from_admitted(
-                widened,
-                collection.elements().iter().map(widen_value).collect(),
-            )
+            filament_exact::from_admitted(widened, kids.to_vec())
         }
         Value::Option(option) => filament_exact::OptionValue::from_admitted(
             widen_range(option.payload_type()),
-            option.payload().map(widen_value),
+            kids.first().cloned(),
         ),
         other => other.clone(),
-    }
+    })
 }
 
 /// `value_type` with every `Int[lo, hi]` it is, or holds as the element of an
 /// option or a collection at any depth, widened to `Integer`.
 fn widen_range(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
-    match value_type {
+    // `ValueType::fold` visits the type without native recursion; a map's key
+    // is metadata of the map node and stays as it is.
+    value_type.fold(|node, kids: &[filament_exact::ValueType]| match node {
         filament_exact::ValueType::Int(_) => filament_exact::ValueType::Integer,
-        filament_exact::ValueType::Option(payload) => {
-            filament_exact::ValueType::Option(std::sync::Arc::new(widen_range(payload)))
+        filament_exact::ValueType::Option(_) => {
+            filament_exact::ValueType::Option(std::sync::Arc::new(kids[0].clone()))
         }
         filament_exact::ValueType::Collection(collection) => {
             filament_exact::ValueType::collection(filament_exact::CollectionType::new(
                 collection.kind(),
-                widen_range(collection.element()),
+                kids[0].clone(),
                 collection.bound(),
             ))
         }
         filament_exact::ValueType::Map(map) => filament_exact::ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(map.key().clone(), widen_range(map.values()), map.bound())
+            filament_exact::MapType::new(map.key().clone(), kids[0].clone(), map.bound())
                 .expect("a built map key is a leaf"),
         )),
         other => other.clone(),
-    }
+    })
 }
 
 /// FR-106 checks 6 to 8 over one observation (a single document, not a
@@ -5744,6 +5799,134 @@ mod tests {
 
     mod collection_elements;
 
+    /// Authenticated reference admission retains the native physical error
+    /// after resolving the actual declared owner and Clock template.
+    #[cfg(not(feature = "allocation-counter-tests"))]
+    #[trace("FR-1040-AC-13")]
+    #[test]
+    fn ordinary_references_clock_preserves_real_allocation_and_retry() {
+        use crate::model::clock_reference::{encode_identity, identity::PlaceIdentity};
+        use crate::model::observation::{model_views, ModelSelections};
+
+        let checked = crate::test_native_clock::checked();
+        let graph = &checked.graph;
+        let table = graph.clock_declaration_table();
+        let selections = ModelSelections::new(graph.model_selections(), graph.source_packages())
+            .with_clock_places(graph.timed_models())
+            .with_clock_declaration_table(table);
+        let views = model_views(
+            selections,
+            &checked.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("original selected models and their Clock authority admit");
+        let population = crate::test_native_clock::node(crate::test_native_clock::CLOCKS, "calls");
+        let populations = vec![RawPopulation {
+            population: population.clone(),
+            complete: true,
+            objects: vec![RawObject {
+                key: "c1".to_owned(),
+                type_identity: RawTypeIdentity(crate::test_native_clock::node(
+                    crate::test_native_clock::CLOCKS,
+                    "Call",
+                )),
+                fields: Vec::new(),
+            }],
+        }];
+        let mut references = References::over(&views, graph.scope().types(), &populations)
+            .expect("the original owner is indexed by its declared population");
+        let owner = references
+            .admitted
+            .get(&(population.as_str(), "c1"))
+            .expect("the declared owner actually resolves")
+            .clone();
+        let declaration = references
+            .population_keys
+            .get(&population)
+            .expect("the actual selected declaration");
+        let scope = table
+            .source_declarations()
+            .scope(declaration)
+            .expect("the original population scope");
+        let (_, place) = table
+            .run_places()
+            .find(|(_, place)| {
+                graph
+                    .scope()
+                    .types()
+                    .conforms(owner.object_type().clone(), place.owner.clone())
+            })
+            .expect("an actual declared Clock place on the admitted owner");
+        let identity = PlaceIdentity {
+            population: scope,
+            owner: owner.object().as_str().to_owned(),
+            template: place.template.as_ref().clone(),
+            indices: Vec::new(),
+        };
+        let original = encode_identity(
+            &owner,
+            &identity,
+            quire_canonical::Limits::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default().input_bytes,
+            ),
+        )
+        .expect("the original native codec produces the admitted identity");
+        let input = SnapshotValue::reference(SelectedObject {
+            population,
+            key: original.object().as_str().to_owned(),
+        });
+        let expected = admit_leaf(
+            &mut references,
+            input.form(),
+            &ValueType::ClockReference,
+            None,
+        )
+        .expect("the genuine native Clock DATA admits before the allocator is armed");
+
+        // The original native constructor rejects malformed identity text
+        // before it asks the ordinary policy for its text allocation.
+        let malformed = filament_exact::ClockPlaceReference::new(
+            owner.universe().clone(),
+            "place/v2/",
+            &mut crate::test_native_clock::FailNativeAllocation,
+        );
+        let premature_allocation = fsv_failing_allocator::disarm();
+        assert!(matches!(
+            malformed,
+            Err(filament_exact::ClockPlaceReferenceError::Construction(_))
+        ));
+        assert_eq!(premature_allocation, None);
+
+        let failed = admit_leaf_using(
+            &mut references,
+            input.form(),
+            &ValueType::ClockReference,
+            None,
+            &mut crate::test_native_clock::FailNativeAllocation,
+        );
+        let requested =
+            fsv_failing_allocator::disarm().expect("the original SDK allocator actually failed");
+        let failed = failed.expect_err("no Clock value is returned after physical failure");
+        assert_eq!(
+            failed.catalog,
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
+        assert!(!failed.fields.contains_key("bound"));
+        assert!(!failed.fields.contains_key("setting"));
+        let retry = admit_leaf(
+            &mut references,
+            input.form(),
+            &ValueType::ClockReference,
+            None,
+        )
+        .expect("disarmed retry returns the same authenticated native value");
+        assert_eq!(
+            filament_exact::compare_keys(&retry, &expected),
+            Some(std::cmp::Ordering::Equal)
+        );
+    }
+
     /// The value form `text` spells, read as the admission reads it.
     fn snapshot(text: &str) -> SnapshotValue {
         let document =
@@ -6024,8 +6207,12 @@ mod tests {
             .expect("universe node key"),
         );
         let reference = filament_exact::Value::ClockReference(
-            filament_exact::ClockPlaceReference::new(universe, &text)
-                .expect("canonical clock place reference"),
+            filament_exact::ClockPlaceReference::new(
+                universe,
+                &text,
+                &mut fsl_foundation::native_allocation::NoQuotaReservation,
+            )
+            .expect("canonical clock place reference"),
         );
         let set = filament_exact::CollectionType::new(
             filament_exact::CollectionKind::Set,
@@ -6139,6 +6326,45 @@ mod tests {
             None,
         );
         assert_eq!(integer_of(admitted), Integer::from(1000_i64));
+    }
+
+    #[cfg(not(feature = "allocation-counter-tests"))]
+    #[trace("FR-106-AC-12")]
+    #[test]
+    fn a_native_integer_allocation_failure_precedes_its_range_refusal() {
+        let types = TypeEnvironment::new([], []).expect("empty environment");
+        let mut references = References::over(&[], &types, &[]).expect("empty catalog");
+        let input = snapshot(r#"{"integer":"340282366920938463463374607431768211457"}"#);
+        let bounded = range_0_1000();
+        let expected = native_integer("340282366920938463463374607431768211457")
+            .expect("original native Integer");
+
+        fsv_failing_allocator::arm(0);
+        let failed = admit_leaf(&mut references, input.form(), &bounded, None);
+        let requested = fsv_failing_allocator::disarm()
+            .expect("the original native limb allocator was reached");
+
+        let failed = failed.expect_err("native limb allocation must stop admission");
+        assert_eq!(
+            failed.catalog,
+            fsl_foundation::diagnostic::ALLOCATION_FAILED
+        );
+        assert_eq!(failed.fields.get("requested"), Some(&requested.to_string()));
+        assert!(!failed.fields.contains_key("setting"));
+        assert!(!failed.fields.contains_key("bound"));
+        let outside = admit_leaf(&mut references, input.form(), &bounded, None)
+            .expect_err("disarmed retry retains the original range refusal");
+        assert_eq!(outside.catalog.code(), Code::InvalidRuntimeInput.as_str());
+        assert_eq!(outside.catalog.cause(), "invalid-value");
+        assert_eq!(
+            integer_of(admit_leaf(
+                &mut references,
+                input.form(),
+                &ValueType::Integer,
+                None,
+            )),
+            expected,
+        );
     }
 
     /// FR-106-AC-12: with a witness sink the same integer is admitted
@@ -6998,5 +7224,211 @@ mod tests {
             population()
         )));
         assert!(!is_population_collection(&population()));
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_widen_tests {
+    use super::*;
+    use crate::small_stack::on_small_stack;
+    use filament_exact::{CollectionKind, CollectionType, Integer, IntegerInterval, MapType};
+    use ix_trace_rs::trace;
+    use std::sync::Arc;
+
+    /// The old recursive `widen_value` and `widen_range`.
+    fn widen_value_recursive(value: &Value) -> Value {
+        match value {
+            Value::Collection(collection) => {
+                let widened = filament_exact::CollectionType::new(
+                    collection.collection_type().kind(),
+                    widen_range_recursive(collection.collection_type().element()),
+                    collection.collection_type().bound(),
+                );
+                filament_exact::from_admitted(
+                    widened,
+                    collection
+                        .elements()
+                        .iter()
+                        .map(widen_value_recursive)
+                        .collect(),
+                )
+            }
+            Value::Option(option) => filament_exact::OptionValue::from_admitted(
+                widen_range_recursive(option.payload_type()),
+                option.payload().map(widen_value_recursive),
+            ),
+            other => other.clone(),
+        }
+    }
+
+    /// `value_type` with every `Int[lo, hi]` it is, or holds as the element of an
+    /// option or a collection at any depth, widened to `Integer`.
+    fn widen_range_recursive(value_type: &filament_exact::ValueType) -> filament_exact::ValueType {
+        match value_type {
+            filament_exact::ValueType::Int(_) => filament_exact::ValueType::Integer,
+            filament_exact::ValueType::Option(payload) => filament_exact::ValueType::Option(
+                std::sync::Arc::new(widen_range_recursive(payload)),
+            ),
+            filament_exact::ValueType::Collection(collection) => {
+                filament_exact::ValueType::collection(filament_exact::CollectionType::new(
+                    collection.kind(),
+                    widen_range_recursive(collection.element()),
+                    collection.bound(),
+                ))
+            }
+            filament_exact::ValueType::Map(map) => {
+                filament_exact::ValueType::Map(std::sync::Arc::new(
+                    filament_exact::MapType::new(
+                        map.key().clone(),
+                        widen_range_recursive(map.values()),
+                        map.bound(),
+                    )
+                    .expect("a built map key is a leaf"),
+                ))
+            }
+            other => other.clone(),
+        }
+    }
+
+    fn int() -> filament_exact::ValueType {
+        filament_exact::ValueType::Int(
+            IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64))
+                .expect("ordered bounds"),
+        )
+    }
+
+    /// Every type of up to four option, collection and map levels over `Int`,
+    /// `Integer` and `Boolean`.
+    fn types() -> Vec<filament_exact::ValueType> {
+        use filament_exact::ValueType;
+        let mut all = vec![int(), ValueType::Integer, ValueType::Boolean];
+        let mut level = all.clone();
+        for _ in 0..4 {
+            let mut next = Vec::new();
+            for inner in &level {
+                next.push(ValueType::option(inner.clone()));
+                next.push(ValueType::collection(CollectionType::new(
+                    CollectionKind::Sequence,
+                    inner.clone(),
+                    None,
+                )));
+                next.push(ValueType::Map(Arc::new(
+                    MapType::new(ValueType::String, inner.clone(), None).expect("a String key"),
+                )));
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_range_matches_recursive() {
+        let mut changed = 0;
+        for value_type in types() {
+            let new = widen_range(&value_type);
+            assert_eq!(new, widen_range_recursive(&value_type), "{value_type:?}");
+            changed += usize::from(new != value_type);
+        }
+        assert!(changed > 100, "{changed}");
+    }
+
+    /// A 100,000-deep chain of options, collections and maps over an `Int`
+    /// widens to the same chain over `Integer`, on 512 KiB.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_range_deep() {
+        on_small_stack(|| {
+            use filament_exact::ValueType;
+            let deep = (0..100_000).fold(int(), |inner, level| match level % 3 {
+                0 => ValueType::option(inner),
+                1 => ValueType::collection(CollectionType::new(CollectionKind::Set, inner, None)),
+                _ => ValueType::Map(Arc::new(
+                    MapType::new(ValueType::String, inner, None).expect("a String key"),
+                )),
+            });
+            let widened = widen_range(&deep);
+            let (nodes, ints) = widened.fold(|node, kids: &[(usize, bool)]| {
+                (
+                    1 + kids.iter().map(|kid| kid.0).sum::<usize>(),
+                    matches!(node, ValueType::Int(_)) || kids.iter().any(|kid| kid.1),
+                )
+            });
+            assert_eq!(nodes, 100_001);
+            assert!(!ints, "an Int range survived");
+        });
+    }
+
+    /// Every value of up to three option and collection levels over an `Int`
+    /// and a `Boolean`, present and absent.
+    fn values() -> Vec<filament_exact::Value> {
+        use filament_exact::{from_admitted, OptionValue, Value, ValueType};
+        let mut all: Vec<(Value, ValueType)> = vec![
+            (Value::Integer(Integer::from(4_i64)), int()),
+            (Value::Boolean(true), ValueType::Boolean),
+        ];
+        let mut level = all.clone();
+        for _ in 0..3 {
+            let mut next = Vec::new();
+            for (value, value_type) in &level {
+                next.push((
+                    OptionValue::from_admitted(value_type.clone(), Some(value.clone())),
+                    ValueType::option(value_type.clone()),
+                ));
+                next.push((
+                    OptionValue::from_admitted(value_type.clone(), None),
+                    ValueType::option(value_type.clone()),
+                ));
+                let collection =
+                    CollectionType::new(CollectionKind::Sequence, value_type.clone(), None);
+                next.push((
+                    from_admitted(collection.clone(), vec![value.clone(), value.clone()]),
+                    ValueType::collection(collection),
+                ));
+            }
+            all.extend(next.iter().cloned());
+            level = next;
+        }
+        all.into_iter().map(|(value, _)| value).collect()
+    }
+
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_value_matches_recursive() {
+        let mut changed = 0;
+        for value in values() {
+            let new = widen_value(&value);
+            assert_eq!(
+                format!("{new:?}"),
+                format!("{:?}", widen_value_recursive(&value)),
+                "{value:?}"
+            );
+            changed += usize::from(format!("{new:?}") != format!("{value:?}"));
+        }
+        assert!(changed > 20, "{changed}");
+    }
+
+    /// A 4,000-deep option value widens on 512 KiB (the old recursive body
+    /// overflows that stack at this depth). The depth is below
+    /// 100,000 because each level widens and keeps its own payload type, as
+    /// deep as the levels below it: the result is quadratic in the depth (20,000
+    /// levels ran the test host out of 14 GiB), a cost of
+    /// the per-level declared type the value carries.
+    #[trace("TC-902", "FR-356-AC-11")]
+    #[test]
+    fn stack_safe_widen_value_deep() {
+        on_small_stack(|| {
+            use filament_exact::{OptionValue, Value, ValueType};
+            let mut value = Value::Integer(Integer::from(4_i64));
+            let mut value_type = int();
+            for _ in 0..4_000 {
+                value = OptionValue::from_admitted(value_type.clone(), Some(value));
+                value_type = ValueType::option(value_type);
+            }
+            let widened = widen_value(&value);
+            let nodes = widened.fold(|_, kids: &[usize]| 1 + kids.iter().sum::<usize>());
+            assert_eq!(nodes, 4_001);
+        });
     }
 }

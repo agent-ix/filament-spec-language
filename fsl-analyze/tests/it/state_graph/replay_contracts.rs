@@ -8,7 +8,10 @@ use fsl_eval::simulation::model::{PackageModelInput, TerminalClass};
 use fsl_replay::{GraphReplaySettlement, ModelTraceRefusal, ReplayRefusal, WitnessPath};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
-fn returned(starts: &[Vec<i64>], sampled: bool) -> (World, ModelInstance, Vec<GraphWitness>) {
+pub(super) fn returned(
+    starts: &[Vec<i64>],
+    sampled: bool,
+) -> (World, ModelInstance, Vec<GraphWitness>) {
     let world = config_world_over("", REACHES_TWO, &["a"], starts);
     let binding = ModelInstance {
         population: world.subject(&["a"], UNLIMITED).simulation.universes[0]
@@ -37,7 +40,7 @@ fn returned(starts: &[Vec<i64>], sampled: bool) -> (World, ModelInstance, Vec<Gr
     (world, binding, paths)
 }
 
-fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvidence {
+pub(super) fn evidence(paths: &[GraphWitness], over: &ModelInstance) -> GraphEvidence {
     GraphEvidence::Witness {
         paths: paths
             .iter()
@@ -125,7 +128,9 @@ fn truncating_a_returned_path_preserves_admission_but_disagrees_on_its_target() 
     );
 }
 
-#[trace("FR-170-AC-4")]
+/// The reader refuses a witness list that is not one path per initial state
+/// and a path from no initial state, naming the member, before any replay.
+#[trace("FR-170-AC-4", "FSpec-FR-393-AC-3")]
 #[test]
 fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
@@ -140,21 +145,15 @@ fn missing_initial_paths_and_out_of_range_initials_are_typed_refusals() {
             .expect_err("malformed evidence must not settle");
         assert_eq!(error.code().as_str(), "invalid_runtime_input");
         assert_eq!(error.cause(), Some("invalid-value"));
-        let ReplayRefusal::ModelTrace(reason) = error else {
-            panic!("expected typed model trace refusal")
+        let ReplayRefusal::ModelGraphEvidence { pointer } = error else {
+            panic!("expected a graph-evidence reader refusal")
         };
-        reason
+        pointer
     };
-    assert!(matches!(
-        *refused(&paths[..1]),
-        ModelTraceRefusal::InitialState { index: 1, count: 2 }
-    ));
+    assert_eq!(refused(&paths[..1]), "/paths");
     let mut bad = paths.clone();
     bad[0].path.initial = 2;
-    assert!(matches!(
-        *refused(&bad),
-        ModelTraceRefusal::InitialState { index: 2, count: 2 }
-    ));
+    assert_eq!(refused(&bad), "/paths/0/path/initial");
 }
 
 #[trace("FR-170-AC-4")]
@@ -207,6 +206,7 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             limits: no_samples(),
             max_depth: None,
             seed: DEFAULT_WITNESS_SEED,
+            state_constraint: false,
         },
         &world.subject(&["g"], UNLIMITED),
         world.claim("CanStillWin"),
@@ -229,7 +229,8 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
             observed = Some(replay.clone());
             Ok(replay)
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let replay = observed.expect("a trap must replay before settlement");
     assert_eq!(replay.settlement, GraphReplaySettlement::Reproduced);
     assert_eq!(replay.closure_nodes, Some(1));
@@ -356,7 +357,11 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         if let Some(guarded) = &undefined.transition {
             let system = system(&world, keys);
             let other = system
-                .successors(&system.initial()[0])
+                .successors(
+                    &system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[0],
+                )
                 .expect("expands")
                 .successors
                 .into_iter()
@@ -421,7 +426,11 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
             system.state_clause_locus("Guard")
         } else {
             let dead_end = system
-                .successors(&system.initial()[0])
+                .successors(
+                    &system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[0],
+                )
                 .and_then(|first| system.successors(&first.successors[0].1))
                 .expect("expands")
                 .successors
@@ -439,4 +448,71 @@ fn a_package_subject_reports_each_undefined_expression_at_its_locus() {
         loci.push(expected);
     }
     assert!(loci[0] != loci[1] && loci[1] != loci[2] && loci[0] != loci[2]);
+}
+
+/// An undefined evaluation whose expression the evaluator did not locate
+/// writes the claim as its `where.locus`; the reader reads that as no
+/// location and does not refuse it.
+#[trace("TC-612", "FR-170-AC-7", "FSpec-FR-393-AC-1")]
+#[test]
+fn an_undefined_evaluation_with_no_located_expression_is_read() {
+    let claims = "possible Divides using v over (c: Config::ConfigVersion) \
+         { quotient(2 - c.versionNumber) >= 1 }\n";
+    let keys = &["a"][..];
+    let world = config_replayable_kernel_world("", claims, keys, &[vec![0]]);
+    let claim = world.claim("Divides");
+    let over = ModelInstance {
+        population: world.subject(keys, UNLIMITED).simulation.universes[0]
+            .population
+            .clone(),
+        key: "a".to_owned(),
+    };
+    let request = world.request(
+        keys,
+        vec![StateGraphItem::for_binding(claim, over.clone())],
+        no_samples(),
+    );
+    let mut offered = None;
+    check_and_settle_state_graph(request, &Cancel::new(), |instance| {
+        let StateGraphOutcome::Undefined { stem, undefined } = &instance.outcome else {
+            panic!("undefined: {:?}", instance.outcome);
+        };
+        offered = Some((stem.clone(), undefined.clone()));
+        world.replay_evidence(
+            claim,
+            GraphEvidence::Undefined {
+                stem: stem.clone(),
+                undefined: undefined.clone(),
+                over: vec![over.clone()],
+            },
+            keys,
+            ReplayLimits::default(),
+        )
+    })
+    .expect("the subject is checked");
+    let (stem, mut undefined) = offered.expect("an undefined evaluation is replayed");
+    assert!(undefined.predicate.is_some());
+    assert!(
+        undefined.locus.is_some(),
+        "the evaluator located the expression"
+    );
+    // The writer names the claim where no expression is located, and the
+    // reader reads that as no location.
+    undefined.locus = None;
+    let replayed = world
+        .replay_evidence(
+            claim,
+            GraphEvidence::Undefined {
+                stem,
+                undefined,
+                over: vec![over],
+            },
+            keys,
+            ReplayLimits::default(),
+        )
+        .expect("a document with no located expression is read");
+    assert!(matches!(
+        replayed.settlement,
+        GraphReplaySettlement::Reproduced | GraphReplaySettlement::Inconclusive(_)
+    ));
 }

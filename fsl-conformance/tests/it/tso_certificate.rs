@@ -399,10 +399,13 @@ fn protocol_request<'a>(
     ignore_memory_constraints: bool,
 ) -> ProtocolCheckRequest<'a> {
     ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         workers: 1,
         temporal_clock_selections: &[],
         subject: documents.subject(package, selection),
         item: item(package),
+        constraint: None,
         max_depth: None,
         max_store_buffer: None,
         max_messages: None,
@@ -417,14 +420,16 @@ fn certificate_request<'a>(
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
-    ProtocolCertificateRequest {
-        temporal_clock_selections: &[],
-        subject: documents.subject(package, selection),
-        item: item(package),
-        max_store_buffer: None,
-        max_messages: None,
-        max_live_instances: None,
-    }
+    fsl_analyze::model_check::protocol_certificate_request(
+        documents.subject(package, selection),
+        &[],
+        item(package),
+        None,
+        None,
+        None,
+        None,
+    )
+    .expect("the protocol item names its package")
 }
 
 fn flush(branch: &str) -> ProtocolFairness {
@@ -456,7 +461,8 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
         &request,
         &Cancel::new(),
         |_| panic!("a diagnostic lasso must not enter standard replay"),
-    );
+    )
+    .expect("the complete TSO fixture settles");
     assert!(matches!(
         record.value,
         fsl_replay::TerminalValue::Inconclusive(

@@ -35,6 +35,7 @@ use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, DeclarationFamily, ScheduleClaim};
+use ix_trace_rs::implements;
 
 use super::timed_item::{certificate_limits, with_stated, zone_limits};
 use super::{AnalyzeItem, EngineReport, Refusal};
@@ -45,6 +46,18 @@ pub struct TaskProof {
     pub verdict: ProofVerdict,
     /// The certificate wire the checker read, when one was built.
     pub certificate: Option<serde_json::Value>,
+    native_certificate: Option<Box<fsl_replay::ZoneCertificate<OccurrenceKey>>>,
+}
+
+#[cfg(test)]
+impl TaskProof {
+    pub(super) fn without_certificate(verdict: ProofVerdict) -> Self {
+        Self {
+            verdict,
+            certificate: None,
+            native_certificate: None,
+        }
+    }
 }
 
 /// How a task-product proof attempt ended.
@@ -74,12 +87,16 @@ pub struct TaskProductReport {
     /// FSpec FR-331 `task_search` frontier evidence of a bounded stop, without
     /// its `identity`; present only for a stop that retained a frontier.
     pub task_search: Option<serde_json::Value>,
+    pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
+    pub(crate) backend_task_search: Option<fsl_replay::ReferenceOutput>,
+    pub(crate) backend_certificate: Option<fsl_replay::ReferenceOutput>,
     pub(crate) temporal_counterexample:
         Option<Box<fsl_replay::TemporalCounterexample<fsl_replay::TaskProductTransition>>>,
 }
 
 /// Build EN-6's task-product item when `claim` names a release-backed
 /// schedulability claim. `None` means the checked task set has no releases.
+#[implements("FR-940-AC-61")]
 pub(super) fn item<'a>(
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
@@ -161,6 +178,7 @@ pub(super) fn item<'a>(
                 } => TaskProof {
                     verdict: ProofVerdict::Uncertified,
                     certificate: None,
+                    native_certificate: None,
                 },
                 crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
                     &product,
@@ -219,10 +237,62 @@ pub(super) fn item<'a>(
                 .as_ref()
                 .map(|(_, counterexample)| counterexample.clone());
             let temporal_counterexample = reproduced.map(|(temporal, _)| Box::new(temporal));
+            let mut backend_counterexample = None;
+            let mut backend_task_search = None;
+            let mut backend_certificate = None;
+            let output = super::reference_output::with_system_context(&system, cancel, |scope| {
+                backend_counterexample = counterexample
+                    .as_ref()
+                    .map(|wire| {
+                        scope.retain_output(
+                            &serde_json::json!({
+                                "request_index": index.get(),
+                                "backend": crate::zone_check::manifest::BACKEND_ID,
+                                "counterexample": wire,
+                            }),
+                            fsl_replay::ReferenceOutputKind::TaskCounterexample,
+                        )
+                    })
+                    .transpose()?;
+                backend_task_search = task_search
+                    .as_ref()
+                    .map(|wire| {
+                        scope.retain_output(wire, fsl_replay::ReferenceOutputKind::TaskSearch)
+                    })
+                    .transpose()?;
+                if matches!(
+                    proof.verdict,
+                    ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)
+                ) {
+                    if let Some(certificate) = &proof.native_certificate {
+                        let identity = fsl_replay::certificate_identity_wire(&claim, &model)
+                            .map_err(|_| {
+                                fsl_replay::ReferenceOutputError::ZoneWire(
+                                    fsl_replay::ZoneCertificateWireError::Unspelled,
+                                )
+                            })?;
+                        backend_certificate = Some(scope.retain_zone_certificate(
+                            certificate,
+                            identity,
+                            Some(product.source()),
+                        )?);
+                    }
+                }
+                Ok::<_, fsl_replay::ReferenceOutputError>(())
+            });
+            match output {
+                Ok(Some(Ok(()))) | Ok(None) => {}
+                Ok(Some(Err(cause))) | Err(cause) => {
+                    return EngineReport::Refused(Refusal::ReferenceOutput(Box::new(cause)))
+                }
+            }
             EngineReport::TaskProduct(Box::new(TaskProductReport {
                 outcome,
                 counterexample,
                 task_search,
+                backend_counterexample,
+                backend_task_search,
+                backend_certificate,
                 temporal_counterexample,
                 proof: Some(proof),
             }))
@@ -297,16 +367,21 @@ fn task_counterexample(
     let wire = fsl_replay::task_temporal_wire(&counterexample, None, Some(claim)).ok()?;
     // The item is a release-backed schedulability item over an FR-249 task
     // product, so its alphabet is the task alphabet (FR-237 "Document form").
-    let reproduced =
-        fsl_replay::replay_model_trace_document(&wire, fsl_replay::TraceAlphabet::Task, |read| {
-            match read {
-                fsl_replay::ReadCounterexample::Task(payload) => {
-                    readmit_task_counterexample(product, payload)
-                }
-                fsl_replay::ReadCounterexample::Model(_) => Ok(false),
+    let operations = fsl_replay::OperationIdentities::from_identity_texts(
+        product.source().system().operation_identity_texts(),
+    );
+    let reproduced = fsl_replay::replay_model_trace_document(
+        &wire,
+        fsl_replay::TraceAlphabet::Task,
+        &operations,
+        |read| match read {
+            fsl_replay::ReadCounterexample::Task(payload) => {
+                readmit_task_counterexample(product, payload)
             }
-        })
-        .ok()?;
+            fsl_replay::ReadCounterexample::Model(_) => Ok(false),
+        },
+    )
+    .ok()?;
     reproduced.then_some((counterexample, wire))
 }
 
@@ -565,6 +640,7 @@ fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
 /// certificate is then spelled as FR-418 JSON, read back,
 /// and the checker runs on what it read, so `proved` rests on the bytes
 /// emitted and never on the producer's in-memory value.
+#[implements("FR-1051-AC-4")]
 fn prove<'a>(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
@@ -578,6 +654,7 @@ fn prove<'a>(
     let fault = || TaskProof {
         verdict: ProofVerdict::Fault,
         certificate: None,
+        native_certificate: None,
     };
     let limits = certificate_limits(&bounds);
     let budget = Budget::from_settings(&bounds, simulation.meter, cancel);
@@ -594,6 +671,7 @@ fn prove<'a>(
                 verdict: crate::zone_check::stop_cause(cause, cancel)
                     .map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
                 certificate: None,
+                native_certificate: None,
             }
         }
         Err(_) => return fault(),
@@ -607,12 +685,14 @@ fn prove<'a>(
                 return TaskProof {
                     verdict: ProofVerdict::Uncertified,
                     certificate: None,
+                    native_certificate: None,
                 }
             }
             Err(SymbolicStop::Budget(stop)) => {
                 return TaskProof {
                     verdict: stopped(&stop).map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
                     certificate: None,
+                    native_certificate: None,
                 }
             }
             Err(SymbolicStop::Refused(_) | SymbolicStop::Fault(_)) => return fault(),
@@ -627,6 +707,7 @@ fn prove<'a>(
                 return TaskProof {
                     verdict: ProofVerdict::Uncertified,
                     certificate: None,
+                    native_certificate: None,
                 }
             }
             Err(TaskCertificateRefusal::Shape) => return fault(),
@@ -650,9 +731,12 @@ fn prove<'a>(
     let Some((wire, read)) = transported else {
         return fault();
     };
+    let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+        return fault();
+    };
     let verdict = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
-            simulation,
+            subject,
             model,
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             item: fsl_replay::CertifiedItem::Schedulability {
@@ -660,7 +744,6 @@ fn prove<'a>(
             },
         },
         claim,
-        |obligation: &OccurrenceKey| fsl_replay::CertificateItem::Schedulability(obligation),
         &read,
         limits,
         cancel,
@@ -671,5 +754,6 @@ fn prove<'a>(
             Err(_) => ProofVerdict::Fault,
         },
         certificate: Some(wire),
+        native_certificate: Some(Box::new(read)),
     }
 }

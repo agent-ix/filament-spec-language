@@ -81,7 +81,8 @@ fn single_in(
     let request = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = fsl_replay::settle_existential(
@@ -91,6 +92,7 @@ fn single_in(
             limits,
             max_depth: None,
             seed: 0,
+            state_constraint: false,
         },
         &Cancel::new(),
     )
@@ -207,7 +209,8 @@ fn hyper(
     let certificate = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = fsl_replay::settle_hyper_check(
@@ -466,7 +469,8 @@ fn settled(world: &World) -> (HyperOutcome, String) {
     let certificate = ProductClosureRequest {
         package: &world.package,
         clause: ProductClosureClause::Hyper(&world.clause),
-        subjects: &subjects,
+        subjects: &fsl_analyze::analyze::subject_bindings(&subjects),
+        limits: fsl_analyze::analyze::subject_run_limits(&subjects[0].simulation),
         meter: UNLIMITED,
     };
     let record = fsl_replay::settle_hyper_check(
@@ -687,7 +691,8 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
     use fsl_eval::hyper::StepLabel;
     use fsl_eval::simulation::TransitionSystem;
     let mut states = vec![system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("an initial state")];
@@ -1442,7 +1447,8 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
     let seams = world.seams();
     let system = seams.per_trace()[0];
     let initial = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("an initial state");

@@ -8,6 +8,9 @@ use super::*;
 use ix_trace_rs::implements;
 
 mod elapsed_region;
+pub(in crate::probability_certificate) use elapsed_region::long_run::{
+    check as check_general_long_run, replay as replay_general_long_run,
+};
 
 pub(super) use elapsed_region::eligible as symbolic_eligible;
 
@@ -295,6 +298,7 @@ pub(super) fn check_event(
         timed,
         claim,
         binding.as_ref(),
+        None,
         &watch,
         window,
         scale,
@@ -304,6 +308,7 @@ pub(super) fn check_event(
         storage,
         &mut terminals,
         &mut activated,
+        None,
     )?;
     let mut targets = terminals
         .iter()
@@ -424,6 +429,7 @@ fn enumerate(
             timed,
             claim,
             binding.as_ref(),
+            None,
             &watch,
             window,
             scale,
@@ -433,6 +439,7 @@ fn enumerate(
             storage,
             &mut terminals,
             &mut activated,
+            None,
         )?
     };
     Ok((graph, terminals, activated))
@@ -577,6 +584,7 @@ pub(super) fn replay(
         timed: &timed,
         claim,
         binding: reference.as_ref(),
+        activation_binding: None,
         route,
         grid: scale,
         bound: time_units(&query.within, scale).ok_or_else(unsupported)?,

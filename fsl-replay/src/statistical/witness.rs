@@ -60,6 +60,8 @@ pub enum RecordedReading {
 pub enum WitnessReadStop {
     /// The sampler stopped.
     Sample(Box<SampleStop>),
+    /// A semantic family stopped while reading the recomputed claim.
+    FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     /// The bounded event's automaton would exceed its state limit, at the
     /// value it was set to (FR-126 `ResourceExhausted`).
     AutomatonStates {
@@ -167,6 +169,9 @@ pub enum SampledWitnessReplay {
 /// Why a witness is refused before it settles (FR-193 "Replay").
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum SampledWitnessRefusal {
+    /// The original native initial-domain construction failed physically.
+    #[error("{0:?}")]
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The provenance records no test of the witness's index.
     #[error("the provenance records no test {test}")]
     UnknownTest {
@@ -223,16 +228,20 @@ impl SampledWitnessRefusal {
     /// replay, another sampler, a non-Markov step and the automaton limit
     /// each have their own; only an undecided successor, a refused predicate
     /// or another stop of the timed subject is a broken invariant.
-    pub fn catalog_code(&self) -> CatalogCode {
-        match self {
+    pub fn catalog_code(&self) -> Option<CatalogCode> {
+        Some(match self {
+            Self::NativeConstruction(stop) => stop.cause,
             Self::UnknownTest { .. } | Self::UnknownInitial { .. } => INVALID_VALUE,
             Self::Draw(refusal) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Record(refusal)) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Sample(stop)) => stop_code(stop),
+            // This cause can carry a dynamic catalog code and fields. Callers
+            // must preserve the typed stop instead of narrowing it to a code.
+            Self::Read(WitnessReadStop::FamilyIncomplete(_)) => return None,
             Self::Read(WitnessReadStop::AutomatonStates { .. }) => AUTOMATON_STATES,
             Self::Read(WitnessReadStop::PredicateRefused(_)) => BROKEN,
             Self::Read(WitnessReadStop::TimedUnsupported) => UNSUPPORTED,
-        }
+        })
     }
 }
 
@@ -296,9 +305,13 @@ pub fn replay_sampled_witness(
         let timed = replay.timed.ok_or(SampledWitnessRefusal::Read(
             WitnessReadStop::TimedUnsupported,
         ))?;
+        let initial_count = timed
+            .initial()
+            .map_err(SampledWitnessRefusal::NativeConstruction)?
+            .len();
         if usize::try_from(test.initial)
             .ok()
-            .is_none_or(|initial| initial >= timed.initial().len())
+            .is_none_or(|initial| initial >= initial_count)
         {
             return Err(SampledWitnessRefusal::UnknownInitial {
                 test: test.index,
@@ -339,9 +352,13 @@ pub fn replay_sampled_witness(
         }
         return Ok(SampledWitnessReplay::Reproduced);
     }
+    let initials = replay
+        .system
+        .try_initial()
+        .map_err(SampledWitnessRefusal::NativeConstruction)?;
     let start = usize::try_from(test.initial)
         .ok()
-        .and_then(|index| replay.system.initial().into_iter().nth(index))
+        .and_then(|index| initials.into_iter().nth(index))
         .ok_or(SampledWitnessRefusal::UnknownInitial {
             test: test.index,
             initial: test.initial,
@@ -472,7 +489,9 @@ mod tests {
     use super::*;
 
     fn code(stop: SampleStop) -> CatalogCode {
-        SampledWitnessRefusal::Draw(SampledReplayRefusal::Sample(Box::new(stop))).catalog_code()
+        SampledWitnessRefusal::Draw(SampledReplayRefusal::Sample(Box::new(stop)))
+            .catalog_code()
+            .expect("ordinary sample stops have a static catalog code")
     }
 
     /// FR-193 "Replay": each stop of a replay settles under its own code,
@@ -522,12 +541,25 @@ mod tests {
                 SampledReplayRefusal::NotAdmitted { step: 0 }
             )))
             .catalog_code(),
-            INVALID_VALUE
+            Some(INVALID_VALUE)
         );
         assert_eq!(
             SampledWitnessRefusal::Read(WitnessReadStop::AutomatonStates { value: 1 })
                 .catalog_code(),
-            AUTOMATON_STATES
+            Some(AUTOMATON_STATES)
+        );
+        assert_eq!(
+            SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: "unavailable_observation".to_owned(),
+                    cause: "missing-required-valuation".to_owned(),
+                    fields: None,
+                    occurrence_index: Some(2),
+                },
+            ))
+            .catalog_code(),
+            None,
+            "dynamic family causes stay typed instead of narrowing to CatalogCode"
         );
     }
 }

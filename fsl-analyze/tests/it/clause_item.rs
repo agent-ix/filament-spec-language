@@ -17,8 +17,8 @@ use fsl_analyze::analyze::{
 use fsl_eval::simulation::Limits;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, ModelCheckLimit, ModelTraceSettlement, ModelTraceValue,
-    TerminalValue,
+    CounterexampleKind, IncompleteCause, InconclusiveCause, ModelCheckLimit, ModelTraceSettlement,
+    ModelTraceValue, TerminalValue,
 };
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -60,6 +60,48 @@ fn run(world: &World, limits: ClauseLimits) -> fsl_analyze::analyze::AnalyzeReco
     let mut engines = Engines::default();
     engines
         .with(Engine::model_check().expect("EN-1's own manifest is admitted"))
+        .expect("one engine");
+    let mut records = analyze_items(
+        &engines,
+        vec![subject.item(RequestIndex::new(0))],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    );
+    assert_eq!(records.len(), 1);
+    records.remove(0)
+}
+
+/// A source invocation with its caller-owned ledger, matching the package
+/// fixture's retained output context while keeping the two admissions separate.
+fn subject_with_native_budget(world: &World, limits: ClauseLimits) -> ClauseSubject<'_> {
+    let mut input = fsl_analyze::analyze::RunInput::source(&world.package);
+    input.model = input.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(
+            fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        )),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &input,
+        world.binding(&["c"]),
+        AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &world.provision,
+        &key,
+        limits,
+    )
+    .expect("the source holds the clause")
+}
+
+fn run_with_native_budget(
+    world: &World,
+    limits: ClauseLimits,
+) -> fsl_analyze::analyze::AnalyzeRecord {
+    let subject = subject_with_native_budget(world, limits);
+    let mut engines = Engines::default();
+    engines
+        .with(Engine::model_check().expect("EN-1's manifest admits"))
         .expect("one engine");
     let mut records = analyze_items(
         &engines,
@@ -414,6 +456,8 @@ fn a_package_of_two_source_units_replays_from_its_complete_provision() {
         .expect("the multi-unit clause letters");
     let raw = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             subject: raw_subject,
             temporal_clock_selections: &[],
@@ -523,7 +567,7 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseLimits::default());
     assert_eq!(
         source.terminal().expect("a terminal record").value(),
         &TerminalValue::Refuted
@@ -558,7 +602,11 @@ fn a_package_route_refutation_replays_from_the_handoff_as_the_source_refutation(
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
-    .expect("the package route reads every form");
+    .expect("the package route reads every form")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     let clause = &world.package.graph().temporal_clauses()[0];
     let key = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity(),
@@ -635,7 +683,11 @@ fn over_package_route(
         binding.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
-    .expect("the package route reads every form");
+    .expect("the package route reads every form")
+    .with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
     check(
         &input,
         &bytes,
@@ -648,12 +700,11 @@ fn over_package_route(
     );
 }
 
-/// FR-940's package evaluator reads fairness with the source route's exact
-/// record and exit. A capture remains a typed pending fact, never an unknown
-/// clause or a capture fault reached by the engine.
-#[trace("TC-2958", "FR-940-AC-6")]
+/// Package fairness and defined unread captures settle through the public item
+/// route with the source record while consuming the invocation's original ledger.
+#[trace("TC-2958", "FR-940-AC-6", "FR-337-AC-11", "FR-531-AC-69")]
 #[test]
-fn package_fairness_matches_source_and_capture_remains_typed_pending() {
+fn package_fairness_and_capture_items_match_source_with_the_original_budget() {
     let formula = "fair weak M::Counter::inc; eventually holds(c.value = 3)";
     let world = World::new(
         model_world::counter(),
@@ -665,7 +716,7 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let source = run(&world, ClauseLimits::default());
+    let source = run_with_native_budget(&world, ClauseLimits::default());
     let terminal = source.terminal().expect("the source clause settles");
     assert_eq!(terminal.value(), &TerminalValue::Refuted);
     assert_eq!(terminal.value().category().exit_code(), 10);
@@ -701,13 +752,14 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
                 .value()
                 .category()
                 .exit_code(),
-            10
+            10,
+            "{package:?}"
         );
         assert_eq!(format!("{package:?}"), format!("{source:?}"));
     });
 
     {
-        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value >= n)";
+        let formula = "capture n: Int[0, 3] = c.value; always holds(c.value <= 1)";
         let world = World::new(
             model_world::counter(),
             "",
@@ -723,8 +775,26 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
             clause.identity(),
             clause.claim().clone(),
         );
+        let source = run_with_native_budget(&world, ClauseLimits::default());
+        assert_eq!(
+            source
+                .terminal()
+                .expect("the source capture clause settles")
+                .value()
+                .category()
+                .exit_code(),
+            10,
+            "{source:?}",
+        );
         over_package_route(&world, |input, bytes, supply| {
-            let refused = fsl_analyze::analyze::PackageClauseSubject::new(
+            let original = input
+                .input()
+                .reference_budget()
+                .expect("the invocation ledger")
+                .0
+                .clone();
+            let before = original.lock().expect("the original ledger").consumed();
+            let subject = fsl_analyze::analyze::PackageClauseSubject::new(
                 input,
                 bytes,
                 supply,
@@ -733,12 +803,29 @@ fn package_fairness_matches_source_and_capture_remains_typed_pending() {
                 &key,
                 ClauseLimits::default(),
             )
-            .err()
-            .expect("the pending clause is refused");
-            let fsl_analyze::analyze::ClauseItemRefusal::Pending { fact, .. } = refused else {
-                panic!("{formula}: a typed pending refusal, not {refused:?}");
-            };
-            assert_eq!(fact, "capture", "{formula}");
+            .expect("captures are admitted package facts");
+            let mut engines = Engines::default();
+            engines
+                .with(Engine::model_check().expect("EN-1's manifest admits"))
+                .expect("one engine");
+            let mut records = analyze_items(
+                &engines,
+                vec![subject.item(RequestIndex::new(0))],
+                &Cancel::new(),
+                fsl_replay::CertificationPolicy::AdmitAny,
+            );
+            assert_eq!(records.len(), 1);
+            let package = records.remove(0);
+            assert_eq!(format!("{package:?}"), format!("{source:?}"));
+            assert!(
+                original
+                    .lock()
+                    .expect("the original ledger")
+                    .consumed()
+                    .work
+                    > before.work,
+                "the public capture item charges the already consumed invocation ledger"
+            );
         });
     }
 }
@@ -790,18 +877,14 @@ fn a_failed_replay_emission_settles_failed_with_the_package_emission_fault() {
     );
 }
 
-/// FR-621-AC-17: a run whose package has no admitted emission (the emit limit
-/// is reached) cannot write the node ids of an item it settled in the held
-/// form; the run reports the typed cause, never a result with a nested node
-/// id and never an untyped fault.
-#[trace("TC-3154", "FR-621-AC-17")]
+/// A missing emission changes only an item whose ids need its graph.
+#[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-30")]
 #[test]
 fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     use fsl_analyze::analyze::document::{
-        settle_run, AnalyzeDocumentError, AnalyzeRun, HeldIdentityError, ResolvedClaim,
-        ResolvedItem, SubjectSelection,
+        settle_run, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
     };
-    use fsl_analyze::analyze::{ClaimItem, GraphUnavailable, ItemOptions};
+    use fsl_analyze::analyze::{ClaimItem, ItemOptions};
     use fsl_route::request::ExtentClassification;
     use fsl_semantics::check::Capability;
 
@@ -825,44 +908,60 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
     };
     let binding = world.binding(&["c"]);
     let subject = SubjectSelection::default_over(binding.snapshots);
-    let run = |limits: fsl_analyze::analyze::AnalyzeLimits| {
+    let run = |limits: fsl_analyze::analyze::AnalyzeLimits, graph_free_only: bool| {
+        let mut items = vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
+            item: ClaimItem {
+                request_index: RequestIndex::new(0),
+                claim: claim.clone(),
+                kind: Capability::TemporalSatisfaction,
+                extent: ExtentClassification::Bounded,
+                backend: None,
+                candidates: set.candidates().to_vec(),
+                options: ItemOptions {
+                    required: true,
+                    ..ItemOptions::default()
+                },
+                form: None,
+            },
+            claim_name: "Bounded".to_owned(),
+            candidates: candidates.clone(),
+            subject: subject.clone(),
+            unrouted: false,
+        }))];
+        if graph_free_only {
+            items.clear();
+        }
+        items.push(ResolvedItem::Settled {
+            claim_name: Some("Missing".to_owned()),
+            record: Box::new(fsl_replay::TerminalRecord::disposition_invalid_request(
+                RequestIndex::new(items.len()),
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "invalid_capability",
+                    "unknown-claim",
+                ),
+                serde_json::Map::from_iter([("name".to_owned(), json!("Missing"))]),
+            )),
+        });
         settle_run(
             AnalyzeRun {
                 selections: &[],
                 package: &world.package,
                 binding: world.binding(&["c"]),
                 provision: world.provision.clone(),
-                items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-                    item: ClaimItem {
-                        request_index: RequestIndex::new(0),
-                        claim: claim.clone(),
-                        kind: Capability::TemporalSatisfaction,
-                        extent: ExtentClassification::Bounded,
-                        backend: None,
-                        candidates: set.candidates().to_vec(),
-                        options: ItemOptions {
-                            required: true,
-                            ..ItemOptions::default()
-                        },
-                        form: None,
-                    },
-                    claim_name: "Bounded".to_owned(),
-                    candidates: candidates.clone(),
-                    subject: subject.clone(),
-                    unrouted: false,
-                }))],
+                items,
                 engines: &engines,
                 limits,
                 certification: Default::default(),
+                invocation: None,
             },
             &crate::analyze_cli_support::Fr290,
             &Cancel::new(),
         )
     };
-    let settled = run(fsl_analyze::analyze::AnalyzeLimits::published(
+    let published = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    ))
-    .expect("a settled run");
+    );
+    let settled = run(published, false).expect("a settled run");
     crate::analyze_cli_support::assert_no_nested_node_ids(&settled.document);
     let limited = fsl_analyze::analyze::AnalyzeLimits {
         emit: fsl_package::EmitLimits::new(1),
@@ -870,26 +969,157 @@ fn a_package_over_the_emit_limit_reports_the_typed_cause_not_a_nested_id() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         )
     };
-    match run(limited) {
-        Err(AnalyzeDocumentError::Identity(HeldIdentityError::NoGraph(
-            GraphUnavailable::EmitRefused(refusal),
-        ))) => {
-            // The emitter's own typed code and the limit kind's cause, never
-            // the `insufficient-next-charge` default.
-            assert_eq!(refusal.code(), fsl_foundation::Code::StageLimitExceeded);
-            assert!(
-                refusal
-                    .cause()
-                    .is_some_and(|cause| cause.ends_with("-exceeded")),
-                "{refusal:?}"
-            );
-        }
-        Err(AnalyzeDocumentError::Refused(_)) => {}
-        other => panic!(
-            "the typed cause is reported: {:?}",
-            other.map(|run| run.document)
+    assert_eq!(
+        run(limited, true).expect("graph-free limited run").document,
+        run(published, true)
+            .expect("graph-free published run")
+            .document
+    );
+    let limited = run(limited, false).expect("graph failure is local to its item");
+    let item = &limited.document["items"][0];
+    assert_eq!(item["claim_name"], "Bounded", "{item}");
+    assert_eq!(item["record"]["result"], "incomplete", "{item}");
+    assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"]["code"], "stage_limit_exceeded",
+        "{item}"
+    );
+    assert!(
+        item["record"]["diagnostic"]["cause"]
+            .as_str()
+            .is_some_and(|cause| cause.ends_with("-exceeded")),
+        "{item}"
+    );
+    assert_eq!(limited.document["items"][1], settled.document["items"][1]);
+    assert_eq!(limited.document["last_stage"], "S6b");
+    assert_eq!(
+        limited.document["aggregate"]["gaps"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(limited.records[0].value().category(), Category::Incomplete);
+    assert_eq!(
+        limited.exit_code, 20,
+        "the sibling's refusal contributes its severity"
+    );
+    crate::analyze_cli_support::assert_no_nested_node_ids(&limited.document);
+    fsl_replay::read_outcome_document(&limited.to_bytes().expect("outcome bytes"))
+        .expect("item-local graph stops retain the strict outcome shape");
+}
+
+#[trace("TC-3154", "FR-621-AC-31")]
+#[trace("FR-640-AC-3")]
+#[test]
+fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
+    use crate::analyze_cli_support::{analyze, bounded, counter_request, Workspace};
+
+    let ws = Workspace::new("item-local-temporal-selection");
+    let body = format!(
+        "{}\nrecord Sample {{ ok: Boolean; }}\n\
+        temporal Unused using ep over (s: Sample) clock \"events\" on origin {{\n\
+            always[0, 1] holds(s.ok)\n}}\n",
+        bounded()
+    );
+    let path = counter_request(
+        &ws,
+        &body,
+        json!([{"claim": "Bounded"}, {"claim": "Missing"},
+            {"claim": "Unused", "kind": "temporal-satisfaction"}]),
+    );
+    let unit = std::fs::read_to_string(ws.path("program.fsl")).expect("source");
+    ws.write("program.fsl", unit.replace(
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";",
+        "profile t0 = \"filament.temporal.infinite-trace/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";",
+    ).as_bytes());
+    let without = analyze(&path);
+    let mut request: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("request JSON");
+    request["request"]["clocks"] =
+        json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
+    let with = analyze(&ws.write("selected.json", request.to_string().as_bytes()));
+    for (name, clocks, cause) in [
+        (
+            "wrong-kind",
+            json!({"events": {"kind": "timestamped_event", "timestamp_unit": "ms"}}),
+            "clock-kind-mismatch",
         ),
+        (
+            "unused",
+            json!({"events": {"kind": "event_position", "sequence_authority": "events"},
+            "spare": {"kind": "event_position", "sequence_authority": "spare"}}),
+            "unused-clock-selection",
+        ),
+    ] {
+        let mut invalid = request.clone();
+        invalid["request"]["clocks"] = clocks;
+        let invalid = analyze(&ws.write(&format!("{name}.json"), invalid.to_string().as_bytes()));
+        assert_eq!(
+            invalid.document()["items"],
+            json!([]),
+            "{}",
+            invalid.document()
+        );
+        assert_eq!(
+            invalid.document()["diagnostics"][0]["cause"],
+            cause,
+            "{}",
+            invalid.document()
+        );
     }
+    let compile = json!({"format": "native-compile/1", "request": {
+        "models": request["request"]["models"], "program": request["request"]["program"]}});
+    let compile = fsl_command::command::compile(
+        &ws.write("compile-missing.json", compile.to_string().as_bytes()),
+    )
+    .expect_err("ordinary compile still requires the configured clock");
+    assert_eq!(
+        compile.value().expect("refusal")["details"]["cause"],
+        "missing-clock-selection"
+    );
+    assert_eq!(
+        with.item(0)["record"]["result"],
+        "proved",
+        "{}",
+        with.document()
+    );
+    assert_eq!(without.item(0), with.item(0), "{}", without.document());
+    assert_eq!(without.item(1), with.item(1));
+    let unavailable = without.item(2);
+    assert_eq!(unavailable["request_index"], 2);
+    assert_eq!(unavailable["claim_name"], "Unused");
+    assert_eq!(
+        unavailable["record"]["diagnostic"]["code"], "missing_declaration",
+        "{unavailable}"
+    );
+    assert_eq!(
+        unavailable["record"]["diagnostic"]["cause"], "missing-selection",
+        "{unavailable}"
+    );
+    let reason = unavailable["record"]["diagnostic"]["detail"]["reason"]
+        .as_str()
+        .expect("the original refusal message");
+    assert!(
+        reason.contains("Unused") && reason.contains("bytes"),
+        "{reason}"
+    );
+    assert!(!reason.contains("RawSourceRef"), "{reason}");
+    assert_eq!(without.document()["category"], "refusal");
+    assert_eq!(
+        without.exit, 20,
+        "the missing declarations contribute refusal"
+    );
+    assert_eq!(with.document()["category"], "internal-failure");
+    assert_eq!(
+        with.exit, 30,
+        "FR-285 maps the configured sibling's existing internal failure to 30"
+    );
+    crate::analyze_cli_support::assert_no_nested_node_ids(&without.document());
+    fsl_replay::read_outcome_document(
+        &serde_json::to_vec(&without.document()).expect("outcome bytes"),
+    )
+    .expect("mixed available and unavailable declarations retain the strict outcome shape");
 }
 
 /// FR-128-AC-15: over the Counter world, the closure lasso at the initial state
@@ -945,7 +1175,10 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
         },
     )
     .expect("the subject admits");
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let entry = fsl_eval::simulation::StateKey::from_canonical_bytes(
         system
             .state_key(
@@ -980,7 +1213,7 @@ fn a_closure_lasso_replays_alike_on_the_source_and_the_package_routes() {
     };
 
     let source = |selected: bool| {
-        subject(&world, ClauseLimits::default())
+        subject_with_native_budget(&world, ClauseLimits::default())
             .configured(temporal(selected))
             .replay_counterexample(&payload)
     };
@@ -1070,7 +1303,8 @@ fn closure_round_trip(formula: &str, stem: usize) {
         .remove(0)
     }
 
-    let source_subject = subject(&world, ClauseLimits::default()).configured(temporal());
+    let source_subject =
+        subject_with_native_budget(&world, ClauseLimits::default()).configured(temporal());
     let source = settle(source_subject.item(RequestIndex::new(0)));
     assert_eq!(
         source.terminal().expect("a terminal record").value(),
@@ -1095,9 +1329,16 @@ fn closure_round_trip(formula: &str, stem: usize) {
     let wire = fsl_replay::temporal_wire(&unbound, None, None).expect("the lasso is spelled");
     assert_eq!(wire["loop"][0]["transition"]["type"], "closure-stutter");
     assert_eq!(wire["loop"].as_array().map(Vec::len), Some(1));
-    let mut read = fsl_replay::read_temporal_counterexample::<
+    // The checked package's operations are the ones the lasso names.
+    let operations = fsl_replay::OperationIdentities::from_identity_texts(
+        unbound
+            .prefix
+            .iter()
+            .map(|step| step.transition.operation()),
+    );
+    let mut read = fsl_replay::read_temporal_counterexample_in::<
         filament_semantic_value::model_transition::ModelTransition,
-    >(&wire)
+    >(&wire, &operations)
     .expect("the auditor's reader reads the written lasso");
     assert_eq!(
         read, unbound,
@@ -1168,4 +1409,126 @@ fn a_closure_violation_after_a_real_step_settles_refuted_through_its_replayed_la
         "always (holds(c.value = 1) implies eventually holds(c.value = 3))",
         1,
     );
+}
+
+/// The replay of the clause's counterexample, under `work` as the run's
+/// `i2.work_units`.
+fn replay_under_work(
+    world: &World,
+    cx: &fsl_replay::TemporalCounterexample,
+    work: u64,
+) -> Result<fsl_replay::ModelTraceReplayResult, fsl_replay::ReplayRefusal> {
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    limits.read.work = work;
+    let node = &world.package.graph().temporal_clauses()[0];
+    let key = OccurrenceKey::new(node.identity(), node.claim().clone());
+    ClauseSubject::new(
+        &fsl_analyze::analyze::RunInput::source(&world.package),
+        world.binding(&["c"]),
+        limits,
+        &world.provision,
+        &key,
+        ClauseLimits::default(),
+    )
+    .expect("the package holds the clause")
+    .replay_counterexample(cx)
+}
+
+/// FR-255-AC-57 and FR-255-AC-58: the caller's `i2.work_units` reaches the replay re-read. At
+/// a bound below what the re-read charges it refuses, naming `i2.work_units`
+/// with the bound and the attempted count (the published default of 1000000
+/// would have admitted it); at a raised bound the counterexample replays.
+#[trace("FR-255-AC-57", "FR-255-AC-58")]
+#[test]
+fn the_callers_i2_work_units_bounds_the_replay_re_read_and_a_refusal_names_it() {
+    let world = world();
+    let record = run(&world, ClauseLimits::default());
+    let cx = record
+        .model_check
+        .as_ref()
+        .and_then(|model| model.counterexample.clone())
+        .expect("the run refutes the clause");
+
+    let refusal = replay_under_work(&world, &cx, 1000).expect_err("1000 units cannot re-read");
+    let InconclusiveCause::ReplayRefusedAtLimit { code, limit } =
+        fsl_replay::InconclusiveCause::from_replay_refusal(&refusal)
+    else {
+        panic!("a limit refusal names its limit: {refusal:?}");
+    };
+    assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
+    assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
+    assert_eq!(limit.configured_bound(), 1000);
+    assert!(limit.actual() > 1000, "attempted {}", limit.actual());
+    let rendered = limit
+        .render(fsl_foundation::diagnostic::RequestKind::Replay)
+        .to_string();
+    assert!(rendered.contains("i2.work_units"), "{rendered}");
+
+    let replay = replay_under_work(&world, &cx, 5_000_000).expect("a raised bound replays");
+    assert!(
+        matches!(replay.settlement, ModelTraceSettlement::Reproduced { .. }),
+        "{:?}",
+        replay.settlement
+    );
+}
+
+/// FR-255-AC-57: every replay request the analysis builds carries the run's
+/// `i2.*` bounds through the one helper, and no setting native replay
+/// refuses (FR-255-AC-52).
+#[trace("FR-255-AC-57")]
+#[test]
+fn the_replay_stage_limits_are_the_runs_i2_bounds_and_nothing_else() {
+    use fsl_foundation::SettingLimits;
+    let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let mut expected = std::collections::BTreeMap::new();
+    for (offset, (setting, _)) in limits.read.bounds().into_iter().enumerate() {
+        let bound = 7 + offset as u64;
+        assert!(limits.read.set_bound(setting, bound));
+        expected.insert(setting.name().to_owned(), bound);
+    }
+    let carried = limits.replay_stage_limits();
+    assert_eq!(carried, expected);
+    assert!(carried.keys().all(|name| name.starts_with("i2.")));
+    assert_eq!(carried.len(), 8);
+    // The request decodes every entry: none is refused as unknown.
+    let decoded = carried
+        .iter()
+        .try_fold(
+            fsl_replay::StageLimits::default(),
+            |limits, (name, bound)| limits.with_named(name, *bound),
+        )
+        .expect("replay carries every i2 setting");
+    assert_eq!(
+        decoded.bound(fsl_foundation::Setting::I2WorkUnits),
+        carried.get("i2.work_units").copied()
+    );
+}
+
+/// FR-255-AC-57 at every site that builds a replay request: each
+/// `stage_limits` member of a replay request in these files is built by
+/// `replay_stage_limits()` of the run's limits, never an empty or default
+/// literal. The count of sites is not pinned. The state-graph and hyper-route
+/// sites need a whole model-check run to reach, so this guards them (and the
+/// shape-based clause site) against reverting to an empty map.
+#[trace("FR-255-AC-57")]
+#[test]
+fn every_replay_request_site_carries_the_runs_stage_limits() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/analyze");
+    let mut sites = 0;
+    for file in ["clause_item.rs", "state_graph_item.rs", "hyper_route.rs"] {
+        let source = std::fs::read_to_string(root.join(file)).expect("the site source");
+        for line in source.lines() {
+            let line = line.trim();
+            let Some(value) = line.strip_prefix("stage_limits:") else {
+                continue;
+            };
+            sites += 1;
+            let value = value.trim().trim_end_matches(',');
+            assert!(
+                value.ends_with(".replay_stage_limits()"),
+                "{file}: a replay request's stage_limits is `{value}`, not the run's replay_stage_limits()"
+            );
+        }
+    }
+    assert!(sites > 0, "the scan found no replay request site");
 }

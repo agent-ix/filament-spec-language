@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The single caller-owned allowance of one consuming-use emission.
+
+use filament_contract_model::{
+    CheckedNodeId, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+};
+use filament_exact::Cancel;
+use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
+use ix_trace_rs::implements;
+
+use super::use_locations::UseProducerBudget;
+use super::{EmitLimits, EmitRefusal};
+
+pub(super) struct UseEmissionBudget<'a> {
+    ledger: NativeJoinBudget,
+    cancel: &'a Cancel,
+    first_denial: Option<SourceUseLocus>,
+}
+
+impl<'a> UseEmissionBudget<'a> {
+    /// Admit the original known-size metadata container and slots before allocation.
+    #[implements("FR-531-AC-68")]
+    pub(super) fn metadata_items(
+        &mut self,
+        count: usize,
+        locus: SourceUseLocus,
+    ) -> Result<(), EmitRefusal> {
+        self.poll()?;
+        crate::native_row::items(&mut self.ledger, native_locus(locus), count)
+            .map_err(|error| self.denied(error, locus))?;
+        self.poll()
+    }
+
+    #[implements("FR-531-AC-68")]
+    pub(super) fn new(limits: EmitLimits, cancel: &'a Cancel) -> Self {
+        Self {
+            ledger: NativeJoinBudget::new(
+                limits.use_location_work_units,
+                limits.use_location_storage,
+            ),
+            cancel,
+            first_denial: None,
+        }
+    }
+
+    #[implements("FR-531-AC-68")]
+
+    pub(super) fn consumed(&self) -> (u64, u64) {
+        let consumed = self.ledger.consumed();
+        (consumed.work, consumed.storage)
+    }
+
+    /// Prepay inspection of retained output rows before ordinal mutation.
+    #[implements("FR-531-AC-68")]
+    pub(super) fn inspect_use_rows(
+        &mut self,
+        data: &filament_contract_model::CheckedTermDataV2,
+    ) -> Result<(), EmitRefusal> {
+        for index in 0..data.use_locations.as_ref().map_or(0, Vec::len) {
+            self.charge(
+                NativeJoinChargeKind::Work,
+                1,
+                SourceUseLocus::OutputRow(index),
+            )?;
+        }
+        Ok(())
+    }
+
+    #[implements("FR-531-AC-68")]
+    pub(super) fn copy_term_data(
+        &mut self,
+        data: &filament_contract_model::CheckedTermDataV2,
+    ) -> Result<filament_contract_model::CheckedTermDataV2, EmitRefusal> {
+        let use_locations = data
+            .use_locations
+            .as_deref()
+            .map(|rows| self.copy_use_rows(rows))
+            .transpose()?;
+        Ok(filament_contract_model::CheckedTermDataV2 {
+            equality_decisions: data.equality_decisions.clone(),
+            protocol_locations: data.protocol_locations.clone(),
+            dispatch_tables: data.dispatch_tables.clone(),
+            probabilistic_claims: data.probabilistic_claims.clone(),
+            body_locations: data.body_locations.clone(),
+            use_locations,
+        })
+    }
+
+    #[implements("FR-531-AC-68")]
+
+    pub(super) fn copy_use_rows(
+        &mut self,
+        rows: &[filament_contract_model::CheckedUseSemanticLocation],
+    ) -> Result<Vec<filament_contract_model::CheckedUseSemanticLocation>, EmitRefusal> {
+        let locus = SourceUseLocus::Root(0);
+        crate::native_row::items(&mut self.ledger, native_locus(locus), rows.len())
+            .map_err(|error| self.denied(error, locus))?;
+        let mut copied = Vec::new();
+        let requested = (rows.len() as u128)
+            .checked_mul(
+                std::mem::size_of::<filament_contract_model::CheckedUseSemanticLocation>() as u128,
+            )
+            .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+        copied
+            .try_reserve_exact(rows.len())
+            .map_err(|_| EmitRefusal::UseLocationAllocation { requested, locus })?;
+        for (index, row) in rows.iter().enumerate() {
+            let locus = SourceUseLocus::OutputRow(index);
+            self.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            self.node_copy(&row.root.declaration, locus)?;
+            self.node_copy(&row.application, locus)?;
+            self.text_copy(&row.region.source.authority, locus)?;
+            self.text_copy(&row.region.source.identity, locus)?;
+            crate::native_row::items(
+                &mut self.ledger,
+                native_locus(locus),
+                row.location.down.len(),
+            )
+            .map_err(|error| self.denied(error, locus))?;
+            let mut down = Vec::new();
+            let requested = (row.location.down.len() as u128)
+                .checked_mul(
+                    std::mem::size_of::<filament_contract_model::CheckedKeyOrdinal>() as u128,
+                )
+                .ok_or(EmitRefusal::UseLocationSizeOverflow { locus })?;
+            down.try_reserve_exact(row.location.down.len())
+                .map_err(|_| EmitRefusal::UseLocationAllocation { requested, locus })?;
+            for step in &row.location.down {
+                self.charge(NativeJoinChargeKind::Work, 1, locus)?;
+                if let filament_contract_model::CheckedKeyOrdinal::BeyondSafe(text) = step {
+                    self.text_copy(text, locus)?;
+                }
+                down.push(step.clone());
+            }
+            copied.push(filament_contract_model::CheckedUseSemanticLocation {
+                root: row.root.clone(),
+                visit: row.visit,
+                application: row.application.clone(),
+                occurrence: row.occurrence.clone(),
+                term_ordinal: row.term_ordinal,
+                region: row.region.clone(),
+                location: filament_contract_model::CheckedUseLocation {
+                    up: row.location.up,
+                    down,
+                },
+            });
+        }
+        self.poll()?;
+        Ok(copied)
+    }
+
+    #[implements("FR-531-AC-68")]
+
+    fn poll(&self) -> Result<(), EmitRefusal> {
+        self.cancel.poll();
+        match self.cancel.tripped() {
+            Some(cause) => Err(EmitRefusal::Cancelled { cause }),
+            None => Ok(()),
+        }
+    }
+
+    #[implements("FR-531-AC-68")]
+
+    fn denied(&mut self, native: crate::NativeRowError, locus: SourceUseLocus) -> EmitRefusal {
+        let Some(denied) = native.denied() else {
+            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+        };
+        let Some(original_locus) = native.locus() else {
+            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+        };
+        if original_locus.source != NativeJoinLocusSource::AuthorityRow {
+            return EmitRefusal::UseLocationInvariant { locus: Some(locus) };
+        }
+        let locus = *self.first_denial.get_or_insert(locus);
+        let consumed = self.ledger.consumed();
+        let (setting, bound, before) = match denied.kind {
+            NativeJoinChargeKind::Work => (
+                fsl_foundation::Setting::EmitUseLocationWorkUnits,
+                self.ledger.work_limit(),
+                consumed.work,
+            ),
+            NativeJoinChargeKind::Storage => (
+                fsl_foundation::Setting::EmitUseLocationStorage,
+                self.ledger.storage_limit(),
+                consumed.storage,
+            ),
+        };
+        let Some(actual) = u128::from(before).checked_add(denied.amount) else {
+            return EmitRefusal::UseLocationSizeOverflow { locus };
+        };
+        EmitRefusal::UseLocationLimit {
+            limit: fsl_foundation::diagnostic::LimitExceeded::new(setting, bound, actual),
+            locus,
+            native_amount: denied.amount,
+            native_form: original_locus.form,
+        }
+    }
+}
+
+#[implements("FR-531-AC-68")]
+
+fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::AuthorityRow,
+        form: match locus {
+            SourceUseLocus::Root(_) => "use_locations.root",
+            SourceUseLocus::Edge(_) => "use_locations.edge",
+            SourceUseLocus::Record(_) => "use_locations.record",
+            SourceUseLocus::SourceMap(_) => "use_locations.source_map",
+            SourceUseLocus::OutputRow(_) => "use_locations.output_row",
+            SourceUseLocus::CanonicalNode(_) => "use_locations.canonical_node",
+        },
+    }
+}
+
+impl SourceUseBudget for UseEmissionBudget<'_> {
+    type Error = EmitRefusal;
+
+    #[implements("FR-531-AC-68")]
+
+    fn charge(
+        &mut self,
+        kind: NativeJoinChargeKind,
+        amount: u128,
+        locus: SourceUseLocus,
+    ) -> Result<(), Self::Error> {
+        self.poll()?;
+        self.ledger
+            .accounted_charge(kind, amount, native_locus(locus))
+            .map_err(|denied| {
+                self.denied(
+                    crate::NativeRowError::exhausted(denied, &self.ledger),
+                    locus,
+                )
+            })?;
+        self.poll()
+    }
+}
+
+impl UseProducerBudget for UseEmissionBudget<'_> {
+    #[implements("FR-531-AC-68")]
+
+    fn node_copy(
+        &mut self,
+        node: &CheckedNodeId,
+        locus: SourceUseLocus,
+    ) -> Result<(), EmitRefusal> {
+        self.poll()?;
+        crate::native_row::node(&mut self.ledger, native_locus(locus), node)
+            .map_err(|error| self.denied(error, locus))?;
+        self.poll()
+    }
+
+    #[implements("FR-531-AC-68")]
+
+    fn text_copy(&mut self, text: &str, locus: SourceUseLocus) -> Result<(), EmitRefusal> {
+        self.poll()?;
+        crate::native_row::text(&mut self.ledger, native_locus(locus), text)
+            .map_err(|error| self.denied(error, locus))?;
+        self.poll()
+    }
+}
+
+#[implements("FR-531-AC-68")]
+
+pub(super) fn source_use_refusal(error: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
+    match error {
+        SourceUseRefusal::Budget(error) => error,
+        SourceUseRefusal::MissingRoot => EmitRefusal::UseLocationInvariant { locus: None },
+        SourceUseRefusal::Inconsistent(locus) => {
+            EmitRefusal::UseLocationInvariant { locus: Some(locus) }
+        }
+        SourceUseRefusal::Allocation { requested, locus } => {
+            EmitRefusal::UseLocationAllocation { requested, locus }
+        }
+        SourceUseRefusal::EntryAllocation {
+            additional,
+            source,
+            locus,
+        } => EmitRefusal::UseLocationEntryAllocation {
+            additional,
+            source,
+            locus,
+        },
+        SourceUseRefusal::SizeOverflow(locus) => EmitRefusal::UseLocationSizeOverflow { locus },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-531-AC-68")]
+    #[test]
+    fn consuming_producer_preserves_original_cancellation_and_cumulative_spend() {
+        let cancel = Cancel::new();
+        let mut budget = UseEmissionBudget::new(
+            EmitLimits::fixture().with_use_location_limits(5, 5),
+            &cancel,
+        );
+        let locus = SourceUseLocus::Edge(3);
+        budget.charge(NativeJoinChargeKind::Work, 3, locus).unwrap();
+        let refusal = budget
+            .charge(NativeJoinChargeKind::Work, 3, locus)
+            .unwrap_err();
+        let (native, native_locus) = refusal.native_use_charge().unwrap();
+        let EmitRefusal::UseLocationLimit {
+            limit,
+            locus: actual,
+            ..
+        } = refusal
+        else {
+            panic!("original typed limit");
+        };
+        assert_eq!(actual, locus);
+        assert_eq!(limit.configured_bound(), 5);
+        assert_eq!(limit.actual(), 6);
+        assert_eq!(native.amount, 3);
+        assert_eq!(native_locus, super::native_locus(locus));
+        assert_eq!(budget.consumed(), (3, 0));
+        let repeated = budget
+            .charge(NativeJoinChargeKind::Storage, 1, SourceUseLocus::Root(9))
+            .unwrap_err();
+        assert_eq!(repeated.native_use_charge(), Some((native, native_locus)));
+        assert!(
+            matches!(&repeated, EmitRefusal::UseLocationLimit { locus: actual, .. } if *actual == locus)
+        );
+        let repeated_limit = repeated.limit().unwrap();
+        assert_eq!(repeated_limit.setting(), limit.setting());
+        assert_eq!(repeated_limit.configured_bound(), limit.configured_bound());
+        assert_eq!(repeated_limit.actual(), limit.actual());
+        assert_eq!(budget.consumed(), (3, 0));
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert!(matches!(
+            budget.charge(NativeJoinChargeKind::Storage, 1, locus),
+            Err(EmitRefusal::Cancelled {
+                cause: filament_exact::CancelCause::Deadline
+            })
+        ));
+        assert_eq!(budget.consumed(), (3, 0));
+        let mut fresh = UseEmissionBudget::new(EmitLimits::fixture(), &cancel);
+        assert!(matches!(
+            fresh.charge(NativeJoinChargeKind::Work, 1, locus),
+            Err(EmitRefusal::Cancelled {
+                cause: filament_exact::CancelCause::Deadline
+            })
+        ));
+        assert_eq!(fresh.consumed(), (0, 0));
+    }
+}

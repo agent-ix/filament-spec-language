@@ -1018,3 +1018,82 @@ fn a_synthesis_run_refuses_the_requests_clocks() {
     assert_eq!(found["code"], "invalid-request", "{found}");
     names(&found["message"], "reads no clocks selection");
 }
+
+/// FR-255-AC-53: a value synthesis given an observation setting is refused
+/// naming it before package admission: the same run also given `i2.nodes=1`,
+/// which alone fails the package admission, is refused naming the observation
+/// setting and not the admission failure.
+#[test]
+#[trace("FR-255-AC-53")]
+fn a_value_synthesis_refuses_an_observation_override_before_admission() {
+    let unit = pick("Pick = 7", "");
+    let members = || json!({"synthesis": {"declaration": "Pick"}});
+    let admission = std::collections::BTreeMap::from([(Setting::I2Nodes, 1)]);
+    let (_, control) = run_overridden(
+        &unit,
+        false,
+        members(),
+        &RequestOverrides {
+            limits: Some(&admission),
+            ..Default::default()
+        },
+    );
+    names(&control, "package admission failed");
+    let both = std::collections::BTreeMap::from([
+        (Setting::I2Nodes, 1),
+        (Setting::ObservationInputBytes, 1_048_576),
+    ]);
+    let (exit, found) = run_overridden(
+        &unit,
+        false,
+        members(),
+        &RequestOverrides {
+            limits: Some(&both),
+            ..Default::default()
+        },
+    );
+    assert_eq!(exit, 20, "{found}");
+    assert_eq!(found["code"], "invalid-request", "{found}");
+    names(&found["message"], "observation.input_bytes override");
+}
+
+/// FR-255-AC-54: two synthesis claim bodies that each fit under `s3.nodes`
+/// but together exceed it are refused naming `s3.nodes`, as one body over the
+/// bound is; the bound is the package's, not each body's.
+#[test]
+#[trace("FR-255-AC-54", "FR-255-AC-56")]
+fn synthesis_claim_bodies_share_the_packages_s3_nodes_bound() {
+    let one = pick("Pick = 7", "");
+    let two = format!(
+        "{one}synthesis Pick2 using v grammar Digit domain Digit satisfies {{ Pick2 = 7 }};\n"
+    );
+    let run_at = |unit: &str, nodes: u64| {
+        let limits = std::collections::BTreeMap::from([(Setting::S3Nodes, nodes)]);
+        run_overridden(
+            unit,
+            false,
+            json!({"synthesis": {"declaration": "Pick"}}),
+            &RequestOverrides {
+                limits: Some(&limits),
+                ..Default::default()
+            },
+        )
+    };
+    let refused = |found: &Value| found["code"] == "stage_limit_exceeded";
+    let fits = |unit: &str, nodes: u64| !refused(&run_at(unit, nodes).1);
+    let single = (1..=64)
+        .find(|nodes| fits(&one, *nodes))
+        .expect("one body fits at some bound");
+    assert!(single > 1 && !fits(&one, single - 1));
+    // Each body fits at `single`; together they do not.
+    let (exit, found) = run_at(&two, single);
+    assert_eq!(exit, 22, "{found}");
+    assert_eq!(found["code"], "stage_limit_exceeded", "{found}");
+    names(&found, "s3.nodes");
+    let together = (single..=128)
+        .find(|nodes| fits(&two, *nodes))
+        .expect("both bodies fit at some bound");
+    assert!(together > single, "{together} > {single}");
+    let (_, found) = run_at(&two, together - 1);
+    assert_eq!(found["code"], "stage_limit_exceeded", "{found}");
+}

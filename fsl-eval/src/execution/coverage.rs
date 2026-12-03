@@ -70,14 +70,13 @@ pub fn first_outside_body(
     }
     let mut pending = vec![body];
     while let Some(node) = pending.pop() {
-        let children = node.children();
-        if let Some(construct) = outside_node(graph, node, &children, coverage)? {
+        if let Some(construct) = outside_node(graph, node, coverage)? {
             return Ok(Some(OutsideCoverage {
                 construct,
                 location: node.location().clone(),
             }));
         }
-        pending.extend(children.into_iter().rev());
+        pending.extend(node.children_iter().rev());
     }
     Ok(None)
 }
@@ -146,7 +145,7 @@ pub fn entry_within_coverage(
                 pending.push(function.body);
             }
         }
-        pending.extend(node.children());
+        pending.extend(node.children_iter());
     }
     Ok(true)
 }
@@ -177,12 +176,7 @@ impl BackendCoverage {
     /// Whether the checked type is in the declared type set.
     #[must_use]
     pub fn lists_type(&self, graph: &CheckedGraph, value_type: &ValueType) -> bool {
-        lists_type_inner(
-            graph,
-            &self.value_types,
-            value_type,
-            &mut std::collections::BTreeSet::new(),
-        )
+        lists_type_inner(graph, &self.value_types, value_type)
     }
 
     /// Whether this typed operation is listed.
@@ -192,40 +186,42 @@ impl BackendCoverage {
     }
 }
 
+/// Whether `value_type` and every type it reaches through collection
+/// elements and composite members is listed. The answer is a conjunction
+/// over the reachable types, so they are checked from a pending list in any
+/// order; each composite declaration is expanded once.
 fn lists_type_inner(
     graph: &CheckedGraph,
     coverage: &std::collections::BTreeSet<CoverageValueType>,
     value_type: &ValueType,
-    visited: &mut std::collections::BTreeSet<filament_exact::NodeKey>,
 ) -> bool {
-    if !coverage.contains(&coverage_type(graph, value_type)) {
-        return false;
-    }
-    match value_type {
-        ValueType::Collection(collection) => {
-            lists_type_inner(graph, coverage, collection.element(), visited)
+    let mut visited = std::collections::BTreeSet::<filament_exact::NodeKey>::new();
+    let mut pending = vec![value_type];
+    while let Some(value_type) = pending.pop() {
+        if !coverage.contains(&coverage_type(graph, value_type)) {
+            return false;
         }
-        ValueType::Composite(key) => {
-            if !visited.insert(key.clone()) {
-                return true;
+        match value_type {
+            ValueType::Collection(collection) => pending.push(collection.element()),
+            ValueType::Composite(key) => {
+                if !visited.insert(key.clone()) {
+                    continue;
+                }
+                let Some(declaration) = graph.scope().types().composite(key.clone()) else {
+                    return false;
+                };
+                match declaration.shape() {
+                    CompositeShape::Record(fields) => {
+                        pending.extend(fields.iter().map(|field| field.value_type()));
+                    }
+                    CompositeShape::Tuple(elements) => pending.extend(elements.iter()),
+                    CompositeShape::Union(_) => return false,
+                }
             }
-            let Some(declaration) = graph.scope().types().composite(key.clone()) else {
-                return false;
-            };
-            let members = match declaration.shape() {
-                CompositeShape::Record(fields) => fields
-                    .iter()
-                    .map(|field| field.value_type())
-                    .collect::<Vec<_>>(),
-                CompositeShape::Tuple(elements) => elements.iter().collect(),
-                CompositeShape::Union(_) => return false,
-            };
-            members
-                .into_iter()
-                .all(|member| lists_type_inner(graph, coverage, member, visited))
+            _ => {}
         }
-        _ => true,
     }
+    true
 }
 
 fn coverage_type(graph: &CheckedGraph, value_type: &ValueType) -> CoverageValueType {
@@ -269,7 +265,6 @@ fn covered_named_population(node: CheckedNode<'_>) -> bool {
 fn outside_node(
     graph: &CheckedGraph,
     node: CheckedNode<'_>,
-    children: &[CheckedNode<'_>],
     coverage: &BackendCoverage,
 ) -> Result<Option<UntranslatableConstruct>, InternalFault> {
     if let Some(form) = form_name(graph, node) {
@@ -287,14 +282,14 @@ fn outside_node(
             node.value_type().clone(),
         ))));
     }
-    for child in children {
-        if !covered_named_population(*child) && !coverage.lists_type(graph, child.value_type()) {
+    for child in node.children_iter() {
+        if !covered_named_population(child) && !coverage.lists_type(graph, child.value_type()) {
             return Ok(Some(UntranslatableConstruct::ValueType(Box::new(
                 child.value_type().clone(),
             ))));
         }
     }
-    let Some(operation) = operation_of(graph, node, children) else {
+    let Some(operation) = operation_of(graph, node) else {
         return Ok(None);
     };
     if coverage.lists_operation(&operation) {
@@ -385,11 +380,7 @@ fn variant_name<C: std::fmt::Debug>(kind: &NodeKind<C>) -> String {
         .to_ascii_lowercase()
 }
 
-fn operation_of(
-    graph: &CheckedGraph,
-    node: CheckedNode<'_>,
-    children: &[CheckedNode<'_>],
-) -> Option<CoverageOperation> {
+fn operation_of(graph: &CheckedGraph, node: CheckedNode<'_>) -> Option<CoverageOperation> {
     if let NodeKind::Query { visit, source, .. } = node.kind() {
         let source = node.at(*source);
         return Some(CoverageOperation {
@@ -457,7 +448,7 @@ fn operation_of(
         NodeKind::RationalNegate(..) | NodeKind::DecimalNegate(..) => CoverageOperator::Negate,
         NodeKind::ConvertDecimal(..) => CoverageOperator::Other("convert-decimal".to_owned()),
         NodeKind::Field { .. }
-            if children.first().is_some_and(|child| {
+            if node.children_iter().next().is_some_and(|child| {
                 coverage_type(graph, child.value_type()) == CoverageValueType::Record
             }) =>
         {
@@ -500,8 +491,8 @@ fn operation_of(
         | NodeKind::Case { .. } => return None,
         other => CoverageOperator::Other(variant_name(other)),
     };
-    let operand_types = children
-        .iter()
+    let operand_types = node
+        .children_iter()
         .map(|child| coverage_type(graph, child.value_type()))
         .collect();
     Some(CoverageOperation {
@@ -517,5 +508,175 @@ fn order_operator(operator: &OrderingOperator) -> CoverageOperator {
         OrderingOperator::LessOrEqual => CoverageOperator::LessOrEqual,
         OrderingOperator::Greater => CoverageOperator::Greater,
         OrderingOperator::GreaterOrEqual => CoverageOperator::GreaterOrEqual,
+    }
+}
+
+#[cfg(test)]
+mod walk_tests {
+    use std::collections::BTreeSet;
+
+    use filament_exact::{CollectionKind, CollectionType, NodeKey, ValueType};
+    use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+    use filament_semantic_value::declaration::CompositeShape;
+    use fsl_semantics::CheckedGraph;
+    use ix_trace_rs::trace;
+
+    use super::{coverage_type, lists_type_inner, CoverageValueType};
+
+    /// The recursive [`lists_type_inner`] body replaced, kept as its oracle.
+    fn lists_type_recursive(
+        graph: &CheckedGraph,
+        coverage: &BTreeSet<CoverageValueType>,
+        value_type: &ValueType,
+        visited: &mut BTreeSet<NodeKey>,
+    ) -> bool {
+        if !coverage.contains(&coverage_type(graph, value_type)) {
+            return false;
+        }
+        match value_type {
+            ValueType::Collection(collection) => {
+                lists_type_recursive(graph, coverage, collection.element(), visited)
+            }
+            ValueType::Composite(key) => {
+                if !visited.insert(key.clone()) {
+                    return true;
+                }
+                let Some(declaration) = graph.scope().types().composite(key.clone()) else {
+                    return false;
+                };
+                let members = match declaration.shape() {
+                    CompositeShape::Record(fields) => fields
+                        .iter()
+                        .map(|field| field.value_type())
+                        .collect::<Vec<_>>(),
+                    CompositeShape::Tuple(elements) => elements.iter().collect(),
+                    CompositeShape::Union(_) => return false,
+                };
+                members
+                    .into_iter()
+                    .all(|member| lists_type_recursive(graph, coverage, member, visited))
+            }
+            _ => true,
+        }
+    }
+
+    /// Two records that hold each other through sequences, a tuple over
+    /// one of them, and the graph they check into.
+    fn graph() -> CheckedGraph {
+        let context = fsl_cst::ParserContext::new();
+        let source = "language \"ix:native\" edition \"1-draft\";\n\
+            profile v = \"filament.value.complete/v1\";\n\
+            record A { x: Integer; s: Sequence<B>; }\n\
+            record B { y: Boolean; t: Sequence<A>; z: Integer?; }\n\
+            tuple T(Integer, A);\n";
+        let parsed = fsl_cst::parse(
+            &context,
+            fsl_foundation::SourceIdentity::new("test", "coverage-walk"),
+            "coverage.native",
+            source.as_bytes(),
+            fsl_cst::Limits::default(),
+        )
+        .expect("source parses");
+        assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+        let unit = fsl_forms::build_unit(&parsed).expect("forms build");
+        fsl_semantics::PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "coverage-walk".to_owned(),
+            unit,
+            Vec::new(),
+            Vec::new(),
+        )
+        .expect("declarations assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &crate::value::S6aRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the records check: {refusals:?}"))
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// A random type over the declared composites, an undeclared one,
+    /// scalars, options and collections.
+    fn random_type(rng: &mut Rng, composites: &[NodeKey], depth: usize) -> ValueType {
+        let choice = if depth == 0 {
+            rng.below(4)
+        } else {
+            rng.below(7)
+        };
+        match choice {
+            0 => ValueType::Integer,
+            1 => ValueType::Boolean,
+            2 => ValueType::Composite(composites[rng.below(composites.len())].clone()),
+            3 => ValueType::option(ValueType::Integer),
+            _ => ValueType::collection(CollectionType::new(
+                [
+                    CollectionKind::Sequence,
+                    CollectionKind::Set,
+                    CollectionKind::Bag,
+                ][rng.below(3)],
+                random_type(rng, composites, depth - 1),
+                None,
+            )),
+        }
+    }
+
+    /// Whether a type is listed equals the recursive body's answer on
+    /// random types and coverage sets, through records that hold each
+    /// other, a tuple and an undeclared composite.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn listing_matches_the_recursive_body() {
+        let graph = graph();
+        let mut composites: Vec<NodeKey> = graph
+            .scope()
+            .types()
+            .composites()
+            .map(|declaration| declaration.key())
+            .collect();
+        assert_eq!(composites.len(), 3, "A, B and T are declared");
+        composites.push(crate::test_ids::node_key(b"Undeclared"));
+        let kinds = [
+            CoverageValueType::Integer,
+            CoverageValueType::Boolean,
+            CoverageValueType::Record,
+            CoverageValueType::Tuple,
+            CoverageValueType::Collection,
+            CoverageValueType::Composite,
+            CoverageValueType::Other("Option".to_owned()),
+        ];
+        let mut rng = Rng(0xD1B5_4A32_D192_ED03);
+        let (mut listed, mut unlisted) = (0, 0);
+        for _ in 0..4000 {
+            let coverage: BTreeSet<CoverageValueType> = kinds
+                .iter()
+                .filter(|_| rng.below(6) != 0)
+                .cloned()
+                .collect();
+            let depth = 1 + rng.below(4);
+            let value_type = random_type(&mut rng, &composites, depth);
+            let expected =
+                lists_type_recursive(&graph, &coverage, &value_type, &mut BTreeSet::new());
+            assert_eq!(lists_type_inner(&graph, &coverage, &value_type), expected);
+            if expected {
+                listed += 1;
+            } else {
+                unlisted += 1;
+            }
+        }
+        assert!(
+            listed > 300 && unlisted > 300,
+            "{listed} listed, {unlisted} not"
+        );
     }
 }

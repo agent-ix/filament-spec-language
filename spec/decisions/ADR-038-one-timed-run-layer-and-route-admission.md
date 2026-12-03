@@ -45,7 +45,7 @@ admitted for forms that no cited theorem covers.
 | --- | --- |
 | RL-1 | **One concrete run layer.** The qualified core (`fsl-eval`) holds the one implementation of the concrete timed run of FSpec FR-416: exact clock values, delay admissibility and strictness, the discrete step, positions and time stamps, the idle tail, the local time-lock test, and the run, position and outcome types. Every producer, sampler, replay and certificate checker uses it. No other crate defines a second position, run or timed outcome type. |
 | RL-2 | **Abstractions are written twice.** Zones, integer clocks and regions, their successors, races, claim monitors, progress tests and component decompositions are written separately in the producer and in the checker (FSL FR-921, FSpec FR-751). What RL-1 shares is the concrete run only: a monitor or progression function, such as `advance_nested_timed_deadline`, is not part of it, and neither is a product `TransitionSystem` or an end-component decomposition. |
-| RL-3 | **A region MDP is symbolic.** The region route's state is a symbolic region key (each clock's integer part, whether its fraction is zero, and the order of the fractions) and its delay move is the region's time successor. The proved reset-position ratio projection below instead retains total legal operation delays at region endpoints with explicit finite controls. A walk over a finer grid is neither construction and settles no exact probabilistic timed claim. While the required region process is not built, the item settles typed `Incomplete`, never a digital-clock value or `unsupported`. |
+| RL-3 | **A region MDP is symbolic.** The region route's state is a symbolic region key (each clock's integer part, whether its fraction is zero, and the order of the fractions) and its delay move is the region's time successor. The proved reset-position ratio projection below instead retains total legal operation delays at region endpoints with explicit finite controls. A race of given and free delays is a symbolic multi-successor jump: the free identities' delays are chosen after the given draw, each a region class reached through region time successors (a class delta `{steps, rank}`, FSL FR-204 "Class rows"), a function of the region key and the given vector. A walk over a finer grid is neither construction and settles no exact probabilistic timed claim. While the required region process is not built, the item settles typed `Incomplete`, never a digital-clock value or `unsupported`. |
 | RL-4 | **A dense-time falsification oracle, in tests only.** Tests hold an oracle that enumerates rational delay schedules over the RL-1 run layer and compares the probability or verdict each gives with the value a route claims. It can only refute a value. No product path calls it and it emits no certificate. |
 | RL-5 | **One type per product state key.** A key of a timed product, the region key included, is one type with one validator and one encoder, used by the certificate writer and the checker. The region time successor, the reading of a guard on a region and the computation of a region's fraction classes are written separately on each side (RL-2). |
 | RL-6 | **Witness replay does not sample.** Replay of a sampled witness re-derives the run from the record on the RL-1 layer, checks every recorded draw against its window, its distribution and its recomputation from the seed (FSpec FR-420, FSL FR-254), and evaluates the claim with the shared evaluator. It does not call the sampler. |
@@ -112,7 +112,7 @@ theorem states.
 | EN-5 digital | Deadline events; `steps` and `accumulate` within a time horizon; a `weighted by R` fraction over `[0, h]`, `R` reading no clock; each `on origin`; `M <= c` of an elapsed measure that starts at position 0 on every run | Closed, class `free`, no time-lock, no fairness set | KNPS 2006 Proposition 23 (checked) with argument B below (argument below) |
 | EN-5 digital | The maximum of the probability of a reachability or until event over state predicates, or of a deadline event read `on origin`, which is the minimum of the matching `always` | Closed, class `free`, a time-lock reachable, no fairness set | Argument E below (argument below) |
 | EN-5 region | Every exact probabilistic claim that states a fairness set | Any subject, `given` and `free` included | No digital row admits it (the `FairLoop` vector). Region process with enabledness at every instant (FSpec FR-416 "Strong fairness over time"). No statement checked |
-| EN-5 region, **pending** | Every exact probabilistic claim over a subject with some delays given and others not | Neither class | No theorem proves any shape of it safe on integer times (`Overtake`, and the narrower-shape vector). FR-204-AC-6 to AC-12, FR-196-AC-14, FR-202-AC-8, FR-202-AC-11, FR-920-AC-4, FSpec FR-421-AC-6 and FSpec FR-413-AC-8 are pending this route: their stated results are kept, and until it is built the items settle `Incomplete` |
+| EN-5 region | Every exact probabilistic claim over a diagonal-free subject with some delays given and others not | Neither class | Region process with class rows: the free delays are region classes chosen after the given draw (RL-3). Argument M below; the RL-4 vectors `Overtake`, the narrower mixed shape, two free identities in one open cell, an empty conditioned window and a reachable time-lock, several clocks with distinct fractions and strict guards are its falsifiers. FR-204-AC-6 to AC-12, FR-196-AC-14, FR-202-AC-8, FR-202-AC-11, FR-920-AC-4, FSpec FR-421-AC-6 and FSpec FR-413-AC-8 are decided on this route with their stated values; a claim form the route does not build settles `Incomplete` |
 | EN-5 region | Every other exact probabilistic timed claim with `discrete` or free delays | Any such subject | Region graph of a probabilistic timed automaton (Kwiatkowska, Norman, Segala and Sproston, 2002). Statement not checked. A claim monitor adds clocks to the region key |
 | EN-4 sampler | Statistical items | Every racing delay given | A measurement, not a proof (ADR-026 SS-2, SS-3) |
 | Replay | A counterexample or witness of any route | Any | Executes the concrete run (RL-1); no abstraction |
@@ -139,10 +139,20 @@ and a timed-product certificate lets FR-921 independently re-derive it. The
 checker derives the workload product and target nonreachability itself; it
 does not trust a producer refusal or a shared derivation routine. This covers
 `ClosesBeforeFiring` and `ManyFreeEnabled` when the target is unreachable under
-every scheduler-chosen free delay. Other free-delay races whose finite value
-depends on the chosen delay remain unsupported and are not stochastic
-(FR-203-AC-17). For every-scheduler claims, the workload product is an MDP:
-each scheduler chooses free delays and EN-5 computes the minimum and maximum.
+every scheduler-chosen free delay. This is not a digital route-admission
+theorem: FSpec FR-421 puts every mixed claim on regions, including an
+infinite expected elapsed value. A mixed infinity requires the independent
+region construction; while unavailable it stops typed `Incomplete`, never
+a verdict borrowed from a digital workload exemption. Legitimately admitted
+Free/Given digital infinity cases retain their existing route. Mixed races
+whose finite expected elapsed value depends on the chosen delay require an
+independently established region
+abstraction; this construction does not provide it, so they stop typed
+`Incomplete`. FSpec FR-421 admits no blanket `unsupported` exception for a
+finite mixed-discrete subject.
+FR-203-AC-17 remains a digital-state refusal; it does not establish a mixed
+route or excuse a required region verdict. For every-scheduler claims, each
+scheduler chooses free delays and EN-5 computes the minimum and maximum.
 
 **One case this table does not decide.** A workload race in which a
 scheduler-chosen delay competes with another delay turns on the strict
@@ -231,6 +241,60 @@ and progress code under RL-2; shared data remain RL-1/RL-5/RL-7's declared
 concrete run and wire/key types. All stages use existing request limits and
 cancellation; no per-construction budget or new source restriction is added.
 
+### General elapsed-time potential obligation
+
+The following bound does not require R's positive time per operation. It is a
+soundness obligation for a future general construction, not a completeness
+claim for an ordinary region or corner graph.
+
+Fix a candidate component value rho in [0,1]. Retain the truth bit b read at
+the last actual position throughout the departing delay. A state used for
+accounting also retains its current scheduler/draw stage and any committed
+race; splitting a wait for accounting neither reads P, redraws a delay, nor
+introduces a scheduler choice. Let h be a uniformly bounded potential on
+these states. For a maximum bound, independently verify:
+
+- For every legal partial wait of duration d, including each prefix of a
+  committed wait, `(b-rho)*d + h(after) <= h(before)`.
+- For every zero-time actual operation, draw/post choice, or permitted idle
+  observation, `E[h(after) | history] <= h(before)`. An actual observation
+  updates b by its own predicate reading; an accounting split does not.
+
+The minimum reverses both inequalities. They cover all legal histories and
+all post-draw choices, not only a supplied policy. They must be checked over
+the entire concrete valuation cell; an endpoint check is sufficient only
+after establishing the relevant affine or convex interpolation property.
+A saturated clock cannot supply an unbounded potential slope.
+
+Write `C(t)=N(t)-rho*t` for centered residence up to elapsed time t. The two
+inequalities make `C+h` a supermartingale along each finite operational
+prefix, also when a committed wait is split for accounting. On a history
+whose elapsed time diverges, the first exact elapsed-time checkpoint k is
+reached after finitely many operational prefixes almost surely. Before
+checkpoint k+1, `|C|<=k+1` and h is bounded; dominated optional sampling
+therefore preserves the supermartingale inequality between checkpoints.
+Between successive checkpoints C changes by at most 1 and h by at most
+twice its uniform bound. The sampled supermartingale has bounded
+increments. Its Doob martingale part divided by k tends to zero almost
+surely, and its compensator is nondecreasing, giving
+`limsup C(k)/k<=0`. Since C is 1-Lipschitz in elapsed time and h is bounded,
+the same upper bound holds at actual operation prefixes. Reversed
+inequalities give the corresponding pathwise liminf lower bound. Bounded
+pathwise ratios can then be averaged without exchanging expectation and an
+unproved ordinary limit. No bound on operations per elapsed unit is used.
+
+This bound alone does not establish an exact extremum. Sharpness additionally
+requires a causal legal policy with cumulative Bellman slack `o(t)` on its
+divergent histories, together with independently established divergence and
+the authored fairness conditions. Summable per-operation approximation error
+is insufficient unless that policy still diverges: a perturbation toward a
+zero-duration endpoint can force Zeno. Terminal time-lock and idle-tail
+payoffs retain FR-204's separate classifications and must not be inferred
+from zero-time equality. A full construction must also establish a finite
+representable potential partition, complete source coverage and proper
+component/payoff routing. The lemma supplies none of those by itself and
+does not enable the currently unavailable general route.
+
 **Fairness on integer times.** No digital row of EN-5 admits a fairness set.
 KNPS 2006 states nothing about fairness, argument G says nothing about
 enabledness at instants inside a delay, and `FairLoop` is wrong on integer
@@ -299,6 +363,58 @@ predicates, or weights the tail by 0 or by the whole rest of its window, reads
 the same on every choice. A count of positions in a time window does not. The
 argument says nothing about which constraints are enabled at instants inside a
 delay, so it covers no claim with a fairness set.
+
+**M (mixed race).** Statement not checked; the RL-4 vectors in "Hand vectors for the oracle" are its falsifiers. The subject is diagonal-free (the admission row requires it), so a region decides every guard and invariant. Premise P: at every state of the product each given identity's delay is drawn afresh, conditioned on its window at that state (FSL FR-204 Behavior; FR-923), so the state keeps no pending timer and no key names a drawn delay. The one exception is the identities tied at the winning instant: a tie decision state carries them in its `pending` member (FR-204-AC-35, FR-923) and they fire at that instant, in the scheduler's order, with the delay already drawn. The race timer: the race at a state has its own clock `w`, reset at the state, whose constants are the support points of the given identities; the region chain is over the model clocks and `w`, and the region unit is the plain LCD of the clock constants and the supports. A given draw `g` is then a region boundary (`w = g`), where without `w` a class could hold delays on both sides of `g` (a live clock with a nonzero fraction, `g` above every clock cap, a fractional `g`). `w` saturates above the largest support point; a class there holds delays after every given identity has fired. Joint class: a free identity's class is its `steps`, the number of region time successors from the state's region (over the model clocks and `w`) to the region its delay reaches, so it is placed against `g`, every integer crossing and every live clock's nonzero fraction; the joint class of a row is one class per free identity together with, among identities of equal `steps`, the weak order of their delays (their `rank`: equal rank is an exact tie). Free identities in different `steps` are ordered by `steps` alone. In a saturated region, which has no fractions, the `rank` of the identities placed there is their weak order (before, equal, after), so two identities have three joint classes there and `k` have the ordered Bell number (13 for three); an equal pair is the exact tie of FR-204-AC-35. Claim: the outcome of a race (which identities fire, and in what order within a tie) and the region it reaches depend only on the drawn given vector `g` and the joint class. Reason: under P nothing after the draw depends on a free delay except through the region reached at the winning instant and the order in which the winners fire at it. A loser leaves no trace under P: the winner's post region is the region at the winning instant, so the fractional order of a loser's delay against other delays and clocks in other `steps` cannot change any outcome; this is why the order against every live fraction (which would give 33 joint classes for AC-11) is coarsened to rank inside one `steps` (29). Two delays in one joint class reach one region and order every comparison alike. The scheduler's choice of free delays is therefore a choice among finitely many joint classes per row. Were a timer to persist across states, P and the argument would fail. The integer-tick rows of the digital MDP are the classes with whole delays and are no basis for a verdict (`Overtake` under a workload, the narrower mixed shape).
+
+**MQ (mixed elapsed transform).** The elapsed clock joins the model clocks
+in M's class chain, with its activation/reset and threshold constants.
+Inside each joint class both completed indicators (`e<=c`, `e<c`) and
+censoring (`e>W`) are constant. The kernel therefore retains the complete
+given and operation support without charging a representative delay as a
+reward. Region traversal is not an observation; an actual winning operation
+may complete at W, while a jump that first passes W censors before its later
+observation. For source continuation remove the objective, retain the
+private unit-rate progress controller, and record a crossed unit even when
+a multi-successor jump lands above it. Resetting that private clock after a
+crossing is unobservable and redraws no race. Each reset counted as progress
+accounts for at least one actual time unit, so infinitely many imply
+divergence. A zero-time reset below the boundary may seed a fresh private
+controller phase but is not progress; repeatedly taking such seeds cannot
+establish a divergent stay. Every divergent physical source run has a
+controller reading without premature resets, where finitely many crossings
+are impossible while its rate-1 clock keeps advancing. Removing
+private/objective clocks renumbers the surviving model
+fractions. This composes M with L/LC only when each side establishes their
+source and progress premises independently. In particular all component and
+exit computations use the normalized row evaluator, not raw row kernels of
+mass P(g): treating 1-P(g) as an escape would invent a continuation.
+
+Mixed subsystem extraction expands a selected normalized component exit
+into proper internal routing toward that exit, then maps private given-row
+choices back to one whole `FreeDelays` action at each public state. Reverse
+distance routing chooses an internal action with a positive-probability
+successor nearer the selected exit, all its successors remaining in the
+component. On a finite component this reaches the exit almost surely:
+every bounded-length attempt has a fixed positive success probability.
+All positive given vectors remain outcomes, not scheduler alternatives.
+The existing subsystem wire then carries the selected public-state policy
+and exactly its public closure; its checker derives the complete induced
+chain and solves it independently. No private row key, extra tag or field is
+introduced. An omitted action summarizes zero only for an independently
+established inactive divergent stay. Nonmixed LC4 exit recipes retain their
+existing interpretation.
+
+**MP (mixed expected-elapsed boundary).** Outside this construction.
+M and MQ preserve the unpriced race kernel and quantile terminal transform;
+a joint class alone does not price an open interval's elapsed time. The
+current mixed MeanTime route remains unbuilt and stops typed
+`Incomplete`, including a delay-independent infinity for which no separate
+region argument has been established. It does not borrow a digital value.
+The existing timed-consolidation ownership retains the expected-time
+abstraction, its boundary/ray coverage and concrete policy-lifting proof,
+and the independent checker as follow-up work. This mixed-race extension
+adds no priced row wire member, priced acceptance vector or checked pricing
+theorem.
 
 ### Later-activation elapsed quantiles
 
@@ -853,8 +969,11 @@ Each has a closed, diagonal-free subject.
 - **Given against free** (FSpec TC-374 `Overtake`): operations `a` and `b` at
   `Init`, `c` and `d` after `b`, all of weight 1; `a` and `c` take exactly 1 ms,
   `b` is free, and `d` is free with guard `z >= 1 ms`, `z` never reset. `d` is
-  reached with probability 1 densely (`b` at 1/2 ms) and with at most 1/2 at
-  integer times (`b` at 0 leaves `d` to tie with `c`; `b` at 1 ties with `a`).
+  reached with probability 1 densely (`b` at 1/2 ms). Under a workload `W`
+  the integer maximum is 1/2 (`b` at 0 leaves `d` to tie with `c`; `b` at 1 ties
+  with `a`, the weights deciding each tie); under `every scheduler` the tie is
+  the scheduler's and the integer maximum is 1, so the integer rows refute the
+  dense value only under `W`.
 - **Time-lock, minimum** (FSpec TC-374 `Split`): the dense minimum of reaching
   `Done` is 0, the integer one 1/2.
 - **Time-lock, maximum of an expectation** (FSpec TC-374 `Pinch`): `first` at
@@ -903,13 +1022,13 @@ This record replaces the statements below; each now points here.
 
 - Items move from a digital-clock verdict to the region route, and settle
   `Incomplete` until RL-3 is built: claims over subjects with some delays given
-  and others not, forms read from a later position, unweighted fractions over a
+  and others not under a claim form the route does not build, forms read from a later position, unweighted fractions over a
   time window, and, in class `free`, claims over subjects with a time-lock
   other than the maximum argument E covers.
 - Capability change: a mixed subject, and any claim with a fairness set over a
   timed subject, no longer takes a digital-clock verdict. The criteria stated
-  over mixed races are listed in the admission table as pending the region
-  route.
+  over mixed races are decided on the region route by class rows (Argument M);
+  a mixed claim with a fairness set stays `Incomplete`.
 - Digital admission in class `free` needs a test over the dense runs that no
   reachable state is time-locked, except for the maximum argument E covers.
   Where none is, a scheduler that diverges with probability 1 exists from every

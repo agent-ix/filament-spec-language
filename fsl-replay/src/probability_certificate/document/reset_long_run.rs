@@ -15,12 +15,33 @@ pub struct ResetLongRunDocument {
     pub unit: filament_exact::NodeKey,
     /// Positive least common denominator of the source constants.
     pub scale: u64,
+    /// Independently reconstructed reset-position projection.
+    pub projection: ResetLongRunProjection,
     /// Proper transient continuation ranks, excluding committed and terminal keys.
     pub ranking: Vec<(ProbabilityProductKey, u64)>,
     /// Transient continuation, excluding committed and terminal keys.
     pub policy: Vec<LongRunPolicyRow>,
     /// Concrete endpoint realization for all selected scoped policies.
     pub realization: ResetLongRunRealization,
+}
+
+/// The closed source projection selected by a conditional delay-ratio document.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ResetLongRunProjection {
+    /// Every live source clock resets at each actual operation.
+    Reset,
+    /// Only the canonical observed-field closure contributes clock ages.
+    ObservedReset,
+}
+
+impl ResetLongRunProjection {
+    #[implements("FR-920-AC-10")]
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Reset => "reset-position/v1",
+            Self::ObservedReset => "observed-reset-position/v1",
+        }
+    }
 }
 
 /// The one document-level concrete realization.
@@ -339,6 +360,7 @@ fn read_rows(
 
 /// Write canonical conditional evidence using the shared component/action codecs.
 #[implements("FR-920-AC-6", "FR-920-AC-7", "FR-920-AC-8")]
+#[implements("FR-920-AC-10")]
 pub fn write_reset_long_run_probability_certificate(
     document: &ResetLongRunDocument,
     limits: ProbabilityDocumentLimits,
@@ -352,7 +374,11 @@ pub fn write_reset_long_run_probability_certificate(
     let optimization = match certificate.optimization {
         LongRunOptimization::Minimum => "minimum",
         LongRunOptimization::Maximum => "maximum",
-        LongRunOptimization::Workload => return Err(ProbabilityDocumentError::Unsupported),
+        LongRunOptimization::Workload
+        | LongRunOptimization::WorkloadMinimum
+        | LongRunOptimization::WorkloadMaximum => {
+            return Err(ProbabilityDocumentError::Unsupported)
+        }
     };
     if !certificate.fairness.is_empty() {
         return Err(ProbabilityDocumentError::MalformedMember("fairness"));
@@ -428,7 +454,7 @@ pub fn write_reset_long_run_probability_certificate(
                     "limsup"
                 }
                 .into(),
-                projection: "reset-position/v1".into(),
+                projection: document.projection.as_str().into(),
             },
         },
         kind: "long-run".into(),
@@ -452,6 +478,7 @@ pub fn write_reset_long_run_probability_certificate(
 
 /// Decode the closed family without trusting source premises or numerical rows.
 #[implements("FR-920-AC-7", "FR-920-AC-8")]
+#[implements("FR-920-AC-10")]
 pub fn read_reset_long_run_probability_certificate(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
@@ -469,6 +496,7 @@ fn read(
 }
 
 #[implements("FR-920-AC-7", "FR-920-AC-8", "FR-921-AC-24")]
+#[implements("FR-920-AC-10")]
 fn read_with_metadata(
     bytes: &[u8],
     cx: &mut Context<'_>,
@@ -497,6 +525,11 @@ fn read_with_metadata(
     {
         return Err(ProbabilityDocumentError::Unsupported);
     }
+    let projection = match timed.projection.as_str() {
+        "reset-position/v1" => ResetLongRunProjection::Reset,
+        "observed-reset-position/v1" => ResetLongRunProjection::ObservedReset,
+        _ => return Err(ProbabilityDocumentError::MalformedMember("projection")),
+    };
     let optimization = match objective.optimization.as_str() {
         "minimum" => LongRunOptimization::Minimum,
         "maximum" => LongRunOptimization::Maximum,
@@ -514,7 +547,6 @@ fn read_with_metadata(
     for (valid, member) in [
         (timed.route == "region", "route"),
         (timed.semantics == "directional-limits/v1", "semantics"),
-        (timed.projection == "reset-position/v1", "projection"),
         (
             timed.reading
                 == if optimization == LongRunOptimization::Minimum {
@@ -667,6 +699,7 @@ fn read_with_metadata(
         },
         unit,
         scale,
+        projection,
         ranking,
         policy,
         realization,
@@ -793,6 +826,7 @@ struct Context<'a> {
     meter: filament_exact::Meter,
     scope: filament_exact::WorkScope,
     storage: u64,
+    retained_fields: Vec<bool>,
 }
 
 impl<'a> Context<'a> {
@@ -812,6 +846,7 @@ impl<'a> Context<'a> {
             meter: scope.meter().with_cancel(cancel.clone()),
             scope,
             storage: 0,
+            retained_fields: Vec::new(),
         }
     }
     fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
@@ -918,7 +953,7 @@ fn general_route() -> ProbabilityDocumentError {
 }
 
 #[implements("FR-187-AC-7")]
-fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
+pub(super) fn timed_stop(error: TimedStop) -> ProbabilityDocumentError {
     use fsl_eval::simulation::model::{guard_stop, GuardSite, GuardStop};
 
     match error {
@@ -976,11 +1011,83 @@ fn physical(value: u64, scale: u64) -> Result<Rational, ProbabilityDocumentError
 }
 
 #[implements("FR-921-AC-24")]
+#[implements("FR-921-AC-24", "FR-921-AC-31")]
 fn source_scale(
     model: &fsl_semantics::check::TimedModel,
     cx: &mut Context<'_>,
 ) -> Result<u64, ProbabilityDocumentError> {
+    source_scale_with_budget(model, cx.limits, cx.cancel, &mut cx.meter, &mut cx.storage)
+}
+
+pub(super) struct ScaleAdmission<'a> {
+    pub(super) limits: ProbabilityDocumentLimits,
+    pub(super) cancel: &'a Cancel,
+    pub(super) meter: &'a mut filament_exact::Meter,
+    pub(super) storage: &'a mut u64,
+}
+
+impl ScaleAdmission<'_> {
+    fn work(&mut self, count: u64) -> Result<(), ProbabilityDocumentError> {
+        super::timed::charge_work(self.meter, self.cancel, count)
+    }
+
+    fn reserve(&mut self, bytes: usize) -> Result<(), ProbabilityDocumentError> {
+        super::timed::reserve_storage(self.storage, bytes, self.limits)
+    }
+}
+
+/// The checker's existing Fresh-aware static traversal, shared only among
+/// checker projections. General adds its original claim and Given constants.
+#[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
+pub(super) fn source_scale_with_budget(
+    model: &fsl_semantics::check::TimedModel,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<u64, ProbabilityDocumentError> {
+    let values = source_clock_constants_with_budget(model, limits, cancel, meter, storage)?;
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let mut scale = num_bigint::BigInt::from(1_u8);
+    for (_, value) in values {
+        cx.work(1)?;
+        scale = scale.lcm(value.denominator().as_big());
+        if scale.bits() > cx.limits.scalar_bits {
+            return Err(exceeded(
+                ProbabilityDocumentLimit::RationalBits,
+                cx.limits.scalar_bits,
+                scale.bits(),
+            ));
+        }
+    }
+    scale
+        .to_u64()
+        .filter(|scale| *scale > 0 && *scale <= MAX_COUNT)
+        .ok_or_else(general_route)
+}
+
+/// The original static provenance walk, retaining each normalized clock id
+/// for canonical source-grid closure. It visits disabled and absent Fresh
+/// constructors as well as direct guards, invariants and resets.
+#[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
+pub(super) fn source_clock_constants_with_budget<'m>(
+    model: &'m fsl_semantics::check::TimedModel,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<(fsl_semantics::check::ClockId, &'m Rational)>, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let mut parts: Vec<&fsl_semantics::check::ConvexPart> = Vec::new();
     for guard in model.guards() {
         cx.reserve(
@@ -996,12 +1103,15 @@ fn source_scale(
     while let Some(part) = parts.get(next).copied() {
         cx.work(1)?;
         next += 1;
-        cx.reserve(
+        cx.reserve(part.clocks().len().saturating_mul(std::mem::size_of::<(
+            fsl_semantics::check::ClockId,
+            &Rational,
+        )>()))?;
+        values.extend(
             part.clocks()
-                .len()
-                .saturating_mul(std::mem::size_of::<&Rational>()),
-        )?;
-        values.extend(part.clocks().iter().map(|clock| clock.bound()));
+                .iter()
+                .map(|clock| (clock.clock(), clock.bound())),
+        );
         for family in part.families() {
             cx.reserve(
                 family
@@ -1017,34 +1127,75 @@ fn source_scale(
             invariant
                 .bounds()
                 .len()
-                .saturating_mul(std::mem::size_of::<&Rational>()),
+                .saturating_mul(std::mem::size_of::<(
+                    fsl_semantics::check::ClockId,
+                    &Rational,
+                )>()),
         )?;
-        values.extend(invariant.bounds().iter().map(|clock| clock.bound()));
+        values.extend(
+            invariant
+                .bounds()
+                .iter()
+                .map(|clock| (clock.clock(), clock.bound())),
+        );
     }
+    let mut writes = Vec::new();
     for resets in model.resets() {
-        cx.reserve(
+        cx.work(1)?;
+        cx.reserve(resets.resets().len().saturating_mul(std::mem::size_of::<(
+            fsl_semantics::check::ClockId,
+            &Rational,
+        )>()))?;
+        values.extend(
             resets
                 .resets()
+                .iter()
+                .map(|reset| (reset.clock(), reset.value())),
+        );
+        cx.reserve(
+            resets
+                .writes()
                 .len()
-                .saturating_mul(std::mem::size_of::<&Rational>()),
+                .saturating_mul(std::mem::size_of::<&fsl_semantics::source::Written>()),
         )?;
-        values.extend(resets.resets().iter().map(|reset| reset.value()));
+        writes.extend(resets.writes().iter().map(|write| write.written()));
     }
-    for value in values {
+    // Independently read all static provenance, including unreachable and
+    // currently absent fresh slots. Do not use a selected runtime expansion.
+    let mut next_write = 0;
+    while let Some(written) = writes.get(next_write).copied() {
+        use fsl_semantics::source::Written;
         cx.work(1)?;
-        scale = scale.lcm(value.denominator().as_big());
-        if scale.bits() > cx.limits.scalar_bits {
-            return Err(exceeded(
-                ProbabilityDocumentLimit::RationalBits,
-                cx.limits.scalar_bits,
-                scale.bits(),
-            ));
+        next_write += 1;
+        match written {
+            Written::Fresh(constants) => {
+                cx.reserve(constants.len().saturating_mul(std::mem::size_of::<(
+                    fsl_semantics::check::ClockId,
+                    &Rational,
+                )>()))?;
+                values.extend(constants.iter().map(|(clock, value)| (*clock, value)));
+            }
+            Written::Literal { occurrences, .. } => {
+                cx.reserve(
+                    occurrences
+                        .len()
+                        .saturating_mul(std::mem::size_of::<&Written>()),
+                )?;
+                writes.extend(occurrences);
+            }
+            Written::Map { source, body } => {
+                cx.reserve(2_usize.saturating_mul(std::mem::size_of::<&Written>()))?;
+                writes.push(source.as_ref());
+                writes.push(body.as_ref());
+            }
+            Written::Filter(source) | Written::Flatten(source) | Written::Convert(source) => {
+                cx.reserve(std::mem::size_of::<&Written>())?;
+                writes.push(source.as_ref());
+            }
+            Written::Field { .. } | Written::Element(_) => {}
         }
     }
-    scale
-        .to_u64()
-        .filter(|scale| *scale > 0 && *scale <= MAX_COUNT)
-        .ok_or_else(general_route)
+    Ok(values)
 }
 
 impl Context<'_> {
@@ -1166,6 +1317,7 @@ fn read_held(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-7", "FR-921-AC-25")]
+#[implements("FR-196-AC-26", "FR-921-AC-30")]
 fn key(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1201,6 +1353,14 @@ fn key(
     let mut corners = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
         cx.work(1)?;
+        if !cx
+            .retained_fields
+            .get(place.clock().index())
+            .copied()
+            .ok_or_else(general_route)?
+        {
+            continue;
+        }
         let field = timed
             .model()
             .clock(place.clock())
@@ -1276,7 +1436,7 @@ fn key(
         clocks,
         claim_clocks: Vec::new(),
         tail: crate::DigitalTail::Running,
-        monitor: Some(control.to_json()?),
+        monitor: Some(control.to_json()?.into()),
         accumulator: None,
         pending,
         corner: Some(crate::Corner {
@@ -1290,30 +1450,117 @@ fn key(
     Ok(result)
 }
 
-fn source_caps(
+/// Original constraint intake shared by the checker's clock projections.
+/// General adds its claim atoms before deriving its full LCD and clock facts.
+#[implements("FR-921-AC-29", "FR-921-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
+pub(super) fn source_constraints_with_budget<'m>(
+    timed: &'m TimedSystem<'_, '_>,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<&'m fsl_semantics::check::ClockConstraint>, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
+    crate::timed::clock_constraints_with_budget(timed, &mut |work, storage| {
+        cx.work(u64::try_from(work).unwrap_or(u64::MAX))?;
+        cx.reserve(storage)
+    })
+}
+
+/// Caps use native place order; observed membership uses original ClockId order.
+/// These are two projections of one independently reconstructed provenance fact.
+pub(super) struct SourceClockFacts {
+    pub(super) caps: Vec<u64>,
+    pub(super) observed: Vec<bool>,
+}
+
+/// Encode a compared bound b as b+1 and an unread field as zero. Backward
+/// maximum closure then proves both the comparison cap and exact observed
+/// membership, including bound zero and original clock-selector domains.
+#[implements("FR-921-AC-29", "FR-921-AC-30", "FR-921-AC-33", "FR-922-AC-8")]
+#[implements("FSpec-FR-725-AC-10", "FSpec-FR-725-AC-12", "FSpec-FR-725-AC-19")]
+pub(super) fn source_clock_facts_with_budget(
+    system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    cx: &mut Context<'_>,
-) -> Result<Vec<u64>, ProbabilityDocumentError> {
-    let mut maximum = vec![0_u64; timed.model().clocks().len()];
-    for constraint in clock_constraints(timed) {
+    compared: &[&fsl_semantics::check::ClockConstraint],
+    cx: &mut ScaleAdmission<'_>,
+) -> Result<SourceClockFacts, ProbabilityDocumentError> {
+    let count = timed.model().clocks().len();
+    cx.reserve(count.saturating_mul(std::mem::size_of::<u64>()))?;
+    let mut seeds = vec![0_u64; count];
+    for constraint in compared {
         cx.work(1)?;
-        let index = constraint.clock().index();
-        let value = ticks(constraint.bound(), scale)?;
-        let maximum = maximum.get_mut(index).ok_or_else(general_route)?;
-        *maximum = (*maximum).max(value);
+        let value = super::arithmetic(
+            filament_exact::RationalArithmetic::Multiply(constraint.bound(), &whole(scale)),
+            cx.meter,
+            cx.cancel,
+        )?;
+        check_scalar(&value, cx.limits)?;
+        if value.denominator() != &Integer::from(1_u64) {
+            return Err(general_route());
+        }
+        let seed = value
+            .numerator()
+            .as_big()
+            .to_u64()
+            .and_then(|value| value.checked_add(1))
+            .ok_or_else(general_route)?;
+        let entry = seeds
+            .get_mut(constraint.clock().index())
+            .ok_or_else(general_route)?;
+        *entry = (*entry).max(seed);
     }
-    crate::timed::follow_carries(timed, &mut maximum);
-    timed
-        .places()
-        .iter()
-        .map(|place| {
-            maximum
-                .get(place.clock().index())
-                .and_then(|value| value.checked_add(1))
-                .ok_or_else(general_route)
-        })
-        .collect()
+    for (owner, name, _) in system.operations() {
+        cx.work(1)?;
+        let declared = system.input().operations.declared_by(owner.clone());
+        let operation = declared
+            .iter()
+            .find(|operation| operation.name() == name)
+            .ok_or_else(general_route)?;
+        for (position, _) in operation.clock_parameters() {
+            cx.work(1)?;
+            if let Some(selection) = timed.model().clock_parameters().iter().find(|selection| {
+                selection.position() == *position
+                    && selection.operation().declaring == owner
+                    && selection.operation().declaration.name() == name
+            }) {
+                for clock in selection.range() {
+                    cx.work(1)?;
+                    let seed = seeds.get_mut(clock.index()).ok_or_else(general_route)?;
+                    *seed = (*seed).max(1);
+                }
+            } else {
+                for seed in &mut seeds {
+                    cx.work(1)?;
+                    *seed = (*seed).max(1);
+                }
+            }
+        }
+    }
+    crate::timed::follow_carries_with_budget(timed, &mut seeds, &mut |work, storage| {
+        cx.work(u64::try_from(work).unwrap_or(u64::MAX))?;
+        cx.reserve(storage)
+    })?;
+    cx.reserve(count)?;
+    let observed = seeds.iter().map(|seed| *seed > 0).collect();
+    cx.reserve(
+        timed
+            .places()
+            .len()
+            .saturating_mul(std::mem::size_of::<u64>()),
+    )?;
+    let mut caps = Vec::with_capacity(timed.places().len());
+    for place in timed.places() {
+        cx.work(1)?;
+        caps.push((*seeds.get(place.clock().index()).ok_or_else(general_route)?).max(1));
+    }
+    Ok(SourceClockFacts { caps, observed })
 }
 
 fn same_law(left: &[DrawLaw], right: &[DrawLaw]) -> bool {
@@ -1333,7 +1580,7 @@ fn same_law(left: &[DrawLaw], right: &[DrawLaw]) -> bool {
 /// A concrete step retains the original drawn data and the selector tail
 /// chosen before that draw, in the existing transition argument order.
 #[implements("FR-196-AC-25", "FR-921-AC-25")]
-fn matches_selected_draw(
+pub(super) fn matches_selected_draw(
     full: &ModelTransition,
     drawn_data: &ModelTransition,
     scheduled: &ModelTransition,
@@ -1387,6 +1634,34 @@ fn scheduled_identities(
     steps: &[GuardedStep],
     cx: &mut Context<'_>,
 ) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
+    scheduled_identities_with_budget(
+        system,
+        action,
+        steps,
+        cx.limits,
+        cx.cancel,
+        &mut cx.meter,
+        &mut cx.storage,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-33")]
+pub(super) fn scheduled_identities_with_budget(
+    system: &ModelSystem<'_>,
+    action: &fsl_eval::simulation::model::Action,
+    steps: &[GuardedStep],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    storage: &mut u64,
+) -> Result<Vec<ModelTransition>, ProbabilityDocumentError> {
+    let mut cx = ScaleAdmission {
+        limits,
+        cancel,
+        meter,
+        storage,
+    };
     let mut identities = BTreeSet::new();
     for step in steps {
         cx.work(1)?;
@@ -1416,6 +1691,7 @@ fn scheduled_identities(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25")]
+#[implements("FR-921-AC-30")]
 fn law_at(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -1475,7 +1751,14 @@ fn law_at(
                 }
                 for (place, value) in timed.places().iter().zip(reached.clocks().values()) {
                     cx.work(1)?;
-                    if timed.live(place, reached.discrete()) && !value.is_zero() {
+                    if cx
+                        .retained_fields
+                        .get(place.clock().index())
+                        .copied()
+                        .ok_or_else(general_route)?
+                        && timed.live(place, reached.discrete())
+                        && !value.is_zero()
+                    {
                         return Err(general_route());
                     }
                 }
@@ -1551,15 +1834,54 @@ fn law_at(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-196-AC-25", "FR-921-AC-25", "FR-921-AC-29")]
 #[implements("FR-480-AC-22")]
+#[implements("FR-921-AC-30")]
 fn source_graph(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     claim: &CheckedProbabilisticClaim,
     predicate: &fsl_semantics::check::CheckedPredicate,
     scale: u64,
+    projection: ResetLongRunProjection,
     cx: &mut Context<'_>,
 ) -> Result<Graph, ProbabilityDocumentError> {
-    let caps = source_caps(timed, scale, cx)?;
+    let compared = source_constraints_with_budget(
+        timed,
+        cx.limits,
+        cx.cancel,
+        &mut cx.meter,
+        &mut cx.storage,
+    )?;
+    let facts = source_clock_facts_with_budget(
+        system,
+        timed,
+        scale,
+        &compared,
+        &mut ScaleAdmission {
+            limits: cx.limits,
+            cancel: cx.cancel,
+            meter: &mut cx.meter,
+            storage: &mut cx.storage,
+        },
+    )?;
+    let caps = facts.caps;
+    cx.retained_fields = match projection {
+        ResetLongRunProjection::Reset => {
+            cx.reserve(timed.model().clocks().len())?;
+            vec![true; timed.model().clocks().len()]
+        }
+        ResetLongRunProjection::ObservedReset => {
+            // A cap raiser's conservative aggregate/presence dependencies
+            // do not establish exact canonical membership. Retain the
+            // required general route until those bindings are proved.
+            if timed.model().clocks().iter().any(|clock| {
+                clock.presence_bit()
+                    || !matches!(clock.path(), [fsl_semantics::source::PlaceStep::Field(_)])
+            }) {
+                return Err(general_route());
+            }
+            facts.observed
+        }
+    };
     let bindings = match &claim.over {
         None => vec![None],
         Some(over) => {
@@ -1599,7 +1921,7 @@ fn source_graph(
     };
     let mut queue = VecDeque::new();
     let mut scheduled = BTreeSet::new();
-    for (position, state) in timed.initial().into_iter().enumerate() {
+    for (position, state) in timed.initial()?.into_iter().enumerate() {
         for binding in &bindings {
             cx.work(1)?;
             for (place, value) in timed.places().iter().zip(state.clocks().values()) {
@@ -2599,7 +2921,7 @@ enum SubjectCheck {
 }
 
 #[implements("FR-187-AC-8", "FR-921-AC-29")]
-fn refused_finding(
+pub(super) fn refused_finding(
     finding: &fsl_eval::simulation::model::ModelFinding,
     cancel: &Cancel,
 ) -> ProbabilityDocumentError {
@@ -2614,15 +2936,25 @@ fn refused_finding(
 }
 
 #[implements("FR-921-AC-29")]
-fn worker_failure(
+pub(super) fn worker_failure(
     failure: fsl_eval::simulation::model::ProbabilityAdmissionFailure,
     cancel: &Cancel,
 ) -> ProbabilityDocumentError {
+    if let fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) =
+        &failure
+    {
+        return ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(
+            *stop,
+        )));
+    }
     cancel.poll();
     if let Some(cause) = cancel.tripped() {
         return ProbabilityDocumentError::Cancelled(cause);
     }
     match failure {
+        fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(stop) => {
+            ProbabilityDocumentError::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+        }
         fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
             ProbabilityDocumentError::Subject(Box::new(failure))
         }
@@ -2635,6 +2967,7 @@ fn worker_failure(
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-920-AC-9", "FR-921-AC-24", "FR-921-AC-29")]
 #[implements("FR-480-AC-22")]
+#[implements("FR-921-AC-30")]
 fn checked_subject(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2703,7 +3036,15 @@ fn checked_subject(
         .scoped_probability_worker(cx.scope.clone(), cx.cancel)
         .map_err(|failure| worker_failure(failure, cx.cancel))?;
     let timed = TimedSystem::for_subject(&worker, &claim.subject).map_err(|_| general_route())?;
-    let graph = source_graph(&worker, &timed, claim, predicate, scale, cx)?;
+    let graph = source_graph(
+        &worker,
+        &timed,
+        claim,
+        predicate,
+        scale,
+        document.projection,
+        cx,
+    )?;
     if let Some(rejection) = validate_graph(&document, &graph, cx)? {
         return Ok(SubjectCheck::Rejected(rejection));
     }
@@ -2832,52 +3173,206 @@ pub(in crate::probability_certificate) fn replay(
                 return Err(ProbabilityWitnessError::CertificateRejected(rejection))
             }
         };
-    let mut actual = false;
-    for root in &graph.roots {
-        cx.work(1)?;
-        if root.key != witness.initial_key || root.binding != witness.binding {
-            continue;
-        }
-        let initial = root
-            .initial
-            .as_ref()
-            .ok_or(ProbabilityDocumentError::Malformed)?;
-        if initial.anchor() == witness.initial.anchor()
-            && initial.reached_by() == witness.initial.reached_by()
-            && cx.discrete(system, initial)? == cx.discrete(system, &witness.initial)?
-        {
-            actual = true;
-            break;
+    super::refutation::replay_exact_initial_value(
+        system,
+        witness,
+        graph
+            .roots
+            .iter()
+            .map(|root| (&root.key, &root.binding, root.initial.as_ref())),
+        &document.certificate.values,
+        &bound,
+        &mut ScaleAdmission {
+            limits,
+            cancel,
+            meter: &mut cx.meter,
+            storage: &mut cx.storage,
+        },
+    )
+}
+
+enum KeyFrame {
+    Stop(super::KeyTransport),
+    Endpoint {
+        transport: super::KeyTransport,
+        held: bool,
+        identity: Value,
+        interval: WireInterval,
+        side: String,
+    },
+}
+
+/// Decode the same complete-key transport while keeping the new control
+/// grammar local to this joint family. Older families use their original admission.
+#[implements("FR-920-AC-7", "FR-920-AC-9")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
+fn decode_key(
+    text: &str,
+    limits: ProbabilityDocumentLimits,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    let mut text = std::borrow::Cow::Borrowed(text);
+    let mut pending = Vec::new();
+    loop {
+        let transport = super::read_key_transport(&text, limits)?;
+        let parts = transport.parts();
+        match read_key_control(parts.as_slice(), limits)? {
+            WireControl::Reset((tag, kind, _)) if tag == "delay-long-run" && kind == "reset" => {
+                admit_key_pending(parts.as_slice(), false)?;
+                let mut key = transport.into_key();
+                while let Some(frame) = pending.pop() {
+                    key = match frame {
+                        KeyFrame::Stop(transport) => {
+                            drop(key);
+                            admit_key_pending(transport.parts().as_slice(), false)?;
+                            transport.into_key()
+                        }
+                        KeyFrame::Endpoint {
+                            transport,
+                            held,
+                            identity,
+                            interval,
+                            side,
+                        } => {
+                            admit_key_endpoint(held, key, identity, interval, side, limits)?;
+                            admit_key_pending(transport.parts().as_slice(), true)?;
+                            transport.into_key()
+                        }
+                    };
+                }
+                return Ok(key);
+            }
+            WireControl::Stop((tag, kind, _, source, terminal))
+                if tag == "delay-long-run" && kind == "stop" && terminal == "lock" =>
+            {
+                pending.push(KeyFrame::Stop(transport));
+                text = std::borrow::Cow::Owned(source);
+            }
+            WireControl::Endpoint((tag, kind, held, source, identity, interval, side))
+                if tag == "delay-long-run" && kind == "endpoint" =>
+            {
+                pending.push(KeyFrame::Endpoint {
+                    transport,
+                    held,
+                    identity,
+                    interval,
+                    side,
+                });
+                text = std::borrow::Cow::Owned(source);
+            }
+            _ => return Err(malformed("values")),
         }
     }
-    if !actual {
-        return Err(ProbabilityWitnessError::Refused);
+}
+
+#[implements("FR-920-AC-7", "FR-920-AC-9")]
+fn read_key_control(
+    parts: &[quire_canonical::NodeRef<'_>],
+    limits: ProbabilityDocumentLimits,
+) -> Result<WireControl<Value>, ProbabilityDocumentError> {
+    use quire_canonical::Node;
+    if !matches!(parts[2].node(), Node::Null)
+        || !matches!(parts[3].node(), Node::Null)
+        || !matches!(parts[6].node(), Node::Null)
+    {
+        return Err(malformed("values"));
     }
-    let value = document
-        .certificate
-        .values
-        .iter()
-        .find(|row| row.state == witness.initial_key)
-        .ok_or_else(|| malformed("values"))?;
-    let refutes = match bound {
-        Bound::AtLeast(threshold) => value.value < threshold,
-        Bound::AtMost(threshold) => value.value > threshold,
+    let Node::Array(model) = parts[4].node() else {
+        return Err(malformed("values"));
     };
-    poll(cancel)?;
-    Ok(if refutes {
-        ProbabilityWitnessReplay::Reproduced(Box::new(ReproducedProbabilityWitness::reproduced(
-            witness.clone(),
-            whole(1),
-        )))
-    } else {
-        ProbabilityWitnessReplay::Parity
-    })
+    let model = model.collect::<Vec<_>>();
+    if model.len() != 2
+        || !matches!(
+            model[0].node(),
+            Node::String("filament.simulation.state-key/v1")
+        )
+        || !super::key::model_form(model[1])
+    {
+        return Err(malformed("values"));
+    }
+    let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
+        .map_err(|_| malformed("values"))?;
+    serde_json::from_slice(&raw).map_err(|_| malformed("values"))
+}
+
+#[implements("FR-920-AC-7")]
+fn admit_key_endpoint(
+    held: bool,
+    source: ProbabilityProductKey,
+    identity: Value,
+    interval: WireInterval,
+    side: String,
+    limits: ProbabilityDocumentLimits,
+) -> Result<(), ProbabilityDocumentError> {
+    let ProductAction::Identity(identity) =
+        ProductAction::parse(&canonical(&identity, limits.bytes)?)
+            .map_err(|_| malformed("values"))?
+    else {
+        return Err(malformed("values"));
+    };
+    let natural = |value: String| {
+        value
+            .parse::<u64>()
+            .ok()
+            .filter(|number| number.to_string() == value)
+            .ok_or_else(|| malformed("values"))
+    };
+    let interval = ResetLongRunInterval {
+        lower: natural(interval.lower)?,
+        lower_closed: interval.lower_closed,
+        upper: natural(interval.upper)?,
+        upper_closed: interval.upper_closed,
+    };
+    let side = match side.as_str() {
+        "lower" => ResetLongRunSide::Lower,
+        "upper" => ResetLongRunSide::Upper,
+        "point" => ResetLongRunSide::Point,
+        _ => return Err(malformed("values")),
+    };
+    ResetLongRunControl::Endpoint {
+        held,
+        source,
+        identity: Box::new(identity),
+        interval,
+        side,
+    }
+    .to_json()?;
+    Ok(())
+}
+
+#[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
+fn admit_key_pending(
+    parts: &[quire_canonical::NodeRef<'_>],
+    endpoint: bool,
+) -> Result<(), ProbabilityDocumentError> {
+    use quire_canonical::Node;
+    if !matches!(parts[7].node(), Node::Null) {
+        if !endpoint {
+            return Err(malformed("values"));
+        }
+        // Compare payload bytes with the evaluator's drawn owner during
+        // independent reconstruction, after the child and endpoint admission.
+        let Node::Array(pending) = parts[7].node() else {
+            return Err(malformed("values"));
+        };
+        let pending = pending.collect::<Vec<_>>();
+        if pending.len() != 3
+            || !matches!(pending[0].node(), Node::String("drawn"))
+            || !matches!(pending[1].node(), Node::Array(schedule) if schedule.len() == 3)
+            || !matches!(pending[2].node(), Node::Array(_))
+        {
+            return Err(malformed("values"));
+        }
+    }
+    super::key::admit_root(parts)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    mod key_decode;
 
     fn limits() -> ProbabilityDocumentLimits {
         super::super::tests::limits()
@@ -2901,7 +3396,8 @@ mod tests {
             monitor: Some(
                 ResetLongRunControl::Reset { held: false }
                     .to_json()
-                    .unwrap(),
+                    .unwrap()
+                    .into(),
             ),
             accumulator: None,
             pending: None,
@@ -2998,6 +3494,7 @@ mod tests {
             },
             unit: crate::fixture_node(2),
             scale: 1,
+            projection: ResetLongRunProjection::Reset,
             ranking: Vec::new(),
             policy: Vec::new(),
             realization: ResetLongRunRealization::Fixed,
@@ -3041,6 +3538,37 @@ mod tests {
             read_reset_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
             document
         );
+    }
+
+    #[trace("FR-920-AC-10", "FSpec-FR-725-AC-11")]
+    #[test]
+    fn both_reset_projection_discriminators_round_trip_without_new_members() {
+        let (mut document, _) = two_phase();
+        let cancel = Cancel::new();
+        for projection in [
+            ResetLongRunProjection::Reset,
+            ResetLongRunProjection::ObservedReset,
+        ] {
+            document.projection = projection;
+            let bytes =
+                write_reset_long_run_probability_certificate(&document, limits(), &cancel).unwrap();
+            super::super::tests::assert_backend_provider_schema(&bytes);
+            let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                wire["objective"]["timed"]["projection"],
+                projection.as_str()
+            );
+            assert_eq!(
+                read_reset_long_run_probability_certificate(&bytes, limits(), &cancel).unwrap(),
+                document
+            );
+            wire["objective"]["timed"]["projection"] = json!("raw-regions/v1");
+            let wrong = canonical_json(&wire).unwrap();
+            assert!(matches!(
+                read_reset_long_run_probability_certificate(&wrong, limits(), &cancel),
+                Err(ProbabilityDocumentError::MalformedMember("projection"))
+            ));
+        }
     }
 
     #[trace("FR-920-AC-7", "FR-920-AC-8", "FR-920-AC-9")]
@@ -3721,109 +4249,4 @@ mod tests {
             Err(ProbabilityDocumentError::Accounting(_))
         ));
     }
-}
-
-/// Decode the same complete-key transport while keeping the new control
-/// grammar local to this joint family. Older families use their original admission.
-#[implements("FR-920-AC-7", "FR-920-AC-9")]
-fn decode_key(
-    text: &str,
-    limits: ProbabilityDocumentLimits,
-) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
-    super::decode_key_admitting(text, limits, |parts| {
-        use quire_canonical::Node;
-        if !matches!(parts[2].node(), Node::Null)
-            || !matches!(parts[3].node(), Node::Null)
-            || !matches!(parts[6].node(), Node::Null)
-        {
-            return Err(malformed("values"));
-        }
-        let Node::Array(model) = parts[4].node() else {
-            return Err(malformed("values"));
-        };
-        let model = model.collect::<Vec<_>>();
-        if model.len() != 2
-            || !matches!(
-                model[0].node(),
-                Node::String("filament.simulation.state-key/v1")
-            )
-            || !super::key::model_form(model[1])
-        {
-            return Err(malformed("values"));
-        }
-        let raw = quire_canonical::to_vec(&parts[5], quire_canonical::Limits::new(limits.bytes))
-            .map_err(|_| malformed("values"))?;
-        let control: WireControl<Value> =
-            serde_json::from_slice(&raw).map_err(|_| malformed("values"))?;
-        let endpoint = match control {
-            WireControl::Reset((tag, kind, _)) if tag == "delay-long-run" && kind == "reset" => {
-                false
-            }
-            WireControl::Stop((tag, kind, _, source, terminal))
-                if tag == "delay-long-run" && kind == "stop" && terminal == "lock" =>
-            {
-                decode_key(&source, limits)?;
-                false
-            }
-            WireControl::Endpoint((tag, kind, held, source, identity, interval, side))
-                if tag == "delay-long-run" && kind == "endpoint" =>
-            {
-                let source = decode_key(&source, limits)?;
-                let ProductAction::Identity(identity) =
-                    ProductAction::parse(&canonical(&identity, limits.bytes)?)
-                        .map_err(|_| malformed("values"))?
-                else {
-                    return Err(malformed("values"));
-                };
-                let natural = |value: String| {
-                    value
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|number| number.to_string() == value)
-                        .ok_or_else(|| malformed("values"))
-                };
-                let interval = ResetLongRunInterval {
-                    lower: natural(interval.lower)?,
-                    lower_closed: interval.lower_closed,
-                    upper: natural(interval.upper)?,
-                    upper_closed: interval.upper_closed,
-                };
-                let side = match side.as_str() {
-                    "lower" => ResetLongRunSide::Lower,
-                    "upper" => ResetLongRunSide::Upper,
-                    "point" => ResetLongRunSide::Point,
-                    _ => return Err(malformed("values")),
-                };
-                ResetLongRunControl::Endpoint {
-                    held,
-                    source,
-                    identity: Box::new(identity),
-                    interval,
-                    side,
-                }
-                .to_json()?;
-                true
-            }
-            _ => return Err(malformed("values")),
-        };
-        if !matches!(parts[7].node(), Node::Null) {
-            if !endpoint {
-                return Err(malformed("values"));
-            }
-            // The pending payload is compared byte-for-byte with the existing
-            // evaluator's drawn owner during independent reconstruction.
-            let Node::Array(pending) = parts[7].node() else {
-                return Err(malformed("values"));
-            };
-            let pending = pending.collect::<Vec<_>>();
-            if pending.len() != 3
-                || !matches!(pending[0].node(), Node::String("drawn"))
-                || !matches!(pending[1].node(), Node::Array(schedule) if schedule.len() == 3)
-                || !matches!(pending[2].node(), Node::Array(_))
-            {
-                return Err(malformed("values"));
-            }
-        }
-        Ok(())
-    })
 }

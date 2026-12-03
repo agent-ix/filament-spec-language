@@ -24,7 +24,9 @@ use super::refine::{
     TimedLivenessHalf, TimedLivenessOutcome, TimedRefinementOutcome, TimedRefinementStop,
     TimedRefinementUndecided, TimedSafetyOutcome,
 };
-use super::search::{ZoneCheckLimit, ZoneCheckOutcome, ZoneReduction, ZoneStop, ZoneUndecided};
+use super::search::{
+    ZoneCheckLimit, ZoneCheckOutcome, ZoneCheckRefusal, ZoneReduction, ZoneStop, ZoneUndecided,
+};
 
 /// The settlement method of an EN-6 record (FR-235).
 pub const ZONE_CERTIFIED: &str = "zone-certified";
@@ -106,6 +108,7 @@ impl ZoneCheckRecord {
             }),
             IncompleteCause::TimedOut
             | IncompleteCause::Cancelled { .. }
+            | IncompleteCause::FamilySemanticIncomplete(_)
             | IncompleteCause::ResourceExhausted
             | IncompleteCause::UnresolvedDynamics
             | IncompleteCause::CertificateUnchecked
@@ -169,22 +172,22 @@ pub fn settle_zone_check<S>(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<ModelTraceReplayResult, ReplayRefusal>,
-) -> ZoneCheckRecord {
+) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let outcome = match item {
         ZoneItem::Unsupported(disposed) => {
-            return ZoneCheckRecord::row(
+            return Ok(ZoneCheckRecord::row(
                 TerminalValue::Unsupported(UnavailabilityCause::from(disposed)),
                 ResultLabel::Unsupported,
                 SettlementBasis::Unavailable,
                 Execution::Completed,
                 Truth::Unavailable,
-            )
+            ))
         }
         ZoneItem::Outcome(outcome) => outcome,
     };
-    match outcome {
+    Ok(match outcome {
         ZoneCheckOutcome::Holds { certificate, .. } => {
-            certified(check(certificate), certificate.non_zeno)
+            certified(check(certificate), certificate.non_zeno)?
         }
         // FR-160 (FSpec FR-430): a symmetry-reduced proof, which no core
         // checker reads. FR-235's map has no reduced row (spec gap
@@ -269,13 +272,16 @@ pub fn settle_zone_check<S>(
                 value: reached.value,
                 required: None,
             }),
+            Ok(ModelTraceReplayResult {
+                settlement: ModelTraceSettlement::FamilyIncomplete(cause),
+                ..
+            }) => ZoneCheckRecord::incomplete(IncompleteCause::FamilySemanticIncomplete(Box::new(
+                cause,
+            ))),
             // A fault stays a tool failure (ADR-013 C-09).
-            Err(refusal) => match TerminalValue::from_replay_refusal(&refusal) {
-                TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
-                _ => ZoneCheckRecord::failed(),
-            },
+            Err(refusal) => return replay_refusal(refusal),
         },
-    }
+    })
 }
 
 /// The V-6 cause of an undecided EN-6 run.
@@ -339,7 +345,7 @@ pub(crate) fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteC
 fn certified<O>(
     checked: Result<ZoneCertificateVerdict, ZoneCertificateRefusal<O>>,
     non_zeno: Option<NonZeno>,
-) -> ZoneCheckRecord {
+) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let mut record = match checked {
         Ok(ZoneCertificateVerdict::Accepted) => ZoneCheckRecord::row(
             TerminalValue::Proved {
@@ -355,6 +361,9 @@ fn certified<O>(
             ZoneCheckRecord::inconclusive(InconclusiveCause::CertificateRejected { rule, at })
         }
         Ok(ZoneCertificateVerdict::Stopped(cause)) => ZoneCheckRecord::incomplete(cause),
+        Err(ZoneCertificateRefusal::NativeConstruction(stop)) => {
+            return Err(ZoneCheckRefusal::NativeConstruction(stop));
+        }
         Err(
             ZoneCertificateRefusal::ObligationMismatch { .. }
             | ZoneCertificateRefusal::IdentityMismatch { .. }
@@ -380,7 +389,7 @@ fn certified<O>(
         ) => ZoneCheckRecord::failed(),
     };
     record.non_zeno = non_zeno;
-    record
+    Ok(record)
 }
 
 /// FR-144 and FSpec FR-430: settle EN-6's timed refinement item as one
@@ -414,18 +423,18 @@ pub fn settle_timed_refinement<S>(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> ZoneCheckRecord {
+) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
     let liveness = match (&outcome.safety, &outcome.liveness) {
         (TimedSafetyOutcome::Holds { certificate, .. }, Some(liveness)) => {
-            let safety = certified(check(certificate), None);
+            let safety = certified(check(certificate), None)?;
             if !matches!(safety.value, TerminalValue::Proved { .. }) {
-                return safety;
+                return Ok(safety);
             }
             liveness
         }
         (safety, _) => return timed_safety(safety, cancel, check, replay),
     };
-    match liveness {
+    Ok(match liveness {
         // No core checker covers the liveness half (ADR-020 CT-4).
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Holds { .. }) => ZoneCheckRecord::row(
             TerminalValue::Proved {
@@ -438,7 +447,7 @@ pub fn settle_timed_refinement<S>(
             Truth::Satisfied,
         ),
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Violated { counterexample, .. }) => {
-            violated(counterexample, replay)
+            violated(counterexample, replay)?
         }
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Undecided { cause, .. }) => {
             undecided(cause)
@@ -449,8 +458,11 @@ pub fn settle_timed_refinement<S>(
         TimedLivenessHalf::Checked(TimedLivenessOutcome::Fault { .. }) => ZoneCheckRecord::failed(),
         // The item layer reports a refused liveness half as its refusal; a
         // settlement that reaches here proves nothing.
+        TimedLivenessHalf::Refused(ZoneCheckRefusal::NativeConstruction(stop)) => {
+            return Err(ZoneCheckRefusal::NativeConstruction(*stop));
+        }
         TimedLivenessHalf::Refused(_) => ZoneCheckRecord::failed(),
-    }
+    })
 }
 
 /// The safety half's record, by FR-144's rows over EN-6's causes.
@@ -461,14 +473,18 @@ fn timed_safety<S>(
         &ZoneCertificate<ItemObligation<S>>,
     ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<S>>>,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> ZoneCheckRecord {
-    match outcome {
-        TimedSafetyOutcome::Holds { certificate, .. } => certified(check(certificate), None),
-        TimedSafetyOutcome::Violated { counterexample, .. } => violated(counterexample, replay),
+) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+    Ok(match outcome {
+        TimedSafetyOutcome::Holds { certificate, .. } => {
+            return certified(check(certificate), None)
+        }
+        TimedSafetyOutcome::Violated { counterexample, .. } => {
+            return violated(counterexample, replay)
+        }
         TimedSafetyOutcome::Undecided { cause, .. } => undecided(cause),
         TimedSafetyOutcome::Stopped { cause, .. } => timed_stopped(*cause, cancel),
         TimedSafetyOutcome::Fault { .. } => ZoneCheckRecord::failed(),
-    }
+    })
 }
 
 /// A half's counterexample: `refuted`, `decisive-counterexample`, only when
@@ -476,8 +492,8 @@ fn timed_safety<S>(
 fn violated(
     counterexample: &TemporalCounterexample,
     replay: impl FnOnce(&TemporalCounterexample) -> Result<RefinementTraceSettlement, ReplayRefusal>,
-) -> ZoneCheckRecord {
-    match replay(counterexample) {
+) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+    Ok(match replay(counterexample) {
         Ok(RefinementTraceSettlement::Reproduced { .. }) => ZoneCheckRecord {
             counterexample: Some(counterexample.clone()),
             ..ZoneCheckRecord::row(
@@ -499,11 +515,20 @@ fn violated(
             })
         }
         // A fault stays a tool failure (ADR-013 C-09).
-        Err(refusal) => match TerminalValue::from_replay_refusal(&refusal) {
-            TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
-            _ => ZoneCheckRecord::failed(),
-        },
+        Err(refusal) => return replay_refusal(refusal),
+    })
+}
+
+fn replay_refusal(refusal: ReplayRefusal) -> Result<ZoneCheckRecord, ZoneCheckRefusal> {
+    if let Some(requested) = refusal.native_allocation_requested() {
+        return Err(ZoneCheckRefusal::NativeConstruction(
+            fsl_eval::simulation::ExpansionStop::allocation(requested),
+        ));
     }
+    Ok(match TerminalValue::from_replay_refusal(&refusal) {
+        TerminalValue::Inconclusive(cause) => ZoneCheckRecord::inconclusive(cause),
+        _ => ZoneCheckRecord::failed(),
+    })
 }
 
 /// A half that decided nothing: `inconclusive` with the zone search's

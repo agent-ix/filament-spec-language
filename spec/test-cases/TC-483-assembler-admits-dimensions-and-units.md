@@ -42,7 +42,7 @@ form and read `units`; repeat with source-owner identity `w` and the same requir
    `dimension Mass;`, `unit a` and `unit d` removed.
 4. Assemble each of FR-091-AC-35's units, the five refused and the two
    that declare `N = L / L`.
-5. Assemble FR-091-AC-44's unit with `function f using v(d: Quantity<ms>): Boolean pure { true }`, then with `d: Quantity<Time>`, then with `d: Quantity<nothing>`. Then check the first unit with a further `function g using v(): Boolean pure { f(3 s) }`. Check the first unit with a further `function h using v(): Boolean pure { f(3 ms) }`, and lower it. Assemble a unit declaring a unit `ms` and a record `ms`, a unit declaring two units named `ms` (refused `ambiguous_declaration`/`ambiguous-name` at the two declarations, each named), and a unit declaring `record Quantity`.
+5. Assemble FR-091-AC-44's unit with `function f using v(d: Quantity<ms>): Boolean pure { true }`, then with `d: Quantity<Time>`, then with `d: Quantity<nothing>`. Then check the first unit with a further `function g using v(): Boolean pure { f(3 s) }`. Check the first unit with a further `function h using v(): Boolean pure { f(3 ms) }`, and lower it. Assemble a unit declaring a unit `ms` and a record `ms`, two units named `ms` without a `Quantity<ms>` use (refused at both declarations), and two units named `ms` with a `Quantity<ms>` type use (refused `ambiguous_declaration`/`ambiguous-name` at the type use, naming both declarations). Also assemble a unit declaring `record Quantity`.
 6. Check and lower the first unit of step 5 with each further body of
    FR-093-AC-33 (`h2`, `h3`, `h4` beside `h`, `n`, `k` and `c`, whose
    body is `convert<Quantity<s>>(d) = 3 s`), and pass each checked package

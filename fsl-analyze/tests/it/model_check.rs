@@ -240,6 +240,8 @@ fn run_in_with_workers(
     } = config;
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &[],
             subject: subject(
@@ -301,6 +303,8 @@ fn run_temporal_fixture_with_workers(
     let letters = fixture.letters(atom);
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers,
             temporal_clock_selections: &fixture.temporal_clock_selections,
             subject: subject(
@@ -580,7 +584,10 @@ fn positions(
     counterexample: &TemporalCounterexample,
 ) -> Vec<ModelSimState> {
     let system = system(world, keys);
-    let mut current = system.initial()[counterexample.initial_state].clone();
+    let mut current = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+        .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
         let expansion = system.successors(&current).expect("the state expands");
@@ -638,7 +645,12 @@ fn the_terminal_state_is_deadlocked_only_without_a_declaration_covering_it() {
         let starts: Vec<&[(&str, i64)]> = starts.iter().map(Vec::as_slice).collect();
         let world = world(terminal, &starts);
         let system = system(&world, &["c"]);
-        for (index, state) in system.initial().iter().enumerate() {
+        for (index, state) in system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .iter()
+            .enumerate()
+        {
             let expansion = system.successors(state).expect("the state expands");
             let class = system
                 .terminal_class(state, !expansion.successors.is_empty())
@@ -666,7 +678,12 @@ fn terminal_when_self_ranges_over_every_object_and_is_vacuous_when_empty() {
         let system = system(&world, &keys);
         assert_eq!(
             system
-                .terminal_class(&system.initial()[0], false)
+                .terminal_class(
+                    &system
+                        .try_initial()
+                        .expect("the fixture native initial domain constructs")[0],
+                    false
+                )
                 .expect("classifies"),
             expected
         );
@@ -692,7 +709,12 @@ fn terminal_when_population_predicates_are_read_once_even_without_objects() {
                 let system = system(&world, &keys);
                 assert_eq!(
                     system
-                        .terminal_class(&system.initial()[0], false)
+                        .terminal_class(
+                            &system
+                                .try_initial()
+                                .expect("the fixture native initial domain constructs")[0],
+                            false
+                        )
                         .expect("classifies"),
                     expected,
                     "{terminal} {objects:?}"
@@ -747,7 +769,11 @@ fn terminal_when_quantifies_two_populations_at_the_reachable_terminal_state() {
         keys: vec!["g1".to_owned()],
     });
     let system = ModelSystem::new(request).expect("two-population subject");
-    let mut queue: VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut terminals = 0;
     while let Some(state) = queue.pop_front() {
@@ -798,7 +824,12 @@ fn terminal_when_false_outweighs_undefined_regardless_of_object_order() {
         );
         let system = system(&world, &["c1", "c2"]);
         let class = system
-            .terminal_class(&system.initial()[0], false)
+            .terminal_class(
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
+                false,
+            )
             .expect("classifies");
         match expected {
             0 => assert_eq!(class, TerminalClass::Deadlocked),
@@ -1297,6 +1328,8 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     candidate_subject.simulation.expansion.max_candidates = 1;
     let candidate_stop = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: candidate_subject,
@@ -1320,6 +1353,8 @@ fn limits_and_cancellation_stop_the_run_naming_what_stopped_it() {
     cancel.cancel(CancelCause::Requested);
     let cancelled = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1408,6 +1443,8 @@ fn raising_the_reached_bound_lets_the_run_continue() {
         candidate_subject.simulation.expansion.max_candidates = max_candidates;
         check_model(
             ModelCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
                 subject: candidate_subject,
@@ -1501,6 +1538,8 @@ fn a_cancelled_handle_stops_a_tp1_clause_run_rather_than_refusing() {
     cancel.cancel(CancelCause::Requested);
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -1666,6 +1705,8 @@ fn zero_instances_report_no_instance_after_the_requires_bound_pre_check() {
     no_universe.simulation.universes = Vec::new();
     let refusal = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: no_universe,
@@ -1797,6 +1838,8 @@ fn run_with(
     subject.proof_bounds = proof_bounds;
     check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             subject,
             temporal_clock_selections: &[],

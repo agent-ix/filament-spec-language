@@ -23,7 +23,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 #[test]
-#[trace("FR-120", "FR-262")]
+#[trace("FR-262")]
 fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let integer = "ix://filament/native/Integer";
@@ -60,7 +60,7 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
             universes:vec![PopulationUniverse {population:filament_checked::key::DeclarationKey {package:carrier::PACKAGE.into(),node:carrier::id("cargo")},keys:vec!["box".into()]}],
             observation:ObservationLimits::default(),expansion:ExpansionLimits {max_candidates:1},
             meter:fsl_replay::spine::default_accounting(1_000_000),emit:fsl_package::EmitLimits::new(1_048_576)}).expect("both real initial states admit");
-        let states = system.initial();
+        let states = system.try_initial().expect("the initial states construct");
         assert_eq!(states.len(),2,"a nonempty deep chain must not coalesce with absence");
         let encode = |state| quire_canonical::to_vec(&system.key(state),quire_canonical::Limits::new(16_777_216)).unwrap();
         let shallow_key = String::from_utf8(encode(&states[0])).unwrap();

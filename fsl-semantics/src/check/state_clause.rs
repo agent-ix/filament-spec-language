@@ -18,6 +18,7 @@
 //! [`StateClauseForm`]: fsl_forms::StateClauseForm
 //! [`PackageDeclarations::check`]: super::PackageDeclarations::check
 
+use crate::check::Edge;
 use filament_checked::node::{AuthoredBound, NodeKind};
 use fsl_foundation::source::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
 use std::collections::{BTreeMap, BTreeSet};
@@ -250,6 +251,8 @@ pub struct StateClauseDeclaration {
     /// postcondition's `present(self.v)` that FR-230 keeps in its body
     /// (FSpec FR-322 `CW-05`); empty otherwise.
     pub presence_places: Vec<super::timed_model::PresencePlace>,
+    /// Original CW-05 classifier result; not an evaluator/profile decision.
+    pub(crate) presence_only_postcondition: bool,
 }
 
 impl StateClauseDeclaration {
@@ -570,7 +573,9 @@ pub struct ClauseDeclarations<'a> {
     /// The staged model type admission, which the clause reads through its
     /// immediate parents while the conformance stage has not yet judged them.
     pub(crate) staged: Option<
-        &'a std::cell::RefCell<filament_semantic_value::declaration::PendingTypeEnvironment>,
+        &'a std::cell::RefCell<
+            filament_semantic_value::declaration::PendingTypeEnvironment<'static>,
+        >,
     >,
     /// The unit that declares the clause, for a unit-level state clause: a
     /// source population is named in its own unit only.
@@ -824,7 +829,7 @@ fn walked_bound(
 fn state_model_refusal(refusal: SemanticCheckRefusal) -> SemanticCheckRefusal {
     SemanticCheckRefusal {
         location: refusal.location,
-        cause: Box::new(CheckCause::StateModel(Box::new(
+        cause: Box::new(CheckCause::StateModel(Edge::new(
             super::state_model::StateModelRefusal {
                 cause: *refusal.cause,
                 absent_dereferenced_model_field: false,
@@ -1211,6 +1216,7 @@ pub struct CheckedStateClause {
     pub(crate) spans: DeclarationSpans,
     pub(crate) has_result: bool,
     pub(crate) bounds: Vec<AuthoredBound>,
+    pub(crate) presence_only_postcondition: bool,
 }
 
 impl DebugWith for CheckedStateClause {
@@ -1229,6 +1235,7 @@ impl DebugWith for CheckedStateClause {
             spans,
             has_result,
             bounds,
+            presence_only_postcondition: _,
         } = self;
         f.debug_struct("CheckedStateClause")
             .field("name", &name)
@@ -1323,6 +1330,14 @@ impl CheckedStateClause {
     /// the read's location.
     pub fn reads(&self) -> impl Iterator<Item = (&Location, Observation)> {
         self.observations.iter()
+    }
+
+    /// Whether this declaration has a package clause node. A presence-only
+    /// postcondition remains its original presence-read expression (CW-05).
+    /// The result is retained from the original timed conjunct classifier.
+    #[implements("FSpec-FR-322-AC-267")]
+    pub fn has_package_clause_node(&self) -> bool {
+        !self.presence_only_postcondition
     }
 
     /// The clause's node identity: its `state_clause` node's key. Two

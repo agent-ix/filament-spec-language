@@ -1028,6 +1028,7 @@ fn map_outcome(outcome: TemporalOutcome, undefined_atom: Option<usize>) -> super
             TemporalVerdict::MissingFairnessPremise { constraint }
         }
         TemporalOutcome::Incomplete(incomplete) => TemporalVerdict::Incomplete(incomplete),
+        TemporalOutcome::FamilyIncomplete(cause) => TemporalVerdict::FamilyIncomplete(cause),
         TemporalOutcome::WindowLimitReached(reached) => TemporalVerdict::WindowLimitReached {
             limit: "max_window_values",
             value: reached.limit,
@@ -1099,6 +1100,15 @@ impl TraceSubjectLetters<'_> {
             meter,
         )
         .map_err(|_error| fault("record-expression-evaluation"))?;
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = fsl_eval::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         if matches!(
             evaluation.outcome,
             FamilyOutcome::Evaluated(Outcome::Refused(_))
@@ -1116,6 +1126,11 @@ impl TraceSubjectLetters<'_> {
             ),
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
+            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(LetterStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),
@@ -1400,6 +1415,15 @@ impl SubjectWindowSource<'_> {
             meter,
         )
         .map_err(|_| fault("aggregate-expression-call"))?;
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = fsl_eval::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(WindowRead::Defined(value)),
             FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => {
@@ -1410,6 +1434,11 @@ impl SubjectWindowSource<'_> {
             ),
             FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
                 Err(LetterStop::Incomplete(incomplete))
+            }
+            FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause)) => {
+                Err(LetterStop::FamilyIncomplete(
+                    fsl_eval::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
             }
             FamilyOutcome::Evaluated(Outcome::Refused(_))
             | FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(_)) => Err(LetterStop::Refused),

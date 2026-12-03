@@ -23,7 +23,6 @@ use fsl_foundation::{Setting, SourceIdentity};
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -48,7 +47,7 @@ fn checked_source(path: &str, text: &str) -> front_end::CheckedUnit {
     )
     .expect("parses")
     .into_value();
-    let models = front_end::select(&parsed, &BTreeMap::new(), Default::default(), &cancel)
+    let models = front_end::select(&parsed, &fsl_semantics::model::intake::PackageInput::new(), Default::default(), &cancel)
         .expect("selects")
         .into_value();
     front_end::check(
@@ -415,7 +414,7 @@ fn the_run_outcome_is_the_rendering_of_executes_result() {
             "fixture".to_owned(),
             "spine-run.native",
             FIXTURE.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
@@ -1222,13 +1221,15 @@ fn the_calls_prepare_limits_reach_the_supplied_backend() {
             "fixture".to_owned(),
             "translated.native",
             TRANSLATED.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
             &backends,
             &prepare,
+            None,
+            None,
             &Cancel::new(),
         )
     };
@@ -1376,7 +1377,7 @@ fn the_interpreter_runs_seven_by_default() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -1430,7 +1431,7 @@ fn an_unsupplied_backend_refuses_as_unsupported() {
         "fixture".to_owned(),
         "spine-run.native",
         b"",
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -1545,13 +1546,15 @@ fn only_the_chosen_supplied_backend_prepares() {
         "fixture".to_owned(),
         "spine-run.native",
         FIXTURE.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
         &ObjectEnvironment::default(),
         &backends,
         &PrepareLimits::default(),
+        None,
+        None,
         &Cancel::new(),
     )
     .expect("completes on the stand-in");

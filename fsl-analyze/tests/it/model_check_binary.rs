@@ -36,9 +36,11 @@ mod model_settle_support;
 mod native_correlation;
 mod object_sets;
 mod package_forms;
+mod package_protocol_forms;
 mod prob_world;
 mod probabilistic_request_support;
 mod protocol_analysis_differential;
+mod protocol_analysis_vectors;
 mod protocol_bounded_lasso;
 mod protocol_bounded_support;
 mod protocol_compensation;
@@ -97,6 +99,7 @@ mod counterexample_instance;
 mod deadlock_item;
 mod digital_clocks;
 mod elapsed_vacuous;
+mod false_claim_zone;
 mod family_constants;
 mod fill;
 mod fixture_ids;
@@ -122,6 +125,13 @@ mod repeat_guard;
 mod schedulability;
 mod schedulability_routing;
 mod simulation_findings;
+mod stack_safe_certificate_routes;
+#[allow(
+    dead_code,
+    reason = "shared deep fixture helpers span split integration binaries"
+)]
+mod stack_safe_support;
+mod stack_safe_zone_live;
 mod state_graph;
 mod state_graph_certificate;
 mod state_graph_settle;
@@ -146,7 +156,6 @@ mod tso_fairness;
 mod ue6_routes;
 mod undefined_guard_refutes;
 mod universe_obligation;
-mod false_claim_zone;
 mod zone_certificate;
 mod zone_clock_collections;
 mod zone_live_certificate;

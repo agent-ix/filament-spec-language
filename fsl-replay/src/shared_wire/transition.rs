@@ -99,21 +99,37 @@ fn respell_references(
         Object(Vec<String>),
         Array(usize),
     }
+    /// Each task names its place by an index into `paths`, a node's parent
+    /// and its own segment, so a deep value holds one short segment per level
+    /// and not a pointer as long as its depth; the pointer is spelled only for
+    /// an error.
     enum Task {
-        Enter(Value, String),
-        Finish(Shape, bool, String),
+        Enter(Value, usize),
+        Finish(Shape, bool, usize),
     }
-    let mut tasks = vec![Task::Enter(std::mem::take(value), pointer.to_owned())];
+    fn spelled(paths: &[(usize, String)], mut at: usize) -> String {
+        let mut segments = Vec::new();
+        loop {
+            segments.push(paths[at].1.as_str());
+            if at == 0 {
+                break;
+            }
+            at = paths[at].0;
+        }
+        segments.iter().rev().copied().collect()
+    }
+    let mut paths: Vec<(usize, String)> = vec![(0, pointer.to_owned())];
+    let mut tasks = vec![Task::Enter(std::mem::take(value), 0)];
     let mut results: Vec<(Value, bool)> = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
-            Task::Enter(mut value, pointer) => {
+            Task::Enter(mut value, place) => {
                 let mut respelled = false;
                 if let Some(object) = value.as_object_mut() {
                     if object.get("type").and_then(Value::as_str) == Some("reference") {
                         if let Some(Value::String(identity)) = object.get_mut("identity") {
-                            *identity =
-                                spell(identity).ok_or_else(|| format!("{pointer}/identity"))?;
+                            *identity = spell(identity)
+                                .ok_or_else(|| format!("{}/identity", spelled(&paths, place)))?;
                             respelled = true;
                         }
                     }
@@ -125,9 +141,12 @@ fn respell_references(
                         let children: Vec<Task> = names
                             .iter()
                             .zip(members)
-                            .map(|(name, member)| Task::Enter(member, format!("{pointer}/{name}")))
+                            .map(|(name, member)| {
+                                paths.push((place, format!("/{name}")));
+                                Task::Enter(member, paths.len() - 1)
+                            })
                             .collect();
-                        tasks.push(Task::Finish(Shape::Object(names), respelled, pointer));
+                        tasks.push(Task::Finish(Shape::Object(names), respelled, place));
                         tasks.extend(children.into_iter().rev());
                     }
                     Value::Array(elements) => {
@@ -136,10 +155,11 @@ fn respell_references(
                             .into_iter()
                             .enumerate()
                             .map(|(index, element)| {
-                                Task::Enter(element, format!("{pointer}/{index}"))
+                                paths.push((place, format!("/{index}")));
+                                Task::Enter(element, paths.len() - 1)
                             })
                             .collect();
-                        tasks.push(Task::Finish(Shape::Array(count), respelled, pointer));
+                        tasks.push(Task::Finish(Shape::Array(count), respelled, place));
                         tasks.extend(children.into_iter().rev());
                     }
                     scalar @ (Value::Null
@@ -150,7 +170,7 @@ fn respell_references(
                     }
                 }
             }
-            Task::Finish(shape, mut respelled, pointer) => {
+            Task::Finish(shape, mut respelled, place) => {
                 let count = match &shape {
                     Shape::Object(names) => names.len(),
                     Shape::Array(count) => *count,
@@ -177,7 +197,8 @@ fn respell_references(
                     };
                     if let Some((member, key)) = sorted {
                         if let Some(Value::Array(items)) = value.get_mut(member) {
-                            sort_by_bytes(items, key, limits).ok_or_else(|| pointer.clone())?;
+                            sort_by_bytes(items, key, limits)
+                                .ok_or_else(|| spelled(&paths, place))?;
                         }
                     }
                 }
@@ -238,6 +259,29 @@ fn spell_identities(
     respell_references(value, pointer, &spell, limits)
         .map(|_| ())
         .map_err(|at| WireDefect::new(at, WireDefectKind::Invalid))
+}
+
+/// The wire form of the protocol transition identity `transition`: the
+/// engine's identity with each object reference written as FSpec FR-181's
+/// typed reference. `None` for an identity with no spelling.
+#[implements("FR-286-AC-41")]
+pub fn protocol_transition_wire(
+    transition: &fsl_eval::simulation::protocol::ProtocolTransition,
+) -> Option<Value> {
+    let mut written = fsl_eval::simulation::protocol::transition_json(transition)?;
+    write_reference_identities(&mut written, "").ok()?;
+    Some(written)
+}
+
+/// The wire form of the send record `record`, written as
+/// [`protocol_transition_wire`] writes a transition identity.
+#[implements("FR-286-AC-41")]
+pub fn protocol_send_record_wire(
+    record: &fsl_eval::simulation::protocol::SendRecord,
+) -> Option<Value> {
+    let mut written = fsl_eval::simulation::protocol::send_record_json(record)?;
+    write_reference_identities(&mut written, "").ok()?;
+    Some(written)
 }
 
 /// FSpec FR-181's wire form of the typed value held as the canonical text
@@ -446,25 +490,28 @@ mod tests {
     }
 
     // The identity text and the written `operation`, by hand from FR-120. A
-    // name that begins `ix://` is a name like any other.
+    // name that begins `ix://` is a name like any other, and a declaration
+    // identity is written as its `node` URI, which a context-free reader reads
+    // as that name.
     #[trace("TC-471", "FR-120-AC-39", "FR-120-AC-40")]
     #[test]
     fn a_transition_identity_reads_back_as_it_was_written() {
-        for (identity, operation) in [
+        for (identity, operation, read_back) in [
             (
                 r#"{"node":"ix://a/b/C/d","package":"a/b"}"#,
-                r#"{"node":"ix://a/b/C/d","package":"a/b"}"#,
+                "ix://a/b/C/d",
+                r#""ix://a/b/C/d""#,
             ),
-            (r#""tick""#, "tick"),
-            (r#""ix://a/b/C/d""#, "ix://a/b/C/d"),
+            (r#""tick""#, "tick", r#""tick""#),
+            (r#""ix://a/b/C/d""#, "ix://a/b/C/d", r#""ix://a/b/C/d""#),
         ] {
             let transition = model(identity);
             let wire =
                 serde_json::to_value(TransitionIdentity::borrowed(&transition)).expect("writes");
             assert_eq!(wire, written(json!(operation)));
             let read = TransitionIdentity::read(&wire).expect("reads").into_model();
-            assert_eq!(read.operation(), identity);
-            assert_eq!(read, transition);
+            assert_eq!(read.operation(), read_back);
+            assert_eq!(read, model(read_back));
         }
     }
 

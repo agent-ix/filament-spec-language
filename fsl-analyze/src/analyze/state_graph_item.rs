@@ -54,8 +54,8 @@ use crate::model_check::{
     check_and_settle_state_graph, StateGraphItem, StateGraphPipelineRefusal, StateGraphRequest,
 };
 use crate::zone_check::{
-    certificate_item, explore_timed_state_graph, undecided_cause, TimedStateGraphDecision,
-    ZoneCheckLimit, ZoneCheckRefusal, ZoneStop, ZoneUndecided,
+    explore_timed_state_graph, undecided_cause, TimedStateGraphDecision, ZoneCheckLimit,
+    ZoneCheckRefusal, ZoneStop, ZoneUndecided,
 };
 
 /// The property form of a checked claim.
@@ -189,6 +189,7 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
+#[implements("FR-621-AC-25")]
 fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     if read.digital {
         return run_digital(read, cancel);
@@ -209,6 +210,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         .engines
         .item_budget(read.limits.accounting, cancel);
     let request = StateGraphRequest {
+        fingerprint: read.limits.model_check_search.fingerprint,
+        spill_memory_ceiling_bytes: read.limits.model_check_search.spill_memory_ceiling_bytes,
         subject: ModelSubject {
             simulation: read.simulation(),
             proof_bounds: form.proof_bounds.clone(),
@@ -236,7 +239,7 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let settled = match check_and_settle_state_graph(request, cancel, replay) {
         Ok(settled) => settled,
         Err(StateGraphPipelineRefusal::Engine(refusal)) => {
-            return EngineReport::Refused(model_refusal(&refusal));
+            return EngineReport::Refused(model_refusal(refusal));
         }
         Err(StateGraphPipelineRefusal::HorizonOutOfRange) => {
             return EngineReport::Refused(Refusal::Declined(
@@ -254,18 +257,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let (Some(record), Some(instance)) = (records.get(chosen), instances.get(chosen)) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    let property = property_form(claim.form());
-    let parameter = claim.over().map(|over| over.name.as_str());
-    let spelled = evidence_of(&system, claim, instance).map(|evidence| {
-        fsl_replay::graph_evidence_wire(
-            &evidence,
-            property,
-            parameter,
-            instance.over.as_ref(),
-            &instance.sampled,
-            claim.occurrence(),
-        )
-    });
+    let spelled = evidence_of(&system, claim, instance)
+        .map(|evidence| evidence_wire(read, &evidence, instance.over.as_ref()));
     let refuted = matches!(record.value, TerminalValue::Refuted);
     // A refuted record and a proof by witnesses (FR-628 Outputs) each carry
     // their evidence; one that cannot be spelled is a fault of the engine, never
@@ -298,7 +291,10 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Ok(named) = item_instance(record, claim, instance.over.as_ref()) else {
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
-    EngineReport::StateGraph(Box::new(GraphReport {
+    let report = EngineReport::StateGraph(Box::new(GraphReport {
+        backend_instance: None,
+        backend_counterexample: None,
+        backend_evidence: None,
         record: record.clone(),
         instance: named,
         exploration,
@@ -306,7 +302,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         evidence,
         certificate_document: None,
         checker: None,
-    }))
+    }));
+    super::reference_output::graph(&system, report, cancel)
 }
 
 #[implements(
@@ -322,7 +319,8 @@ fn run(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     "FR-852-AC-28",
     "FR-852-AC-29",
     "FR-852-AC-30",
-    "FR-852-AC-31"
+    "FR-852-AC-31",
+    "FR-621-AC-25"
 )]
 #[implements("FR-1051-AC-22")]
 fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
@@ -358,7 +356,11 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
     }
-    let instances = match timed_instances(read, &system, timed.initial().len()) {
+    let initial_count = match timed.initial() {
+        Ok(initials) => initials.len(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
+    let instances = match timed_instances(read, &system, initial_count) {
         Ok(instances) => instances,
         Err(settled) => return *settled,
     };
@@ -371,10 +373,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Ok(graph) => graph,
         Err(limit) => return graph_limit_refusal(limit, cancel),
     };
-    let occurrence = match read.claim.occurrence() {
-        Some(occurrence) => occurrence.clone(),
-        None => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
-    };
+    if read.claim.occurrence().is_none() {
+        return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+    }
     let mut fold = match instance_report_fold(instances.len()) {
         Ok(fold) => fold,
         Err(report) => return *report,
@@ -538,7 +539,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 let mut reading = reading;
                 reading.state_key = match timed_path_state_key(&timed, &stem) {
                     Ok(key) => key,
-                    Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
+                    Err(refusal) => return stopped(refusal, read, cancel),
                 };
                 let Ok(key) = timed.state_key(&graph.nodes[node]) else {
                     return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
@@ -568,16 +569,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         let wire = evidence
             .as_ref()
-            .map(|evidence| {
-                fsl_replay::graph_evidence_wire(
-                    evidence,
-                    property_form(read.claim.form()),
-                    read.claim.over().map(|over| over.name.as_str()),
-                    over.as_ref(),
-                    &[],
-                    Some(&occurrence),
-                )
-            })
+            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
@@ -592,6 +584,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             } else {
                 TerminalValue::Refuted
             },
+            state_constraint: read.form.reductions.constraint.is_some(),
             label: if held {
                 fsl_replay::ResultLabel::Proved
             } else {
@@ -628,6 +621,9 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let report = GraphReport {
+            backend_instance: None,
+            backend_counterexample: None,
+            backend_evidence: None,
             record,
             instance: selected_instance,
             exploration: fsl_replay::RunStats {
@@ -644,7 +640,7 @@ fn run_digital(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             break;
         }
     }
-    combined_report(read, fold)
+    super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
 type DigitalPredicateValues = (Vec<bool>, Vec<(usize, fsl_replay::GraphUndefined)>);
@@ -1239,6 +1235,7 @@ fn no_timed_graph_decision(
             .max_depth
             .and_then(|depth| u64::try_from(depth).ok()),
         seed: read.form.seed.unwrap_or_default(),
+        state_constraint: read.form.reductions.constraint.is_some(),
     };
     undecided(cause, &method, read.form.witness_samples.unwrap_or(1))
 }
@@ -1258,8 +1255,10 @@ fn no_timed_graph_decision(
     "FR-852-AC-26",
     "FR-852-AC-27",
     "FR-852-AC-32",
-    "FR-852-AC-34"
+    "FR-852-AC-34",
+    "FR-621-AC-25"
 )]
+#[implements("FR-1051-AC-4")]
 fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
     let Some(model) = read
         .input
@@ -1282,7 +1281,11 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         Ok(timed) => timed,
         Err(refusal) => return EngineReport::Refused(subject_refusal(&refusal)),
     };
-    let instances = match timed_instances(read, &system, timed.initial().len()) {
+    let initial_count = match timed.initial() {
+        Ok(initials) => initials.len(),
+        Err(stop) => return EngineReport::Refused(super::items::native_construction(stop)),
+    };
+    let instances = match timed_instances(read, &system, initial_count) {
         Ok(instances) => instances,
         Err(settled) => return *settled,
     };
@@ -1351,9 +1354,12 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             Ok(certificate) => certificate,
             Err(_) => return EngineReport::Refused(Refusal::Failed(super::items::BROKEN)),
         };
+        let Some(subject) = fsl_replay::checked_subject(&simulation, Vec::new()) else {
+            return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
+        };
         let check = fsl_replay::check_state_graph_certificate(
             ZoneCertificateRequest {
-                simulation: simulation.clone(),
+                subject,
                 model: &model,
                 max_clocks,
                 item: CertifiedItem::StateGraph {
@@ -1362,7 +1368,6 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
                 },
             },
             &obligation,
-            certificate_item,
             &certificate,
             super::timed_item::certificate_limits(&bounds),
             cancel,
@@ -1405,16 +1410,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
         }
         let wire = evidence
             .as_ref()
-            .map(|evidence| {
-                fsl_replay::graph_evidence_wire(
-                    evidence,
-                    property_form(read.claim.form()),
-                    read.claim.over().map(|over| over.name.as_str()),
-                    over.as_ref(),
-                    &[],
-                    Some(&occurrence),
-                )
-            })
+            .map(|evidence| evidence_wire(read, evidence, over.as_ref()))
             .transpose();
         let wire = match wire {
             Ok(wire) => wire,
@@ -1434,6 +1430,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             } else {
                 TerminalValue::Refuted
             },
+            state_constraint: read.form.reductions.constraint.is_some(),
             label: if held {
                 fsl_replay::ResultLabel::Proved
             } else {
@@ -1476,6 +1473,9 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
         };
         let report = GraphReport {
+            backend_instance: None,
+            backend_counterexample: None,
+            backend_evidence: None,
             record,
             instance: selected_instance,
             exploration: fsl_replay::RunStats {
@@ -1492,7 +1492,7 @@ fn run_timed(read: &Run<'_, '_>, cancel: &Cancel) -> EngineReport {
             break;
         }
     }
-    combined_report(read, fold)
+    super::reference_output::graph(&system, combined_report(read, fold), cancel)
 }
 
 /// The shared fold over `count` instances of a timed state-graph item.
@@ -1549,6 +1549,9 @@ fn stopped(refusal: ZoneCheckRefusal, read: &Run<'_, '_>, cancel: &Cancel) -> En
     let incomplete = |cause| EngineReport::Refused(Refusal::Incomplete(cause));
     let broken = || EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     match refusal {
+        ZoneCheckRefusal::NativeConstruction(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
         ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(limit)) => {
             let (limit, value) = match limit {
                 ZoneCheckLimit::MaxSymbolicStates(value) => {
@@ -1640,9 +1643,7 @@ fn timed_evidence(
         } => {
             let stem = model_path(timed, graph, &stem, node)?;
             let mut reading = reading;
-            reading.state_key = timed_path_state_key(timed, &stem).map_err(|_| {
-                crate::zone_check::ZoneCheckRefusal::Fault("state-graph-undefined-key")
-            })?;
+            reading.state_key = timed_path_state_key(timed, &stem)?;
             Ok(Some(GraphEvidence::Undefined {
                 stem,
                 undefined: reading,
@@ -1655,13 +1656,17 @@ fn timed_evidence(
 fn timed_path_state_key(
     timed: &TimedSystem<'_, '_>,
     path: &fsl_replay::ModelPath,
-) -> Result<fsl_eval::simulation::StateKey, ()> {
+) -> Result<fsl_eval::simulation::StateKey, ZoneCheckRefusal> {
     if let Some(step) = path.steps.last() {
         return Ok(step.post_state.clone());
     }
-    let initial_states = timed.initial();
-    let initial = initial_states.get(path.initial as usize).ok_or(())?;
-    timed.state_key(initial).map_err(|_| ())
+    let initial_states = timed.initial()?;
+    let initial = initial_states
+        .get(path.initial as usize)
+        .ok_or(ZoneCheckRefusal::Fault("state-graph-undefined-initial"))?;
+    timed
+        .state_key(initial)
+        .map_err(|_| ZoneCheckRefusal::Fault("state-graph-undefined-key"))
 }
 
 fn model_path(
@@ -1777,7 +1782,33 @@ enum Source<'a> {
     Bytes {
         package_bytes: &'a [u8],
         supply: fsl_replay::HandoffSupply<'a>,
+        input: &'a PackageModelInput<'a>,
     },
+}
+
+/// The FSpec FR-393 document of `evidence`: the one writer both the record and
+/// the replayed envelope use. An undefined arm's `locus` is the occurrence of
+/// the expression with no value.
+fn evidence_wire(
+    read: &Run<'_, '_>,
+    evidence: &GraphEvidence,
+    over: Option<&ObjectReference>,
+) -> Result<serde_json::Value, fsl_replay::CounterexampleWireError> {
+    let locus = match read.source {
+        Source::Checked { package, .. } => {
+            fsl_replay::graph_undefined_occurrence(package, evidence, read.claim.occurrence())
+        }
+        Source::Bytes { input, .. } => {
+            fsl_replay::package_graph_undefined_occurrence(input, evidence, read.claim.occurrence())
+        }
+    };
+    fsl_replay::graph_evidence_wire(
+        evidence,
+        property_form(read.claim.form()),
+        read.claim.over().map(|over| over.name.as_str()),
+        over,
+        locus.as_ref(),
+    )
 }
 
 /// FR-170's replay of an instance's evidence over the same source.
@@ -1818,6 +1849,19 @@ fn replay_instance(
         kind: ObligationKind::StateGraphAuthored(occurrence.clone()),
         reductions: read.form.reductions.obligation_identity(),
     };
+    let system = ModelSystem::new(read.simulation()).map_err(|_| fault("graph-system"))?;
+    let over = match (read.claim.over(), evidence.over().first()) {
+        (Some(parameter), Some(instance)) => Some(
+            system
+                .written_reference(parameter.object.clone(), instance)
+                .map_err(|_| fault("graph-over-reference"))?,
+        ),
+        _ => None,
+    };
+    let document =
+        evidence_wire(read, &evidence, over.as_ref()).map_err(|_| fault("graph-evidence-wire"))?;
+    let document = quire_canonical::to_vec(&document, quire_canonical::Limits::new(u64::MAX))
+        .map_err(|_| fault("graph-evidence-bytes"))?;
     let mut envelope = GraphEvidenceEnvelope::new(
         obligation.clone(),
         subject_obligation,
@@ -1827,7 +1871,7 @@ fn replay_instance(
         read.limits.accounting,
         Vec::new(),
         fsl_foundation::BackendId::new(en1::BACKEND_ID),
-        evidence,
+        document,
     );
     if let Some(certificate) = certificate {
         envelope = envelope.with_zone_certificate(certificate.clone());
@@ -1839,16 +1883,18 @@ fn replay_instance(
         dependencies,
         replay_target: RequestTargetWire::default(),
         source: ReplaySource::ModelGraph(Box::new(envelope)),
+        invocation: None,
+        source_invocation: None,
         obligation_identity: obligation,
         backend: en1::BACKEND_ID.to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
         accounting_limits: read.limits.accounting,
-        stage_limits: std::collections::BTreeMap::new(),
+        stage_limits: read.limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: read.binding.replay_documents()?,
+        documents: super::replay_documents(read.binding)?,
     };
     let timed = (digital || certificate.is_some())
         .then(|| {
@@ -1905,6 +1951,7 @@ pub struct PackageStateGraphSubject<'a> {
     form: TemporalItem,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
+    package_input: &'a PackageModelInput<'a>,
     #[cfg(feature = "test-support")]
     alter: Option<AlterEvidence>,
 }
@@ -1937,6 +1984,7 @@ impl<'a> PackageStateGraphSubject<'a> {
             form: TemporalItem::default(),
             package_bytes,
             supply,
+            package_input: package,
             #[cfg(feature = "test-support")]
             alter: None,
         })
@@ -1985,6 +2033,7 @@ impl<'a> PackageStateGraphSubject<'a> {
                         source: Source::Bytes {
                             package_bytes: self.package_bytes,
                             supply: self.supply,
+                            input: self.package_input,
                         },
                         input: &self.input,
                         binding: &self.binding,
@@ -2019,6 +2068,9 @@ fn graph_limit_refusal(limit: fsl_replay::DigitalGraphLimit, cancel: &Cancel) ->
         }))
     };
     match limit {
+        DigitalGraphLimit::NativeConstruction(stop) => {
+            EngineReport::Refused(super::items::native_construction(stop))
+        }
         DigitalGraphLimit::States(value) => limit_reached(ModelCheckLimit::MaxStates, value),
         DigitalGraphLimit::Transitions(value) => {
             limit_reached(ModelCheckLimit::MaxTransitions, value)

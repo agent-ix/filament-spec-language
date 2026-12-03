@@ -27,6 +27,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-520
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-941
+    type: references
 ---
 # FR-850: Analyze a selected checked package from its bytes without compiling source
 
@@ -45,6 +47,15 @@ the request's items over it. No source is compiled, and the items, records,
 counterexamples, replays and exit code SHALL equal those of the same request
 over the source the package was compiled from, subject only to the named
 route-specific encoded replay-byte-budget exception below.
+
+For a `finite-replay` item with required temporal clauses, this equality
+includes [FR-941](FR-941-decide-a-finite-replay-item-over-a-supplied-protocol-trace.md)'s
+canonical deciding-clause selection, its temporal disposition and the
+selected counterexample or diagnostic. Both intakes use the admitted
+requirement set's resolved structural-key order, never authored `requires`
+order or a reconstructed order from source regions. The package route needs
+no source-order carrier; source deletion does not change which clause
+decides the item.
 
 ### Decision: build the analysis input from the package bytes, never recompile
 
@@ -342,10 +353,11 @@ serves the complete write, not one fresh budget per dependency.
   engines through the sealed `AnalysisView`. It is never a `CheckedPackage`:
   FR-087 R-10 keeps checked typestate to S3 and S4. The source route reads
   each fact of FR-531's table through the same view, as the
-  `AdmittedPackageRead` of its own S4 emission, and reads the source-checked
-  values of FR-531's inventory from its `CheckedGraph`, while the package route
-  reads them through their package forms (FR-940), so every engine, the
-  default-item rule, the subject binding and the replay of a counterexample
+  `AdmittedPackageRead` of its own S4 emission. Both selections use the shared
+  front end and package evaluator forms of
+  [FR-940](./FR-940-analyze-through-one-sealed-package-read-view.md), including
+  its producer/reader prerequisites and source-availability guarantees, so
+  every engine, the default-item rule, the subject binding and the replay of a counterexample
   read one value per fact on both routes.
 - An item's `claim` SHALL resolve by name against the package's name tables,
   and a derived item's model through `model_selections`, only: a temporal clause through its `temporal_clause_names` row, and an
@@ -439,6 +451,7 @@ The Counter fixture is FR-620's.
 | FR-850-AC-14 | For AC-12's transitive handoff, removal of either dependency's `identities.json` or `equality.json` refuses `missing-file` naming that indexed file even when the equality lists would be empty. Swapping non-empty witness files between distinct admitted libraries refuses their original identity/equality join error at the foreign file, before any item runs; no dependency receives the root's witness. The unchanged handoff completes. | Test |
 | FR-850-AC-15 | For AC-12's handoff, compute `B` as the bytes of exactly the root, manifest, unique dependency package/witness files and selected model/runtime files read. At `dependent_bytes = B` intake completes; at `B - 1` it settles `incomplete`, `resource_exhausted`, exit `22`, naming `dependent_bytes` and its configured bound. A handoff whose manifest expands the selected-file total from 64 to 65 stops at the same phase naming the shared file limit before opening file 65. A diamond charges its shared triple once. For strict-read/native-join work and storage, an allowance equal to the completed closure pass succeeds and one below its next charge refuses under the original `i2.work_units` or `i2.native_join_storage` setting without restarting an allowance at a dependency boundary. The transitive replay in supplemental AC-15 tests the existing encoded-request `replay.input_bytes` baseline separately for each route, then that baseline plus the same unique consumed external dependency package bytes, with exact attempted totals, item-local refusal and unaffected siblings. | Test |
 | FR-850-AC-16 | A library in AC-12's closure selects domain document `test/library-domain`, which the root does not select, and the request supplies both that document and the root's domain documents. Admission binds each document to the selecting package and completes without an extraneous-model refusal. Removing the library-only document refuses `missing_import`/`missing-selection` naming its identity; replacing it by content the library selection refuses preserves that reader refusal at the dependency package. No witness from the root is substituted. | Test |
+| FR-850-AC-17 | Compile each authored-order variant of FR-941's worked two-refuting-requirements example into its own handoff; the source request and the corresponding package request after source deletion select the same canonical requirement, with equal temporal disposition, counterexample, diagnostic, replay and exit code, subject to this requirement's existing request-selection and replay-byte-budget exceptions only. Reversing the authored requirements does not select another deciding clause or its evidence; no authored-order field or source-region inference is used. | Test |
 
 ### FR-850-AC-13
 

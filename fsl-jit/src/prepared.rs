@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use filament_eval::{
     CallFailure, EnvironmentRefusal, Evaluation, ExecutionBackendChoice, FamilyOutcome,
-    UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
+    FamilyResult, UnsupportedCause, UnsupportedEntry, UntranslatableConstruct,
 };
 use filament_exact::{
     Cancel, Charge, ChargePoint, Integer, Meter, Outcome, Refusal, ScalarLimits, Value,
@@ -531,6 +531,13 @@ impl PreparedEntries for PreparedJit<'_> {
             (Status::Stopped, Some(Halt::Stop(stop, location))) => {
                 stopped(stop, Some(location), peak_live_occurrences, frame_depth)
             }
+            (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location))) => Ok(Evaluation {
+                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
+                location: Some(location),
+                losses,
+                frame_depth,
+                peak_live_occurrences,
+            }),
             (_, Some(Halt::Fault(invariant))) => {
                 Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
             }
@@ -721,6 +728,13 @@ impl<'p> PreparedJit<'p> {
             (Status::Stopped, Some(Halt::Stop(stop, location))) => {
                 stopped(stop, Some(location), peak_live_occurrences, frame_depth)
             }
+            (Status::Stopped, Some(Halt::FamilyIncomplete(cause, location))) => Ok(Evaluation {
+                outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
+                location: Some(location),
+                losses,
+                frame_depth,
+                peak_live_occurrences,
+            }),
             (_, Some(Halt::Fault(invariant))) => {
                 Err(CallFailure::Fault(InternalFault::new("FR-560", invariant)))
             }
@@ -733,6 +747,7 @@ impl<'p> PreparedJit<'p> {
 }
 
 /// The 64-bit register image of `arguments` for `compiled`.
+#[implements("FR-560-AC-2")]
 fn registers(
     compiled: &Compiled,
     arguments: &[Value],
@@ -759,11 +774,14 @@ fn registers(
         .collect()
 }
 
+#[implements("FR-560-AC-2")]
 fn result_value(compiled: &Compiled, frame: &EntryFrame<'_>) -> Option<Value> {
     if compiled.result_is_boolean {
         Some(Value::Boolean(frame.result() != 0))
     } else if compiled.result_is_integer {
-        Some(Value::Integer(Integer::from(frame.result())))
+        Some(Value::Integer(filament_exact::Integer::from(
+            frame.result(),
+        )))
     } else {
         frame.result_value()
     }

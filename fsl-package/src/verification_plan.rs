@@ -11,6 +11,19 @@ use crate::{CheckedPackage, EmitRefusal};
 use fsl_semantics::check::CheckedProbabilisticClaim;
 use ix_trace_rs::implements;
 
+mod native;
+
+/// Write the native plan wire shape without traversing recursive identities
+/// through their generic Serde implementations.
+///
+/// # Errors
+///
+/// Returns the JSON writer's error for a fixed-depth scalar or metadata field.
+#[implements("FR-753-AC-3", "FR-356-AC-14")]
+pub fn write_verification_plan(plan: &VerificationPlan) -> Result<Vec<u8>, serde_json::Error> {
+    native::write(plan)
+}
+
 /// The wire format identifier for an emitted verification plan.
 pub const VERIFICATION_PLAN_FORMAT: &str = "filament.verification-plan/v1";
 
@@ -110,6 +123,40 @@ pub struct VerificationPlanNodeIdentity {
     pub path: Vec<VerificationPlanPathSegment>,
     /// Position among nodes sharing the package and path.
     pub ordinal: u64,
+}
+
+impl VerificationPlanNodeIdentity {
+    /// Compare a native structural identity without projecting either owner
+    /// through recursive generic serialization.
+    #[implements("FR-753-AC-5", "FR-356-AC-14")]
+    pub fn matches_structural(&self, identity: &filament_contract_model::CheckedNodeId) -> bool {
+        use filament_contract_model::CheckedNodePathSegment;
+        let mut pending = vec![(self, identity)];
+        while let Some((left, right)) = pending.pop() {
+            if left.package != right.package.as_ref()
+                || left.ordinal != right.ordinal
+                || left.path.len() != right.path.len()
+            {
+                return false;
+            }
+            for (left, right) in left.path.iter().zip(&right.path).rev() {
+                match (left, right) {
+                    (
+                        VerificationPlanPathSegment::Name(left),
+                        CheckedNodePathSegment::Name(right),
+                    ) if left == right.as_ref() => {}
+                    (
+                        VerificationPlanPathSegment::Node(left),
+                        CheckedNodePathSegment::Node(right),
+                    ) => {
+                        pending.push((left.as_ref(), right.as_ref()));
+                    }
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
 }
 
 impl Drop for VerificationPlanNodeIdentity {
@@ -344,6 +391,7 @@ pub enum VerificationPlanRefusal {
 /// [`clock_claim_unnamed`] when a step names a clock-reading probability
 /// claim: no plan is written.
 #[implements("FR-254-AC-17")]
+#[implements("FR-753-AC-3", "FR-356-AC-14")]
 pub fn emit_verification_plans(
     package: &CheckedPackage,
 ) -> Result<Vec<VerificationPlan>, EmitRefusal> {
@@ -392,8 +440,14 @@ pub fn emit_verification_plans(
                     .iter()
                     .enumerate()
                     .map(|(step_index, step)| {
-                        let (node, origin) = claim_site(package, &step.claim.name)
-                            .expect("S3 accepted this plan claim");
+                        let (node, origin) = claim_site(
+                            package,
+                            &step.claim.name,
+                            &step.claim.segments,
+                            &step.method.name,
+                            source,
+                        )
+                        .expect("S3 accepted this plan claim");
                         let key = package
                             .graph()
                             .verification_plan_domain_key(plan_index, step_index)
@@ -401,13 +455,9 @@ pub fn emit_verification_plans(
                         VerificationPlanNode {
                             name: step.name.name.clone(),
                             claim: VerificationPlanClaim {
-                                node: serde_json::from_value(
-                                    serde_json::to_value(
-                                        fsl_semantics::check::wire_id::structural_id(&node),
-                                    )
-                                    .expect("structural node identity serializes"),
-                                )
-                                .expect("structural node identity has the FR-192 shape"),
+                                node: native::from_structural(
+                                    &fsl_semantics::check::wire_id::structural_id(&node),
+                                ),
                                 occurrence: CheckedOccurrence {
                                     role: serde_json::from_value(serde_json::Value::String(
                                         origin.role().as_str().into(),
@@ -456,11 +506,36 @@ pub fn clock_claim_unnamed() -> EmitRefusal {
 /// The checked node and claim occurrence of the claim S3 resolved by `name`
 /// (FSpec FR-192 "Source form"): a temporal clause, a state clause, a
 /// state-graph, hybrid, hyper, refinement or probabilistic claim.
+#[implements("FSpec-FR-192-AC-13", "FSpec-FR-192-AC-14")]
 fn claim_site(
     package: &CheckedPackage,
-    name: &str,
+    claim_name: &str,
+    claim_segments: &[String],
+    method: &str,
+    source: &fsl_foundation::source::provenance::RawSourceRef,
 ) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let graph = package.graph();
+    if let [qualifier, imported_name] = claim_segments {
+        let imported = graph.imported_graph_for_source(source, qualifier)?;
+        return claim_site_in_graph(imported, imported_name);
+    }
+    if method == "model_based_test" {
+        if let [model, object, operation] = claim_segments {
+            let model = filament_exact::Identifier::new(model.clone()).ok()?;
+            let object = filament_exact::Identifier::new(object.clone()).ok()?;
+            let operation = filament_exact::Identifier::new(operation.clone()).ok()?;
+            let selection = graph.resolve_operation(&model, &object, &operation)?;
+            let (_, frame) = graph.operation_frame(&selection)?;
+            return Some((frame.frame(), frame.frame_origin().clone()));
+        }
+    }
+    claim_site_in_graph(graph, claim_name)
+}
+
+fn claim_site_in_graph(
+    graph: &fsl_semantics::check::FslCheckedGraph,
+    name: &str,
+) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
     let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         (key.node().clone(), key.origin().clone())
     };
@@ -480,6 +555,12 @@ fn claim_site(
         .find(|site| site.name == name)
     {
         return Some((site.identity.clone(), site.claim.clone()));
+    }
+    if let Some(callable) = graph.callable(name) {
+        return graph
+            .occurrences()
+            .find(|(node, _, _)| *node == callable.identity)
+            .map(|(node, origin, _)| (node, origin));
     }
     graph
         .state_graph_claims()
@@ -538,15 +619,23 @@ fn method_semantics(name: &str, bounded: bool) -> VerificationPlanMethod {
 /// Unknown fields, an unsupported format, malformed graph edges and a package
 /// identity mismatch are refused.
 #[ix_trace_rs::string_edge]
+#[implements("FR-753-AC-5")]
 pub fn read_verification_plan(
     package: &CheckedPackage,
     document: &[u8],
 ) -> Result<VerificationPlan, VerificationPlanRefusal> {
-    let plan: VerificationPlan = serde_json::from_slice(document).map_err(|error| {
-        VerificationPlanRefusal::InvalidDocument {
-            reason: error.to_string(),
-        }
-    })?;
+    let plan = native::read(document)?;
+    validate_verification_plan(package, &plan)?;
+    Ok(plan)
+}
+
+/// Re-admit a typed verification plan before executing any step, using the
+/// same format, package identity and graph checks as the document reader.
+#[implements("FR-753-AC-5")]
+pub fn validate_verification_plan(
+    package: &CheckedPackage,
+    plan: &VerificationPlan,
+) -> Result<(), VerificationPlanRefusal> {
     if plan.format != VERIFICATION_PLAN_FORMAT {
         return Err(VerificationPlanRefusal::InvalidDocument {
             reason: alloc::format!("unsupported format {:?}", plan.format),
@@ -556,14 +645,14 @@ pub fn read_verification_plan(
     if plan.package != expected {
         return Err(VerificationPlanRefusal::PackageIdentityMismatch {
             expected: expected.into(),
-            actual: plan.package,
+            actual: plan.package.clone(),
         });
     }
-    validate_graph(&plan)?;
-    Ok(plan)
+    validate_graph(plan)
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-753-AC-5")]
 fn validate_graph(plan: &VerificationPlan) -> Result<(), VerificationPlanRefusal> {
     let mut names = BTreeSet::new();
     for node in &plan.nodes {

@@ -20,10 +20,11 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
-    emit_checked_with_temporal_selections_and_cancel, read_import_view, resolve_clause_root,
+    emit_checked_for_analysis_with_cancel, read_import_view, resolve_clause_root,
     resolve_hyper_root, resolve_state_graph_root, AdmittedPackageRead, AdmittedPackages,
-    CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmitRefusal, ImportViewRefusal,
-    TemporalClockSelection, V2ReadLimits,
+    AnalysisEmission, CheckedPackage, CheckedPackageV2, ClauseRootUnresolved, EmissionGraph,
+    EmissionIdentity, EmissionIdentityKind, EmitRefusal, ImportViewRefusal, TemporalClockSelection,
+    V2ReadLimits,
 };
 use fsl_semantics::check::{
     CheckedHyperClause, CheckedStateGraphClaim, CheckedTemporalClause, TemporalClauseNode,
@@ -147,7 +148,7 @@ impl ClauseIdentity {
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedTemporalClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read.admitted())))
+        Self::resolve_reading(package, clause, || Ok(IdentityRead::Held(read.admitted())))
     }
 
     /// The identity for a run over `simulation`: [`Self::resolve_in`] over the
@@ -169,10 +170,11 @@ impl ClauseIdentity {
         })
     }
 
+    #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedTemporalClause,
-        read: impl FnOnce() -> Result<StrictRead<'a>, ClauseRootRefusal>,
+        read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let node = package
             .graph()
@@ -194,7 +196,16 @@ impl ClauseIdentity {
                 over: Some(node.over()),
             });
         }
-        let root = resolve_clause_root(read()?.package()?, &triple)?;
+        let read = read()?;
+        let root = match read.lookup(EmissionIdentityKind::Temporal, &triple)? {
+            RootLookup::Retained(identity) => {
+                return Ok(Self {
+                    occurrence: triple,
+                    over: identity.over().cloned(),
+                })
+            }
+            RootLookup::Admitted(package) => resolve_clause_root(package, &triple)?,
+        };
         Ok(Self {
             occurrence: root.occurrence().clone(),
             over: root.over().cloned(),
@@ -203,20 +214,44 @@ impl ClauseIdentity {
 }
 
 /// The strict read a root lookup runs on.
-enum StrictRead<'a> {
+enum IdentityRead<'a> {
     /// One the caller holds.
     Held(&'a CheckedPackageV2),
     /// This lookup's own read-back, with the library name it is recorded under.
     Own(AdmittedPackages, LibraryName),
+    /// Final emitted declaration identity only, never an admitted view.
+    Retained(Box<EmissionGraph>),
 }
 
-impl StrictRead<'_> {
-    fn package(&self) -> Result<&CheckedPackageV2, ClauseRootRefusal> {
+enum RootLookup<'a> {
+    Admitted(&'a CheckedPackageV2),
+    Retained(&'a EmissionIdentity),
+}
+
+impl IdentityRead<'_> {
+    #[implements("FR-621-AC-31")]
+    fn lookup(
+        &self,
+        kind: EmissionIdentityKind,
+        occurrence: &OccurrenceKey,
+    ) -> Result<RootLookup<'_>, ClauseRootRefusal> {
         match self {
-            Self::Held(package) => Ok(package),
-            Self::Own(admitted, library) => admitted.package(library).ok_or_else(|| {
-                ClauseRootRefusal::Package("the read recorded no package".to_owned())
-            }),
+            Self::Held(package) => Ok(RootLookup::Admitted(package)),
+            Self::Own(admitted, library) => admitted
+                .package(library)
+                .map(RootLookup::Admitted)
+                .ok_or_else(|| {
+                    ClauseRootRefusal::Package("the read recorded no package".to_owned())
+                }),
+            Self::Retained(graph) => {
+                let identity = graph
+                    .identity(kind, occurrence)
+                    .map_err(|refusal| ClauseRootRefusal::Package(refusal.to_string()))?
+                    .ok_or_else(|| ClauseRootUnresolved {
+                        root: occurrence.clone(),
+                    })?;
+                Ok(RootLookup::Retained(identity))
+            }
         }
     }
 }
@@ -224,12 +259,13 @@ impl StrictRead<'_> {
 /// The read of a run over `simulation`: the run's held read where it stands
 /// for this one, else a read-back of `package`. A cancelled handle stops
 /// either, as the emission's first poll does.
+#[implements("FR-621-AC-31")]
 fn read_for_run<'a>(
     simulation: &ModelSimulationRequest<'a>,
     package: &CheckedPackage,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
-) -> Result<StrictRead<'a>, ClauseRootRefusal> {
+) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
     let held = simulation.input.source_read.and_then(|read| {
         read.admitted_for(
             package,
@@ -249,28 +285,36 @@ fn read_for_run<'a>(
     };
     match cancel.poll().then(|| cancel.cause()).flatten() {
         Some(cause) => Err(ClauseRootRefusal::Cancelled(cause)),
-        None => Ok(StrictRead::Held(held)),
+        None => Ok(IdentityRead::Held(held)),
     }
 }
 
 /// `package` emitted under `cancel` and read back through the I2 reader.
+#[implements("FR-621-AC-31")]
 fn read_back<'a>(
     package: &CheckedPackage,
     domain_packages: &fsl_semantics::model::intake::PackageInput,
     temporal_clock_selections: &[TemporalClockSelection],
     cancel: &Cancel,
     emit: fsl_package::EmitLimits,
-) -> Result<StrictRead<'a>, ClauseRootRefusal> {
-    let emission = emit_checked_with_temporal_selections_and_cancel(
+) -> Result<IdentityRead<'a>, ClauseRootRefusal> {
+    let emission = match emit_checked_for_analysis_with_cancel(
         package,
         temporal_clock_selections,
         cancel,
         emit,
-    )
-    .map_err(|refusal| match refusal {
-        EmitRefusal::Cancelled { cause } => ClauseRootRefusal::Cancelled(cause),
-        other => ClauseRootRefusal::Package(other.to_string()),
-    })?;
+    ) {
+        AnalysisEmission::Complete(emission) => emission,
+        AnalysisEmission::GraphOnly { graph, .. } => {
+            return Ok(IdentityRead::Retained(Box::new(graph)))
+        }
+        AnalysisEmission::Refused(EmitRefusal::Cancelled { cause }) => {
+            return Err(ClauseRootRefusal::Cancelled(cause))
+        }
+        AnalysisEmission::Refused(other) => {
+            return Err(ClauseRootRefusal::Package(other.to_string()))
+        }
+    };
     let library = LibraryName::new(emission.package().name())
         .map_err(|refusal| ClauseRootRefusal::Package(format!("{refusal:?}")))?;
     let mut admitted = AdmittedPackages::default();
@@ -299,7 +343,7 @@ fn read_back<'a>(
         },
         other => ClauseRootRefusal::Package(format!("{other:?}")),
     })?;
-    Ok(StrictRead::Own(admitted, library))
+    Ok(IdentityRead::Own(admitted, library))
 }
 
 /// A state-graph claim's identity in its package: the checked occurrence and
@@ -363,7 +407,7 @@ impl StateGraphIdentity {
         read: &AdmittedPackageRead<'_>,
         claim: &CheckedStateGraphClaim,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(claim, || Ok(StrictRead::Held(read.admitted())))
+        Self::resolve_reading(claim, || Ok(IdentityRead::Held(read.admitted())))
     }
 
     /// The identity for a run over `simulation`, as
@@ -384,17 +428,27 @@ impl StateGraphIdentity {
         })
     }
 
+    #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         claim: &CheckedStateGraphClaim,
-        read: impl FnOnce() -> Result<StrictRead<'a>, ClauseRootRefusal>,
+        read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let triple = claim
             .occurrence()
             .ok_or_else(|| ClauseRootRefusal::Undeclared {
                 name: claim.name().to_owned(),
             })?;
-        let root = resolve_state_graph_root(read()?.package()?, triple)
-            .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??;
+        let read = read()?;
+        let root = match read.lookup(EmissionIdentityKind::StateGraph, triple)? {
+            RootLookup::Retained(identity) => {
+                return Ok(Self {
+                    occurrence: triple.clone(),
+                    over: identity.over().cloned(),
+                })
+            }
+            RootLookup::Admitted(package) => resolve_state_graph_root(package, triple)
+                .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))??,
+        };
         Ok(Self {
             occurrence: root.occurrence().clone(),
             over: root.over().cloned(),
@@ -454,13 +508,14 @@ impl HyperIdentity {
         read: &AdmittedPackageRead<'_>,
         clause: &CheckedHyperClause,
     ) -> Result<Self, ClauseRootRefusal> {
-        Self::resolve_reading(package, clause, || Ok(StrictRead::Held(read.admitted())))
+        Self::resolve_reading(package, clause, || Ok(IdentityRead::Held(read.admitted())))
     }
 
+    #[implements("FR-621-AC-31")]
     fn resolve_reading<'a>(
         package: &CheckedPackage,
         clause: &CheckedHyperClause,
-        read: impl FnOnce() -> Result<StrictRead<'a>, ClauseRootRefusal>,
+        read: impl FnOnce() -> Result<IdentityRead<'a>, ClauseRootRefusal>,
     ) -> Result<Self, ClauseRootRefusal> {
         let assembled = package
             .graph()
@@ -485,8 +540,12 @@ impl HyperIdentity {
         if hyper_clause_has_reference_literal(package.graph(), clause) {
             return Ok(Self { occurrence });
         }
-        let root = resolve_hyper_root(read()?.package()?, &occurrence)
-            .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?;
+        let read = read()?;
+        let root = match read.lookup(EmissionIdentityKind::Hyper, &occurrence)? {
+            RootLookup::Retained(_) => return Ok(Self { occurrence }),
+            RootLookup::Admitted(package) => resolve_hyper_root(package, &occurrence)
+                .map_err(|fault| ClauseRootRefusal::Package(format!("{fault:?}")))?,
+        };
         if root.occurrence() != &occurrence {
             return Err(ClauseRootRefusal::Package(
                 "the I2 hyper root changed the checked occurrence".to_owned(),

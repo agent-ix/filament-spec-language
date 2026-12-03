@@ -10,22 +10,30 @@
 //! renamed in its receiver and its reference arguments.
 
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
     compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
     FieldValue, ObjectId, ObjectReference, OptionValue, UnionValue, UniverseId, Value,
 };
-use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::model_transition::{ModelTransition, TransitionCause};
+use fsl_foundation::diagnostic::LimitExceeded;
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use quire_canonical::Limits;
 
 use super::encode::{self, declaration_text, Enc};
 use super::walk::stop;
-use super::{identity_limits, ModelSimState, ModelSystem, BROKEN};
+use super::{
+    identity_limits, ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem, BROKEN,
+};
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::{Permutation, SymmetryGroup};
+use crate::simulation::EncodingRefusal;
 
 #[derive(Default)]
 pub(super) struct PreparedPopulations(
@@ -35,25 +43,44 @@ pub(super) struct PreparedPopulations(
 struct PreparedPopulation {
     universes: Vec<UniverseId>,
     placeholder: Enc,
+    declaration_bytes: u64,
 }
 
 impl ModelSystem<'_> {
+    #[cfg(test)]
     #[implements("FR-152-AC-2")]
     fn prepared_population(
         &self,
         population: &DeclarationKey,
     ) -> Result<std::sync::Arc<PreparedPopulation>, ExpansionStop> {
+        self.prepared_population_with_identity(population, identity_limits())
+            .map_err(default_symmetry_stop)
+    }
+
+    #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
+    fn prepared_population_with_identity(
+        &self,
+        population: &DeclarationKey,
+        identity: IdentityLimits,
+    ) -> Result<std::sync::Arc<PreparedPopulation>, ModelKeyExpansionError> {
         let mut populations = self
             .symmetry_populations
             .0
             .lock()
             .expect("symmetry populations lock");
         if let Some(prepared) = populations.get(population) {
+            if prepared.declaration_bytes > identity.input_bytes {
+                declaration_text(population, Limits::new(identity.input_bytes)).map_err(
+                    |error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)),
+                )?;
+            }
             return Ok(prepared.clone());
         }
-        let limits = Limits::new(identity_limits().input_bytes);
-        let text = declaration_text(population, limits).map_err(|_| stop(BROKEN))?;
+        let limits = Limits::new(identity.input_bytes);
+        let text = declaration_text(population, limits)
+            .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
         let prepared = std::sync::Arc::new(PreparedPopulation {
+            declaration_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
             universes: self.universes_of(population),
             placeholder: Enc::Object(vec![
                 ("type", Enc::text("symmetric")),
@@ -70,6 +97,14 @@ impl ModelSystem<'_> {
             populations.insert(population.clone(), prepared.clone());
         }
         Ok(prepared)
+    }
+}
+
+/// Legacy expansion APIs retain their default-budget stop representation.
+fn default_symmetry_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+    match error {
+        ModelKeyExpansionError::Expansion(stop) => stop,
+        ModelKeyExpansionError::Key(_) => stop(BROKEN),
     }
 }
 
@@ -104,28 +139,131 @@ impl Renaming<'_> {
     /// `value` with every reference renamed; a set or bag is re-sorted into
     /// its canonical-key order.
     ///
+    /// The value is rebuilt bottom-up on an explicit heap stack
+    /// ([`Renamed`]), so a value of any nesting depth uses a fixed native
+    /// stack.
+    ///
     /// # Errors
     ///
     /// `runtime_invariant`/`established-invariant-broken` when two elements
     /// of a renamed set or bag have no canonical-key order.
     fn value(&self, value: &Value) -> Result<Value, ExpansionStop> {
-        Ok(match value {
-            Value::Reference(reference) => self
-                .reference(reference)
-                .map_or_else(|| value.clone(), Value::Reference),
-            Value::Option(option) => OptionValue::from_admitted(
-                option.payload_type().clone(),
-                option
-                    .payload()
-                    .map(|payload| self.value(payload))
-                    .transpose()?,
-            ),
+        fold(
+            &mut Renamed {
+                renaming: self,
+                values: PhantomData,
+            },
+            value,
+        )
+    }
+
+    fn object(&self, object: &StateObject) -> Result<StateObject, ExpansionStop> {
+        Ok(StateObject {
+            type_identity: object.type_identity.clone(),
+            fields: object
+                .fields
+                .iter()
+                .map(|(field, value)| Ok((field.clone(), self.value(value)?)))
+                .collect::<Result<_, ExpansionStop>>()?,
+        })
+    }
+
+    fn key<'k>(&'k self, population: &DeclarationKey, key: &'k str) -> &'k str {
+        self.moved
+            .iter()
+            .find(|(_, moved, _)| *moved == population)
+            .and_then(|(_, _, map)| map.get(key))
+            .map_or(key, String::as_str)
+    }
+}
+
+/// [`Renaming::value`] as a bottom-up fold: a container is rebuilt in its
+/// `exit` from its renamed children, in the order the recursive rebuild
+/// visited them, so the first unordered set or bag stops the walk at the
+/// same point.
+struct Renamed<'r, 'p, 'v> {
+    renaming: &'r Renaming<'p>,
+    values: PhantomData<&'v Value>,
+}
+
+/// Moves a finished child value out of the fold's result stack.
+fn take(kid: &mut Value) -> Value {
+    std::mem::replace(kid, Value::Boolean(false))
+}
+
+impl<'v> Fold for Renamed<'_, '_, 'v> {
+    type Node = &'v Value;
+    type Frame = &'v Value;
+    type Out = Value;
+    type Err = ExpansionStop;
+
+    fn enter(
+        &mut self,
+        value: &'v Value,
+        kids: &mut Kids<'_, '_, &'v Value>,
+    ) -> Result<Entered<&'v Value, Value>, ExpansionStop> {
+        match value {
+            Value::Reference(reference) => Ok(Entered::Done(
+                self.renaming
+                    .reference(reference)
+                    .map_or_else(|| value.clone(), Value::Reference),
+            )),
+            Value::Option(option) => match option.payload() {
+                Some(payload) => {
+                    kids.push(payload);
+                    Ok(Entered::Open(value))
+                }
+                None => Ok(Entered::Done(OptionValue::from_admitted(
+                    option.payload_type().clone(),
+                    None,
+                ))),
+            },
             Value::Collection(collection) => {
-                let mut elements = collection
-                    .elements()
-                    .iter()
-                    .map(|element| self.value(element))
-                    .collect::<Result<Vec<Value>, _>>()?;
+                kids.extend(collection.elements());
+                Ok(Entered::Open(value))
+            }
+            Value::Composite(composite) => {
+                kids.extend(composite.slots().iter().filter_map(|slot| match slot {
+                    FieldValue::Present(value) => Some(value),
+                    FieldValue::Absent | FieldValue::Null => None,
+                }));
+                Ok(Entered::Open(value))
+            }
+            Value::Union(union) => {
+                kids.extend(union.payload());
+                Ok(Entered::Open(value))
+            }
+            Value::Map(map) => {
+                kids.extend(map.entries().iter().map(|(_, value)| value));
+                Ok(Entered::Open(value))
+            }
+            Value::Boolean(_)
+            | Value::Integer(_)
+            | Value::Rational(_)
+            | Value::Decimal(_)
+            | Value::Float(_)
+            | Value::Quantity(_)
+            | Value::Text(_)
+            | Value::String(_)
+            | Value::Bytes(_)
+            | Value::JsonObject(_)
+            | Value::Uuid(_)
+            | Value::Timestamp(_)
+            | Value::Enum(_)
+            | Value::ClockReference(_)
+            | Value::Population(_)
+            | Value::UnavailableSequenceOccurrence => Ok(Entered::Done(value.clone())),
+        }
+    }
+
+    fn exit(&mut self, value: &'v Value, kids: &mut [Value]) -> Result<Value, ExpansionStop> {
+        let mut kids = kids.iter_mut().map(take);
+        Ok(match value {
+            Value::Option(option) => {
+                OptionValue::from_admitted(option.payload_type().clone(), kids.next())
+            }
+            Value::Collection(collection) => {
+                let mut elements: Vec<Value> = kids.collect();
                 if matches!(
                     collection.collection_type().kind(),
                     CollectionKind::Set | CollectionKind::Bag
@@ -147,67 +285,30 @@ impl Renaming<'_> {
                 let slots = composite
                     .slots()
                     .iter()
-                    .map(|slot| {
-                        Ok(match slot {
-                            FieldValue::Present(value) => FieldValue::Present(self.value(value)?),
-                            FieldValue::Absent => FieldValue::Absent,
-                            FieldValue::Null => FieldValue::Null,
-                        })
+                    .map(|slot| match slot {
+                        FieldValue::Present(_) => FieldValue::Present(
+                            kids.next().expect("each present slot has a renamed value"),
+                        ),
+                        FieldValue::Absent => FieldValue::Absent,
+                        FieldValue::Null => FieldValue::Null,
                     })
-                    .collect::<Result<Vec<FieldValue>, ExpansionStop>>()?;
+                    .collect::<Vec<FieldValue>>();
                 from_admitted_slots(composite.declaration().clone(), slots.into_boxed_slice())
             }
-            Value::Union(union) => UnionValue::from_admitted(
-                union.member().clone(),
-                union
-                    .payload()
-                    .iter()
-                    .map(|value| self.value(value))
-                    .collect::<Result<Vec<Value>, _>>()?,
-            ),
+            Value::Union(union) => {
+                UnionValue::from_admitted(union.member().clone(), kids.collect())
+            }
             Value::Map(map) => {
                 let entries = map
                     .entries()
                     .iter()
-                    .map(|(key, value)| Ok((key.clone(), self.value(value)?)))
-                    .collect::<Result<Vec<_>, ExpansionStop>>()?;
+                    .zip(kids)
+                    .map(|((key, _), value)| (key.clone(), value))
+                    .collect();
                 from_admitted_map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
             }
-            Value::Boolean(_)
-            | Value::Integer(_)
-            | Value::Rational(_)
-            | Value::Decimal(_)
-            | Value::Float(_)
-            | Value::Quantity(_)
-            | Value::Text(_)
-            | Value::String(_)
-            | Value::Bytes(_)
-            | Value::JsonObject(_)
-            | Value::Uuid(_)
-            | Value::Timestamp(_)
-            | Value::Enum(_)
-            | Value::ClockReference(_)
-            | Value::Population(_) => value.clone(),
+            _ => unreachable!("only a container value is entered as open"),
         })
-    }
-
-    fn object(&self, object: &StateObject) -> Result<StateObject, ExpansionStop> {
-        Ok(StateObject {
-            type_identity: object.type_identity.clone(),
-            fields: object
-                .fields
-                .iter()
-                .map(|(field, value)| Ok((field.clone(), self.value(value)?)))
-                .collect::<Result<_, ExpansionStop>>()?,
-        })
-    }
-
-    fn key<'k>(&'k self, population: &DeclarationKey, key: &'k str) -> &'k str {
-        self.moved
-            .iter()
-            .find(|(_, moved, _)| *moved == population)
-            .and_then(|(_, _, map)| map.get(key))
-            .map_or(key, String::as_str)
     }
 }
 
@@ -336,18 +437,38 @@ impl ModelSystem<'_> {
     ///
     /// `runtime_invariant`/`established-invariant-broken` when a renamed
     /// identity does not encode.
+    #[implements("FR-152-AC-2")]
     pub fn permute_transition(
         &self,
         transition: &ModelTransition,
         permutation: &Permutation,
     ) -> Result<ModelTransition, ExpansionStop> {
+        self.permute_transition_with_identity(transition, permutation, identity_limits())
+            .map_err(default_symmetry_stop)
+    }
+
+    /// Apply a transition permutation under the operation's identity allowance.
+    ///
+    /// # Errors
+    /// Preserves canonical byte-limit and allocation refusals and semantic expansion stops.
+    #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
+    pub fn permute_transition_with_identity(
+        &self,
+        transition: &ModelTransition,
+        permutation: &Permutation,
+        identity: IdentityLimits,
+    ) -> Result<ModelTransition, ModelKeyExpansionError> {
         if permutation.is_identity() {
             return Ok(transition.clone());
         }
         let renaming = self.renaming(permutation);
-        let limits = Limits::new(identity_limits().input_bytes);
-        let text = |enc: Enc| enc.canonical_text(limits).map_err(|_| stop(BROKEN));
-        let rename = |argument: &str| -> Result<String, ExpansionStop> {
+        let limits = Limits::new(identity.input_bytes);
+        let text = |enc: Enc| -> Result<String, ModelKeyExpansionError> {
+            enc.canonical_text(limits).map_err(|error| {
+                ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)).into()
+            })
+        };
+        let rename = |argument: &str| -> Result<String, ModelKeyExpansionError> {
             // A `Clock` parameter's place (FR-230 "Operation parameters"):
             // the place of the same clock at the same slots on the image
             // of its object.
@@ -389,7 +510,25 @@ impl ModelSystem<'_> {
             arguments,
             limits,
         )
-        .map_err(|_| stop(BROKEN))
+        .map_err(|error| match error.cause() {
+            TransitionCause::InputBytes { bound, required } => {
+                ModelKeyError::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                    Setting::IdentityInputBytes,
+                    *bound,
+                    u128::from(*required),
+                )))
+                .into()
+            }
+            TransitionCause::Allocation { requested } => {
+                ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                    requested: *requested,
+                })
+                .into()
+            }
+            TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => {
+                ModelKeyExpansionError::Expansion(stop(BROKEN))
+            }
+        })
     }
 
     /// ADR-021 SYM-7 (FR-152): the sort canonicaliser. For each class of
@@ -409,13 +548,28 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         group: &SymmetryGroup,
     ) -> Result<(ModelSimState, Permutation), ExpansionStop> {
+        self.canonicalise_with_identity(state, group, identity_limits())
+            .map_err(default_symmetry_stop)
+    }
+
+    /// Canonicalise a state under the operation's identity allowance.
+    ///
+    /// # Errors
+    /// Preserves canonical byte-limit and allocation refusals and semantic expansion stops.
+    #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
+    pub fn canonicalise_with_identity(
+        &self,
+        state: &ModelSimState,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
         let mut permutation = Permutation::identity();
         if !group.is_trivial() {
-            let limits = Limits::new(identity_limits().input_bytes);
+            let limits = Limits::new(identity.input_bytes);
             let prepared = group
                 .classes
                 .iter()
-                .map(|class| self.prepared_population(&class.population))
+                .map(|class| self.prepared_population_with_identity(&class.population, identity))
                 .collect::<Result<Vec<_>, _>>()?;
             let placeholder = |reference: &ObjectReference| {
                 prepared
@@ -447,7 +601,9 @@ impl ModelSystem<'_> {
                                 ),
                                 limits,
                             )
-                            .map_err(|_| stop(BROKEN))?
+                            .map_err(|error| {
+                                ModelKeyError::Encoding(EncodingRefusal::of(&error, identity))
+                            })?
                         }
                         None => Vec::new(),
                     };
@@ -464,7 +620,11 @@ impl ModelSystem<'_> {
                 );
             }
         }
-        Ok((self.permute(state, &permutation)?, permutation))
+        Ok((
+            self.permute(state, &permutation)
+                .map_err(ModelKeyExpansionError::Expansion)?,
+            permutation,
+        ))
     }
 }
 
@@ -510,7 +670,12 @@ mod tests {
 
     fn distinct_state(system: &ModelSystem<'_>, group: &SymmetryGroup) -> ModelSimState {
         let class = &group.classes[0];
-        let mut state = system.initial().into_iter().next().expect("initial state");
+        let mut state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let objects = state
             .state_mut()
             .populations
@@ -687,6 +852,96 @@ mod tests {
         );
     }
 
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-152-AC-2")]
+    #[test]
+    fn prepared_symmetry_metadata_readmits_the_callers_byte_allowance() {
+        use super::{ModelKeyError, ModelKeyExpansionError};
+        use crate::simulation::EncodingRefusal;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+
+        let (world, group) = fixture();
+        let system = world.system();
+        let population = &group.classes[0].population;
+        let prepared = system
+            .prepared_population_with_identity(
+                population,
+                IdentityLimits {
+                    input_bytes: u64::MAX,
+                },
+            )
+            .expect("metadata admits without an implementation ceiling");
+        let exact = IdentityLimits {
+            input_bytes: prepared.declaration_bytes,
+        };
+        let same = system
+            .prepared_population_with_identity(population, exact)
+            .expect("exact declaration bytes admit cached metadata");
+        assert!(std::sync::Arc::ptr_eq(&prepared, &same));
+        for bound in [0, exact.input_bytes - 1] {
+            let result = system.prepared_population_with_identity(
+                population,
+                IdentityLimits { input_bytes: bound },
+            );
+            let Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+                limit,
+            )))) = result
+            else {
+                panic!("cached metadata must refuse the current smaller allowance");
+            };
+            let uncached_error = super::declaration_text(population, Limits::new(bound))
+                .expect_err("the canonical declaration exceeds the allowance");
+            assert_eq!(
+                limit,
+                match EncodingRefusal::of(&uncached_error, IdentityLimits { input_bytes: bound }) {
+                    EncodingRefusal::Limit(limit) => limit,
+                    other => panic!("expected identity byte refusal: {other:?}"),
+                }
+            );
+        }
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-152-AC-2")]
+    #[test]
+    fn symmetry_canonicalisation_preserves_keys_and_typed_byte_refusals() {
+        use super::{ModelKeyError, ModelKeyExpansionError};
+        use crate::simulation::EncodingRefusal;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+
+        let (world, group) = fixture();
+        let system = world.system();
+        let state = distinct_state(&system, &group);
+        let default = system
+            .canonicalise(&state, &group)
+            .expect("default canonicalisation");
+        let raised = system
+            .canonicalise_with_identity(
+                &state,
+                &group,
+                IdentityLimits {
+                    input_bytes: u64::MAX,
+                },
+            )
+            .expect("raised canonicalisation");
+        assert_eq!(default.1, raised.1);
+        assert_eq!(
+            system
+                .encoded_state_key(&default.0, IdentityLimits::default())
+                .expect("default key"),
+            system
+                .encoded_state_key(&raised.0, IdentityLimits::default())
+                .expect("raised key"),
+        );
+        let result =
+            system.canonicalise_with_identity(&state, &group, IdentityLimits { input_bytes: 0 });
+        let Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+            limit,
+        )))) = result
+        else {
+            panic!("canonicalisation preserves the identity byte refusal");
+        };
+        assert_eq!(limit.configured_bound(), 0);
+    }
+
     /// FR-152-AC-4: canonicalising an evaluator state twice preserves its
     /// canonical key.
     #[trace("TC-569", "FR-152-AC-4")]
@@ -733,7 +988,12 @@ mod tests {
     fn initial_projection_renames_relationship_extent_endpoints() {
         let (world, group) = fixture();
         let system = world.system();
-        let mut state = system.initial().into_iter().next().expect("initial state");
+        let mut state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let class = &group.classes[0];
         let object_type = state
             .state()
@@ -793,5 +1053,180 @@ mod tests {
             quire_canonical::to_vec(&projected.0, limits).expect("projected key encodes"),
             quire_canonical::to_vec(&expected.0, limits).expect("permuted key encodes"),
         );
+    }
+}
+
+#[cfg(test)]
+mod renaming_walk_tests {
+    use std::collections::BTreeMap;
+
+    use filament_checked::key::DeclarationKey;
+    use filament_exact::{
+        compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
+        FieldValue, OptionValue, UnionValue, Value,
+    };
+    use ix_trace_rs::trace;
+
+    use super::super::frames::shapes::{self, on_small_stack, Rng};
+    use super::{stop, ExpansionStop, Renaming, BROKEN};
+
+    /// The recursive body [`Renaming::value`] replaced.
+    fn recursive(renaming: &Renaming<'_>, value: &Value) -> Result<Value, ExpansionStop> {
+        Ok(match value {
+            Value::Reference(reference) => renaming
+                .reference(reference)
+                .map_or_else(|| value.clone(), Value::Reference),
+            Value::Option(option) => OptionValue::from_admitted(
+                option.payload_type().clone(),
+                option
+                    .payload()
+                    .map(|payload| recursive(renaming, payload))
+                    .transpose()?,
+            ),
+            Value::Collection(collection) => {
+                let mut elements = collection
+                    .elements()
+                    .iter()
+                    .map(|element| recursive(renaming, element))
+                    .collect::<Result<Vec<Value>, _>>()?;
+                if matches!(
+                    collection.collection_type().kind(),
+                    CollectionKind::Set | CollectionKind::Bag
+                ) {
+                    let mut unordered = false;
+                    elements.sort_by(|left, right| {
+                        compare_keys(left, right).unwrap_or_else(|| {
+                            unordered = true;
+                            std::cmp::Ordering::Equal
+                        })
+                    });
+                    if unordered {
+                        return Err(stop(BROKEN));
+                    }
+                }
+                from_admitted(collection.collection_type().clone(), elements)
+            }
+            Value::Composite(composite) => {
+                let slots = composite
+                    .slots()
+                    .iter()
+                    .map(|slot| {
+                        Ok(match slot {
+                            FieldValue::Present(value) => {
+                                FieldValue::Present(recursive(renaming, value)?)
+                            }
+                            FieldValue::Absent => FieldValue::Absent,
+                            FieldValue::Null => FieldValue::Null,
+                        })
+                    })
+                    .collect::<Result<Vec<FieldValue>, ExpansionStop>>()?;
+                from_admitted_slots(composite.declaration().clone(), slots.into_boxed_slice())
+            }
+            Value::Union(union) => UnionValue::from_admitted(
+                union.member().clone(),
+                union
+                    .payload()
+                    .iter()
+                    .map(|value| recursive(renaming, value))
+                    .collect::<Result<Vec<Value>, _>>()?,
+            ),
+            Value::Map(map) => {
+                let entries = map
+                    .entries()
+                    .iter()
+                    .map(|(key, value)| Ok((key.clone(), recursive(renaming, value)?)))
+                    .collect::<Result<Vec<_>, ExpansionStop>>()?;
+                from_admitted_map(map.map_type().clone(), entries).map_err(|_| stop(BROKEN))?
+            }
+            _ => value.clone(),
+        })
+    }
+
+    fn population() -> DeclarationKey {
+        DeclarationKey {
+            package: "fixture".to_owned(),
+            node: "things".to_owned(),
+        }
+    }
+
+    /// A key map that swaps `k0` with `k1` and moves `k2` to `k3`, in the
+    /// universe `u`; `v` is not moved.
+    fn swaps() -> BTreeMap<String, String> {
+        [("k0", "k1"), ("k1", "k0"), ("k2", "k3")]
+            .into_iter()
+            .map(|(from, to)| (from.to_owned(), to.to_owned()))
+            .collect()
+    }
+
+    fn leaf(rng: &mut Rng) -> Value {
+        match rng.below(4) {
+            0 => Value::Boolean(rng.below(2) == 0),
+            1 => Value::Reference(shapes::reference(b"v", "k0")),
+            _ => Value::Reference(shapes::reference(b"u", &format!("k{}", rng.below(4)))),
+        }
+    }
+
+    /// The renamed value, and the refusal of a set or bag with no key order
+    /// (a set of maps), equal the recursive body's on random nested values.
+    #[trace("FR-152-AC-2", "TC-902")]
+    #[test]
+    fn renaming_matches_the_recursive_body() {
+        let (population, map) = (population(), swaps());
+        let renaming = Renaming {
+            moved: vec![(vec![crate::test_ids::universe_id(b"u")], &population, &map)],
+        };
+        let mut rng = Rng(0x0123_4567_89AB_CDEF);
+        let (mut refused, mut renamed) = (0, 0);
+        for _ in 0..2000 {
+            let depth = 1 + rng.below(7);
+            let value = shapes::value(&mut rng, depth, &mut leaf);
+            let expected = recursive(&renaming, &value);
+            let actual = renaming.value(&value);
+            match (&actual, &expected) {
+                (Ok(actual), Ok(expected)) => {
+                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                    renamed += usize::from(format!("{actual:?}") != format!("{value:?}"));
+                }
+                _ => assert_eq!(actual.as_ref().err(), expected.as_ref().err()),
+            }
+            refused += usize::from(expected.is_err());
+        }
+        assert!(
+            refused > 50,
+            "the generator makes unordered sets: {refused}"
+        );
+        assert!(renamed > 500, "the generator renames references: {renamed}");
+    }
+
+    /// A reference under 100,000 options and one under 100,000 sequences
+    /// are renamed on a 512 KiB stack, and the result has the same depth.
+    #[trace("FR-152-AC-2", "TC-902")]
+    #[test]
+    fn renaming_takes_a_100000_deep_value_on_a_small_stack() {
+        on_small_stack(|| {
+            let (population, map) = (population(), swaps());
+            let renaming = Renaming {
+                moved: vec![(vec![crate::test_ids::universe_id(b"u")], &population, &map)],
+            };
+            let from = Value::Reference(shapes::reference(b"u", "k2"));
+            let to = Value::Reference(shapes::reference(b"u", "k3"));
+            for (value, expected) in [
+                (
+                    shapes::option_chain(100_000, from.clone()),
+                    shapes::option_chain(100_000, to.clone()),
+                ),
+                (
+                    shapes::sequence_chain(100_000, from.clone()),
+                    shapes::sequence_chain(100_000, to.clone()),
+                ),
+            ] {
+                let renamed = renaming.value(&value).expect("nothing to sort");
+                assert_eq!(
+                    format!("{renamed:?}"),
+                    format!("{expected:?}"),
+                    "the deep reference is renamed"
+                );
+            }
+        });
     }
 }

@@ -5222,7 +5222,7 @@ const STATUSES: &[(TestCase, &str, Status)] = &[
                 ),
                 evidence!(
                     "fsl-eval/tests/it/qualification_vectors_from_packages.rs":
-                    duplicate_unit_quantity_type_use_records_u32_deviation
+                    duplicate_unit_quantity_type_use_reports_u32_ambiguity
                 ),
             ],
             ticket: "QSL-3834",

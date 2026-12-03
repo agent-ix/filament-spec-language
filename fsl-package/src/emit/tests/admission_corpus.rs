@@ -866,6 +866,10 @@ const NOT_EMITTED_BY_QSL: &[(CheckedNodeKind, &str)] = {
             "lowering builds no option literal (UnbuiltLiteral)",
         ),
         (
+            K::Value(ValueForm::MapValue),
+            "the emitter builds no MapValue literal node yet",
+        ),
+        (
             K::Expression(ExpressionForm::Reference),
             "a name read lowers to a reference term, not a node",
         ),
@@ -1400,7 +1404,7 @@ fn row_empty_refinement() -> (String, Vec<Vec<u8>>) {
 /// The declaration occurrence is provenance rather than refinement identity:
 /// moving the authored declaration changes its source-map region while the
 /// refinement node and package identities stay fixed.
-#[trace("FSpec-FR-375", "QSL-1102")]
+#[trace("FSpec-FR-375")]
 #[trace("FSpec-FR-375-AC-20")]
 #[test]
 fn a_row_empty_refinement_identity_excludes_its_source_region() {
@@ -2276,7 +2280,11 @@ fn a_protocol_refinement_selects_a_dependency_protocol_by_identity() {
         assert_eq!(key.package(), "test/root");
         assert_eq!(
             key.path(),
-            [filament_exact::PathSegment::Text("R".to_owned())]
+            [
+                filament_exact::PathSegment::Text("relation".to_owned()),
+                filament_exact::PathSegment::Text("refinement".to_owned()),
+                filament_exact::PathSegment::Text("R".to_owned()),
+            ]
         );
         assert_eq!(key.ordinal(), 0);
     }
@@ -3212,11 +3220,11 @@ fn quantity_literals(wire: &Value) -> (Vec<(String, Value)>, BTreeMap<String, Va
     (literals, units)
 }
 
-/// FR-093-AC-33, FR-094, FR-322-AC-79 (TC-483 step 6): a quantity literal
+/// FR-093-AC-33, FR-322-AC-79 (TC-483 step 6): a quantity literal
 /// lowers to a `value`/`literal` node of `value_kind` `quantity` typed by its
 /// unit's node, equal literals in one unit share one node, a rational is
 /// never emitted for one, and IR's strict v2 reader admits each package.
-#[trace("FR-093-AC-33", "FR-094", "TC-483")]
+#[trace("FR-093-AC-33", "TC-483")]
 #[test]
 fn quantity_literals_lower_to_shared_quantity_literal_nodes_the_strict_reader_admits() {
     // (functions beside f, expected (value, unit) literals in order)

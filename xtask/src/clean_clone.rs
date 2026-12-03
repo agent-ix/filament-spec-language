@@ -2,6 +2,8 @@
 //! NFR-017 clean-clone gate.
 
 use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use ix_trace_rs::implements;
@@ -34,36 +36,75 @@ pub fn run_at(repo: &std::ffi::OsStr, rev: &str, include_examples: bool) -> Outc
 
 #[cfg(test)]
 pub(crate) fn test_tempdir() -> tempfile::TempDir {
-    fn has_ancestor_cargo_config(path: &Path) -> bool {
-        let mut dir = Some(path);
-        while let Some(path) = dir {
-            if ["config.toml", "config"]
-                .into_iter()
-                .any(|name| path.join(".cargo").join(name).exists())
-            {
-                return true;
-            }
-            dir = path.parent();
+    let override_root = std::env::var_os("TMPDIR").map(PathBuf::from);
+    test_tempdir_at(override_root.as_deref()).unwrap_or_else(|error| panic!("{error}"))
+}
+
+#[cfg(test)]
+fn test_tempdir_at(override_root: Option<&Path>) -> Result<tempfile::TempDir, String> {
+    if let Some(base) = override_root {
+        if base.as_os_str().is_empty() {
+            return Err("TMPDIR is set to an empty path".to_owned());
         }
-        false
+        return tempdir_without_ancestor_cargo_config(base);
     }
 
+    let mut failures = Vec::new();
     for base in [Path::new("/tmp"), Path::new("/var/tmp")] {
-        if !base.is_dir() {
-            continue;
-        }
-        let Ok(root) = tempfile::tempdir_in(base) else {
-            continue;
-        };
-        let Ok(path) = root.path().canonicalize() else {
-            continue;
-        };
-        if !has_ancestor_cargo_config(&path) {
-            return root;
+        match tempdir_without_ancestor_cargo_config(base) {
+            Ok(root) => return Ok(root),
+            Err(error) => failures.push(error),
         }
     }
 
-    panic!("no system temporary directory without an ancestor Cargo config")
+    Err(format!(
+        "no system temporary directory without an ancestor Cargo config: {}",
+        failures.join("; ")
+    ))
+}
+
+#[cfg(test)]
+fn tempdir_without_ancestor_cargo_config(base: &Path) -> Result<tempfile::TempDir, String> {
+    let base = base.canonicalize().map_err(|error| {
+        format!(
+            "temporary directory {} is unavailable: {error}",
+            base.display()
+        )
+    })?;
+    if !base.is_dir() {
+        return Err(format!(
+            "temporary directory {} is not a directory",
+            base.display()
+        ));
+    }
+    if has_ancestor_cargo_config(&base) {
+        return Err(format!(
+            "temporary directory {} has an ancestor Cargo config",
+            base.display()
+        ));
+    }
+
+    tempfile::tempdir_in(&base).map_err(|error| {
+        format!(
+            "cannot create a temporary directory in {}: {error}",
+            base.display()
+        )
+    })
+}
+
+#[cfg(test)]
+fn has_ancestor_cargo_config(path: &Path) -> bool {
+    let mut dir = Some(path);
+    while let Some(path) = dir {
+        if ["config.toml", "config"]
+            .into_iter()
+            .any(|name| path.join(".cargo").join(name).exists())
+        {
+            return true;
+        }
+        dir = path.parent();
+    }
+    false
 }
 
 #[cfg(test)]
@@ -622,6 +663,28 @@ mod tests {
     use ix_trace_rs::trace;
     use std::path::PathBuf;
 
+    fn workspace_repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives under the workspace root")
+            .to_path_buf()
+    }
+
+    fn workspace_main_revision(repository: &Path) -> String {
+        let output = command(
+            "git",
+            ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+            Some(repository),
+        )
+        .expect("resolve current origin/main commit");
+        assert!(
+            output.status.success(),
+            "origin/main must be fetched before the clean-clone measurement: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
     fn scratch_repo(root: &Path, manifest: &str, lock: &str) -> PathBuf {
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join("src")).expect("repo source directory");
@@ -652,6 +715,36 @@ mod tests {
         "[package]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
     }
 
+    #[test]
+    #[ignore = "QSL-2097: scheduled clean-clone measurement; runs a fresh locked workspace build"]
+    #[trace("TC-1397", "NFR-017-M-1", "NFR-017-M-2")]
+    fn main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources() {
+        let root = test_tempdir();
+        let tmp_root = root.path().join("gate-tmp");
+        std::fs::create_dir(&tmp_root).expect("clean gate temp root");
+        let repository = workspace_repository();
+        let main_revision = workspace_main_revision(&repository);
+
+        let result = run_at_in_for_test(repository.as_os_str(), &main_revision, true, &tmp_root);
+
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        for evidence in [
+            "step 1 (clone and reject ambient Cargo configuration): passed",
+            "step 2 (create empty Cargo home and target): passed",
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (run documented examples): passed",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                result.stdout.contains(evidence),
+                "missing {evidence}: {}",
+                result.stdout
+            );
+        }
+        assert_tmpdir_empty(&tmp_root);
+    }
+
     fn base_lock() -> &'static str {
         "version = 4\n\n[[package]]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\n"
     }
@@ -664,6 +757,62 @@ mod tests {
                 .is_none(),
             "gate left entries under {}",
             path.display()
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn test_tempdir_uses_the_explicit_override() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let base = fixture.path().join("chosen-temp-root");
+        std::fs::create_dir(&base).expect("override directory");
+
+        let root = test_tempdir_at(Some(&base)).expect("explicit override is used");
+
+        assert_eq!(
+            root.path().parent(),
+            Some(base.canonicalize().expect("canonical override").as_path()),
+            "test temporary directory must be created under the selected TMPDIR"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397", "NFR-017-AC-3")]
+    fn test_tempdir_refuses_an_explicit_override_with_ancestor_cargo_config() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let base = fixture.path().join("chosen-temp-root");
+        std::fs::create_dir(&base).expect("override directory");
+        let cargo_config = fixture.path().join(".cargo");
+        std::fs::create_dir(&cargo_config).expect("Cargo config directory");
+        std::fs::write(cargo_config.join("config.toml"), "[net]\noffline = true\n")
+            .expect("Cargo config");
+
+        let error = test_tempdir_at(Some(&base)).expect_err("ancestor config must refuse");
+
+        assert!(
+            error.contains("ancestor Cargo config"),
+            "unexpected override refusal: {error}"
+        );
+    }
+
+    #[test]
+    #[trace("TC-1397")]
+    fn test_tempdir_does_not_fall_back_when_an_explicit_override_is_unusable() {
+        let fixture = tempfile::tempdir_in("/var/tmp").expect("scratch directory");
+        let missing = fixture.path().join("missing-temp-root");
+
+        let error = test_tempdir_at(Some(&missing)).expect_err("unusable override must refuse");
+
+        assert!(
+            error.contains(&missing.display().to_string()),
+            "refusal must name the unusable override: {error}"
+        );
+
+        let error = test_tempdir_at(Some(Path::new(""))).expect_err("empty override must refuse");
+
+        assert!(
+            error.contains("TMPDIR is set to an empty path"),
+            "unexpected empty override refusal: {error}"
         );
     }
 
@@ -886,7 +1035,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1397", "NFR-017-AC-4")]
+    #[trace("TC-1397", "NFR-017-AC-4", "NFR-017-M-3")]
     fn passing_clean_clone_run_cleans_tmpdir() {
         let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");

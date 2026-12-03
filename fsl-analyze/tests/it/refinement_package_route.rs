@@ -5,7 +5,9 @@
 //! claim only by a certificate of that claim's own refinement.
 
 use filament_exact::Cancel;
-use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
+use fsl_analyze::model_check::{
+    check_refinement, FingerprintBits, FingerprintOptions, FingerprintSeed, RefinementCheckRequest,
+};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
 use fsl_package::AnalysisView;
@@ -140,7 +142,8 @@ fn request<'a>(
     claimed: &str,
 ) -> SimulationCertificateRequest<'a> {
     SimulationCertificateRequest {
-        concrete: concrete(world, input),
+        concrete: fsl_analyze::analyze::checked_subject(&concrete(world, input), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
@@ -154,6 +157,8 @@ fn certificate(
 ) -> SimulationCertificate {
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement,
             concrete: ModelSubject {
                 simulation: concrete(world, input),
@@ -173,6 +178,59 @@ fn certificate(
         panic!("the package refinement's safety half holds");
     };
     *certificate
+}
+
+/// FR-126-AC-33 (TC-3244): a clean package refinement route settles through
+/// the collision-bound outcome and does not publish a simulation certificate.
+#[trace("TC-3244", "FR-126-AC-33")]
+#[test]
+fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
+    let world = twin_world();
+    let refinement = world
+        .package()
+        .graph()
+        .refinements()
+        .iter()
+        .find(|row| row.name() == "RingIsQueueTwin")
+        .expect("the package declares the twin");
+    let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
+    let checked = check_refinement(
+        RefinementCheckRequest {
+            fingerprint: Some(FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            }),
+            spill_memory_ceiling_bytes: None,
+            refinement,
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: None,
+            max_depth: None,
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+    )
+    .expect("the package refinement is checked");
+    let SafetyOutcome::FingerprintComplete {
+        fingerprint_bits,
+        fingerprint_seed,
+        fingerprint_key_inputs,
+        ..
+    } = checked.safety
+    else {
+        panic!(
+            "fingerprinted clean run is inconclusive: {:?}",
+            checked.safety
+        );
+    };
+    assert_eq!(fingerprint_bits, 64);
+    assert_eq!(fingerprint_seed, [0xab; 32]);
+    assert!(fingerprint_key_inputs > 0);
 }
 
 fn check(
@@ -318,6 +376,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
         .expect("the package declares the twin");
     let checked = check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: twin,
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -337,7 +397,11 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
         panic!("the twin refinement's safety half holds");
     };
     let claim = |claimed: &str| SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };

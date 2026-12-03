@@ -424,7 +424,8 @@ fn the_strict_reader_decodes_the_shared_contract_counterexample() {
         "violated": {"node": record["clause"],
             "occurrence": {"role": "claim", "ordinal": 0}},
         "bound": false,
-        "executions": [{"operation": record["clause"], "pre_state": state,
+        "executions": [{"operation": record["clause"], "context_object": null,
+            "pre_state": state,
             "arguments": [{"parameter": "p", "value": {"type": "boolean", "value": true}}],
             "result": null, "post_state": null}]
     });
@@ -437,6 +438,12 @@ fn the_strict_reader_decodes_the_shared_contract_counterexample() {
                 .expect("an execution")
                 .remove("post_state");
         }) as &dyn Fn(&mut Value),
+        &(|c: &mut Value| {
+            c["executions"][0]
+                .as_object_mut()
+                .expect("an execution")
+                .remove("context_object");
+        }),
         &|c: &mut Value| c["executions"][0]["x"] = json!(1),
         &|c: &mut Value| c["obligation"] = json!("other"),
         &|c: &mut Value| c["executions"][0]["arguments"][0]["parameter"] = json!(0),
@@ -916,8 +923,8 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
     let trace = &step["result"]["counterexample"];
     let prefix = trace["prefix"].as_array().expect("a prefix");
     assert_eq!(prefix.len(), 2, "{value}");
-    // FR-120: an operation is written as its identity text.
-    let inc = r#"{"node":"ix://example/config-version/ConfigVersion/inc","package":"example/config-version"}"#;
+    // FR-120: an operation is written as its `node` URI.
+    let inc = "ix://example/config-version/ConfigVersion/inc";
     for step in prefix {
         assert_eq!(step["transition"]["type"], "transition", "{value}");
         assert_eq!(step["transition"]["operation"], inc, "{value}");
@@ -944,10 +951,9 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
     );
 }
 
-/// FR-752: the direct request selects a value clause over `Integer`, `Int`
+/// the direct request selects a value clause over `Integer`, `Int`
 /// and `Text` parameters, and refuses one with a `Boolean` parameter.
 #[test]
-#[trace("FR-752")]
 fn a_value_clause_with_a_boolean_parameter_is_refused() {
     let unit = format!("{VALUE_HEADER}predicate Flag using v (b: Boolean): Boolean {{ b }}\n");
     let (code, refusal) = run(

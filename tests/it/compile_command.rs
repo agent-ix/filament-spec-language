@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-027: `command::compile` in process over of `1-draft` sources through the spine.
 
-use crate::command_harness::{compile, run_file, Output};
+use crate::command_harness::{compile, compile_with_overrides, run_file, Output};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -66,7 +66,7 @@ fn a_complete_v1_program_compiles_through_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -593,7 +593,7 @@ fn retired_and_unknown_editions_refuse_before_emitting_package_bytes() {
     "TC-785",
     "FR-027-AC-11"
 )]
-fn each_spine_stage_refusal_reports_its_stage_and_code() {
+fn each_spine_stage_failure_reports_its_stage_and_code() {
     // FR-763 builds every current source construct at S2. FR-027-AC-8
     // retains propagation of any real forms refusal without requiring a
     // source fixture for the unreachable UnrepresentedConstruct cause.
@@ -603,13 +603,12 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
         "model M = {:?};\n{workload}\n",
         crate::support::probabilistic_model::PACKAGE
     );
-    let emit_model = serde_json::to_vec(&crate::support::probabilistic_model::document())
-        .expect("the unrelated-type workload model serializes");
-    for (body, stage, code, exit, located) in [
+    for (body, stage, code, status, exit, located) in [
         (
             "function f using v(): Int[0, 9] pure { 7\n",
             "source",
             "invalid_syntax",
+            "refused",
             20,
             None,
         ),
@@ -617,6 +616,7 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
             "function f using v(p: Nope): Int[0, 9] pure { 1 }\n",
             "assembly",
             "missing_declaration",
+            "refused",
             20,
             Some("Nope"),
         ),
@@ -624,34 +624,56 @@ fn each_spine_stage_refusal_reports_its_stage_and_code() {
             "function f using v(): Int[0, 9] pure { true }\n",
             "check",
             "ill_typed",
+            "refused",
             20,
             Some("true"),
         ),
         (
             emit_body.as_str(),
             "emit",
-            "unsupported_construct",
-            21,
-            Some(workload),
+            "stage_limit_exceeded",
+            "incomplete",
+            22,
+            None,
         ),
     ] {
         let text = format!("{SPINE_HEADER}{body}");
         let directory = tempfile::tempdir().unwrap();
-        if stage == "emit" {
+        let output = if stage == "emit" {
+            let emit_model = serde_json::to_vec(&crate::support::probabilistic_model::document())
+                .expect("the selected model serializes");
             spine_model_request(directory.path(), text.as_bytes(), &emit_model);
+            let limits =
+                std::collections::BTreeMap::from([(fsl_foundation::Setting::EmitOutputBytes, 1)]);
+            compile_with_overrides(
+                directory.path(),
+                &fsl_command::command::RequestOverrides {
+                    limits: Some(&limits),
+                    ..Default::default()
+                },
+            )
         } else {
             spine_request(directory.path(), text.as_bytes());
-        }
-        let output = compile(directory.path());
-        assert_eq!(output.status.code(), Some(exit), "{stage}");
+            compile(directory.path())
+        };
+        assert_eq!(
+            output.status.code(),
+            Some(exit),
+            "{stage}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         assert!(output.stdout.is_empty(), "{stage}");
         let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
         assert_eq!(failure["stage"], stage, "{failure}");
         assert_eq!(failure["code"], code, "{failure}");
-        assert_eq!(failure["status"], "refused", "{failure}");
+        assert_eq!(failure["status"], status, "{failure}");
         assert_eq!(failure["details"]["path"], "program.native", "{failure}");
         let message = failure["message"].as_str().unwrap();
-        assert!(!message.contains('{'), "a Debug dump: {message}");
+        if stage == "emit" {
+            assert!(message.contains("emit.output_bytes"), "{message}");
+        } else {
+            assert!(!message.contains('{'), "a Debug dump: {message}");
+        }
         let span = &failure["details"]["span"];
         match located {
             Some(located) => {
@@ -867,7 +889,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         geometry_identity(),
         "geometry.native",
         &library,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the supplied library retains its formatted checked identity");
@@ -893,7 +915,7 @@ fn a_complete_v1_request_supplies_its_libraries_to_the_spine() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &std::collections::BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &dependencies,
     )
     .unwrap();

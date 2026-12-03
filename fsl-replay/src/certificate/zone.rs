@@ -119,6 +119,123 @@ impl Exact for i64 {
 /// `None` is `∞`.
 type Cell<W> = Option<W>;
 
+impl Zone<Integer> {
+    /// The existing bound decoding through reserved owner integer operations.
+    pub(crate) fn bound_with<E: From<crate::ReferenceCodecError>>(
+        &self,
+        i: usize,
+        j: usize,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<Option<(Integer, bool)>, E> {
+        resources.resource_work(1)?;
+        self.check_clock(i).map_err(&shape)?;
+        self.check_clock(j).map_err(&shape)?;
+        let Some(encoded) = self.cell(i, j) else {
+            return Ok(None);
+        };
+        let is_strict = encoded.is_even();
+        let value = if is_strict {
+            resources.resource_half(encoded)?
+        } else {
+            let twice = resources.resource_add(encoded, &Integer::from(-1_i64))?;
+            resources.resource_half(&twice)?
+        };
+        Ok(Some((value, is_strict)))
+    }
+
+    /// The same encoded matrix and shortest-path closure as `from_matrix`,
+    /// with each integer helper and cell visit admitted by the original scope.
+    pub(crate) fn from_matrix_with<E: From<crate::ReferenceCodecError>>(
+        dim: usize,
+        bounds: Vec<Option<(Integer, bool)>>,
+        resources: &mut crate::ReferenceScope<'_, '_, '_, '_>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<Self, E> {
+        let count = dim
+            .checked_mul(dim)
+            .ok_or_else(|| resources.resource_overflow())?;
+        if bounds.len() != count {
+            return Err(shape(ZoneError::MatrixShape {
+                cells: bounds.len(),
+                dim,
+            }));
+        }
+        let mut cells = resources.resource_vec(count)?;
+        for bound in bounds {
+            resources.resource_work(1)?;
+            cells.push(match bound {
+                None => None,
+                Some((value, strict)) => {
+                    let doubled = resources.resource_add(&value, &value)?;
+                    Some(if strict {
+                        doubled
+                    } else {
+                        resources.resource_add(&doubled, &Integer::one())?
+                    })
+                }
+            });
+        }
+        let mut zone = Self { dim, cells };
+        for k in 0..dim {
+            resources.resource_work(1)?;
+            let index = k * dim + k;
+            let tighter = match &zone.cells[index] {
+                None => true,
+                Some(bound) => resources.resource_compare(&Integer::one(), bound)?.is_lt(),
+            };
+            if tighter {
+                zone.cells[index] = Some(Integer::one());
+            }
+        }
+        for k in 0..dim {
+            for i in 0..dim {
+                for j in 0..dim {
+                    resources.resource_work(1)?;
+                    let via = match (zone.cell(i, k), zone.cell(k, j)) {
+                        (Some(left), Some(right)) => {
+                            let sum = resources.resource_add(left, right)?;
+                            Some(if !left.is_even() || !right.is_even() {
+                                resources.resource_add(&sum, &Integer::from(-1_i64))?
+                            } else {
+                                sum
+                            })
+                        }
+                        _ => None,
+                    };
+                    let tighter = match (&via, zone.cell(i, j)) {
+                        (Some(left), Some(right)) => {
+                            resources.resource_compare(left, right)?.is_lt()
+                        }
+                        (Some(_), None) => true,
+                        _ => false,
+                    };
+                    if tighter {
+                        zone.cells[i * dim + j] = via;
+                    }
+                }
+            }
+        }
+        let mut empty = false;
+        for k in 0..dim {
+            resources.resource_work(1)?;
+            if let Some(bound) = zone.cell(k, k) {
+                if resources.resource_compare(bound, &Integer::one())?.is_lt() {
+                    empty = true;
+                    break;
+                }
+            }
+        }
+        if empty {
+            for cell in &mut zone.cells {
+                resources.resource_work(1)?;
+                *cell = Some(Integer::zero());
+            }
+        }
+        Ok(zone)
+    }
+}
+
 /// A zone: a conjunction of `x_i - x_j ≺ c` over the reference clock and
 /// `dim - 1` clocks, as an encoded difference-bound matrix. Its order is an
 /// arbitrary total one, for keying.
@@ -475,6 +592,44 @@ impl<W: Exact> Zone<W> {
     /// canonical matrix is tighter than `(0, <=)`.
     pub fn is_empty(&self) -> bool {
         (0..self.dim).any(|k| tighter(self.cell(k, k), &zero_le()))
+    }
+
+    /// Close a nonempty strict cell topologically. An empty strict cell
+    /// contributes no boundary, even when relaxing its atoms would be nonempty.
+    /// The caller admits matrix storage before this operation.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(crate) fn nonempty_closed_hull<E>(
+        &self,
+        mut charge: impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
+        charge(1)?;
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
+        charge(
+            dim.saturating_mul(dim)
+                .saturating_mul(dim)
+                .saturating_add(dim.saturating_mul(dim)),
+        )?;
+        let mut result = Self {
+            dim: self.dim,
+            cells: self
+                .cells
+                .iter()
+                .map(|cell| {
+                    cell.as_ref().map(|bound| {
+                        if bound.even() {
+                            bound.plus(&W::of(1))
+                        } else {
+                            bound.clone()
+                        }
+                    })
+                })
+                .collect(),
+        };
+        result.close();
+        Ok(Some(result))
     }
 
     /// Canonical form by shortest-path closure; an empty zone takes the
@@ -1524,6 +1679,84 @@ impl<W: Exact> Walker<'_, W> {
 
 #[cfg(any(test, kani))]
 mod reference;
+
+// Append to the EXISTING independent Replay Zone owner, not a separate DBM.
+impl Zone<Integer> {
+    /// Produce an exact rational point in a nonempty integer DBM, retaining
+    /// every strict edge. Reducing each strict edge by 1/(dim+1) preserves
+    /// feasibility: a simple cycle has at most dim edges, and a positive
+    /// integral cycle has slack at least one. Existing closure computes the
+    /// resulting potentials; no second shortest-path kernel is introduced.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[cfg(test)]
+    pub(crate) fn strict_witness<E>(
+        &self,
+        mut charge: impl FnMut(u64) -> Result<(), E>,
+        mut scalar: impl FnMut(&Integer) -> Result<(), E>,
+    ) -> Result<Option<Vec<filament_exact::Rational>>, E> {
+        charge(1)?;
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let Some(divisor) = self
+            .dim
+            .checked_add(1)
+            .and_then(|value| u64::try_from(value).ok())
+        else {
+            return Ok(None);
+        };
+        let divisor = Integer::from(divisor);
+        scalar(&divisor)?;
+        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
+        charge(
+            dim.saturating_mul(dim)
+                .saturating_mul(dim)
+                .saturating_add(dim.saturating_mul(dim)),
+        )?;
+        let mut cells = Vec::with_capacity(self.cells.len());
+        for cell in &self.cells {
+            cells.push(match cell {
+                None => None,
+                Some(encoded) => {
+                    let is_strict = encoded.even();
+                    let bound = if is_strict {
+                        encoded.halved()
+                    } else {
+                        encoded.minus(&Integer::from(1_u64)).halved()
+                    };
+                    let value = bound
+                        .mul(&divisor)
+                        .sub(&Integer::from(u64::from(is_strict)));
+                    scalar(&value)?;
+                    Some(non_strict(&value))
+                }
+            });
+        }
+        let mut interior = Self {
+            dim: self.dim,
+            cells,
+        };
+        interior.close();
+        if interior.is_empty() {
+            return Ok(None);
+        }
+        let mut values = Vec::with_capacity(self.dim);
+        for index in 0..self.dim {
+            // The canonical nonnegative zone always has a finite 0-index
+            // lower-bound row. Missing it cannot produce a witness.
+            let Some(Some(encoded)) = interior.cells.get(index) else {
+                return Ok(None);
+            };
+            let lower = encoded.minus(&Integer::from(1_u64)).halved().neg();
+            scalar(&lower)?;
+            let Ok(value) = filament_exact::Rational::new(lower, divisor.clone()) else {
+                return Ok(None);
+            };
+            values.push(value);
+        }
+        Ok(Some(values))
+    }
+}
 
 #[cfg(test)]
 mod tests;

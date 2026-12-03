@@ -700,6 +700,7 @@ fn a_caller_raised_ir_node_ceiling_admits_past_the_ir_default() {
 #[trace("TC-738", "FR-264-AC-1")]
 #[test]
 fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
+    let _heavy = crate::heavy_test::heavy_test();
     const NODES: usize = 100_000;
     let labels: Vec<(String, String)> = (0..NODES)
         .map(|index| (format!("pkg::N{index}"), format!("N{index}")))
@@ -1737,7 +1738,7 @@ fn conformance_timed_model_nodes_are_retained_by_i2() {
     assert_eq!(timed.constraints[0].bound_type, timed.source.unit);
 }
 
-#[trace("TC-1187", "FR-415-AC-17", "FR-447-AC-13")]
+#[trace("TC-1187", "FSpec-FR-415-AC-17", "FR-447-AC-13")]
 #[test]
 fn conformance_tick_timed_model_has_operation_anchor_and_no_clock_places() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
@@ -1783,7 +1784,7 @@ fn conformance_tick_timed_model_has_operation_anchor_and_no_clock_places() {
 
 /// FSpec-FR-415-AC-17 / FSpec-FR-322-AC-122: the typed timed-model writer
 /// re-emits all eight structural forms and the resulting package is admitted by I2.
-#[trace("TC-367", "FSpec-FR-415-AC-17", "FSpec-FR-322-AC-122")]
+#[trace("FSpec-TC-367", "FSpec-FR-415-AC-17", "FSpec-FR-322-AC-122")]
 #[test]
 fn conformance_typed_timed_model_writer_emits_an_admitted_package() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
@@ -1845,7 +1846,7 @@ fn conformance_typed_timed_model_writer_emits_an_admitted_package() {
 
 /// FR-322-AC-120: a dense timed model with no clock places reconstructs and
 /// re-emits even though its timed nodes contain no integer literals.
-#[trace("TC-367", "FSpec-FR-322-AC-120")]
+#[trace("FSpec-TC-367", "FSpec-FR-322-AC-120")]
 #[test]
 fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
@@ -1972,7 +1973,7 @@ fn a_no_clock_dense_timed_model_needs_no_integer_literal_type() {
 /// survives read-back. Not covered: the S3-to-S4 emission of a checked
 /// model's clocks, guards, invariants and urgency, which S4 does not write
 /// yet (`TimedModelNotEmitted`), and occurrence reordering.
-#[trace("TC-367", "FR-415-AC-17", "FR-322-AC-122")]
+#[trace("FSpec-TC-367", "FSpec-FR-415-AC-17")]
 #[trace("TC-685")]
 #[test]
 fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
@@ -3550,6 +3551,30 @@ fn native_join_storage_setting_changes_only_storage() {
     assert_eq!(limits.work, work);
 }
 
+/// FR-255-AC-51: setting strict-read bytes leaves the logical join budget alone.
+#[trace("FR-255-AC-51", "TC-721")]
+#[test]
+fn strict_read_storage_setting_changes_only_read_storage_bytes() {
+    let mut limits = V2ReadLimits::bounded(11);
+    assert_eq!(
+        limits.read_storage_bytes,
+        fsl_foundation::DEFAULT_I2_READ_STORAGE_BYTES
+    );
+    assert!(fsl_foundation::SettingLimits::set_bound(
+        &mut limits,
+        Setting::I2ReadStorageBytes,
+        23
+    ));
+    assert_eq!(limits.storage, 11);
+    assert_eq!(limits.read_storage_bytes, 23);
+    let budget = limits.native_join_budget();
+    assert_eq!(budget.storage_limit(), 11);
+    assert_eq!(budget.read_storage_limit(), 23);
+    let raised = limits.with_read_storage_bytes(0);
+    assert_eq!(raised.storage, 11);
+    assert_eq!(raised.read_storage_bytes, 0);
+}
+
 /// The single `state`/`frame` node of an FSpec `checked-package/v2` fixture.
 /// Asserts there is exactly one, rather than silently taking the first of
 /// several.
@@ -4136,7 +4161,7 @@ fn assert_extension_vector(directory: &std::path::Path, vector: &Value) {
 /// lock, source map and node are unchanged by construction (X05).
 ///
 /// Read from the FSpec checkout.
-#[trace("FR-469-AC-10", "FR-469-AC-3", "TC-951")]
+#[trace("FSpec-FR-469-AC-10", "FSpec-FR-469-AC-3", "FSpec-TC-951")]
 #[test]
 fn extension_definition_vectors_xd_01_to_04() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
@@ -4159,7 +4184,7 @@ fn extension_definition_vectors_xd_01_to_04() {
 /// `/semantic_graph/nodes/{i}/body/definition`, before the held check.
 ///
 /// Read from the FSpec checkout.
-#[trace("FR-469-AC-3", "TC-951")]
+#[trace("FSpec-FR-469-AC-3", "FSpec-TC-951")]
 #[test]
 fn extension_definition_absent_from_selections_refuses_missing_selection() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
@@ -4221,7 +4246,7 @@ fn extension_definition_absent_from_selections_refuses_missing_selection() {
 /// clause names are the production's clauses.
 ///
 /// Read from the FSpec checkout.
-#[trace("FR-469-AC-9", "TC-951")]
+#[trace("FSpec-FR-469-AC-9", "FSpec-TC-951")]
 #[test]
 fn published_extension_definitions_conform_to_their_schema_and_pairing() {
     let (_fspec, directory, _) = fspec_v2_fixtures();

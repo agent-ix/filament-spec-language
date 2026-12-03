@@ -66,6 +66,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// captures]` at `model`, and its root thread settled from the start of
     /// `run`, started by `trigger` under `activation on each`.
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1048-AC-5")]
     pub(super) fn start(
         &self,
         ordinal: u64,
@@ -111,8 +112,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         filament_eval::FamilyOutcome::Evaluated(
                             filament_exact::Outcome::Completed(value),
                         ) => Decided::Value(value),
-                        outcome => match crate::simulation::model::verdict(&outcome) {
+                        outcome => match crate::simulation::model::verdict(
+                            &outcome,
+                            evaluation.location.as_ref(),
+                        ) {
                             Verdict::Undecided(outcome) => {
+                                if let Some(stop) = outcome.allocation_stop() {
+                                    return Err(stop.into());
+                                }
                                 Decided::Undecided(Box::new(undetermined(&owner, outcome)))
                             }
                             Verdict::True | Verdict::False => return Err(super::broken().into()),
@@ -180,14 +187,29 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `owner`, each given to every live instance of the role as its actor
     /// (ADR-027 RR-2). With `only`, only steps of those kinds are the
     /// role's; the others are kept as they are.
-    pub(super) fn by_owner(
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn by_owner_with_identity(
         &self,
         instance: &Instance,
         owner: Option<usize>,
         only: Option<&[StepKind]>,
         gathered: &mut Gathered<M>,
-        step: impl FnOnce(&mut Gathered<M>) -> Result<(), ExpansionStop>,
-    ) -> Result<(), ExpansionStop> {
+        step: impl FnOnce(
+            &mut Gathered<M>,
+        ) -> Result<(), crate::simulation::model::ModelKeyExpansionError>,
+    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
+        self.by_owner_typed(instance, owner, only, gathered, step)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
+        &self,
+        instance: &Instance,
+        owner: Option<usize>,
+        only: Option<&[StepKind]>,
+        gathered: &mut Gathered<M>,
+        step: impl FnOnce(&mut Gathered<M>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let acting = self.acting(instance, owner)?;
         let from = gathered.successors.len();
         if matches!(&acting, Acting::By { actors, .. } if actors.is_empty()) && only.is_none() {
@@ -252,6 +274,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// ST-14 and ST-15: every `spawn` and `retire` step of the protocol
     /// instance `ordinal`. An `until(p)` predicate that evaluates undecided
     /// pushes its finding and enables no `retire`.
+    #[implements("FR-1048-AC-5", "FR-208-AC-1", "FR-208-AC-6", "FR-940-AC-6")]
     pub(super) fn role_steps(
         &self,
         state: &ProtocolState<M>,
@@ -284,7 +307,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     ));
                 }
             }
-            let Lifetime::Until(predicate) = role.lifetime else {
+            let Lifetime::Until(predicate) = &role.lifetime else {
                 continue;
             };
             for (object, status) in known.into_iter().flatten() {
@@ -295,7 +318,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
-                match self.evaluate(predicate, frame, &state.model)? {
+                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
+                match crate::simulation::model::verdict(
+                    &evaluation.outcome,
+                    evaluation.location.as_ref(),
+                ) {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {
@@ -330,6 +357,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// thread that can still reach the template's `effect` can register it,
     /// and a registration that has not closed has a compensation thread,
     /// running or yet to be activated, that reaches the attempt.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn retire_scoped(&self, instance: &mut Instance) {
         for (index, role) in self.program.replicated.iter().enumerate() {
             if !matches!(role.lifetime, Lifetime::Scope) {
@@ -376,6 +404,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// the smallest ordinal no live instance holds (AE-2). At the instance
     /// bound none is expanded (AE-4). Whether the state is instance-limited:
     /// at the bound, with some `activate` enabled.
+    #[implements("FR-1048-AC-5")]
     pub(super) fn activate_steps(
         &self,
         state: &ProtocolState<M>,
@@ -393,9 +422,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .ok_or_else(|| ProtocolRefusal::fault("an-activation-type-is-bounded"))?;
         let mut enabled = false;
         for record in records {
-            if let Some(guard) = activation.guard {
+            if let Some(guard) = &activation.guard {
                 let frame = vec![Some(record.clone()), Some(state.over.clone())];
-                match self.evaluate(guard, frame, &state.model)? {
+                let evaluation = self.evaluate_expression(guard, frame, &state.model)?;
+                match crate::simulation::model::verdict(
+                    &evaluation.outcome,
+                    evaluation.location.as_ref(),
+                ) {
                     Verdict::True => {}
                     Verdict::False => continue,
                     Verdict::Undecided(outcome) => {
@@ -445,6 +478,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// An [`ExpansionStop`] when the guard's evaluation stops.
     pub fn instance_limited(&self, state: &ProtocolState<M>) -> Result<bool, ExpansionStop> {
         let mut scratch = Gathered {
+            identity: self.identity_limits(),
             budget: self.model.budget(),
             successors: Vec::new(),
             findings: Vec::new(),

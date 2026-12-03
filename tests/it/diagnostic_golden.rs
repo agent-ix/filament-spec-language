@@ -15,8 +15,6 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::support::probabilistic_model;
-
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.value.complete/v1\";\n";
 
@@ -165,46 +163,6 @@ fn missing_bounded_temporal_clock_has_plain_message_and_exact_locus() {
     assert!(!message.contains("Span {"), "{message}");
 }
 
-/// FR-185-AC-12 applies to workloads as well as random parameters. A
-/// workload spanning unrelated types still refuses at S4 because no single
-/// model node can own its operations.
-#[test]
-#[trace("FR-185-AC-12")]
-fn random_parameter_refusal_has_its_recorded_declaration_locus() {
-    let declaration =
-        "workload Both on M { weight Base::op = 1; weight ConfigVersion::attemptUpdate = 1; }";
-    let text = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         model M = {package:?};\n\
-         {declaration}\n",
-        package = probabilistic_model::PACKAGE
-    );
-    let start = text.find(declaration).unwrap();
-    let document = serde_json::to_vec(&probabilistic_model::document())
-        .expect("the existing unrelated-type model fixture serializes");
-    let diagnostic = compile_diagnostic(&text, &[&document]);
-    assert_eq!(diagnostic.code(), "unsupported_construct");
-    let Some(OutcomeLocus::Region {
-        start: locus_start,
-        end: locus_end,
-        ..
-    }) = diagnostic.locus()
-    else {
-        panic!("the workload diagnostic has a source-region locus: {diagnostic:?}");
-    };
-    assert!(*locus_start >= start as u64, "{diagnostic:?}");
-    assert!(
-        *locus_end <= (start + declaration.len()) as u64,
-        "{diagnostic:?}"
-    );
-    assert!(locus_start < locus_end, "{diagnostic:?}");
-    let message = diagnostic.message();
-    assert!(message.contains("workload `Both`"), "{message}");
-    assert!(!message.contains("RawSourceRef"), "{message}");
-    assert!(!message.contains("Span {"), "{message}");
-}
-
 #[test]
 #[trace("FR-892-AC-4")]
 fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
@@ -317,7 +275,7 @@ fn check_refusal_json_and_text_include_every_diagnostic() {
 }
 
 #[test]
-#[trace("TC-2198", "FR-762-AC-7")]
+#[trace("FR-762-AC-7")]
 fn syntax_messages_match_the_diagnostic_goldens() {
     let cases = [
         // The header and profile are already a complete unit. A bare `{`

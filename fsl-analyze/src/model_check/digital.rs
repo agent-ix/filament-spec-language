@@ -162,6 +162,14 @@ impl From<DigitalRefusal> for Halt {
     }
 }
 
+impl From<fsl_eval::simulation::ExpansionStop> for Halt {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Refusal(DigitalRefusal::Instances(
+            NotSimulated::native_construction(stop),
+        ))
+    }
+}
+
 /// FR-243's digital-clock route over `request`.
 ///
 /// # Errors
@@ -211,6 +219,7 @@ pub fn check_digital<L: ModelLetters>(
             ..
         } => Some(NonZeno::Refuted),
         ModelCheckOutcome::Undecided { .. }
+        | ModelCheckOutcome::FingerprintComplete { .. }
         | ModelCheckOutcome::Violated { .. }
         | ModelCheckOutcome::Holds { .. }
         | ModelCheckOutcome::Reduction { .. }
@@ -779,7 +788,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
         let start = self.automaton_stop(automaton.initial())?;
         let zeros = ClockValuation::new(vec![zero(); automaton.clock_count()]);
         let mut queue = VecDeque::new();
-        for (index, initial) in self.timed().initial().iter().enumerate() {
+        for (index, initial) in self.timed().initial()?.iter().enumerate() {
             self.poll()?;
             let state = self.capped_state(initial);
             match self.reading(instance, automaton, universal, state.discrete(), true)? {
@@ -1154,7 +1163,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
                 }
             };
         let start = self.automaton_stop(monitor.initial())?;
-        for (initial_state, initial) in self.timed().initial().iter().enumerate() {
+        for (initial_state, initial) in self.timed().initial()?.iter().enumerate() {
             self.poll()?;
             let state = self.capped_state(initial);
             let Reading::Defined(letter) = self.reading_atoms(
@@ -1204,7 +1213,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     )]
     fn decide(&mut self, automaton: &mut PositionAutomaton) -> Result<ModelCheckOutcome, Halt> {
         let system = self.timed().system();
-        let initial_states = self.timed().initial().len();
+        let initial_states = self.timed().initial()?.len();
         let over = system.claim_instances(&self.request.clause.over().1);
         let instances =
             match claim_start(initial_states, over).map_err(DigitalRefusal::Instances)? {
@@ -1356,7 +1365,7 @@ impl<'q, 'r, 's, 'a, L: ModelLetters> Digital<'q, 'r, 's, 'a, L> {
     ) -> Result<(Vec<ModelStep>, TimedState, Rational), Halt> {
         let mut state = self
             .timed()
-            .initial()
+            .initial()?
             .get(initial)
             .cloned()
             .ok_or(DigitalRefusal::Fault("initial-state"))?;

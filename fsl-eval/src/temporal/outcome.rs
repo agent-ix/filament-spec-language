@@ -7,6 +7,7 @@ use filament_exact::Incomplete;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::fairness::FairnessConstraint;
+use ix_trace_rs::implements;
 
 use super::letters::UndefinedCause;
 use super::position::{PositionRefusal, TemporalPosition};
@@ -61,6 +62,8 @@ pub enum TemporalOutcome {
     },
     /// The work budget ran out; no truth value (ADR-014 TR-5).
     Incomplete(Incomplete),
+    /// A semantic family result was incomplete independently of the kernel meter.
+    FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
     /// A window aggregate outgrew `max_window_values` (FR-194; ADR-018
     /// V-7); no truth value.
     WindowLimitReached(WindowLimitReached),
@@ -75,7 +78,9 @@ impl TemporalOutcome {
             Self::InsufficientData(_) => Category::Undefined,
             Self::Pending => Category::Inconclusive,
             Self::MissingFairnessPremise { .. } => Category::Unsupported,
-            Self::Incomplete(_) | Self::WindowLimitReached(_) => Category::Incomplete,
+            Self::Incomplete(_) | Self::FamilyIncomplete(_) | Self::WindowLimitReached(_) => {
+                Category::Incomplete
+            }
         }
     }
 }
@@ -83,6 +88,12 @@ impl TemporalOutcome {
 /// Why a trace cannot be read at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalRefusal {
+    /// Native construction failed before the requested reading completed.
+    #[error("native construction failed: {0:?} ")]
+    NativeConstruction(crate::simulation::model::ClauseOutcome),
+    /// A source identity read stopped with its original canonical cause.
+    #[error(transparent)]
+    Encoding(crate::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -211,8 +222,10 @@ impl TemporalRefusal {
     /// `unsupported_construct`/`expression-form` for a profile or trace shape
     /// the evaluator does not read, and
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn catalog_code(&self) -> CatalogCode {
         match self {
+            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::TraceTooLong
@@ -239,6 +252,17 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
+            Self::Encoding(error) => match error {
+                crate::simulation::EncodingRefusal::Limit(limit) => {
+                    filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)
+                }
+                crate::simulation::EncodingRefusal::Allocation { .. } => {
+                    CatalogCode::new("resource_exhausted", "allocation-failed")
+                }
+                crate::simulation::EncodingRefusal::NoEncoding(_) => {
+                    CatalogCode::new("invalid_runtime_input", "invalid-value")
+                }
+            },
             Self::Fault(fault) => fault.catalog_code(),
         }
     }

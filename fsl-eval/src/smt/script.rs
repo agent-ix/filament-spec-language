@@ -12,9 +12,15 @@
 //! literals in decimal with negatives as `(- n)`, and each command on its own
 //! line ending in a line feed.
 
+use std::fmt;
+use std::marker::PhantomData;
 use std::ops::Not;
 
 use filament_exact::Integer;
+use fsl_foundation::walk::{
+    debug_tree, drop_children, fold, DebugField, DebugNode, Entered, Fold, Kids,
+};
+use ix_trace_rs::implements;
 
 use crate::smt::{Refusal, SmtEncodingRefusal};
 
@@ -61,7 +67,11 @@ impl Comparison {
 }
 
 /// A linear term of `QF_LIA`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+///
+/// A term nests as deep as the expression it encodes, so its `Drop`,
+/// `Clone`, `PartialEq` and `Debug` and its printing walk it on a heap stack
+/// (ADR-030 D-1.2), never recursively.
+#[derive(Eq)]
 pub enum Term {
     /// A Boolean literal, printed as written and never folded.
     Bool(bool),
@@ -213,13 +223,16 @@ impl Term {
 
     /// `self * other` when one operand is a literal; `None` otherwise, since
     /// the product of two non-literals is not linear.
-    pub fn times(self, other: Self) -> Option<Self> {
-        match (self, other) {
-            (Self::Int(factor), term) | (term, Self::Int(factor)) => {
-                Some(Self::Scale(factor, Box::new(term)))
-            }
-            _ => None,
+    pub fn times(mut self, mut other: Self) -> Option<Self> {
+        if let Self::Int(factor) = &mut self {
+            let factor = std::mem::replace(factor, Integer::zero());
+            return Some(Self::Scale(factor, Box::new(other)));
         }
+        if let Self::Int(factor) = &mut other {
+            let factor = std::mem::replace(factor, Integer::zero());
+            return Some(Self::Scale(factor, Box::new(self)));
+        }
+        None
     }
 
     /// `self mod divisor` for a literal `divisor` other than zero.
@@ -254,44 +267,328 @@ impl Term {
         out
     }
 
+    /// Print the term from an explicit stack of pending pieces, in the order
+    /// the canonical printing writes them.
     fn print(&self, out: &mut String) {
-        match self {
-            Self::Bool(value) | Self::Cond(value) => {
-                out.push_str(if *value { "true" } else { "false" });
+        let mut pending = vec![Piece::Term(self)];
+        while let Some(piece) = pending.pop() {
+            let term = match piece {
+                Piece::Text(text) => {
+                    out.push_str(text);
+                    continue;
+                }
+                Piece::Integer(value) => {
+                    print_integer(value, out);
+                    continue;
+                }
+                Piece::Term(term) => term,
+            };
+            match term {
+                Self::Bool(value) | Self::Cond(value) => {
+                    out.push_str(if *value { "true" } else { "false" });
+                }
+                Self::Int(value) => print_integer(value, out),
+                Self::Const(symbol) => out.push_str(symbol),
+                Self::Scale(factor, inner) => {
+                    out.push_str("(* ");
+                    print_integer(factor, out);
+                    out.push(' ');
+                    pending.extend([Piece::Text(")"), Piece::Term(inner)]);
+                }
+                Self::Modulo(inner, divisor) => {
+                    out.push_str("(mod ");
+                    pending.extend([
+                        Piece::Text(")"),
+                        Piece::Integer(divisor),
+                        Piece::Text(" "),
+                        Piece::Term(inner),
+                    ]);
+                }
+                application => {
+                    // `(head t ...)`: each operand follows one space.
+                    out.push('(');
+                    out.push_str(application.head());
+                    pending.push(Piece::Text(")"));
+                    let first = pending.len();
+                    for operand in application.operands() {
+                        pending.extend([Piece::Text(" "), Piece::Term(operand)]);
+                    }
+                    pending[first..].reverse();
+                }
             }
-            Self::Int(value) => print_integer(value, out),
-            Self::Const(symbol) => out.push_str(symbol),
-            Self::Not(inner) => apply("not", [inner.as_ref()], out),
-            Self::And(terms) => apply("and", terms, out),
-            Self::Or(terms) => apply("or", terms, out),
-            Self::Implies(left, right) => apply("=>", [left.as_ref(), right.as_ref()], out),
-            Self::Equal(left, right) => apply("=", [left.as_ref(), right.as_ref()], out),
-            Self::Compare(op, left, right) => {
-                apply(op.spelling(), [left.as_ref(), right.as_ref()], out);
-            }
-            Self::Add(terms) => apply("+", terms, out),
-            Self::Subtract(left, right) => apply("-", [left.as_ref(), right.as_ref()], out),
-            Self::Negate(inner) => apply("-", [inner.as_ref()], out),
-            Self::Scale(factor, inner) => {
-                out.push_str("(* ");
-                print_integer(factor, out);
-                out.push(' ');
-                inner.print(out);
-                out.push(')');
-            }
-            Self::Modulo(inner, divisor) => {
-                out.push_str("(mod ");
-                inner.print(out);
-                out.push(' ');
-                print_integer(divisor, out);
-                out.push(')');
-            }
-            Self::If(condition, then, otherwise) => apply(
-                "ite",
-                [condition.as_ref(), then.as_ref(), otherwise.as_ref()],
-                out,
-            ),
         }
+    }
+
+    /// The printed operator of an application term.
+    fn head(&self) -> &'static str {
+        match self {
+            Self::Not(_) => "not",
+            Self::And(_) => "and",
+            Self::Or(_) => "or",
+            Self::Implies(..) => "=>",
+            Self::Equal(..) => "=",
+            Self::Compare(op, ..) => op.spelling(),
+            Self::Add(_) => "+",
+            Self::Subtract(..) | Self::Negate(_) => "-",
+            Self::Scale(..) => "*",
+            Self::Modulo(..) => "mod",
+            Self::If(..) => "ite",
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => "",
+        }
+    }
+
+    /// The variant's name, as `Debug` writes it.
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Bool(_) => "Bool",
+            Self::Cond(_) => "Cond",
+            Self::Int(_) => "Int",
+            Self::Const(_) => "Const",
+            Self::Not(_) => "Not",
+            Self::And(_) => "And",
+            Self::Or(_) => "Or",
+            Self::Implies(..) => "Implies",
+            Self::Equal(..) => "Equal",
+            Self::Compare(..) => "Compare",
+            Self::Add(_) => "Add",
+            Self::Subtract(..) => "Subtract",
+            Self::Negate(_) => "Negate",
+            Self::Scale(..) => "Scale",
+            Self::Modulo(..) => "Modulo",
+            Self::If(..) => "If",
+        }
+    }
+
+    /// The term's direct sub-terms, in order.
+    pub(crate) fn operands(&self) -> impl Iterator<Item = &Self> {
+        let (boxed, listed): ([Option<&Self>; 3], &[Self]) = match self {
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => ([None; 3], &[]),
+            Self::Not(inner)
+            | Self::Negate(inner)
+            | Self::Scale(_, inner)
+            | Self::Modulo(inner, _) => ([Some(inner.as_ref()), None, None], &[]),
+            Self::Implies(left, right)
+            | Self::Equal(left, right)
+            | Self::Compare(_, left, right)
+            | Self::Subtract(left, right) => {
+                ([Some(left.as_ref()), Some(right.as_ref()), None], &[])
+            }
+            Self::If(condition, then, otherwise) => (
+                [
+                    Some(condition.as_ref()),
+                    Some(then.as_ref()),
+                    Some(otherwise.as_ref()),
+                ],
+                &[],
+            ),
+            Self::And(terms) | Self::Or(terms) | Self::Add(terms) => ([None; 3], terms),
+        };
+        boxed.into_iter().flatten().chain(listed)
+    }
+
+    /// Move this term out, leaving the leaf `false` in its place.
+    pub(crate) fn take(&mut self) -> Self {
+        std::mem::replace(self, Self::Cond(false))
+    }
+
+    /// Move the term's direct sub-terms onto `out`, in order, leaving leaves
+    /// in their places.
+    pub(crate) fn take_operands(&mut self, out: &mut impl Extend<Self>) {
+        match self {
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_) => {}
+            Self::Not(inner)
+            | Self::Negate(inner)
+            | Self::Scale(_, inner)
+            | Self::Modulo(inner, _) => {
+                out.extend([inner.take()]);
+            }
+            Self::Implies(left, right)
+            | Self::Equal(left, right)
+            | Self::Compare(_, left, right)
+            | Self::Subtract(left, right) => out.extend([left.take(), right.take()]),
+            Self::If(condition, then, otherwise) => {
+                out.extend([condition.take(), then.take(), otherwise.take()]);
+            }
+            Self::And(terms) | Self::Or(terms) | Self::Add(terms) => out.extend(terms.drain(..)),
+        }
+    }
+
+    /// Whether the two terms agree on everything but their sub-terms: the
+    /// variant, its literal data and the number of its sub-terms.
+    fn same_head(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Bool(left), Self::Bool(right)) | (Self::Cond(left), Self::Cond(right)) => {
+                left == right
+            }
+            (Self::Int(left), Self::Int(right)) => left == right,
+            (Self::Const(left), Self::Const(right)) => left == right,
+            (Self::Compare(left, ..), Self::Compare(right, ..)) => left == right,
+            (Self::Scale(left, _), Self::Scale(right, _))
+            | (Self::Modulo(_, left), Self::Modulo(_, right)) => left == right,
+            (Self::And(left), Self::And(right))
+            | (Self::Or(left), Self::Or(right))
+            | (Self::Add(left), Self::Add(right)) => left.len() == right.len(),
+            (Self::Not(_), Self::Not(_))
+            | (Self::Implies(..), Self::Implies(..))
+            | (Self::Equal(..), Self::Equal(..))
+            | (Self::Subtract(..), Self::Subtract(..))
+            | (Self::Negate(_), Self::Negate(_))
+            | (Self::If(..), Self::If(..)) => true,
+            _ => false,
+        }
+    }
+
+    /// A term with the variant and literal data of `shape` over the
+    /// sub-terms `operands`, moved out in order.
+    fn rebuilt(shape: &Self, operands: &mut [Self]) -> Self {
+        let next = &mut operands.iter_mut().map(Self::take);
+        match shape {
+            Self::Bool(value) => Self::Bool(*value),
+            Self::Cond(value) => Self::Cond(*value),
+            Self::Int(value) => Self::Int(value.clone()),
+            Self::Const(symbol) => Self::Const(symbol.clone()),
+            Self::Not(_) => Self::Not(Self::boxed(next)),
+            Self::Negate(_) => Self::Negate(Self::boxed(next)),
+            Self::Scale(factor, _) => Self::Scale(factor.clone(), Self::boxed(next)),
+            Self::Modulo(_, divisor) => Self::Modulo(Self::boxed(next), divisor.clone()),
+            Self::Implies(..) => Self::Implies(Self::boxed(next), Self::boxed(next)),
+            Self::Equal(..) => Self::Equal(Self::boxed(next), Self::boxed(next)),
+            Self::Compare(op, ..) => Self::Compare(*op, Self::boxed(next), Self::boxed(next)),
+            Self::Subtract(..) => Self::Subtract(Self::boxed(next), Self::boxed(next)),
+            Self::If(..) => Self::If(Self::boxed(next), Self::boxed(next), Self::boxed(next)),
+            Self::And(_) => Self::And(next.collect()),
+            Self::Or(_) => Self::Or(next.collect()),
+            Self::Add(_) => Self::Add(next.collect()),
+        }
+    }
+
+    /// The next of `next`, boxed; a missing sub-term (a shape with more
+    /// slots than operands given, never built) is the leaf `false`.
+    fn boxed(next: &mut impl Iterator<Item = Self>) -> Box<Self> {
+        Box::new(next.next().unwrap_or(Self::Cond(false)))
+    }
+
+    /// Whether the term holds no sub-term slot (a literal or a constant).
+    const fn is_leaf(&self) -> bool {
+        matches!(
+            self,
+            Self::Bool(_) | Self::Cond(_) | Self::Int(_) | Self::Const(_)
+        )
+    }
+}
+
+/// A piece of output still to be written by an iterative printer.
+enum Piece<'t> {
+    Term(&'t Term),
+    Text(&'static str),
+    Integer(&'t Integer),
+}
+
+impl Drop for Term {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        drop_children(self, |term, out| term.take_operands(out));
+    }
+}
+
+/// The copy of a term, built bottom up on the fold's heap stack.
+struct Copying<'t>(PhantomData<&'t Term>);
+
+impl<'t> Fold for Copying<'t> {
+    type Node = &'t Term;
+    type Frame = &'t Term;
+    type Out = Term;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        term: &'t Term,
+        kids: &mut Kids<'_, '_, &'t Term>,
+    ) -> Result<Entered<&'t Term, Term>, Self::Err> {
+        if term.is_leaf() {
+            return Ok(Entered::Done(Term::rebuilt(term, &mut [])));
+        }
+        kids.extend(term.operands());
+        Ok(Entered::Open(term))
+    }
+
+    fn exit(&mut self, term: &'t Term, kids: &mut [Term]) -> Result<Term, Self::Err> {
+        Ok(Term::rebuilt(term, kids))
+    }
+}
+
+impl Clone for Term {
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut Copying(PhantomData), self);
+        copy
+    }
+}
+
+impl PartialEq for Term {
+    fn eq(&self, other: &Self) -> bool {
+        let mut pending = vec![(self, other)];
+        while let Some((left, right)) = pending.pop() {
+            if !left.same_head(right) {
+                return false;
+            }
+            let first = pending.len();
+            pending.extend(left.operands().zip(right.operands()));
+            pending[first..].reverse();
+        }
+        true
+    }
+}
+
+/// The derived `Debug` form (`Not(Add([Const("x"), Int(1)]))`), written from
+/// an explicit stack.
+impl fmt::Debug for Term {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        debug_tree(f, self, |term| {
+            let name = term.name();
+            match term {
+                Term::Bool(value) | Term::Cond(value) => {
+                    DebugNode::tuple(name, [DebugField::Value(value)])
+                }
+                Term::Int(value) => DebugNode::tuple(name, [DebugField::Value(value)]),
+                Term::Const(symbol) => DebugNode::tuple(name, [DebugField::Value(symbol)]),
+                Term::Not(inner) | Term::Negate(inner) => {
+                    DebugNode::tuple(name, [DebugField::Node(&**inner)])
+                }
+                Term::And(terms) | Term::Or(terms) | Term::Add(terms) => {
+                    DebugNode::tuple(name, [DebugField::Nodes(terms.iter().collect())])
+                }
+                Term::Implies(left, right)
+                | Term::Equal(left, right)
+                | Term::Subtract(left, right) => DebugNode::tuple(
+                    name,
+                    [DebugField::Node(&**left), DebugField::Node(&**right)],
+                ),
+                Term::Compare(op, left, right) => DebugNode::tuple(
+                    name,
+                    [
+                        DebugField::Value(op),
+                        DebugField::Node(&**left),
+                        DebugField::Node(&**right),
+                    ],
+                ),
+                Term::Scale(factor, inner) => DebugNode::tuple(
+                    name,
+                    [DebugField::Value(factor), DebugField::Node(&**inner)],
+                ),
+                Term::Modulo(inner, divisor) => DebugNode::tuple(
+                    name,
+                    [DebugField::Node(&**inner), DebugField::Value(divisor)],
+                ),
+                Term::If(condition, then, otherwise) => DebugNode::tuple(
+                    name,
+                    [
+                        DebugField::Node(&**condition),
+                        DebugField::Node(&**then),
+                        DebugField::Node(&**otherwise),
+                    ],
+                ),
+            }
+        })
     }
 }
 
@@ -317,16 +614,6 @@ fn print_integer(value: &Integer, out: &mut String) {
         }
         None => out.push_str(&text),
     }
-}
-
-fn apply<'t>(head: &str, operands: impl IntoIterator<Item = &'t Term>, out: &mut String) {
-    out.push('(');
-    out.push_str(head);
-    for operand in operands {
-        out.push(' ');
-        operand.print(out);
-    }
-    out.push(')');
 }
 
 /// A printable SMT-LIB symbol for `name`: itself when it is a simple symbol,
@@ -455,6 +742,8 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    mod stack_tests;
+
     fn text(term: &Term) -> String {
         let mut out = String::new();
         term.print(&mut out);
@@ -481,6 +770,92 @@ mod tests {
         let nested = Term::all([Term::all([a.clone(), b.clone()]), a.clone()]);
         assert_eq!(text(&nested), "(and (and a b) a)");
         assert_eq!(text(&Term::any([a, b])), "(or a b)");
+    }
+
+    /// `Debug` writes the form a derived `Debug` writes, from a loop.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn debug_writes_the_derived_form() {
+        let term = Term::If(
+            Box::new(Term::Not(Box::new(Term::constant("a")))),
+            Box::new(Term::Add(vec![Term::int(1), Term::Cond(true)])),
+            Box::new(Term::Compare(
+                Comparison::Less,
+                Box::new(Term::Scale(
+                    Integer::from(2_i64),
+                    Box::new(Term::Bool(false)),
+                )),
+                Box::new(Term::Modulo(
+                    Box::new(Term::And(Vec::new())),
+                    Integer::from(3_i64),
+                )),
+            )),
+        );
+        let integer = |value: i64| format!("{:?}", Integer::from(value));
+        assert_eq!(
+            format!("{term:?}"),
+            format!(
+                "If(Not(Const(\"a\")), Add([Int({}), Cond(true)]), Compare(Less, Scale({}, \
+                 Bool(false)), Modulo(And([]), {})))",
+                integer(1),
+                integer(2),
+                integer(3)
+            )
+        );
+        let mirror = derived(&term);
+        assert_eq!(format!("{term:?}"), format!("{mirror:?}"));
+        assert_eq!(format!("{term:#?}"), format!("{mirror:#?}"));
+        assert_eq!(format!("{term:x?}"), format!("{mirror:x?}"));
+    }
+
+    /// The derived `Debug` of a term, kept as the hand form's oracle.
+    #[allow(
+        dead_code,
+        reason = "the fields are read through the derived trait oracles"
+    )]
+    #[derive(Clone, Debug, Eq, PartialEq)]
+    enum Derived {
+        Bool(bool),
+        Cond(bool),
+        Int(Integer),
+        Const(String),
+        Not(Box<Derived>),
+        And(Vec<Derived>),
+        Or(Vec<Derived>),
+        Implies(Box<Derived>, Box<Derived>),
+        Equal(Box<Derived>, Box<Derived>),
+        Compare(Comparison, Box<Derived>, Box<Derived>),
+        Add(Vec<Derived>),
+        Subtract(Box<Derived>, Box<Derived>),
+        Negate(Box<Derived>),
+        Scale(Integer, Box<Derived>),
+        Modulo(Box<Derived>, Integer),
+        If(Box<Derived>, Box<Derived>, Box<Derived>),
+    }
+
+    fn derived(term: &Term) -> Derived {
+        let boxed = |term: &Term| Box::new(derived(term));
+        let all = |terms: &[Term]| terms.iter().map(derived).collect();
+        match term {
+            Term::Bool(value) => Derived::Bool(*value),
+            Term::Cond(value) => Derived::Cond(*value),
+            Term::Int(value) => Derived::Int(value.clone()),
+            Term::Const(symbol) => Derived::Const(symbol.clone()),
+            Term::Not(inner) => Derived::Not(boxed(inner)),
+            Term::And(terms) => Derived::And(all(terms)),
+            Term::Or(terms) => Derived::Or(all(terms)),
+            Term::Implies(left, right) => Derived::Implies(boxed(left), boxed(right)),
+            Term::Equal(left, right) => Derived::Equal(boxed(left), boxed(right)),
+            Term::Compare(op, left, right) => Derived::Compare(*op, boxed(left), boxed(right)),
+            Term::Add(terms) => Derived::Add(all(terms)),
+            Term::Subtract(left, right) => Derived::Subtract(boxed(left), boxed(right)),
+            Term::Negate(inner) => Derived::Negate(boxed(inner)),
+            Term::Scale(factor, inner) => Derived::Scale(factor.clone(), boxed(inner)),
+            Term::Modulo(inner, divisor) => Derived::Modulo(boxed(inner), divisor.clone()),
+            Term::If(condition, then, otherwise) => {
+                Derived::If(boxed(condition), boxed(then), boxed(otherwise))
+            }
+        }
     }
 
     /// A quoted symbol is used only when the name needs it, and a name a

@@ -8,7 +8,7 @@ const COLL_CART: &str = include_str!(
     "../../../../fsl-command/tests/fixtures/qsl3206/shop/rules/values/collections/coll-cart.fsl"
 );
 
-#[trace("QSL-3206", "FSpec-FR-322")]
+#[trace("FSpec-FR-322")]
 #[test]
 fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -151,7 +151,7 @@ fn coll_cart_shared_application_emits_with_nine_function_owners_and_source_rows(
     );
 }
 
-#[trace("QSL-3206", "FSpec-FR-322", "FSpec-FR-825-AC-11")]
+#[trace("FSpec-FR-322", "FSpec-FR-825-AC-11")]
 #[test]
 fn recursive_drop_first_measure_and_body_emit_with_owner_grouped_ordinals() {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();

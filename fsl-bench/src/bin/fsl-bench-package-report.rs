@@ -160,7 +160,7 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
     let mut arguments = arguments;
     match arguments.next().as_deref().ok_or_else(|| {
         io::Error::other(
-            "expected start, report, run-ab, run-ab-cell, report-ab, or report-ab-aggregate",
+            "expected start, report, run-ab, run-ab-resume, run-ab-cell, report-ab, or report-ab-aggregate",
         )
     })? {
         "start" => {
@@ -201,6 +201,36 @@ fn run(target: &Path, arguments: impl Iterator<Item = String>) -> Result<(), Box
                 &b_result,
                 &session_id,
             )
+            .map_err(io::Error::other)?;
+            Ok(())
+        }
+        "run-ab-resume" => {
+            let b_bench_target = required_path(&mut arguments, "B Criterion target directory")?;
+            let b_probe_target = required_path(&mut arguments, "B probe target directory")?;
+            let a_result = required_path(&mut arguments, "A result file")?;
+            let b_result = required_path(&mut arguments, "B result file")?;
+            let session_id = read_session_id(target).map_err(io::Error::other)?;
+            let b_bench = recorded_artifact(&b_bench_target, "package-bench-executable")?;
+            let b_probe = recorded_artifact(&b_probe_target, "package-probe-executable")?;
+            resume_b_round(&a_result, &b_result, &session_id, |side, round| {
+                debug_assert_eq!(side, Side::B);
+                debug_assert_eq!(round, ROUNDS);
+                run_side_round(
+                    Side::B,
+                    ROUNDS,
+                    &SideRoundPaths {
+                        bench: &b_bench,
+                        probe: &b_probe,
+                        criterion_home: &b_result.with_extension("criterion"),
+                        result_path: &b_result,
+                    },
+                    RoundSelection {
+                        axis_filters: &AXES.map(|axis| (axis, axis.name())),
+                        sizes: &SIZES,
+                        include_replay_probes: true,
+                    },
+                )
+            })
             .map_err(io::Error::other)?;
             Ok(())
         }
@@ -473,6 +503,64 @@ fn run_ab(
         &mut b_results,
         &mut run_round,
     )
+}
+
+#[implements("NFR-141-AC-5")]
+fn resume_b_round(
+    a_result_path: &Path,
+    b_result_path: &Path,
+    active_session_id: &str,
+    mut run_round: impl FnMut(Side, u8) -> RoundResult,
+) -> Result<(), String> {
+    let a = read_results(a_result_path)?;
+    let mut b = read_results(b_result_path)?;
+    validate_resume_prefix(&a, Side::A, usize::from(ROUNDS))?;
+    validate_resume_prefix(&b, Side::B, usize::from(ROUNDS - 1))?;
+    if a.session_id != b.session_id {
+        return Err("A/B session ids differ".to_owned());
+    }
+    if a.session_id != active_session_id {
+        return Err(format!(
+            "results belong to session {}, active session is {active_session_id}",
+            a.session_id
+        ));
+    }
+
+    let final_round = run_round(Side::B, ROUNDS);
+    if final_round.number != ROUNDS {
+        return Err(format!(
+            "resume runner returned B round {}, expected {ROUNDS}",
+            final_round.number
+        ));
+    }
+    b.rounds.push(final_round);
+    persist_results(b_result_path, &b)
+}
+
+fn validate_resume_prefix(
+    results: &SideResults,
+    side: Side,
+    expected_len: usize,
+) -> Result<(), String> {
+    if results.side != side {
+        return Err(format!(
+            "result identifies side {}, expected {side}",
+            results.side
+        ));
+    }
+    if results.rounds.len() != expected_len {
+        return Err(format!(
+            "side {side} has {} rounds, expected {expected_len}",
+            results.rounds.len()
+        ));
+    }
+    for (index, round) in results.rounds.iter().enumerate() {
+        let expected = u8::try_from(index + 1).unwrap_or(u8::MAX);
+        if round.number != expected {
+            return Err(format!("side {side} has missing or unordered rounds"));
+        }
+    }
+    Ok(())
 }
 
 fn read_session_id(target: &Path) -> Result<String, String> {
@@ -1618,9 +1706,10 @@ fn complete_probe_report(report: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        complete_probe_report, exponent_summary_line, median, metric_summary_line, report_ab_files,
-        scaling_exponent, session_noise, Axis, Cell, CriterionEstimate, LoadAverage, Measurement,
-        ProbeEstimate, RoundResult, Side, SideResults, TargetKind, AXES, ROUNDS, SIZES,
+        AXES, Axis, Cell, CriterionEstimate, LoadAverage, Measurement, ProbeEstimate, ROUNDS,
+        RoundResult, SIZES, Side, SideResults, TargetKind, complete_probe_report,
+        exponent_summary_line, median, metric_summary_line, report_ab_files, scaling_exponent,
+        session_noise,
     };
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
@@ -1819,6 +1908,110 @@ mod tests {
             3.5
         );
         std::fs::remove_dir_all(root).expect("temporary A/B results are removed");
+    }
+
+    #[trace("NFR-141-AC-5")]
+    #[test]
+    fn resume_b_appends_only_round_five_and_refuses_invalid_prefixes() {
+        let (root, a_path, b_path) = result_paths();
+        let a = synthetic_side(Side::A, 1.0);
+        let b = synthetic_side(Side::B, 0.99);
+        let mut b_prefix = b.clone();
+        b_prefix.rounds.pop();
+        super::persist_results(&a_path, &a).expect("A result writes");
+        super::persist_results(&b_path, &b_prefix).expect("partial B result writes");
+        let a_before = std::fs::read(&a_path).expect("A bytes read");
+        let b_first_four = b_prefix.rounds.clone();
+        let final_round = b.rounds[usize::from(super::ROUNDS - 1)].clone();
+        let mut calls = Vec::new();
+
+        super::resume_b_round(&a_path, &b_path, "test-session", |side, number| {
+            calls.push((side, number));
+            final_round.clone()
+        })
+        .expect("the missing B round resumes");
+
+        assert_eq!(calls, vec![(Side::B, super::ROUNDS)]);
+        assert_eq!(std::fs::read(&a_path).unwrap(), a_before);
+        let resumed = super::read_results(&b_path).expect("completed B result reads");
+        assert_eq!(
+            serde_json::to_value(&resumed.rounds[..4]).unwrap(),
+            serde_json::to_value(&b_first_four).unwrap()
+        );
+        assert_eq!(resumed.rounds[4].number, super::ROUNDS);
+
+        let invalid = [
+            ("wrong A side", 0),
+            ("wrong B side", 1),
+            ("different session ids", 2),
+            ("stale active marker", 3),
+            ("missing A round", 4),
+            ("extra A round", 5),
+            ("unordered A rounds", 6),
+            ("missing B round", 7),
+            ("extra B round", 8),
+            ("unordered B rounds", 9),
+            ("malformed A JSON", 10),
+            ("malformed B JSON", 11),
+        ];
+        for (label, shape) in invalid {
+            let case = root.join(format!("invalid-{shape}"));
+            std::fs::create_dir_all(&case).unwrap();
+            let a_path = case.join("a.json");
+            let b_path = case.join("b.json");
+            let mut a_case = a.clone();
+            let mut b_case = b_prefix.clone();
+            match shape {
+                0 => a_case.side = Side::B,
+                1 => b_case.side = Side::A,
+                2 => b_case.session_id = "other-session".to_owned(),
+                4 => {
+                    a_case.rounds.pop();
+                }
+                5 => a_case.rounds.push(a_case.rounds[4].clone()),
+                6 => a_case.rounds.swap(0, 1),
+                7 => {
+                    b_case.rounds.pop();
+                }
+                8 => b_case.rounds.push(b.rounds[4].clone()),
+                9 => b_case.rounds.swap(0, 1),
+                _ => {}
+            }
+            super::persist_results(&a_path, &a_case).unwrap();
+            super::persist_results(&b_path, &b_case).unwrap();
+            if shape == 10 {
+                std::fs::write(&a_path, b"{").unwrap();
+            }
+            if shape == 11 {
+                std::fs::write(&b_path, b"{").unwrap();
+            }
+            let a_before = std::fs::read(&a_path).unwrap();
+            let b_before = std::fs::read(&b_path).unwrap();
+            let mut calls = Vec::new();
+            let active = if shape == 3 {
+                "stale-session"
+            } else {
+                "test-session"
+            };
+            let error = super::resume_b_round(&a_path, &b_path, active, |side, number| {
+                calls.push((side, number));
+                final_round.clone()
+            })
+            .expect_err(label);
+            assert!(!error.is_empty(), "{label}");
+            assert!(calls.is_empty(), "{label} invoked the runner");
+            assert_eq!(
+                std::fs::read(&a_path).unwrap(),
+                a_before,
+                "{label} changed A"
+            );
+            assert_eq!(
+                std::fs::read(&b_path).unwrap(),
+                b_before,
+                "{label} changed B"
+            );
+        }
+        std::fs::remove_dir_all(root).expect("temporary resume results are removed");
     }
 
     #[trace("NFR-141-AC-1", "NFR-141-AC-4")]

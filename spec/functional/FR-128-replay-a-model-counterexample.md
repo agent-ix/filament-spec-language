@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-098
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-071
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-101
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-120
@@ -63,6 +65,32 @@ instead of a package: FR-193's `replay_sampled_witness` applies these same
 re-execution, fairness and evaluation steps to that subject, recompiles
 nothing.
 
+For a model-derived temporal counterexample, FSL SHALL replay against the
+selected model subject through a typed `ModelSubject` target. The target is
+resolved with FR-098's request and the `ModelTraceSubject` inputs; the
+`WitnessEnvelope<TemporalCounterexample>` retains the actual model-derived
+item's FR-070 `ObligationIdentity` and occurrence key, including its model
+identity. This route SHALL NOT require an invocation or
+represent the model item as a function or state clause. It returns the same
+FR-072 `ModelTrace` result arm as other FR-128 replays and does not add a
+result variant or an FSpec FR-323 wire target. FSL constructs and dispatches
+this route through its typed internal request API; it does not decode or
+round-trip a serialized FR-323 request. The external request decoder's
+existing target requirements remain unchanged.
+
+For FR-621's automatic replay inside source analysis, an untimed EN-1
+counterexample whose declaration is available in the complete retained
+emission graph MAY instead take the already checked source subject. The
+entry SHALL validate the exact temporal declaration and claim occurrence
+against that retained identity, reconstruct the same bounded witness
+envelope, and re-admit a fresh model system from the same immutable checked
+source and subject inputs. It SHALL apply the ordinary identity, fairness,
+step re-execution and formula checks with the same evaluation limits and
+selected stutter-closure policy. This reading is available only when the
+emitter retained its full graph because another configured temporal
+selection is absent; it SHALL supply no fictitious package request or bytes.
+Ordinary external replay and actual byte-package admission remain strict.
+
 For a timed task automaton (FR-249), the same `ReplaySource::ModelTrace`
 entry SHALL rebuild the FSL task-derived timed subject, then replay source
 operations and FSpec FR-364's derived scheduler steps through the timed
@@ -100,8 +128,10 @@ member of its own.
   `prefix`, `loop` (whose steps are transition identities with post-state
   keys, FR-364's `terminal-stutter` step, or, for an item that selects
   `stutter_closure`, FR-364's `closure-stutter` step), `over_binding`,
-  `fairness`, `interval` and `trace_position` (ADR-018 CX-2). The envelope names the clause, or the
-  deadlock-freedom item, by its clause node and occurrence key (FR-070).
+  `fairness`, `interval` and `trace_position` (ADR-018 CX-2). The envelope
+  names an authored clause or model-derived claim by its actual node and
+  occurrence key (FR-070). For a model-subject target, these identify the
+  selected model claim; they are not a synthetic `state_clause` target.
   The envelope's remaining identity members, and the request's, are fixed
   for an authored clause as follows (EN-1, FR-281): `replay_target` is the
   `state_clause` member naming the clause by its declared name, as one
@@ -137,6 +167,10 @@ member of its own.
   evaluation that completes no value (refused, incomplete, or undefined at
   a position of a `Formula` counterexample) is FR-072's no-value case and
   settles `inconclusive`, `NoValue`.
+- A model-derived temporal counterexample uses the same `ModelTrace` result
+  arm and the evaluated result of replaying the actual model-subject item;
+  it SHALL NOT require or fabricate a function invocation, function target or
+  state-clause target.
 
 ## Behavior
 
@@ -144,6 +178,10 @@ member of its own.
   FR-098's order.
 - The executor SHALL resolve the clause by its `clause_node` and
   `occurrence_key`.
+- When the typed target is `ModelSubject`, the executor SHALL use the
+  supplied model-subject inputs and the envelope's actual claim identity;
+  it SHALL NOT resolve a state-clause declaration or require a function
+  invocation for that model-derived claim.
 - The executor SHALL read the fairness set from the recompiled clause.
 - A payload whose `trace` is `"observed"` SHALL refuse
   `invalid_runtime_input`/`invalid-value` before recompiling. Its replay,
@@ -395,6 +433,8 @@ member of its own.
 | FR-128-AC-15 | Positive closure replay on both routes of a bounded ordinary untimed model clause, over the Counter world of `fsl-analyze/tests/it/clause_item.rs` and the lasso of AC-10's empty-stem case, with an item whose `temporal.stutter_closure` is true: the source route (`ClauseSubject`, replay through `ReplayInputs`) and the package route (`PackageClauseSubject::new` over `over_package_route`'s emitted package, as the existing both-routes parity test does) each settle `reproduced-with-evaluated-witness` with `Truth(false)` and `trace_position` 0, and equal results. For the same item without the flag, both routes refuse the closure step at `/loop/0/transition/type`. The package case is a required positive case and is not satisfied by a refusal. | Test (TC-523) |
 | FR-128-AC-16 | Over FR-205-AC-10's `Echo` with `scheduling adversarial`, the clause `on each (q: M::Cell)` with `holds(k.v = 0) implies eventually[1,2] holds(k.v = 0)` is false only from the activation after the counted `send`, since the `send` discharges the origin's debt. The engine's lasso, prefix `send` and loop `duplicate`, `lose`, replays to `reproduced-with-evaluated-witness` with `Truth(false)` and `trace_position` 1, not 0. The counterexample record of that lasso keeps `trace_position` 0. | Test (TC-523) |
 | FR-128-AC-17 | Over FR-125-AC-14's subject, a lasso envelope for `always holds(x.value = 0)` whose `over_binding` names `z`, a universe key no initial state admits, refuses `invalid_runtime_input`/`invalid-value` before any step is re-executed; the same envelope naming `c` is not refused for its binding. | Test (TC-3219) |
+| FR-128-AC-18 | A verification plan selects EN-1 for two untimed temporal clauses over a closed initial-state ConfigVersion subject: `Never` is `always holds(false)` and `Ready` is `always holds(true)`. Its `safe` step is `refuted` with reproduced witness, its independent `ready` step is `proved`, and `timely`, which requires `safe`, is `blocked`. An unused event-position clause over a separate record lacks its configured clock selection. The plan with that selection absent has exactly the same step dispositions and process exit as with the explicit selection; no step becomes an internal failure or loses its proof or replay. | Test |
+| FR-128-AC-19 | FSL constructs and dispatches the model-derived deadlock counterexample of a `Counter` model whose `inc` transition reaches terminal value 3 through its typed internal API, without external FR-323 JSON decode or round trip. Replay uses the subject's initial state, universe and expansion bound. The envelope retains the actual deadlock item's FR-070 `ObligationIdentity` and occurrence key, including its model identity, and uses `ReplaySource::ModelTrace`; no invocation, function target or state-clause target is present. The counterexample reproduces through `ModelSystem` as FR-072's existing `ModelTrace` result; the same payload with an enabled transition at its terminal state settles `inconclusive`, `ReplayParity`. | Test (TC-523) |
 
 ## Dependencies
 

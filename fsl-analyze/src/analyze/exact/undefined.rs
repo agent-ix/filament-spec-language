@@ -123,7 +123,7 @@ pub(super) fn run(
                 },
                 &scheduler,
             );
-            EngineReport::Exact(Box::new(ExactReport::Refuted(token, Box::new(wire))))
+            super::refuted_output(token, wire, &system, cancel)
         }
         Ok(ProbabilityWitnessReplay::Parity) => {
             EngineReport::Exact(Box::new(ExactReport::ReplayParity))
@@ -171,6 +171,7 @@ type SpelledScheduler = Vec<(
 )>;
 
 #[implements("FR-203-AC-33")]
+#[implements("FR-196-AC-12")]
 fn materialize(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -184,7 +185,7 @@ fn materialize(
         .map_err(ProducerFailure::from)
 }
 
-#[implements("FR-203-AC-33")]
+#[implements("FR-203-AC-33", "FR-196-AC-12")]
 fn materialize_inner(
     system: &ModelSystem<'_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
@@ -278,7 +279,7 @@ fn materialize_inner(
             None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ProbabilityWitnessError::Refused);
     };
@@ -418,7 +419,11 @@ fn materialize_inner(
     } else {
         None
     };
-    let mut timed_state = timed_system.as_ref().and_then(|timed| {
+    let timed_initials = timed_system
+        .as_ref()
+        .map(|timed| timed.initial())
+        .transpose()?;
+    let mut timed_state = timed_initials.and_then(|initials| {
         let initial_key = system
             .state_key(
                 initial,
@@ -426,7 +431,7 @@ fn materialize_inner(
             )
             .ok()?
             .0;
-        timed.initial().into_iter().find(|candidate| {
+        initials.into_iter().find(|candidate| {
             system
                 .state_key(
                     candidate.discrete(),
@@ -553,6 +558,7 @@ fn materialize_inner(
             timed_state = Some(reached.ok_or(ProbabilityWitnessError::Refused)?);
         }
         let post_key = key(&step.target)?;
+        let resolved = step.resolved.as_deref().map(key).transpose()?;
         if measured
             && timed_system.is_none()
             && step.resolved.is_some()
@@ -623,6 +629,7 @@ fn materialize_inner(
             draw: Some(draw),
             post: post.clone(),
             post_key: post_key.clone(),
+            resolved,
             elapsed: step.elapsed.clone(),
         });
         source_key = post_key;
@@ -633,6 +640,7 @@ fn materialize_inner(
         UndefinedRead::Atom(atom) => (fsl_replay::UndefinedLocus::Atom(*atom), None),
         UndefinedRead::Predicate(role) => (
             fsl_replay::UndefinedLocus::ClaimPredicate(match role {
+                PredicateRole::Activation => return Err(ProbabilityWitnessError::Refused),
                 PredicateRole::From => fsl_replay::ClaimPredicate::From,
                 PredicateRole::Until => fsl_replay::ClaimPredicate::Until,
                 PredicateRole::Target => fsl_replay::ClaimPredicate::Target,

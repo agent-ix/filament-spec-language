@@ -357,7 +357,7 @@ mod tests {
     }
 
     /// The octets use the task-search key's grammar and transport.
-    #[trace("TC-371", "FR-418-AC-9")]
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-9")]
     #[test]
     fn the_key_is_the_task_search_grammar_in_unpadded_base64url() {
         let key = TaskProductKey::new(

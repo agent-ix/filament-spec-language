@@ -62,6 +62,8 @@ object:
   `filament.state.snapshot/v1` or `filament.state.invocation/v1` document,
   each read once under FR-100's `dependent_bytes` limit and shared by every
   selection that names its key.
+  A population or state document reaches a run through this member and the
+  population selector below; the request has no separate member for one.
 - `accounting`: optional, FR-100's closed accounting object. It sets the
   budget of each item separately.
 - `observation_limits`: optional, FR-106's `ObservationLimits` overrides,

@@ -40,7 +40,11 @@ use crate::refinement_fixture::{
 
 fn request(world: &World) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     }
@@ -59,6 +63,8 @@ fn safety_only() -> World {
 fn run(world: &World) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -482,6 +488,7 @@ fn listed(world: &World) -> SimulationCertificate {
         };
     let initial: Vec<u64> = concrete
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| add(state, &mut states, &mut positions))
         .collect();
@@ -666,7 +673,8 @@ fn an_accepted_certificate_settles_certified() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Proved {
@@ -701,7 +709,8 @@ fn a_rejected_certificate_settles_inconclusive() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
@@ -737,7 +746,8 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         stopped.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -753,7 +763,8 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
         &request(&world),
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         stale.value,
         TerminalValue::Inconclusive(InconclusiveCause::StaleDependency {
@@ -781,6 +792,8 @@ fn terminal_world() -> World {
 fn run_to(world: &World, max_depth: Option<usize>) -> SafetyOutcome {
     check_refinement(
         RefinementCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             refinement: world.refinement(),
             concrete: ModelSubject {
                 simulation: world.concrete_request(UNLIMITED),
@@ -904,10 +917,14 @@ fn a_cancelled_check_stops() {
 
 fn request_under(world: &World, work: u64) -> SimulationCertificateRequest<'_> {
     SimulationCertificateRequest {
-        concrete: world.concrete_request(ScalarLimits {
-            work_units: work,
-            ..UNLIMITED
-        }),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.concrete_request(ScalarLimits {
+                work_units: work,
+                ..UNLIMITED
+            }),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(world)
     }
 }
@@ -994,7 +1011,11 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         panic!("the safety half holds");
     };
     let empty = SimulationCertificateRequest {
-        concrete: world.request(CAS, Vec::new(), UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &world.request(CAS, Vec::new(), UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         ..request(&world)
     };
     let record = settle_refinement_safety(
@@ -1003,7 +1024,8 @@ fn a_subject_with_no_initial_state_settles_no_initial_state() {
         &empty,
         &Cancel::new(),
         |_| panic!("a holding half has no counterexample"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
@@ -1062,6 +1084,8 @@ fn a_rejection_serializes_its_locus_and_verdict() {
     )
     .expect("a document");
     identity["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    identity["operation"] = serde_json::json!("ix://example/counter-spec/Counter/inc");
     assert_eq!(
         wire["verdict"],
         serde_json::json!({
@@ -1274,6 +1298,9 @@ fn an_unmatched_concrete_step_names_its_transition_in_the_checker_diagnostic() {
     )
     .expect("the concrete transition is canonical JSON");
     expected_transition_wire["receiver"]["identity"] = serde_json::json!("63");
+    // FSpec FR-181: the operation is written as the `node` URI.
+    expected_transition_wire["operation"] =
+        serde_json::json!("ix://example/counter-cas/Counter/commitB");
     let wire = serde_json::to_value(&at).expect("the checker locus serializes");
     assert_eq!(
         wire["verdict"],
@@ -1316,7 +1343,11 @@ fn a_refinement_the_checked_package_does_not_declare_is_not_accepted() {
         "the certificate is accepted against its own package"
     );
     let request = SimulationCertificateRequest {
-        concrete: package.concrete_request(UNLIMITED),
+        concrete: fsl_analyze::analyze::checked_subject(
+            &package.concrete_request(UNLIMITED),
+            Vec::new(),
+        )
+        .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(package.refinement()).to_owned(),
         abstract_initial: vec![package.abstract_initial()].into(),
     };

@@ -511,7 +511,7 @@ fn a_quantile_claim_counts_only_activated_samples() {
     assert!(verdict.tests[0].draws > verdict.tests[0].samples);
 
     let (event, _) = reduce_quantile(ratio(95, 100), QuantileComparison::AtMost, int(5));
-    assert!(!event.holds(&MeasureValue::Censored));
+    assert!(!event.holds(&MeasureValue::Censored { horizon: None }));
 
     let (event, bound) = reduce_quantile(ratio(1, 2), QuantileComparison::AtLeast, int(3));
     assert_eq!(
@@ -2282,6 +2282,7 @@ fn settle(outcome: &StatisticalOutcome) -> fsl_replay::statistical::StatisticalR
             meter: &meter,
         },
     )
+    .expect("the statistical fixture settles without a native construction failure")
 }
 
 fn measured(record: &fsl_replay::statistical::StatisticalRecord) -> &StatisticalVerdict {
@@ -2740,7 +2741,9 @@ impl ClaimSampler for Measures {
             .flatten();
         Ok(Sample::Measured {
             holds: true,
-            value: measure.map_or(MeasureValue::Censored, |v| MeasureValue::Value(ratio(v, 1))),
+            value: measure.map_or(MeasureValue::Censored { horizon: None }, |v| {
+                MeasureValue::Value(ratio(v, 1))
+            }),
         })
     }
 
@@ -2791,7 +2794,10 @@ fn a_quantile_test_reports_its_nearest_rank_quantile() {
     );
     let test = only_test(&ninety, &mut Measures(CENSORED));
     assert_eq!(test.samples, 4);
-    assert_eq!(test.quantile, Some(MeasureValue::Censored));
+    assert_eq!(
+        test.quantile,
+        Some(MeasureValue::Censored { horizon: None })
+    );
     // `⌈1/2 · 4⌉ = 2` is the 2nd smallest, 2.
     let test = only_test(&half, &mut Measures(CENSORED));
     assert_eq!(test.quantile, Some(MeasureValue::Value(ratio(2, 1))));
@@ -2836,7 +2842,9 @@ impl ClaimSampler for PerInitial {
             .and_then(|index| self.measures.get(index))
             .copied()
             .flatten();
-        let value = measure.map_or(MeasureValue::Censored, |v| MeasureValue::Value(ratio(v, 1)));
+        let value = measure.map_or(MeasureValue::Censored { horizon: None }, |v| {
+            MeasureValue::Value(ratio(v, 1))
+        });
         Ok(Sample::Measured {
             holds: self.event.holds(&value),
             value,
@@ -2894,7 +2902,10 @@ fn the_verdict_carries_the_least_favourable_tests_quantile() {
         Some(MeasureValue::Value(ratio(2, 1)))
     );
     assert_eq!(verdict.tests[1].decision, Decision::Rejected);
-    assert_eq!(verdict.quantile, Some(MeasureValue::Censored));
+    assert_eq!(
+        verdict.quantile,
+        Some(MeasureValue::Censored { horizon: None })
+    );
 
     // `quantile 1/2 of M <= 1`: test 0 measures 2 and fails, test 1 measures
     // 0 and holds, so test 0 is least favourable and its value is carried.
@@ -3010,7 +3021,7 @@ fn tally_of(values: &[i64], censored: u64) -> Tally {
         tally.measured(&MeasureValue::Value(ratio(*value, 1)));
     }
     for _ in 0..censored {
-        tally.measured(&MeasureValue::Censored);
+        tally.measured(&MeasureValue::Censored { horizon: None });
     }
     tally
 }
@@ -3038,11 +3049,11 @@ fn the_quantile_is_the_nearest_rank_with_censored_samples_last() {
     assert_eq!(tally_of(&[1, 2], 2).quantile(&half), value(2));
     assert_eq!(
         tally_of(&[1, 2], 2).quantile(&ratio(3, 4)),
-        Some(MeasureValue::Censored)
+        Some(MeasureValue::Censored { horizon: None })
     );
     assert_eq!(
         tally_of(&[], 3).quantile(&half),
-        Some(MeasureValue::Censored)
+        Some(MeasureValue::Censored { horizon: None })
     );
     assert_eq!(tally_of(&[], 0).quantile(&half), None);
 }

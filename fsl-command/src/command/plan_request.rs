@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{CancelCause, IeeeWidth, Integer, Rational};
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
@@ -305,6 +305,11 @@ pub enum ValueForm {
         /// The unit symbol, e.g. `min`.
         unit: String,
     },
+    /// The exact IEEE bits in their width's total-order value projection.
+    Float {
+        /// The binary32 or binary64 interchange width.
+        width: IeeeWidth,
+    },
 }
 
 impl ValueForm {
@@ -327,6 +332,35 @@ impl ValueForm {
                 let mut written = rational(value);
                 written["unit"] = Value::String(unit.clone());
                 Some(written)
+            }
+            Self::Float { width } => {
+                if !value.is_integer() {
+                    return None;
+                }
+                let key = value.numerator().to_u64()?;
+                let bit_width = width.bits();
+                let mask = if bit_width == 64 {
+                    u64::MAX
+                } else {
+                    (1_u64 << bit_width) - 1
+                };
+                if key > mask {
+                    return None;
+                }
+                let sign = 1_u64 << (bit_width - 1);
+                let bits = if key & sign != 0 {
+                    key ^ sign
+                } else {
+                    !key & mask
+                };
+                let tag = match width {
+                    IeeeWidth::Binary32 => "float32",
+                    IeeeWidth::Binary64 => "float64",
+                };
+                Some(json!({
+                    "type": tag,
+                    "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
+                }))
             }
         }
     }
@@ -417,11 +451,19 @@ pub struct OutcomeHeader<'h> {
 
 /// Write `result` as a `filament.plan-outcome/v1` document, `plan` being
 /// its reported plan rendered (FSpec FR-805 "Members by status").
+///
+/// # Errors
+/// Returns the original native failure before writing a plan document.
+#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements("FR-262-AC-14")]
 pub fn plan_outcome(
     header: OutcomeHeader<'_>,
     result: &PlanResult,
     plan: Option<&RenderedPlan>,
-) -> Value {
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+    if let Some(PlanStopCause::NativeFailure(original)) = &result.cause {
+        return Err(original.clone());
+    }
     let reported = result.plan.is_some();
     let objective_value = result
         .objective
@@ -486,7 +528,16 @@ pub fn plan_outcome(
     document.insert("replay".to_owned(), replay);
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
-    document.insert("bound".to_owned(), Value::Null);
+    let bound = result.bound.as_ref().and_then(|bound| {
+        header.objective.form.write(&bound.value).map(|value| {
+            json!({
+                "side": "lower",
+                "value": value,
+                "attained": bound.attained,
+            })
+        })
+    });
+    document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     document.insert(
         "explored".to_owned(),
         json!({"states": result.explored.states, "work": result.explored.work,
@@ -496,9 +547,14 @@ pub fn plan_outcome(
     document.insert("limits".to_owned(), limits_member(header.limits));
     document.insert(
         "cause".to_owned(),
-        result.cause.as_ref().map_or(Value::Null, cause_member),
+        result
+            .cause
+            .as_ref()
+            .map(cause_member)
+            .transpose()?
+            .unwrap_or(Value::Null),
     );
-    Value::Object(document)
+    Ok(Value::Object(document))
 }
 
 /// Write an `unsupported` plan outcome with the FR-193 `cause`, every
@@ -549,9 +605,11 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
     )
 }
 
-#[implements("FR-1010-AC-4")]
-fn cause_member(cause: &PlanStopCause) -> Value {
-    match cause {
+#[implements("FR-1010-AC-4", "FR-1021-AC-3")]
+#[implements("FR-262-AC-14")]
+fn cause_member(cause: &PlanStopCause) -> Result<Value, fsl_analyze::plan_search::PlanSearchError> {
+    Ok(match cause {
+        PlanStopCause::NativeFailure(original) => return Err(original.clone()),
         PlanStopCause::LimitReached {
             limit,
             value,
@@ -561,6 +619,9 @@ fn cause_member(cause: &PlanStopCause) -> Value {
             CancelCause::Requested => "requested",
             CancelCause::Deadline => "deadline",
         }}),
+        PlanStopCause::GridExhausted { dwell_grid } => {
+            json!({"type": "grid-exhausted", "dwell_grid": rational(dwell_grid)})
+        }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
         }
@@ -570,15 +631,48 @@ fn cause_member(cause: &PlanStopCause) -> Value {
         PlanStopCause::InvariantUndetermined { invariant, .. } => {
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
+        PlanStopCause::FamilySemanticIncomplete(cause) => {
+            let mut value = json!({
+                "type": "family-semantic-incomplete",
+                "code": cause.code,
+                "cause": cause.cause,
+            });
+            if let Some(fields) = &cause.fields {
+                value["fields"] = json!(fields);
+            }
+            if let Some(index) = cause.occurrence_index {
+                value["occurrence_index"] = json!(index);
+            }
+            value
+        }
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PlanRequest, PlanRequestCause, ValueForm};
-    use filament_exact::{Integer, Rational};
+    use super::{cause_member, PlanRequest, PlanRequestCause, ValueForm};
+    use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
+    use ix_trace_rs::trace;
     use serde_json::{json, Value};
+
+    /// The carrier boundary does not encode a native constructor failure as a plan limit.
+    #[test]
+    #[ix_trace_rs::trace("FR-262-AC-14")]
+    fn native_plan_stop_returns_the_original_failure_before_json() {
+        use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause, RuleStop};
+        let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
+        let original = PlanSearchError::Expansion(stop);
+        assert_eq!(
+            cause_member(&PlanStopCause::NativeFailure(original.clone())),
+            Err(original),
+        );
+        let original = PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop));
+        assert_eq!(
+            cause_member(&PlanStopCause::NativeFailure(original.clone())),
+            Err(original),
+        );
+    }
 
     fn refusal(member: Value) -> (String, &'static str) {
         let refusal = PlanRequest::read(&member, "/request/synthesis").unwrap_err();
@@ -688,6 +782,37 @@ mod tests {
         assert_eq!(refusal(json!([])).1, PlanRequestCause::MalformedJson.name());
     }
 
+    /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,
+    /// arbitrary fields and occurrence identity.
+    #[test]
+    #[ix_trace_rs::trace("FR-090-AC-27")]
+    fn family_incomplete_plan_stop_preserves_owned_snapshot() {
+        let value = cause_member(
+            &fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(
+                fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                    code: "unavailable_observation".to_owned(),
+                    cause: "missing-required-valuation".to_owned(),
+                    fields: Some(std::collections::BTreeMap::from([(
+                        "dynamic-key".to_owned(),
+                        "field-value".to_owned(),
+                    )])),
+                    occurrence_index: Some(2),
+                },
+            ),
+        )
+        .unwrap();
+        assert_eq!(
+            value,
+            json!({
+                "type": "family-semantic-incomplete",
+                "code": "unavailable_observation",
+                "cause": "missing-required-valuation",
+                "fields": {"dynamic-key": "field-value"},
+                "occurrence_index": 2,
+            })
+        );
+    }
+
     /// FSpec FR-801-AC-7: an override replaces only its member.
     #[test]
     fn a_limit_override_replaces_only_its_member() {
@@ -740,6 +865,7 @@ mod tests {
     /// FSpec FR-805-AC-3 and AC-7: values are written in the typed form,
     /// never as JSON numbers.
     #[test]
+    #[trace("FSpec-FR-802-AC-5", "FSpec-FR-805-AC-3")]
     fn objective_values_are_written_in_the_typed_form() {
         let tenth =
             |count: i64| Rational::new(Integer::from(count), Integer::from(10_i64)).unwrap();
@@ -762,6 +888,24 @@ mod tests {
             }
             .write(&Rational::from_integer(Integer::from(60_i64))),
             Some(json!({"type": "rational", "numerator": "60", "denominator": "1", "unit": "min"}))
+        );
+        assert_eq!(
+            ValueForm::Float {
+                width: IeeeWidth::Binary32
+            }
+            .write(&Rational::from_integer(Integer::from(
+                IeeeValue::binary32(0x8000_0000).total_order_key(),
+            ))),
+            Some(json!({"type":"float32", "bits":"80000000"}))
+        );
+        assert_eq!(
+            ValueForm::Float {
+                width: IeeeWidth::Binary64
+            }
+            .write(&Rational::from_integer(Integer::from(
+                IeeeValue::binary64(0).total_order_key(),
+            ))),
+            Some(json!({"type":"float64", "bits":"0000000000000000"}))
         );
     }
 }

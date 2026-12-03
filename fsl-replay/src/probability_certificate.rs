@@ -62,7 +62,7 @@ mod subject;
 pub(crate) use document::instances::{
     replay_on_each_witness, replay_on_each_witness_with_work_scope,
 };
-pub(crate) use document::is_model_state_key;
+pub(crate) use document::ModelKeyScope;
 pub use document::*;
 pub use source::*;
 #[cfg(feature = "test-support")]
@@ -70,6 +70,8 @@ pub use subject::PhaseProbe;
 pub use subject::{ProbabilityCheckSubject, ProbabilitySubjectInput};
 mod witness;
 pub use witness::*;
+mod monitor_member;
+pub use monitor_member::MonitorMember;
 mod region_key;
 mod timed_axes;
 pub use region_key::{ClaimClock, ClockPlace, Corner, RegionClock, RegionKey};
@@ -91,6 +93,26 @@ impl ProbabilityProductKey {
     /// The canonical product-state encoding.
     pub fn as_bytes(&self) -> &[u8] {
         &self.0
+    }
+
+    pub(crate) fn same_model_state_with_limits(
+        &self,
+        other: &Self,
+        limits: ProbabilityDocumentIoLimits,
+        cancel: &Cancel,
+        storage: &mut u64,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        document::same_model_state_key(self, other, limits, cancel, storage)
+    }
+
+    pub(crate) fn same_product_key_with_limits(
+        &self,
+        other: &Self,
+        limits: ProbabilityDocumentIoLimits,
+        cancel: &Cancel,
+        storage: &mut u64,
+    ) -> Result<bool, ProbabilityDocumentError> {
+        document::same_product_key(self, other, limits, cancel, storage)
     }
 
     /// The key of an untimed model state whose claim control is absent: an
@@ -130,6 +152,24 @@ impl ProbabilityProductKey {
         cancel: &Cancel,
     ) -> Result<Self, ProbabilityDocumentError> {
         document::activated_product_key(self, instance, phase, limits, cancel)
+    }
+
+    /// Set the original instance and phase through the existing activation
+    /// encoder, admitting parsing, staging and output against the same caller.
+    ///
+    /// # Errors
+    /// Original cancellation, caller denial, identity ceiling and allocator
+    /// causes are retained in the shared model-key error vocabulary.
+    #[implements("FR-196-AC-14", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
+    pub fn with_activation_with_budget(
+        &self,
+        instance: &ObjectReference,
+        phase: ActivationPhase,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        document::activated_product_key_with_budget(self, instance, phase, identity, budget, cancel)
     }
 
     /// Construct the unbounded FR-196 key with caller byte/storage admission.
@@ -289,7 +329,7 @@ pub struct DigitalProductKeyInput {
     /// TS-5 tail control for the state.
     pub tail: DigitalTail,
     /// The checked claim's monitor state, or `None` when it has no monitor.
-    pub monitor: Option<Value>,
+    pub monitor: Option<MonitorMember>,
     /// The checked claim's exact measure accumulator, if present.
     pub accumulator: Option<Value>,
     /// The actual pending draw control, if present.
@@ -319,6 +359,21 @@ pub struct DigitalProductKeyInput {
 pub fn digital_probability_product_key(
     input: DigitalProductKeyInput,
 ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError> {
+    let product = digital_product_members(input, None).map_err(|error| match error {
+        DigitalProductMembersError::Shape(error) => error,
+        DigitalProductMembersError::Admission(_) => ExactProbabilityGraphError::ExpansionRefused,
+    })?;
+    let key = canonical_json(&product).map(ProbabilityProductKey);
+    quire_canonical::drop_value(product);
+    key
+}
+
+/// The unchanged legacy member construction, shared by native codec entries.
+#[implements("FR-920-AC-15")]
+pub(crate) fn digital_product_members(
+    input: DigitalProductKeyInput,
+    scope: Option<&document::ModelKeyScope<'_>>,
+) -> Result<Value, DigitalProductMembersError> {
     let DigitalProductKeyInput {
         binding,
         discrete,
@@ -337,40 +392,93 @@ pub fn digital_probability_product_key(
         + usize::from(elapsed.is_some())
         + usize::from(window.is_some());
     if scale == 0 || claim_clocks > 1 {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+        return Err(DigitalProductMembersError::Shape(
+            ExactProbabilityGraphError::InvalidDigitalKey,
+        ));
     }
 
-    let mut keyed_clocks = clocks
-        .into_iter()
-        .map(|clock| {
-            if clock
-                .identity
-                .as_array()
-                .is_none_or(|parts| parts.len() != 3)
-                || clock.value > clock.cap
-            {
-                return Err(ExactProbabilityGraphError::InvalidDigitalKey);
-            }
-            let identity_bytes = canonical_json(&clock.identity)?;
-            Ok((identity_bytes, clock.identity, clock.value, clock.cap))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    keyed_clocks.sort_by(|left, right| left.0.cmp(&right.0));
-    if keyed_clocks.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(ExactProbabilityGraphError::InvalidDigitalKey);
+    let mut keyed_clocks = digital_members_vector(scope, clocks.len())?;
+    for clock in clocks {
+        if clock
+            .identity
+            .as_array()
+            .is_none_or(|parts| parts.len() != 3)
+            || clock.value > clock.cap
+        {
+            return Err(DigitalProductMembersError::Shape(
+                ExactProbabilityGraphError::InvalidDigitalKey,
+            ));
+        }
+        let identity_bytes = match scope {
+            Some(scope) => scope
+                .encode(&clock.identity)
+                .map_err(DigitalProductMembersError::Admission)?,
+            None => canonical_json(&clock.identity).map_err(DigitalProductMembersError::Shape)?,
+        };
+        keyed_clocks.push((identity_bytes, clock.identity, clock.value, clock.cap));
     }
-    let clocks = keyed_clocks
-        .into_iter()
-        .map(|(_, identity, value, cap)| json!([identity, value.to_string(), cap.to_string()]))
-        .collect::<Vec<_>>();
+    if let Some(scope) = scope {
+        for right in 1..keyed_clocks.len() {
+            let mut at = right;
+            while at > 0 {
+                if !scope
+                    .compare(&keyed_clocks[at - 1].0, &keyed_clocks[at].0)
+                    .map_err(DigitalProductMembersError::Admission)?
+                    .is_gt()
+                {
+                    break;
+                }
+                keyed_clocks.swap(at - 1, at);
+                at -= 1;
+            }
+        }
+    } else {
+        keyed_clocks.sort_by(|left, right| left.0.cmp(&right.0));
+    }
+    for pair in keyed_clocks.windows(2) {
+        let duplicate = match scope {
+            Some(scope) => scope
+                .compare(&pair[0].0, &pair[1].0)
+                .map_err(DigitalProductMembersError::Admission)?
+                .is_eq(),
+            None => pair[0].0 == pair[1].0,
+        };
+        if duplicate {
+            return Err(DigitalProductMembersError::Shape(
+                ExactProbabilityGraphError::InvalidDigitalKey,
+            ));
+        }
+    }
+    let mut clocks = digital_members_vector(scope, keyed_clocks.len())?;
+    for (_, identity, value, cap) in keyed_clocks {
+        clocks.push(digital_members_array(
+            scope,
+            [
+                identity,
+                digital_members_count(scope, value)?,
+                digital_members_count(scope, cap)?,
+            ],
+        )?);
+    }
 
     let deadline = match deadline {
         Some(DigitalDeadlineKey { limit, elapsed })
             if limit.checked_add(1).is_some_and(|cap| elapsed <= cap) =>
         {
-            json!(["deadline", limit.to_string(), elapsed.to_string()])
+            digital_members_array(
+                scope,
+                [
+                    digital_members_text(scope, "deadline")?,
+                    digital_members_count(scope, limit)?,
+                    digital_members_count(scope, elapsed)?,
+                ],
+            )?
         }
-        Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+        Some(_) => {
+            return Err(DigitalProductMembersError::Shape(
+                ExactProbabilityGraphError::InvalidDigitalKey,
+            ))
+        }
         None => match elapsed {
             // FR-920: the measure's elapsed clock, `null` before activation
             // and capped at the window plus one.
@@ -378,48 +486,265 @@ pub fn digital_probability_product_key(
                 if value
                     .is_none_or(|value| limit.checked_add(1).is_some_and(|cap| value <= cap)) =>
             {
-                json!([
-                    "elapsed",
-                    limit.to_string(),
-                    value.map(|value| value.to_string())
-                ])
+                digital_members_array(
+                    scope,
+                    [
+                        digital_members_text(scope, "elapsed")?,
+                        digital_members_count(scope, limit)?,
+                        value
+                            .map(|value| digital_members_count(scope, value))
+                            .transpose()?
+                            .unwrap_or(Value::Null),
+                    ],
+                )?
             }
-            Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+            Some(_) => {
+                return Err(DigitalProductMembersError::Shape(
+                    ExactProbabilityGraphError::InvalidDigitalKey,
+                ))
+            }
             None => match window {
                 // FR-920: the window clock, capped at the horizon plus one.
                 Some((horizon, clock))
                     if horizon.checked_add(1).is_some_and(|cap| clock <= cap) =>
                 {
-                    json!(["window", horizon.to_string(), clock.to_string()])
+                    digital_members_array(
+                        scope,
+                        [
+                            digital_members_text(scope, "window")?,
+                            digital_members_count(scope, horizon)?,
+                            digital_members_count(scope, clock)?,
+                        ],
+                    )?
                 }
-                Some(_) => return Err(ExactProbabilityGraphError::InvalidDigitalKey),
+                Some(_) => {
+                    return Err(DigitalProductMembersError::Shape(
+                        ExactProbabilityGraphError::InvalidDigitalKey,
+                    ))
+                }
                 None => Value::Null,
             },
         },
     };
-    let model = json!([
-        "filament.simulation.state-key/v1",
+    let model = digital_members_array(
+        scope,
         [
-            "digital",
-            discrete,
-            unit,
-            scale.to_string(),
+            digital_members_text(scope, "filament.simulation.state-key/v1")?,
+            digital_members_array(
+                scope,
+                [
+                    digital_members_text(scope, "digital")?,
+                    discrete,
+                    unit,
+                    digital_members_count(scope, scale)?,
+                    Value::Array(clocks),
+                    deadline,
+                    digital_members_text(scope, tail.tag())?,
+                ],
+            )?,
+        ],
+    )?;
+    let product = digital_members_array(
+        scope,
+        [
+            digital_members_text(scope, "filament.probability-product-key/v1")?,
+            binding.unwrap_or(Value::Null),
+            Value::Null,
+            Value::Null,
+            model,
+            monitor.map_or(Value::Null, MonitorMember::into_value),
+            accumulator.unwrap_or(Value::Null),
+            pending.unwrap_or(Value::Null),
+        ],
+    )?;
+    Ok(product)
+}
+
+pub(crate) enum DigitalProductMembersError {
+    Shape(ExactProbabilityGraphError),
+    Admission(fsl_eval::simulation::model::ModelKeyError),
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_vector<T>(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    count: usize,
+) -> Result<Vec<T>, DigitalProductMembersError> {
+    match scope {
+        Some(scope) => {
+            scope
+                .work(count.saturating_add(1))
+                .map_err(DigitalProductMembersError::Admission)?;
+            scope
+                .vector(count)
+                .map_err(DigitalProductMembersError::Admission)
+        }
+        None => Ok(Vec::with_capacity(count)),
+    }
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_array<const N: usize>(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    members: [Value; N],
+) -> Result<Value, DigitalProductMembersError> {
+    let mut result = digital_members_vector(scope, N)?;
+    result.extend(members);
+    Ok(Value::Array(result))
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_text(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    text: &str,
+) -> Result<Value, DigitalProductMembersError> {
+    if let Some(scope) = scope {
+        scope
+            .work(text.len().saturating_add(1))
+            .map_err(DigitalProductMembersError::Admission)?;
+        scope
+            .reserve(text.len())
+            .map_err(DigitalProductMembersError::Admission)?;
+    }
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.len()).map_err(|_| {
+        DigitalProductMembersError::Admission(fsl_eval::simulation::model::ModelKeyError::Encoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation {
+                requested: text.len(),
+            },
+        ))
+    })?;
+    owned.push_str(text);
+    Ok(Value::String(owned))
+}
+
+#[implements("FR-920-AC-15")]
+fn digital_members_count(
+    scope: Option<&document::ModelKeyScope<'_>>,
+    count: u64,
+) -> Result<Value, DigitalProductMembersError> {
+    if let Some(scope) = scope {
+        scope
+            .work(20)
+            .map_err(DigitalProductMembersError::Admission)?;
+    }
+    // A u64 decimal fits in twenty stack bytes; only its admitted final text
+    // is retained in the legacy member tree.
+    let mut digits = [0_u8; 20];
+    let mut at = digits.len();
+    let mut rest = count;
+    loop {
+        at -= 1;
+        digits[at] = b'0' + (rest % 10) as u8;
+        rest /= 10;
+        if rest == 0 {
+            break;
+        }
+    }
+    let text = std::str::from_utf8(&digits[at..]).map_err(|_| {
+        DigitalProductMembersError::Shape(ExactProbabilityGraphError::InvalidDigitalKey)
+    })?;
+    digital_members_text(scope, text)
+}
+
+impl DigitalProductKeyInput {
+    /// The members of a digital ProductKey that
+    /// [`digital_probability_product_key`] writes back to exactly `key`'s
+    /// bytes; `None` for any other key, a region key or one carrying
+    /// another key inside its model member included (FR-920).
+    #[implements("FR-196-AC-6", "FR-920-AC-13")]
+    pub fn read(key: &ProbabilityProductKey) -> Option<Self> {
+        let root: Value = serde_json::from_slice(key.as_bytes()).ok()?;
+        let input = Self::members(&root);
+        quire_canonical::drop_value(root);
+        let input = input?;
+        let encoded = digital_probability_product_key(input.clone()).ok()?;
+        (encoded == *key).then_some(input)
+    }
+
+    fn members(root: &Value) -> Option<Self> {
+        let [tag, binding, instance, activation, model, monitor, accumulator, pending] =
+            root.as_array()?.as_slice()
+        else {
+            return None;
+        };
+        if tag.as_str()? != "filament.probability-product-key/v1"
+            || !instance.is_null()
+            || !activation.is_null()
+        {
+            return None;
+        }
+        let [model_tag, state] = model.as_array()?.as_slice() else {
+            return None;
+        };
+        if model_tag.as_str()? != "filament.simulation.state-key/v1" {
+            return None;
+        }
+        let [digital, discrete, unit, scale, clocks, claim_clock, tail] =
+            state.as_array()?.as_slice()
+        else {
+            return None;
+        };
+        if digital.as_str()? != "digital" {
+            return None;
+        }
+        let number = |value: &Value| value.as_str()?.parse::<u64>().ok();
+        let clocks = clocks
+            .as_array()?
+            .iter()
+            .map(|clock| {
+                let [identity, value, cap] = clock.as_array()?.as_slice() else {
+                    return None;
+                };
+                Some(DigitalClockKey {
+                    identity: identity.clone(),
+                    value: number(value)?,
+                    cap: number(cap)?,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
+        let (mut deadline, mut elapsed, mut window) = (None, None, None);
+        if !claim_clock.is_null() {
+            let [kind, bound, value] = claim_clock.as_array()?.as_slice() else {
+                return None;
+            };
+            let bound = number(bound)?;
+            match kind.as_str()? {
+                "deadline" => {
+                    deadline = Some(DigitalDeadlineKey {
+                        limit: bound,
+                        elapsed: number(value)?,
+                    });
+                }
+                "elapsed" if value.is_null() => elapsed = Some((bound, None)),
+                "elapsed" => elapsed = Some((bound, Some(number(value)?))),
+                "window" => window = Some((bound, number(value)?)),
+                _ => return None,
+            }
+        }
+        let tail = match tail.as_str()? {
+            "running" => DigitalTail::Running,
+            "idle-ready" => DigitalTail::IdleReady,
+            "idle-delayed" => DigitalTail::IdleDelayed,
+            "idle-entry" => DigitalTail::IdleEntry,
+            _ => return None,
+        };
+        let present = |value: &Value| (!value.is_null()).then(|| value.clone());
+        Some(Self {
+            binding: present(binding),
+            discrete: discrete.clone(),
+            unit: unit.clone(),
+            scale: number(scale)?,
             clocks,
             deadline,
-            tail.tag()
-        ]
-    ]);
-    let product = json!([
-        "filament.probability-product-key/v1",
-        binding,
-        null,
-        null,
-        model,
-        monitor,
-        accumulator,
-        pending
-    ]);
-    canonical_json(&product).map(ProbabilityProductKey)
+            tail,
+            monitor: present(monitor).map(MonitorMember::from),
+            accumulator: present(accumulator),
+            pending: present(pending),
+            elapsed,
+            window,
+        })
+    }
 }
 
 fn canonical_json(value: &Value) -> Result<Vec<u8>, ExactProbabilityGraphError> {
@@ -504,6 +829,10 @@ pub enum ProbabilityCertificatePart {
     Numerator,
     /// The activation denominator.
     Denominator,
+    /// The value of a conditioned form after its first activating state.
+    Post,
+    /// The proper reset-process optimum of a conditioned reading.
+    Reset,
 }
 impl ProbabilityCertificatePart {
     /// Canonical published part spelling.
@@ -511,6 +840,8 @@ impl ProbabilityCertificatePart {
         match self {
             Self::Numerator => "numerator",
             Self::Denominator => "denominator",
+            Self::Post => "post",
+            Self::Reset => "reset",
         }
     }
 }
@@ -699,6 +1030,8 @@ pub enum ExactProbabilityCertificateCheck {
 /// Why the exact Bellman-check core could not check a graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExactProbabilityGraphError {
+    /// The original native construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The caller cancelled the check, retaining its original cause.
     Cancelled(CancelCause),
     /// A listed successor has no state in the checker graph.
@@ -960,35 +1293,91 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
     undefined: &mut impl FnMut(fsl_eval::temporal::UndefinedCause),
     failure: &mut impl FnMut(crate::ExactProbBuildIssue),
 ) -> Result<CheckerGraph, ExactProbabilityGraphError> {
+    let bindings = [binding];
+    enumerate_model_graph_visiting_bindings(
+        system,
+        target,
+        &bindings,
+        max_states,
+        max_edges,
+        cancel,
+        stop_at_target,
+        expand,
+        &|state, _| key_of(state),
+        reserve,
+        distributions,
+        visit_phase,
+        visit,
+        undefined,
+        failure,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[implements("FR-203-AC-24")]
+fn enumerate_model_graph_visiting_bindings<P: StatePredicate>(
+    system: &ModelSystem<'_>,
+    target: Option<&P>,
+    bindings: &[Option<&ObjectReference>],
+    max_states: usize,
+    max_edges: usize,
+    cancel: &Cancel,
+    stop_at_target: bool,
+    expand: Option<&BTreeSet<ProbabilityProductKey>>,
+    key_of: &impl Fn(
+        &ModelSimState,
+        Option<&ObjectReference>,
+    ) -> Result<ProbabilityProductKey, ExactProbabilityGraphError>,
+    reserve: &mut impl FnMut(usize) -> Result<(), ExactProbabilityGraphError>,
+    distributions: &mut impl FnMut(
+        &ModelSimState,
+        &mut dyn FnMut(crate::ExactProbBuildIssue),
+    ) -> Result<Vec<ModelDistribution>, ExactProbabilityGraphError>,
+    visit_phase: ModelVisitPhase,
+    visit: &mut impl FnMut(
+        &ProbabilityProductKey,
+        &ModelSimState,
+        Option<bool>,
+    ) -> Result<(), ExactProbabilityGraphError>,
+    undefined: &mut impl FnMut(fsl_eval::temporal::UndefinedCause),
+    failure: &mut impl FnMut(crate::ExactProbBuildIssue),
+) -> Result<CheckerGraph, ExactProbabilityGraphError> {
     poll_cancel(cancel)?;
-    let initial = system.initial();
-    if initial.len() != 1 {
-        return Err(ExactProbabilityGraphError::UnsupportedInitial);
+    let initial = system
+        .try_initial()
+        .map_err(ExactProbabilityGraphError::NativeConstruction)?;
+    if initial.is_empty() {
+        return Err(ExactProbabilityGraphError::NoInitialState);
     }
     if max_states == 0 {
         return Err(ExactProbabilityGraphError::LimitReached);
     }
-    let first = initial
-        .into_iter()
-        .next()
-        .ok_or(ExactProbabilityGraphError::UnsupportedInitial)?;
-    let root = key_of(&first)?;
-    let bytes = root
-        .as_bytes()
-        .len()
-        .checked_mul(2)
-        .and_then(|bytes| {
-            bytes.checked_add(std::mem::size_of::<(ProbabilityProductKey, ModelSimState)>())
-        })
-        .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ProbabilityProductKey>()))
-        .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
-    reserve(bytes)?;
-    let mut pending = VecDeque::from([(root.clone(), first)]);
+    let mut roots = Vec::with_capacity(initial.len().saturating_mul(bindings.len()));
+    let mut pending = VecDeque::new();
+    let mut seen = BTreeSet::new();
+    for binding in bindings {
+        for first in &initial {
+            let root = key_of(first, *binding)?;
+            let bytes = root
+                .as_bytes()
+                .len()
+                .checked_mul(2)
+                .and_then(|bytes| {
+                    bytes.checked_add(std::mem::size_of::<(ProbabilityProductKey, ModelSimState)>())
+                })
+                .and_then(|bytes| bytes.checked_add(std::mem::size_of::<ProbabilityProductKey>()))
+                .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
+            reserve(bytes)?;
+            if seen.insert(root.clone()) {
+                roots.push(root.clone());
+                pending.push_back((root, first.clone(), *binding));
+            }
+        }
+    }
     let mut states = BTreeMap::new();
     let mut actions_by_state = BTreeMap::new();
-    let mut seen = BTreeSet::from([root.clone()]);
     let mut edge_count = 0usize;
-    while let Some((key, state)) = pending.pop_front() {
+    while let Some((key, state, binding)) = pending.pop_front() {
         poll_cancel(cancel)?;
         let expanded = expand.is_none_or(|named| named.contains(&key));
         if expanded && visit_phase == ModelVisitPhase::BeforeTarget {
@@ -1056,7 +1445,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
                     if probability == rational(0) {
                         continue;
                     }
-                    let target_key = key_of(&successor)?;
+                    let target_key = key_of(&successor, binding)?;
                     edge_count = edge_count
                         .checked_add(1)
                         .ok_or(ExactProbabilityGraphError::TooManyEdges)?;
@@ -1092,7 +1481,7 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
                                 .ok_or(ExactProbabilityGraphError::TooManyEdges)?,
                         )?;
                         seen.insert(target_key.clone());
-                        pending.push_back((target_key, successor));
+                        pending.push_back((target_key, successor, binding));
                     }
                 }
                 choices.push(choice);
@@ -1118,8 +1507,13 @@ fn enumerate_model_graph_visiting<P: StatePredicate>(
             actions_by_state.insert(key, action_hints);
         }
     }
+    let root = roots
+        .first()
+        .cloned()
+        .ok_or(ExactProbabilityGraphError::NoInitialState)?;
     Ok(CheckerGraph {
         initial: root,
+        initial_states: roots,
         states,
         scheduler_actions: Default::default(),
         actions_by_state: Some(actions_by_state),
@@ -1493,8 +1887,23 @@ pub fn claim_binding(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
 ) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
+    let mut bindings = claim_bindings(system, claim)?;
+    match bindings.len() {
+        0 => Ok(None),
+        1 => Ok(bindings.pop()),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+    }
+}
+
+/// Every admitted object instance for unconditional exact product documents.
+/// Conditional quantile paths retain [`claim_binding`]'s singular contract.
+#[implements("FR-196-AC-10", "FR-196-AC-15", "FR-203-AC-23", "FR-203-AC-27")]
+pub(crate) fn claim_bindings(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
     let Some(over) = &claim.over else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = &over.value_type else {
         return Err(ExactProbabilityGraphError::UnsupportedBinding);
@@ -1512,16 +1921,19 @@ pub fn claim_binding(
                 ExactProbabilityGraphError::NoInstance
             }
         })?;
-    let [instance] = instances.as_slice() else {
-        return Err(ExactProbabilityGraphError::UnsupportedBinding);
-    };
-    let reference = system
-        .written_reference(object.clone(), instance)
-        .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
-    Ok(Some(ClaimBinding {
-        instance: instance.clone(),
-        reference,
-    }))
+    instances
+        .as_slice()
+        .iter()
+        .map(|instance| {
+            let reference = system
+                .written_reference(object.clone(), instance)
+                .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
+            Ok(ClaimBinding {
+                instance: instance.clone(),
+                reference,
+            })
+        })
+        .collect()
 }
 
 /// The checker's refusal for an instance set the subject could not list.
@@ -1632,6 +2044,7 @@ struct CheckerState {
 #[derive(Clone, Debug)]
 struct CheckerGraph {
     initial: ProbabilityProductKey,
+    initial_states: Vec<ProbabilityProductKey>,
     states: BTreeMap<ProbabilityProductKey, CheckerState>,
     /// Canonical action aliases for choices at timed mixed given/free races.
     /// Other checker graphs leave this empty.
@@ -2257,12 +2670,28 @@ fn check_reachability_values(
         }
     }
 
-    let Some(initial) = values.get(&graph.initial) else {
-        return Ok(rejected(
-            ProbabilityCertificateRule::InequalityFails,
-            graph.initial.clone(),
-        ));
-    };
+    let initial_key = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| values.get(key).map(|value| (key, value)))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
+        .ok_or(ExactProbabilityGraphError::NoInitialState)?;
+    let (initial_key, initial) = initial_key;
     let meets_bound = !relation.tests_threshold()
         || match bound {
             Bound::AtLeast(threshold) => initial >= threshold,
@@ -2271,7 +2700,7 @@ fn check_reachability_values(
     if !meets_bound {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_key.clone(),
         ));
     }
     poll_cancel(cancel)?;
@@ -2424,12 +2853,28 @@ fn check_exact_terminal_rewards(
             ));
         }
     }
-    let Some(initial) = values.get(&graph.initial) else {
-        return Ok(rejected(
-            ProbabilityCertificateRule::InequalityFails,
-            graph.initial.clone(),
-        ));
-    };
+    let (initial_key, initial) = graph
+        .initial_states
+        .iter()
+        .filter_map(|key| values.get(key).map(|value| (key, value)))
+        .reduce(|left, right| match bound {
+            Bound::AtLeast(_) => {
+                if left.1 <= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+            Bound::AtMost(_) => {
+                if left.1 >= right.1 {
+                    left
+                } else {
+                    right
+                }
+            }
+        })
+        .ok_or(ExactProbabilityGraphError::NoInitialState)?;
+    let initial_key = initial_key.clone();
     let meets_bound = match (bound, reading) {
         (Bound::AtLeast(threshold), RewardValues::Exact) => initial >= threshold,
         (Bound::AtMost(threshold), RewardValues::Exact) => initial <= threshold,
@@ -2459,15 +2904,19 @@ fn check_exact_terminal_rewards(
     if reading != RewardValues::StrictUpper || !at_threshold {
         return Ok(rejected(
             ProbabilityCertificateRule::ThresholdMissed,
-            graph.initial.clone(),
+            initial_key,
         ));
     }
     // FR-201's tight actions: the actions that attain each state's value,
     // followed breadth-first from the initial state, each layer in canonical
     // order. Reaching an activated state rejects at the first one; reaching
     // none accepts, since no scheduler then meets equality while activating.
-    let mut seen = BTreeSet::from([graph.initial.clone()]);
-    let mut layer = BTreeSet::from([graph.initial.clone()]);
+    let mut seen = graph
+        .initial_states
+        .iter()
+        .cloned()
+        .collect::<BTreeSet<_>>();
+    let mut layer = seen.clone();
     while !layer.is_empty() {
         poll_cancel(cancel)?;
         if let Some(key) = layer.iter().find(|key| activated.contains(*key)) {
@@ -2588,8 +3037,16 @@ fn certificate_values(
         if values
             .insert(entry.state.clone(), entry.value.clone())
             .is_some()
-            || !graph.states.contains_key(&entry.state)
         {
+            return Ok(CertificateValues::Rejected(
+                ProbabilityCertificateRejection {
+                    rule: ProbabilityCertificateRule::Malformed,
+                    at: ProbabilityCertificateLocus::Member("values"),
+                },
+            ));
+        }
+        document::observe_product_key_membership_check();
+        if !graph.states.contains_key(&entry.state) {
             return Ok(CertificateValues::Rejected(
                 ProbabilityCertificateRejection {
                     rule: ProbabilityCertificateRule::Malformed,
@@ -2982,6 +3439,9 @@ fn rational(value: i64) -> Rational {
 }
 
 #[cfg(test)]
+mod deep_monitor_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
@@ -3077,11 +3537,95 @@ mod tests {
             },
         );
         CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
             actions_by_state: None,
         }
+    }
+
+    #[trace("FR-203-AC-23")]
+    #[test]
+    fn exact_reachability_checks_every_initial_root_and_its_claim_extremum() {
+        let mut graph = graph();
+        let second_initial = key(3);
+        graph.states.insert(
+            second_initial.clone(),
+            CheckerState {
+                terminal: Some(true),
+                choices: Vec::new(),
+            },
+        );
+        graph.initial_states.push(second_initial.clone());
+        let fraction = |numerator: i64, denominator: i64| {
+            Rational::new(Integer::from(numerator), Integer::from(denominator))
+                .expect("nonzero denominator")
+        };
+        let certificate = |first: i64| ExactProbabilityCertificate {
+            values: vec![
+                ExactProbabilityValue {
+                    state: key(0),
+                    value: fraction(first, if first == 4 { 5 } else { 10 }),
+                },
+                ExactProbabilityValue {
+                    state: key(1),
+                    value: rational(1),
+                },
+                ExactProbabilityValue {
+                    state: key(2),
+                    value: rational(0),
+                },
+                ExactProbabilityValue {
+                    state: second_initial.clone(),
+                    value: rational(1),
+                },
+            ],
+        };
+        let check = |objective, bound, values| {
+            check_exact_reachability(
+                &graph,
+                &values,
+                objective,
+                &bound,
+                GraphCycles::Reject,
+                &Cancel::new(),
+            )
+            .expect("the checker evaluates every root")
+        };
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Minimum,
+                Bound::AtLeast(fraction(4, 5)),
+                certificate(4),
+            ),
+            ExactProbabilityCertificateCheck::Accepted(_)
+        ));
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Maximum,
+                Bound::AtMost(rational(1)),
+                certificate(9),
+            ),
+            ExactProbabilityCertificateCheck::Accepted(_)
+        ));
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Minimum,
+                Bound::AtLeast(fraction(9, 10)),
+                certificate(4),
+            ),
+            ExactProbabilityCertificateCheck::Rejected(_)
+        ));
+        assert!(matches!(
+            check(
+                ProbabilityObjective::Maximum,
+                Bound::AtMost(fraction(9, 10)),
+                certificate(9),
+            ),
+            ExactProbabilityCertificateCheck::Rejected(rejection)
+                if rejection.at == ProbabilityCertificateLocus::ProductState(second_initial)
+        ));
     }
 
     fn zero_time_mec_graph() -> CheckerGraph {
@@ -3115,6 +3659,7 @@ mod tests {
             },
         );
         CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
@@ -3205,6 +3750,7 @@ mod tests {
             },
         );
         let graph = CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
@@ -3254,7 +3800,7 @@ mod tests {
                 elapsed: 0,
             }),
             tail: DigitalTail::Running,
-            monitor: Some(json!(["deadline", "eventually", "pending"])),
+            monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
             accumulator: None,
             pending: None,
             elapsed: None,
@@ -3272,6 +3818,67 @@ mod tests {
         );
     }
 
+    /// FR-920-AC-13: a time-window-measure key reads back to the members
+    /// that write it byte for byte; the same key with FR-196's untimed
+    /// measure key written around it, with noncanonical bytes, with its clocks
+    /// out of identity order, or with an instance or activation, is not a
+    /// digital key.
+    #[trace("FR-196-AC-6", "FR-920-AC-13")]
+    #[test]
+    fn a_window_key_reads_back_to_the_members_that_write_it() {
+        let input = DigitalProductKeyInput {
+            binding: Some(json!({"over": null, "each": ["c"]})),
+            discrete: json!([["phase", "1"]]),
+            unit: json!(["declared", ["package", "model", "unit", 0]]),
+            scale: 1,
+            clocks: vec![
+                DigitalClockKey {
+                    identity: json!([["package", "model", "object_type", 1], "a", ["c"]]),
+                    value: 0,
+                    cap: 3,
+                },
+                DigitalClockKey {
+                    identity: json!([["package", "model", "object_type", 1], "x", ["c"]]),
+                    value: 2,
+                    cap: 3,
+                },
+            ],
+            deadline: None,
+            tail: DigitalTail::IdleEntry,
+            monitor: Some(json!(["measure", null, "censored"]).into()),
+            accumulator: Some(json!(["steps", true, "1"])),
+            pending: None,
+            elapsed: None,
+            window: Some((11, 12)),
+        };
+        let key = digital_probability_product_key(input.clone()).expect("a window key");
+        assert_eq!(DigitalProductKeyInput::read(&key), Some(input));
+        let flat: Value = serde_json::from_slice(key.as_bytes()).expect("JSON");
+        let mut wrapped = flat.clone();
+        wrapped[4] = json!(["filament.simulation.state-key/v1", flat.clone()]);
+        wrapped[5] = json!(["measure", "0", "censored"]);
+        wrapped[6] = json!(["steps", true, ["censored"]]);
+        let wrapped = ProbabilityProductKey(canonical_json(&wrapped).expect("JCS"));
+        assert!(DigitalProductKeyInput::read(&wrapped).is_none());
+        let mut padded = String::from_utf8(key.as_bytes().to_vec()).expect("JCS text");
+        padded.insert(1, ' ');
+        let padded = ProbabilityProductKey(padded.into_bytes());
+        assert!(DigitalProductKeyInput::read(&padded).is_none());
+        let altered = |change: &dyn Fn(&mut Value)| {
+            let mut altered = flat.clone();
+            change(&mut altered);
+            ProbabilityProductKey(canonical_json(&altered).expect("JCS"))
+        };
+        let reversed = altered(&|key| {
+            key[4][1][4].as_array_mut().expect("clocks").reverse();
+        });
+        let instance = altered(&|key| key[2] = json!(["c"]));
+        let activation = altered(&|key| key[3] = json!(["c"]));
+        for other in [reversed, instance, activation] {
+            assert!(DigitalProductKeyInput::read(&other).is_none());
+        }
+    }
+
     #[test]
     fn checker_mec_progress_uses_the_checked_deadline_clock() {
         let key = |elapsed| {
@@ -3283,7 +3890,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline: Some(DigitalDeadlineKey { limit: 2, elapsed }),
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["deadline", "eventually", "pending"])),
+                monitor: Some(json!(["deadline", "eventually", "pending"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed: None,
@@ -3330,6 +3937,7 @@ mod tests {
         .expect("clocked timed key is valid");
         let graph = |state: ProbabilityProductKey| CheckerGraph {
             initial: state.clone(),
+            initial_states: vec![state.clone()],
             actions_by_state: None,
             states: BTreeMap::from([(
                 state.clone(),
@@ -3520,7 +4128,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-636", "FR-201")]
+    #[trace("TC-636")]
     #[test]
     fn an_untimed_wait_loop_cannot_certify_a_scheduler_minimum() {
         // `wait` loops on the start state, `flip` reaches the target: a
@@ -3544,6 +4152,7 @@ mod tests {
             },
         );
         let graph = CheckerGraph {
+            initial_states: vec![initial.clone()],
             initial,
             states,
             scheduler_actions: Default::default(),
@@ -3578,7 +4187,7 @@ mod tests {
         }
     }
 
-    #[trace("TC-636", "FR-201", "FR-282")]
+    #[trace("TC-636")]
     #[test]
     fn cancellation_stops_every_observed_graph_validation_poll() {
         use std::sync::atomic::{AtomicU32, Ordering};
@@ -3683,7 +4292,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["measure", null, "inactive"])),
+                monitor: Some(json!(["measure", null, "inactive"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,
@@ -3728,7 +4337,7 @@ mod tests {
                 clocks: Vec::new(),
                 deadline,
                 tail: DigitalTail::Running,
-                monitor: Some(json!(["fraction", null, "collecting"])),
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
                 accumulator: None,
                 pending: None,
                 elapsed,
@@ -3762,7 +4371,6 @@ mod tests {
         );
     }
 
-    #[trace("FR-201")]
     #[test]
     fn strict_upper_terminal_rewards_at_zero_follow_tight_actions() {
         let ratio = |numerator: i64, denominator: i64| {
@@ -3794,6 +4402,7 @@ mod tests {
             }
             CheckerGraph {
                 initial: key(0),
+                initial_states: vec![key(0)],
                 states,
                 scheduler_actions: Default::default(),
                 actions_by_state: None,
@@ -3866,6 +4475,88 @@ mod tests {
                 assert_eq!(rejection.rule, ProbabilityCertificateRule::InequalityFails);
             }
             other => panic!("expected a rejection, got {other:?}"),
+        }
+    }
+
+    /// FR-203-AC-24: the independent checker combines expected-reward values
+    /// across every initial root using the claim's adverse direction.
+    #[trace("FR-203-AC-24")]
+    #[test]
+    fn exact_terminal_reward_checks_every_initial_root() {
+        let ratio = |numerator: i64, denominator: i64| {
+            Rational::new(Integer::from(numerator), Integer::from(denominator))
+                .expect("nonzero denominator")
+        };
+        let roots = [key(0), key(1)];
+        let graph = CheckerGraph {
+            initial: roots[0].clone(),
+            initial_states: roots.to_vec(),
+            states: BTreeMap::from([
+                (
+                    roots[0].clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+                (
+                    roots[1].clone(),
+                    CheckerState {
+                        terminal: Some(true),
+                        choices: Vec::new(),
+                    },
+                ),
+            ]),
+            scheduler_actions: Default::default(),
+            actions_by_state: None,
+        };
+        let rewards = BTreeMap::from([
+            (roots[0].clone(), ratio(1, 1)),
+            (roots[1].clone(), ratio(0, 1)),
+        ]);
+        let certificate = ExactProbabilityCertificate {
+            values: vec![
+                ExactProbabilityValue {
+                    state: roots[0].clone(),
+                    value: ratio(1, 1),
+                },
+                ExactProbabilityValue {
+                    state: roots[1].clone(),
+                    value: ratio(0, 1),
+                },
+            ],
+        };
+        let check = |bound, objective| {
+            check_exact_terminal_rewards(
+                &graph,
+                &rewards,
+                &certificate,
+                objective,
+                &bound,
+                RewardValues::Exact,
+                ProbabilityBoundSide::AtLeast,
+                &BTreeSet::new(),
+                TerminalOrder::Topological,
+                &Cancel::new(),
+                &mut GraphWork::default(),
+            )
+            .expect("the check settles")
+        };
+        match check(Bound::AtLeast(ratio(1, 2)), ProbabilityObjective::Minimum) {
+            ExactProbabilityCertificateCheck::Rejected(rejection) => {
+                assert_eq!(rejection.rule, ProbabilityCertificateRule::ThresholdMissed);
+                assert_eq!(
+                    rejection.at,
+                    ProbabilityCertificateLocus::ProductState(roots[1].clone())
+                );
+            }
+            other => panic!("expected the lower bound to fail at the adverse root, got {other:?}"),
+        }
+        match check(Bound::AtMost(ratio(1, 1)), ProbabilityObjective::Maximum) {
+            ExactProbabilityCertificateCheck::Accepted(accepted) => {
+                assert_eq!(accepted.value, ratio(1, 1));
+            }
+            other => panic!("expected the upper bound to pass across both roots, got {other:?}"),
         }
     }
 
@@ -3949,6 +4640,7 @@ mod tests {
         }
         CheckerGraph {
             initial: key(0),
+            initial_states: vec![key(0)],
             states,
             scheduler_actions: Default::default(),
             actions_by_state: None,

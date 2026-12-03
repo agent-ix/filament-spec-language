@@ -3,10 +3,12 @@
 
 use filament_exact::{ObjectId, ObjectReference, UniverseId};
 use filament_semantic_value::model_transition::ModelTransition;
-use serde::{Deserialize, Deserializer};
+use ix_trace_rs::implements;
+use serde::ser::SerializeStruct;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::EffectiveIdRead;
-use crate::shared_wire::StateLocus;
+use crate::shared_wire::{StateLocus, TransitionIdentity};
 
 /// The existing canonical typed reference bound to a model clause's `over`.
 #[derive(Debug, Deserialize)]
@@ -22,6 +24,16 @@ pub struct ModelBindingRead {
 }
 
 impl ModelBindingRead {
+    #[cfg(test)]
+    pub(super) fn object_type_ref(&self) -> &EffectiveIdRead {
+        &self.object_type
+    }
+
+    #[implements("FR-356-AC-14")]
+    pub(super) fn replace_object_type(&mut self, object_type: EffectiveIdRead) {
+        self.object_type = object_type;
+    }
+
     /// Restore the canonical reference without asserting model membership.
     pub fn typed(&self) -> ObjectReference {
         let ReferenceTag::Reference = self.kind;
@@ -51,21 +63,39 @@ fn universe<'de, D: Deserializer<'de>>(decoder: D) -> Result<UniverseId, D::Erro
         .map_err(|_| serde::de::Error::custom("expected a closed universe node identity"))
 }
 
-/// One structurally checked source-model transition and its post-state key.
-#[derive(Debug, Deserialize)]
+/// One structurally checked model step: the transition identity and its
+/// post-state key. FSpec FR-393's graph step also writes `type`, and a timed
+/// path's step its `delay`; FR-267's temporal result steps write neither.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelStepRead {
-    /// The source operation or terminal stutter identity.
+    /// A graph step's `type`.
+    #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<StepTag>,
+    /// The source operation, task transition or terminal stutter identity.
     pub transition: ModelTransitionRead,
     /// The recorded post-state key, without successor authentication.
     pub post_state: StateLocus,
+    /// The time that passes before the transition, as a `Rational` object.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<serde_json::Value>,
 }
 
-/// The two transition identities admitted by an authored model clause run.
-#[derive(Debug)]
+/// A graph step's `type`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum StepTag {
+    /// `step`.
+    Step,
+}
+
+/// The transition identities a model step names.
+#[derive(Clone, Debug)]
 pub enum ModelTransitionRead {
     /// The existing closed, typed source-operation identity.
     Transition(ModelTransition),
+    /// FSpec FR-181's task-transition identity.
+    Task(Box<crate::outcome::TaskTransitionWire>),
     /// The one terminal stutter identity, which carries no other members.
     TerminalStutter,
 }
@@ -90,9 +120,30 @@ impl<'de> Deserialize<'de> for ModelTransitionRead {
             let TerminalTag::TerminalStutter = terminal.kind;
             return Ok(Self::TerminalStutter);
         }
+        if value.get("type").and_then(serde_json::Value::as_str) == Some("task-transition") {
+            return serde_json::from_value(value)
+                .map(|task| Self::Task(Box::new(task)))
+                .map_err(serde::de::Error::custom);
+        }
         crate::certificate::task_product::source_transition(&value, "")
             .map(Self::Transition)
             .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Serialize for ModelTransitionRead {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Transition(transition) => {
+                TransitionIdentity::borrowed(transition).serialize(serializer)
+            }
+            Self::Task(task) => task.serialize(serializer),
+            Self::TerminalStutter => {
+                let mut written = serializer.serialize_struct("TerminalStutter", 1)?;
+                written.serialize_field("type", "terminal-stutter")?;
+                written.end()
+            }
+        }
     }
 }
 
@@ -168,14 +219,20 @@ mod tests {
         Ok(counterexample)
     }
 
-    /// FR-267-AC-30, FR-120-AC-40: the model arm reads a source step's
-    /// declaration identity text as that identity, and a written name as
-    /// its JSON string.
+    /// FR-267-AC-30, FR-120-AC-39: the model arm reads a source step's written
+    /// `node` URI and a written name as that name's JSON string; resolving the
+    /// URI to a declaration identity text needs the checked package, which the
+    /// native result reader does not hold.
     #[test]
-    #[trace("TC-1160", "FR-267-AC-30", "TC-471", "FR-120-AC-40")]
+    #[trace("TC-1160", "FR-267-AC-30", "TC-471", "FR-120-AC-39")]
     fn a_source_step_reads_back_its_declaration_identity() {
-        let object = r#"{"node":"ix://test/counters/Counter/increment","package":"test/counters"}"#;
-        for (written, identity) in [(object, object), ("tick", r#""tick""#)] {
+        for (written, identity) in [
+            (
+                "ix://test/counters/Counter/increment",
+                r#""ix://test/counters/Counter/increment""#,
+            ),
+            ("tick", r#""tick""#),
+        ] {
             let mut value = model();
             value["prefix"][0]["transition"] = json!({"type": "transition", "operation": written,
                 "receiver": null, "arguments": []});

@@ -10,6 +10,8 @@ use fsl_package::{
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 
+mod native_stack;
+
 const SOURCE_WITH_PLAN: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile p = \"filament.temporal.infinite-trace/v1\";\n\
     model Config = \"acme/orders\";\n\

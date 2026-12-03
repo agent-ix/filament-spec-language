@@ -144,7 +144,7 @@ fn position_of(
         return Ok(ReadFrom::Origin);
     };
     let binding = claim_binding(system, claim)?.map(|binding| binding.reference);
-    for initial in timed.initial() {
+    for initial in timed.initial()? {
         poll(cancel)?;
         let readings = system
             .state_predicates_with_cancel(
@@ -336,60 +336,48 @@ fn nested_window(formula: &CheckedTemporalFormula) -> bool {
     }
 }
 
-/// Whether the formula is an `and` or `or` whose every leaf is a state
-/// predicate or a bounded timed window (an `eventually`/`always` chain or an
-/// `until` over state predicates), with at least one window: the Boolean
-/// combinations FR-196's window monitor reads (FR-204-AC-21). The checker's
-/// own reading of the shape.
-#[implements("FR-204-AC-21", "FR-921-AC-5")]
+/// Whether the formula is a Boolean combination of bounded timed windows:
+/// state predicates, constants, `not`, `and`, `or` and `implies` over timed
+/// `eventually`, `always` and `until` operators with upper ends, with at
+/// least one window. These are the formulas FR-196's window monitor reads
+/// (FR-204-AC-58, FR-921-AC-5). The checker's own reading of the shape.
+#[implements("FR-204-AC-58", "FR-921-AC-5")]
 fn window_combination(formula: &CheckedTemporalFormula) -> bool {
     let checked = formula.formula();
     let nodes = checked.nodes();
-    let root = checked.root().index();
-    if !matches!(
-        nodes.get(root),
-        Some(FormulaNode::And(..) | FormulaNode::Or(..))
-    ) {
-        return false;
-    }
-    let mut pending = vec![root];
+    let upper = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(window)) if window.upper().is_some());
+    let mut pending = vec![checked.root().index()];
     let mut windows = 0_usize;
     while let Some(at) = pending.pop() {
         match nodes.get(at) {
-            Some(FormulaNode::And(left, right) | FormulaNode::Or(left, right)) => {
-                pending.push(left.index());
-                pending.push(right.index());
-            }
             Some(FormulaNode::Holds { .. } | FormulaNode::Constant(_)) => {}
-            Some(_) if bounded_window(nodes, at) => windows += 1,
+            Some(FormulaNode::Not(inner)) => pending.push(inner.index()),
+            Some(
+                FormulaNode::And(left, right)
+                | FormulaNode::Or(left, right)
+                | FormulaNode::Implies(left, right),
+            ) => pending.extend([left.index(), right.index()]),
+            Some(FormulaNode::Unary {
+                operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
+                interval,
+                operand,
+            }) if upper(interval) => {
+                windows += 1;
+                pending.push(operand.index());
+            }
+            Some(FormulaNode::Binary {
+                operator: BinaryTemporal::Until,
+                interval,
+                left,
+                right,
+            }) if upper(interval) => {
+                windows += 1;
+                pending.extend([left.index(), right.index()]);
+            }
             _ => return false,
         }
     }
     windows > 0
-}
-
-/// Whether the node at `at` is a timed `eventually` or `always` chain with
-/// upper ends ending in a state predicate, or a timed `until` with an upper
-/// end over two state predicates.
-fn bounded_window(nodes: &[FormulaNode], at: usize) -> bool {
-    let upper = |interval: &Option<CheckedInterval>| matches!(interval, Some(CheckedInterval::Timed(window)) if window.upper().is_some());
-    let holds = |id: &fsl_semantics::check::FormulaNodeId| {
-        matches!(nodes.get(id.index()), Some(FormulaNode::Holds { .. }))
-    };
-    match nodes.get(at) {
-        Some(FormulaNode::Unary {
-            operator: UnaryTemporal::Eventually | UnaryTemporal::Always,
-            interval,
-            operand,
-        }) if upper(interval) => holds(operand) || bounded_window(nodes, operand.index()),
-        Some(FormulaNode::Binary {
-            operator: BinaryTemporal::Until,
-            interval,
-            left,
-            right,
-        }) => upper(interval) && holds(left) && holds(right),
-        _ => false,
-    }
 }
 
 /// The integer grid of one model's region partition: constants are
@@ -622,7 +610,7 @@ fn time_lock_reachable(
         states.push((discrete.clone(), region));
         Ok(states.len() - 1)
     };
-    for initial in timed.initial() {
+    for initial in timed.initial()? {
         let mut values = initial.clocks().values().to_vec();
         values.push(zero.clone());
         visit(initial.discrete(), grid.region_of(&values)?, &mut states)?;

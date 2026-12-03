@@ -120,7 +120,7 @@ fn geometric_rewards_include_entry_once_and_ignore_post_target_cycles() {
         }
     }
 }
-#[trace("TC-1403", "FR-201-AC-36", "FR-201-AC-38")]
+#[trace("TC-1403", "FR-201-AC-36", "FR-201-AC-37", "FR-201-AC-38")]
 #[trace("TC-3160", "FR-202-AC-35")]
 #[test]
 fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
@@ -142,7 +142,9 @@ fn zero_reward_still_requires_properness_and_initial_target_is_zero() {
         .unwrap();
     let raw = system
         .state_key(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()

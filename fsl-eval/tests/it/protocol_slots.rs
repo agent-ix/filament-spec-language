@@ -35,6 +35,7 @@ const FR400_AC8_MODEL: &[u8] =
 
 mod acceptance;
 mod behavior_boundaries;
+mod capture_frames;
 
 fn protocol_value(value: SuppliedValue) -> fsl_eval::value::ProtocolSuppliedValue {
     value.into()

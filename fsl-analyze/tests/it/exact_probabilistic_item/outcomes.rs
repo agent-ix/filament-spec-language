@@ -139,7 +139,10 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
             Ok(ProbabilityWitnessReplay::Parity)
         ));
 
-        let initial = system.initial().remove(0);
+        let initial = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let keep = system
             .actions_with_cancel(&initial, &Cancel::new())
             .unwrap()
@@ -165,6 +168,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
             draw: Some(draw.random),
             post,
             post_key: repeated.path.initial_key.clone(),
+            resolved: None,
             elapsed: ratio(0, 1),
         };
         repeated.path.paths[0].steps.insert(0, first);

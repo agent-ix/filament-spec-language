@@ -33,7 +33,7 @@ fn exact_format_output_bound_keeps_the_original_checked_identity() {
         fsl_cst::format::FormatLimits::default().with_output_bytes(usize::MAX),
     )
     .unwrap();
-    let packages = BTreeMap::new();
+    let packages = fsl_semantics::model::intake::PackageInput::new();
     let dependencies = DependencyInput::default();
     emitted(
         source,
@@ -633,9 +633,8 @@ state_identity_tests! {
     state_two_member_population_keeps_checked_identity: 17,
 }
 
-// FR-093 generated-placement support for original state-clause roots. The
+// generated-placement support for original state-clause roots. The
 // enum/record vectors of AC-18 and formatting identity have separate controls.
-#[trace("FR-093")]
 #[test]
 fn state_generated_occurrences_have_authored_regions() {
     use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -864,7 +863,7 @@ fn plain_fixture(text: &str) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         text.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("original owning fixture checks");
@@ -875,7 +874,7 @@ fn replay_fixture(text: &str) {
         SourceIdentity::new("agent-ix", "test:replay"),
         "test:replay",
         text.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .unwrap();
@@ -1171,7 +1170,7 @@ fn assembler_checked_owner_and_declaration_variants_keep_format_identity() {
             SourceIdentity::new("a", owner),
             "unit.native",
             format!("{header}{declarations}\n").as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .unwrap();
@@ -1209,7 +1208,7 @@ fn syntax_and_legacy_file_fixtures_have_observed_original_refusals() {
             SourceIdentity::new("test", path),
             path,
             bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .expect_err("original is not an admitted complete-V1 unit");
@@ -1231,7 +1230,7 @@ fn lifecycle_generated_bodies_keep_format_identity() {
             identity(),
             "unit.native",
             source.as_bytes(),
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
             limits,
         )
@@ -1308,7 +1307,7 @@ fn lifecycle_seeded_admitted_units_keep_format_identity() {
             SourceIdentity::new("agent-ix", "test:lifecycle"),
             "unit.native",
             &bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         ) {
             Ok(_) => checked += 1,
@@ -1354,7 +1353,7 @@ fn lifecycle_large_declaration_unit_keeps_format_identity() {
         SourceIdentity::new("agent-ix", "test:lifecycle"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1411,7 +1410,7 @@ fn deep_source_generator_keeps_format_identity(label: &str) {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1476,7 +1475,7 @@ fn replay_large_source_generator_keeps_format_identity() {
         SourceIdentity::new("agent-ix", "test:replay"),
         "test:replay",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -1660,7 +1659,7 @@ fn dependency_library_and_scalar_variants_keep_format_identity() {
             library.source.clone(),
             &library.path,
             &library.bytes,
-            &BTreeMap::new(),
+            &fsl_semantics::model::intake::PackageInput::new(),
             &DependencyInput::default(),
         )
         .expect("original library checks independently");
@@ -1826,7 +1825,7 @@ fn replay_importing_and_call_mapping_units_keep_format_identity() {
         SourceIdentity::new("agent-ix", "spine-run-fixture"),
         "tc-452-f.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .unwrap();
@@ -1907,7 +1906,7 @@ fn checker_family_authored_units_keep_format_identity() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         limits,
     )
@@ -2030,7 +2029,7 @@ fn evaluator_source_call_fixture_keeps_checked_identity() {
         SourceIdentity::new("a", "u"),
         "unit.native",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
     )
     .expect("the source-call unit checks before and after formatting");
@@ -2053,7 +2052,7 @@ fn replay_composite_fixture_keeps_checked_identity() {
         SourceIdentity::new("agent-ix", "test:replay"),
         "test:replay",
         source.as_bytes(),
-        &BTreeMap::new(),
+        &fsl_semantics::model::intake::PackageInput::new(),
         &DependencyInput::default(),
         SpineLimits::default(),
     )
@@ -2082,7 +2081,7 @@ fn wide_integer_fixture_units_keep_checked_identity() {
         let source = format!("{header}function u using v(x: {parameter}): Boolean pure {{ {body} }}\n");
         emitted(
             SourceIdentity::new("a", "u"), "unit.native", source.as_bytes(),
-            &BTreeMap::new(), &DependencyInput::default(),
+            &fsl_semantics::model::intake::PackageInput::new(), &DependencyInput::default(),
         ).unwrap_or_else(|refusal| panic!("{body}: the admitted wide-integer fixture checks: {refusal}"));
     }
 }

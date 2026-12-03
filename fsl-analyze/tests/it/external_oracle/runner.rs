@@ -20,32 +20,333 @@ use sha2::{Digest, Sha256};
 const STORM_MEMORY: &str = "4g";
 
 #[derive(Deserialize)]
-pub(super) struct Pins {
-    pub(super) storm: StormPin,
-    pub(super) tchecker: TcheckerPin,
+pub(crate) struct Pins {
+    pub(crate) storm: StormPin,
+    pub(crate) tchecker: TcheckerPin,
 }
 
 #[derive(Deserialize)]
-pub(super) struct StormPin {
-    pub(super) version: String,
-    pub(super) image: String,
+pub(crate) struct StormPin {
+    pub(crate) version: String,
+    pub(crate) image: String,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "kebab-case")]
-pub(super) struct TcheckerPin {
-    pub(super) commit: String,
-    pub(super) tck_reach_sha256: String,
+pub(crate) struct TcheckerPin {
+    pub(crate) commit: String,
+    pub(crate) tck_reach_sha256: String,
 }
 
-pub(super) fn pins() -> Pins {
+pub(crate) fn pins() -> Pins {
     toml::from_str(include_str!("pins.toml")).expect("pins.toml states every pin")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Tool {
+pub(crate) enum Tool {
     Storm,
     TckReach,
+}
+
+/// The exact Storm result and the model counts reported by its text output.
+#[derive(Debug, Eq, PartialEq)]
+pub(crate) struct StormOutput {
+    pub(crate) value: String,
+    pub(crate) states: usize,
+    pub(crate) transitions: usize,
+}
+
+/// Check the version printed by Storm against the pinned semantic version.
+#[implements("FR-1051-AC-31")]
+pub(crate) fn check_storm_version(output: &[u8], pinned: &str) -> Result<(), Failure> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| Failure::Exit(Tool::Storm, "version output is not UTF-8".to_owned()))?;
+    let expected = semver::Version::parse(pinned)
+        .map_err(|_| Failure::Exit(Tool::Storm, format!("invalid pinned version: {pinned}")))?;
+    let mut versions = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let first = fields.next().unwrap_or_default();
+            let version = if first == "Storm" {
+                match fields.next() {
+                    Some("version") => fields.next(),
+                    other => other,
+                }
+            } else if fields.clone().next().is_none() {
+                Some(first)
+            } else {
+                None
+            };
+            version
+                .map(|version| version.strip_prefix('v').unwrap_or(version))
+                .and_then(|version| semver::Version::parse(version).ok())
+        });
+    let Some(actual) = versions.next() else {
+        return Err(Failure::Exit(
+            Tool::Storm,
+            format!("version output does not contain a version matching {expected}"),
+        ));
+    };
+    if versions.next().is_some() {
+        return Err(Failure::Exit(
+            Tool::Storm,
+            "version output contains multiple versions".to_owned(),
+        ));
+    }
+    if actual != expected {
+        return Err(Failure::Exit(
+            Tool::Storm,
+            format!("expected version {expected}, got {actual}"),
+        ));
+    }
+    Ok(())
+}
+
+/// Parse the stable exact-mode summary emitted by the pinned Storm release.
+/// Duplicate or missing summary fields are refused rather than guessed.
+#[implements("FR-1051-AC-31")]
+pub(crate) fn parse_storm_output(output: &[u8]) -> Result<StormOutput, Failure> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| Failure::Exit(Tool::Storm, "output is not UTF-8".to_owned()))?;
+    let mut states = None;
+    let mut transitions = None;
+    let mut value = None;
+    for line in text.lines().map(str::trim) {
+        if let Some(field) = line.strip_prefix("States:") {
+            if states.replace(parse_count(field, Tool::Storm)?).is_some() {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    "duplicate States field".to_owned(),
+                ));
+            }
+        } else if let Some(field) = line.strip_prefix("Transitions:") {
+            if transitions
+                .replace(parse_count(field, Tool::Storm)?)
+                .is_some()
+            {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    "duplicate Transitions field".to_owned(),
+                ));
+            }
+        } else if let Some(result) = line.strip_prefix("Result (for initial states):") {
+            let result = result.trim();
+            let Some(exact) = exact_storm_value(result) else {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    format!("result is not an exact rational: {result}"),
+                ));
+            };
+            if value.replace(exact.to_owned()).is_some() {
+                return Err(Failure::Exit(
+                    Tool::Storm,
+                    "duplicate result field".to_owned(),
+                ));
+            }
+        }
+    }
+    Ok(StormOutput {
+        value: value
+            .ok_or_else(|| Failure::Exit(Tool::Storm, "missing exact result".to_owned()))?,
+        states: states
+            .ok_or_else(|| Failure::Exit(Tool::Storm, "missing States field".to_owned()))?,
+        transitions: transitions
+            .ok_or_else(|| Failure::Exit(Tool::Storm, "missing Transitions field".to_owned()))?,
+    })
+}
+
+/// Parse TChecker's one-line target reachability verdict.
+#[implements("FR-1051-AC-31")]
+pub(crate) fn parse_tck_reach_output(output: &[u8]) -> Result<bool, Failure> {
+    let text = std::str::from_utf8(output)
+        .map_err(|_| Failure::Exit(Tool::TckReach, "output is not UTF-8".to_owned()))?;
+    let mut reachable = None;
+    let mut fields = std::collections::BTreeSet::new();
+    for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+        let Some((key, value)) = line.split_once(' ') else {
+            return Err(Failure::Exit(
+                Tool::TckReach,
+                format!("unexpected output line: {line}"),
+            ));
+        };
+        if !fields.insert(key) {
+            return Err(Failure::Exit(
+                Tool::TckReach,
+                format!("duplicate output field: {key}"),
+            ));
+        }
+        match key {
+            "REACHABLE" if value == "true" => reachable = Some(true),
+            "REACHABLE" if value == "false" => reachable = Some(false),
+            "REACHABLE" => {
+                return Err(Failure::Exit(
+                    Tool::TckReach,
+                    format!("invalid REACHABLE field: {value}"),
+                ));
+            }
+            "VISITED_STATES" | "VISITED_TRANSITIONS" | "COVERED_STATES" | "STORED_STATES" => {
+                value.parse::<u64>().map_err(|_| {
+                    Failure::Exit(Tool::TckReach, format!("invalid {key} field: {value}"))
+                })?;
+            }
+            "RUNNING_TIME_SECONDS" | "MEMORY_MAX_RSS" => {
+                value.parse::<f64>().map_err(|_| {
+                    Failure::Exit(Tool::TckReach, format!("invalid {key} field: {value}"))
+                })?;
+            }
+            _ => {
+                return Err(Failure::Exit(
+                    Tool::TckReach,
+                    format!("unexpected output field: {key}"),
+                ));
+            }
+        }
+    }
+    let expected: std::collections::BTreeSet<_> = [
+        "MEMORY_MAX_RSS",
+        "REACHABLE",
+        "RUNNING_TIME_SECONDS",
+        "VISITED_STATES",
+        "VISITED_TRANSITIONS",
+    ]
+    .into_iter()
+    .collect();
+    if fields != expected {
+        return Err(Failure::Exit(
+            Tool::TckReach,
+            format!(
+                "unexpected output fields: {}",
+                fields.into_iter().collect::<Vec<_>>().join(", ")
+            ),
+        ));
+    }
+    reachable.ok_or_else(|| Failure::Exit(Tool::TckReach, "missing REACHABLE field".to_owned()))
+}
+
+#[implements("FR-1051-AC-31")]
+fn parse_count(field: &str, tool: Tool) -> Result<usize, Failure> {
+    field
+        .trim()
+        .parse()
+        .map_err(|_| Failure::Exit(tool, format!("invalid count field: {}", field.trim())))
+}
+
+#[implements("FR-1051-AC-31")]
+fn is_exact_value(value: &str) -> bool {
+    if value == "Infinity" {
+        return true;
+    }
+    let mut parts = value.split('/');
+    let numerator = parts.next().unwrap_or_default();
+    let denominator = parts.next();
+    let integer = |text: &str| {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+    };
+    integer(numerator)
+        && denominator.is_none_or(|denominator| {
+            integer(denominator) && denominator.parse::<u128>().is_ok_and(|value| value > 0)
+        })
+        && parts.next().is_none()
+}
+
+/// Return the exact value from Storm's exact-mode value and optional decimal
+/// annotation. Approximation-only results and malformed annotations are not
+/// accepted as exact evidence.
+#[implements("FR-1051-AC-31")]
+fn exact_storm_value(value: &str) -> Option<&str> {
+    if is_exact_value(value) {
+        return Some(value);
+    }
+    if value == "inf. Exact solution." {
+        return Some("Infinity");
+    }
+    let (exact, annotation) = value.split_once(" (approx. ")?;
+    let approximate = annotation
+        .strip_suffix("). Exact solution.")
+        .or_else(|| annotation.strip_suffix(')'))?;
+    if !is_exact_value(exact) || !approximate.parse::<f64>().is_ok_and(f64::is_finite) {
+        return None;
+    }
+    Some(exact)
+}
+
+#[trace("FR-1051-AC-31")]
+#[test]
+fn storm_summary_requires_one_exact_value_and_both_counts() {
+    let output = parse_storm_output(
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775). Exact solution.\n",
+    )
+    .expect("the exact summary with its decimal annotation is recognized");
+    assert_eq!(output.value, "391/400");
+    assert_eq!((output.states, output.transitions), (5, 7));
+    assert_eq!(
+        parse_storm_output(
+            b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333)\n"
+        )
+        .expect("Storm's exact rational with its unmarked approximation is recognized")
+        .value,
+        "11/24"
+    );
+    for invalid in [
+        b"States: 5\nTransitions: 7\nResult (for initial states): 0.5\n".as_slice(),
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. no-number). Exact solution.\n",
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775). Approximate solution.\n",
+        b"States: 5\nTransitions: 7\nResult (for initial states): 391/400 (approx. 0.9775) trailing\n",
+        b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333\n",
+        b"States: 6\nTransitions: 8\nResult (for initial states): 11/24 (approx. 0.4583333333) trailing\n",
+        b"States: 5\nTransitions: 7\n",
+        b"States: 5\nStates: 5\nTransitions: 7\nResult (for initial states): 1/2\n",
+    ] {
+        assert!(parse_storm_output(invalid).is_err());
+    }
+    assert_eq!(
+        parse_storm_output(b"States: 3\nTransitions: 3\nResult (for initial states): Infinity\n")
+            .expect("an exact infinite reward is recognized")
+            .value,
+        "Infinity"
+    );
+    assert_eq!(
+        parse_storm_output(
+            b"States: 3\nTransitions: 3\nResult (for initial states): inf. Exact solution.\n"
+        )
+        .expect("Storm's exact infinity marker is recognized")
+        .value,
+        "Infinity"
+    );
+    for invalid in [
+        b"States: 3\nTransitions: 3\nResult (for initial states): inf\n".as_slice(),
+        b"States: 3\nTransitions: 3\nResult (for initial states): inf. Approximate solution.\n",
+        b"States: 3\nTransitions: 3\nResult (for initial states): inf (approx. Infinity). Exact solution.\n",
+    ] {
+        assert!(parse_storm_output(invalid).is_err());
+    }
+}
+
+#[trace("FR-1051-AC-31")]
+#[test]
+fn storm_version_requires_an_exact_semantic_version_match() {
+    assert!(check_storm_version(b"Storm 2.0.0\n", "2.0.0").is_ok());
+    assert!(check_storm_version(b"Storm 12.0.0\n", "2.0.0").is_err());
+    assert!(check_storm_version(b"Storm v2.0.0\n", "2.0.0").is_ok());
+}
+
+#[trace("FR-1051-AC-31")]
+#[test]
+fn tchecker_summary_requires_one_well_formed_reachability_value() {
+    assert!(parse_tck_reach_output(
+        b"MEMORY_MAX_RSS 1024\nREACHABLE true\nRUNNING_TIME_SECONDS 0.01\nVISITED_STATES 3\nVISITED_TRANSITIONS 4\n"
+    )
+    .expect("TChecker stats are recognized"));
+    assert!(!parse_tck_reach_output(
+        b"MEMORY_MAX_RSS 1024\nREACHABLE false\nRUNNING_TIME_SECONDS 0.01\nVISITED_STATES 3\nVISITED_TRANSITIONS 4\n"
+    )
+    .expect("false reachability is recognized"));
+    assert!(parse_tck_reach_output(b"REACHABLE maybe\n").is_err());
+    assert!(parse_tck_reach_output(b"REACHABLE true\nREACHABLE false\n").is_err());
 }
 
 impl fmt::Display for Tool {
@@ -59,7 +360,7 @@ impl fmt::Display for Tool {
 
 /// Why a tool gave no answer. None of these is a skip.
 #[derive(Debug)]
-pub(super) enum Failure {
+pub(crate) enum Failure {
     /// No program at the path, or none that can be started.
     Absent(Tool, PathBuf),
     /// `pins.toml` holds no digest to compare with.
@@ -92,15 +393,15 @@ impl fmt::Display for Failure {
 
 /// One run of a tool: the command, and for a container the command that stops
 /// it, which killing the client alone does not.
-pub(super) struct Invocation {
-    pub(super) tool: Tool,
-    pub(super) command: Command,
-    pub(super) stop: Option<Command>,
+pub(crate) struct Invocation {
+    pub(crate) tool: Tool,
+    pub(crate) command: Command,
+    pub(crate) stop: Option<Command>,
 }
 
 /// The run of `program` as `tck-reach`, once its bytes have the pinned digest.
 #[implements("FR-1051-AC-30")]
-pub(super) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation, Failure> {
+pub(crate) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation, Failure> {
     let tool = Tool::TckReach;
     let bytes = std::fs::read(program).map_err(|_| Failure::Absent(tool, program.to_owned()))?;
     if pin.tck_reach_sha256.is_empty() {
@@ -120,11 +421,11 @@ pub(super) fn tck_reach(pin: &TcheckerPin, program: &Path) -> Result<Invocation,
     })
 }
 
-/// A Storm container run through `docker` with `arguments` after the pinned
-/// image: no pull, no network, the owner of `models` as its user, `models`
-/// mounted read-only at `/model` under the name `container`.
+/// A Storm container run through `docker` with the `storm` executable and
+/// `arguments` after the pinned image: no pull, no network, the owner of
+/// `models` as its user, `models` mounted read-only at `/model` as `container`.
 #[implements("FR-1051-AC-30")]
-pub(super) fn storm(
+pub(crate) fn storm(
     pin: &StormPin,
     docker: &Path,
     models: &Path,
@@ -141,6 +442,7 @@ pub(super) fn storm(
         .arg(format!("--memory={STORM_MEMORY}"))
         .arg(format!("--volume={}:/model:ro", models.display()))
         .arg(&pin.image)
+        .arg("storm")
         .args(arguments);
     let mut stop = Command::new(docker);
     stop.args(["kill", container]);
@@ -177,7 +479,7 @@ fn stop(child: &mut Child, stop: Option<Command>) {
 
 /// Runs `invocation` and returns its standard output, or why there is none.
 #[implements("FR-1051-AC-30")]
-pub(super) fn run(mut invocation: Invocation, limit: Duration) -> Result<Vec<u8>, Failure> {
+pub(crate) fn run(mut invocation: Invocation, limit: Duration) -> Result<Vec<u8>, Failure> {
     let tool = invocation.tool;
     let program = PathBuf::from(invocation.command.get_program());
     let mut child = invocation
@@ -309,7 +611,7 @@ fn storm_runs_the_pinned_image_closed_off_from_the_host() {
         Path::new("docker"),
         models,
         "fsl-oracle-1",
-        &["argument"],
+        &["--exact"],
     )
     .expect("the model directory exists");
     let arguments: Vec<_> = invocation
@@ -325,8 +627,12 @@ fn storm_runs_the_pinned_image_closed_off_from_the_host() {
         .iter()
         .any(|argument| argument.starts_with("--user=")));
     assert_eq!(
-        &arguments[arguments.len() - 2..],
-        [pins.storm.image.clone(), "argument".to_owned()]
+        &arguments[arguments.len() - 3..],
+        [
+            pins.storm.image.clone(),
+            "storm".to_owned(),
+            "--exact".to_owned()
+        ]
     );
     assert!(pins.storm.image.contains("@sha256:"));
     assert_eq!(pins.storm.version, "2.0.0");

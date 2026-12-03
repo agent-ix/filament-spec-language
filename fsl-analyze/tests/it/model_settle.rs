@@ -19,7 +19,9 @@ use filament_exact::{Cancel, CancelCause, Origin, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use fsl_analyze::model_check::{
+    check_model, FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRequest,
+};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Setting;
@@ -39,7 +41,7 @@ use crate::counter::{subject, CONTRACT, UNLIMITED};
 mod replay_contracts;
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_model_replay_allocation_keeps_the_actual_item_resource_evidence() {
     use fsl_analyze::analyze::{analyze_items, split_records, Engines};
     let case = case(&crate::derived_request_support::counter_body(""), &[0]);
@@ -128,12 +130,13 @@ fn a_counterexample_the_model_does_not_take_refuses_with_no_result() {
     let payload = counterexample(&case);
 
     let mut altered = payload.clone();
-    let request = case.request();
-    let system = fsl_eval::simulation::model::ModelSystem::new(request.subject.simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
-            &system.initial_states()[0],
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
@@ -332,7 +335,8 @@ fn a_replay_a_limit_stopped_settles_incomplete_naming_the_limit() {
             };
             Ok(result)
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -353,6 +357,7 @@ fn settle(case: &Case, outcome: &ModelCheckOutcome) -> fsl_replay::ModelCheckRec
         &Cancel::new(),
         |_| panic!("only a violation is replayed"),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-127's map for the outcomes that need no replay or certificate check:
@@ -582,7 +587,8 @@ fn a_deadlock_violation_settles_refuted_through_its_replay() {
             replayed = true;
             replay(&case, payload.clone())
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(replayed, "the map replays the counterexample");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(
@@ -625,7 +631,8 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &case.request(),
         &Cancel::new(),
         |payload| replay(&case, payload.clone()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let TerminalValue::Inconclusive(cause) = &parity.value else {
         panic!("expected inconclusive: {parity:?}");
     };
@@ -640,12 +647,13 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
     assert_eq!(parity.label, ResultLabel::Inconclusive);
 
     let mut altered = counterexample(&case);
-    let request = case.request();
-    let system = fsl_eval::simulation::model::ModelSystem::new(request.subject.simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(case.subject().simulation)
         .expect("the model admits");
     let (bytes, _) = system
         .state_key(
-            &system.initial_states()[0],
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .expect("encodes");
@@ -656,7 +664,8 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
         &case.request(),
         &Cancel::new(),
         |payload| replay(&case, payload.clone()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         refused.value,
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
@@ -673,7 +682,8 @@ fn a_disagreeing_or_refused_replay_never_settles_refuted() {
                 "replay-faults",
             )))
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(failed.value, TerminalValue::Failed);
     assert_eq!(failed.label, ResultLabel::Failed);
     assert_eq!(failed.value.category(), Category::InternalFailure);
@@ -732,7 +742,8 @@ fn an_undefined_terminal_predicate_reproduces_and_a_deadlock_kind_settles_the_sa
         &case.request(),
         &Cancel::new(),
         |payload| replay(&case, payload.clone()),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
 }
 
@@ -791,6 +802,8 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: subject(
@@ -900,6 +913,71 @@ fn an_invariant_counterexample_replays_by_the_invariant_rule() {
             }
             other => panic!("expected an invalid-value refusal, got {other:?}"),
         }
+    }
+}
+
+/// FR-126-AC-33/34 (TC-3245): the invariant EN-1 route spills its frontier
+/// and seen set without changing the exact counterexample reconstructed from
+/// parent links in fingerprint mode.
+#[trace("FR-126-AC-33", "FR-126-AC-34", "TC-3245")]
+#[test]
+fn invariant_en1_spill_preserves_fingerprinted_violation_replay() {
+    let body = format!(
+        "{CONTRACT}invariant AtMostZero using v on M::Counter at current {{ self.value <= 0 }}\n"
+    );
+    let case = case(&body, &[0]);
+    let clause = case
+        .checked
+        .graph()
+        .state_clauses()
+        .iter()
+        .find(|clause| clause.name() == "AtMostZero")
+        .expect("the invariant is checked");
+    let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
+    let run = |fingerprint, spill_memory_ceiling_bytes| {
+        let outcome = check_model(
+            ModelCheckRequest {
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                workers: 1,
+                temporal_clock_selections: &[],
+                subject: subject(
+                    &case.checked,
+                    &case.documents,
+                    case.initial.clone(),
+                    &["c"],
+                    UNLIMITED,
+                ),
+                item: ModelCheckItem::Invariant {
+                    clause: fsl_replay::InvariantClause::of(clause),
+                },
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+                reductions: Default::default(),
+            },
+            &Cancel::new(),
+        )
+        .expect("the invariant is decided");
+        let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
+            panic!("the invariant refutes: {outcome:?}");
+        };
+        *counterexample
+    };
+
+    let exact = run(None, None);
+    let exact_spill = run(None, Some(1024));
+    let fingerprint = Some(FingerprintOptions {
+        bits: FingerprintBits::Bits64,
+        seed,
+    });
+    let fingerprinted = run(fingerprint, None);
+    let fingerprinted_spill = run(fingerprint, Some(1024));
+    for replay in [exact_spill, fingerprinted, fingerprinted_spill] {
+        assert_eq!(replay.kind, exact.kind);
+        assert_eq!(replay.prefix, exact.prefix);
+        assert_eq!(replay.over_binding, exact.over_binding);
     }
 }
 

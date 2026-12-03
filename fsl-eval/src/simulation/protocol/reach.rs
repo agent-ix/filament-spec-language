@@ -693,6 +693,7 @@ mod tests {
     #[test]
     fn the_first_refusal_in_breadth_first_order_is_the_result() {
         let stop = ExpansionStop {
+            allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),
         };

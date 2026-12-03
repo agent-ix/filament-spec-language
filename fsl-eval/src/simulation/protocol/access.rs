@@ -27,6 +27,7 @@ use filament_exact::{Value, ValueType};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
+use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 use fsl_semantics::source::{CheckedProtocol, ControlStep, ProtocolNodeId};
 
 use super::identity::ThreadPath;
@@ -1304,146 +1305,254 @@ pub(crate) fn load_buffering_shapes(
     governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
     accesses: &WeakAccesses,
 ) -> Result<BTreeSet<LoadBufferingShape>, ProtocolRefusal> {
-    let walk = Walk {
+    let mut walk = Walk {
         program,
         governing,
         accesses,
+        pending: Pending::new(),
+        found: BTreeSet::new(),
     };
-    let mut found = BTreeSet::new();
-    walk.node(program.root, false, Pending::new(), &mut found)?;
-    Ok(found)
+    fold(&mut walk, (program.root, false))?;
+    Ok(walk.found)
 }
 
 /// The relaxed or non-atomic loads of a branch not yet followed by an
 /// acquire on some path: each with its shared location.
 type Pending = BTreeSet<(Location, ModelTransition)>;
 
+/// The program-order walk of [`load_buffering_shapes`], on an explicit heap
+/// stack so a control tree of any depth walks in constant native stack.
+///
+/// A node's loads pending before it and after it are threaded through
+/// `pending`: a node's walk starts with the loads pending before it there
+/// and leaves the loads pending after it there. Each control's frame keeps
+/// what its later children start from and what it gathers over its paths,
+/// and sets `pending` before each child is entered.
 struct Walk<'a, 'p> {
     program: &'a Program<'p>,
     governing: &'a BTreeMap<ProtocolNodeId, MemoryModelName>,
     accesses: &'a WeakAccesses,
+    /// The loads pending at the current point of the walk.
+    pending: Pending,
+    /// The shapes found so far.
+    found: BTreeSet<LoadBufferingShape>,
 }
 
-impl Walk<'_, '_> {
-    /// Walk `node` with the loads `pending` before it; the loads pending
-    /// after it, over every path through it. Shapes found are added to
-    /// `found` when `ra` governs.
-    fn node(
-        &self,
-        node: ProtocolNodeId,
-        ra: bool,
-        pending: Pending,
-        found: &mut BTreeSet<LoadBufferingShape>,
-    ) -> Result<Pending, ProtocolRefusal> {
-        use fsl_semantics::source::ControlStep;
+/// An open control of [`Walk`]: what it does between and after its
+/// children.
+enum Open {
+    /// A `parallel`: each branch starts afresh, and the loads pending before
+    /// it are pending after it.
+    Parallel { before: Pending },
+    /// A `choice` with at least one case: each case starts from `before`,
+    /// and the loads pending after it are those after any case.
+    Choice {
+        before: Pending,
+        after: Pending,
+        left: usize,
+    },
+    /// A `repeat`: `passes` passes of its body, each starting from the
+    /// previous one's end, then its `exhausted` control from the last pass's
+    /// end. The loads pending after it are those before it and after any
+    /// pass or `exhausted`.
+    Repeat {
+        exits: Pending,
+        passes: u64,
+        done: u64,
+    },
+    /// An `await`: its event from `before`, its `then` from the event's end,
+    /// its `timeout` from `before`.
+    Await {
+        before: Option<Pending>,
+        after: Pending,
+        done: u8,
+    },
+    /// Any other control: its children in order, each starting from the
+    /// previous one's end.
+    Sequence,
+}
+
+impl Fold for Walk<'_, '_> {
+    /// A control and whether `ra` governs it.
+    type Node = (ProtocolNodeId, bool);
+    type Frame = Open;
+    type Out = ();
+    type Err = ProtocolRefusal;
+
+    fn enter(
+        &mut self,
+        (node, ra): (ProtocolNodeId, bool),
+        kids: &mut Kids<'_, '_, (ProtocolNodeId, bool)>,
+    ) -> Result<Entered<Open, ()>, ProtocolRefusal> {
         let control = self.program.control(node)?;
-        match control.step {
+        Ok(match control.step {
             ControlStep::Parallel => {
                 let ra = self
                     .governing
                     .get(&node)
                     .map_or(ra, |model| *model == MemoryModelName::Ra);
-                for child in &control.children {
-                    self.node(*child, ra, Pending::new(), found)?;
-                }
-                Ok(pending)
+                kids.extend(control.children.iter().map(|child| (*child, ra)));
+                let before = std::mem::take(&mut self.pending);
+                Entered::Open(Open::Parallel { before })
             }
-            ControlStep::Attempt => Ok(self.attempt(node, ra, pending, found)),
+            ControlStep::Attempt => {
+                let pending = std::mem::take(&mut self.pending);
+                self.pending = attempt(self.accesses, node, ra, pending, &mut self.found);
+                Entered::Done(())
+            }
             ControlStep::Fence => {
                 if acquires(Some(self.program.fence_ordering(node)?)) {
-                    Ok(Pending::new())
-                } else {
-                    Ok(pending)
+                    self.pending = Pending::new();
                 }
+                Entered::Done(())
             }
+            ControlStep::Choice if control.children.is_empty() => Entered::Done(()),
             ControlStep::Choice => {
-                let mut after = Pending::new();
-                for child in &control.children {
-                    after.extend(self.node(*child, ra, pending.clone(), found)?);
-                }
-                if control.children.is_empty() {
-                    after = pending;
-                }
-                Ok(after)
+                kids.extend(control.children.iter().map(|child| (*child, ra)));
+                let before = self.pending.clone();
+                Entered::Open(Open::Choice {
+                    before,
+                    after: Pending::new(),
+                    left: control.children.len() - 1,
+                })
             }
             ControlStep::Repeat => {
                 let looped = self.program.repeat(node)?;
-                let mut exits = pending.clone();
-                let mut entry = pending;
                 // A third pass adds no pair: the loads pending after two are
                 // those pending after any more.
                 let passes = looped.max.map_or(2, |max| max.min(2));
                 for _ in 0..passes {
-                    entry = self.node(looped.body, ra, entry, found)?;
-                    exits.extend(entry.iter().cloned());
+                    kids.push((looped.body, ra));
                 }
                 if let Some(exhausted) = looped.exhausted {
-                    exits.extend(self.node(exhausted, ra, entry, found)?);
+                    kids.push((exhausted, ra));
                 }
-                Ok(exits)
+                Entered::Open(Open::Repeat {
+                    exits: self.pending.clone(),
+                    passes,
+                    done: 0,
+                })
             }
             ControlStep::Await => {
                 let awaited = self.program.awaited(node)?;
-                let matched = self.node(awaited.event, ra, pending.clone(), found)?;
-                let mut after = self.node(awaited.then, ra, matched, found)?;
-                after.extend(self.node(awaited.timeout, ra, pending, found)?);
-                Ok(after)
+                kids.extend([
+                    (awaited.event, ra),
+                    (awaited.then, ra),
+                    (awaited.timeout, ra),
+                ]);
+                Entered::Open(Open::Await {
+                    before: Some(self.pending.clone()),
+                    after: Pending::new(),
+                    done: 0,
+                })
             }
             _ => {
-                let mut pending = pending;
-                for child in &control.children {
-                    pending = self.node(*child, ra, pending, found)?;
-                }
-                Ok(pending)
+                kids.extend(control.children.iter().map(|child| (*child, ra)));
+                Entered::Open(Open::Sequence)
             }
-        }
+        })
     }
 
-    /// The loads pending after the attempt `node`, over each of its
-    /// instances: an acquire load clears them, a relaxed or non-atomic load
-    /// of a shared location joins them, and a store to a shared location is
-    /// a shape with each pending load of another location.
-    fn attempt(
-        &self,
-        node: ProtocolNodeId,
-        ra: bool,
-        pending: Pending,
-        found: &mut BTreeSet<LoadBufferingShape>,
-    ) -> Pending {
-        let Some(attempt) = self.accesses.of(node).filter(|_| ra) else {
-            return pending;
-        };
-        if attempt.instances.is_empty() {
-            return pending;
-        }
-        let mut after = Pending::new();
-        for instance in &attempt.instances {
-            let mut here = pending.clone();
-            if let InstanceAccess::Access { class, location } = &instance.access {
-                match (class, location) {
-                    (AccessClass::Load, _) if acquires(attempt.ordering) => {
-                        here.clear();
-                    }
-                    (AccessClass::Load, Some(location)) => {
-                        here.insert((location.clone(), instance.transition.clone()));
-                    }
-                    (AccessClass::Store, Some(location)) => {
-                        for (loaded, load) in &pending {
-                            if loaded != location {
-                                found.insert(LoadBufferingShape {
-                                    load: load.clone(),
-                                    store: instance.transition.clone(),
-                                });
-                            }
-                        }
-                    }
-                    _ => {}
+    fn after_child(&mut self, open: &mut Open, (): &()) -> Result<Flow, ProtocolRefusal> {
+        match open {
+            Open::Parallel { .. } => self.pending = Pending::new(),
+            Open::Choice {
+                before,
+                after,
+                left,
+            } => {
+                after.extend(std::mem::take(&mut self.pending));
+                if *left > 0 {
+                    *left -= 1;
+                    self.pending = before.clone();
                 }
             }
-            after.extend(here);
+            Open::Repeat {
+                exits,
+                passes,
+                done,
+            } => {
+                if *done < *passes {
+                    *done += 1;
+                    exits.extend(self.pending.iter().cloned());
+                } else {
+                    exits.extend(std::mem::take(&mut self.pending));
+                }
+            }
+            Open::Await {
+                before,
+                after,
+                done,
+            } => {
+                *done += 1;
+                if *done == 2 {
+                    *after = std::mem::take(&mut self.pending);
+                    self.pending = before.take().unwrap_or_default();
+                } else if *done == 3 {
+                    after.extend(std::mem::take(&mut self.pending));
+                }
+            }
+            Open::Sequence => {}
         }
-        after
+        Ok(Flow::Continue)
     }
+
+    fn exit(&mut self, open: Open, _: &mut [()]) -> Result<(), ProtocolRefusal> {
+        match open {
+            Open::Parallel { before } => self.pending = before,
+            Open::Choice { after, .. } => self.pending = after,
+            Open::Repeat { exits, .. } => self.pending = exits,
+            Open::Await { after, .. } => self.pending = after,
+            Open::Sequence => {}
+        }
+        Ok(())
+    }
+}
+
+/// The loads pending after the attempt `node`, over each of its
+/// instances: an acquire load clears them, a relaxed or non-atomic load
+/// of a shared location joins them, and a store to a shared location is
+/// a shape with each pending load of another location.
+fn attempt(
+    accesses: &WeakAccesses,
+    node: ProtocolNodeId,
+    ra: bool,
+    pending: Pending,
+    found: &mut BTreeSet<LoadBufferingShape>,
+) -> Pending {
+    let Some(attempt) = accesses.of(node).filter(|_| ra) else {
+        return pending;
+    };
+    if attempt.instances.is_empty() {
+        return pending;
+    }
+    let mut after = Pending::new();
+    for instance in &attempt.instances {
+        let mut here = pending.clone();
+        if let InstanceAccess::Access { class, location } = &instance.access {
+            match (class, location) {
+                (AccessClass::Load, _) if acquires(attempt.ordering) => {
+                    here.clear();
+                }
+                (AccessClass::Load, Some(location)) => {
+                    here.insert((location.clone(), instance.transition.clone()));
+                }
+                (AccessClass::Store, Some(location)) => {
+                    for (loaded, load) in &pending {
+                        if loaded != location {
+                            found.insert(LoadBufferingShape {
+                                load: load.clone(),
+                                store: instance.transition.clone(),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        after.extend(here);
+    }
+    after
 }
 
 /// Whether `ordering` is `acquire` or stronger, as a load or a fence.
@@ -1473,6 +1582,7 @@ mod tests {
             ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits),
         ] {
             let stop = ExpansionStop {
+                allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(limit),
             };
@@ -1487,6 +1597,7 @@ mod tests {
             );
         }
         let refusal = classification_stop(ExpansionStop {
+            allocation_requested: None,
             cause: BROKEN,
             limit: None,
         });
@@ -1494,5 +1605,593 @@ mod tests {
             panic!("{refusal:?}");
         };
         assert_eq!(fault.invariant(), "attempt-identities-list");
+    }
+
+    use crate::simulation::protocol::program::run_tree;
+    use crate::simulation::protocol::program::{Await, Control, Loop, LoopGuard};
+    use filament_checked::key::DeclarationKey;
+
+    /// The recursive program-order walk [`Walk`] replaces, kept as the
+    /// oracle it is compared with.
+    fn oracle(
+        program: &Program<'_>,
+        governing: &BTreeMap<ProtocolNodeId, MemoryModelName>,
+        accesses: &WeakAccesses,
+        node: ProtocolNodeId,
+        ra: bool,
+        pending: Pending,
+        found: &mut BTreeSet<LoadBufferingShape>,
+    ) -> Result<Pending, ProtocolRefusal> {
+        let control = program.control(node)?;
+        match control.step {
+            ControlStep::Parallel => {
+                let ra = governing
+                    .get(&node)
+                    .map_or(ra, |model| *model == MemoryModelName::Ra);
+                for child in &control.children {
+                    oracle(
+                        program,
+                        governing,
+                        accesses,
+                        *child,
+                        ra,
+                        Pending::new(),
+                        found,
+                    )?;
+                }
+                Ok(pending)
+            }
+            ControlStep::Attempt => Ok(attempt(accesses, node, ra, pending, found)),
+            ControlStep::Fence => {
+                if acquires(Some(program.fence_ordering(node)?)) {
+                    Ok(Pending::new())
+                } else {
+                    Ok(pending)
+                }
+            }
+            ControlStep::Choice => {
+                let mut after = Pending::new();
+                for child in &control.children {
+                    after.extend(oracle(
+                        program,
+                        governing,
+                        accesses,
+                        *child,
+                        ra,
+                        pending.clone(),
+                        found,
+                    )?);
+                }
+                if control.children.is_empty() {
+                    after = pending;
+                }
+                Ok(after)
+            }
+            ControlStep::Repeat => {
+                let looped = program.repeat(node)?;
+                let mut exits = pending.clone();
+                let mut entry = pending;
+                let passes = looped.max.map_or(2, |max| max.min(2));
+                for _ in 0..passes {
+                    entry = oracle(program, governing, accesses, looped.body, ra, entry, found)?;
+                    exits.extend(entry.iter().cloned());
+                }
+                if let Some(exhausted) = looped.exhausted {
+                    exits.extend(oracle(
+                        program, governing, accesses, exhausted, ra, entry, found,
+                    )?);
+                }
+                Ok(exits)
+            }
+            ControlStep::Await => {
+                let awaited = program.awaited(node)?;
+                let matched = oracle(
+                    program,
+                    governing,
+                    accesses,
+                    awaited.event,
+                    ra,
+                    pending.clone(),
+                    found,
+                )?;
+                let mut after = oracle(
+                    program,
+                    governing,
+                    accesses,
+                    awaited.then,
+                    ra,
+                    matched,
+                    found,
+                )?;
+                after.extend(oracle(
+                    program,
+                    governing,
+                    accesses,
+                    awaited.timeout,
+                    ra,
+                    pending,
+                    found,
+                )?);
+                Ok(after)
+            }
+            _ => {
+                let mut pending = pending;
+                for child in &control.children {
+                    pending = oracle(program, governing, accesses, *child, ra, pending, found)?;
+                }
+                Ok(pending)
+            }
+        }
+    }
+
+    /// A `run` tree under construction, with the weak accesses and memory
+    /// models its walk reads.
+    #[derive(Default)]
+    struct Tree {
+        controls: BTreeMap<ProtocolNodeId, Control>,
+        loops: BTreeMap<ProtocolNodeId, Loop<'static>>,
+        awaits: BTreeMap<ProtocolNodeId, Await>,
+        fences: BTreeMap<ProtocolNodeId, AccessOrdering>,
+        governing: BTreeMap<ProtocolNodeId, MemoryModelName>,
+        accesses: WeakAccesses,
+        next: usize,
+    }
+
+    impl Tree {
+        fn id(&mut self) -> ProtocolNodeId {
+            self.next += 1;
+            ProtocolNodeId(self.next)
+        }
+
+        fn control(&mut self, step: ControlStep, children: Vec<ProtocolNodeId>) -> ProtocolNodeId {
+            let id = self.id();
+            self.controls.insert(
+                id,
+                Control {
+                    step,
+                    name: String::new(),
+                    text: String::new(),
+                    parent: None,
+                    children,
+                },
+            );
+            id
+        }
+
+        fn repeat(
+            &mut self,
+            body: ProtocolNodeId,
+            exhausted: Option<ProtocolNodeId>,
+            max: Option<u64>,
+        ) -> ProtocolNodeId {
+            let id = self.control(ControlStep::Repeat, Vec::new());
+            self.loops.insert(
+                id,
+                Loop {
+                    body,
+                    exhausted,
+                    max,
+                    post_test: false,
+                    guard: LoopGuard::Package,
+                    proof: None,
+                },
+            );
+            id
+        }
+
+        fn awaiting(
+            &mut self,
+            event: ProtocolNodeId,
+            then: ProtocolNodeId,
+            timeout: ProtocolNodeId,
+        ) -> ProtocolNodeId {
+            let id = self.control(ControlStep::Await, Vec::new());
+            self.awaits.insert(
+                id,
+                Await {
+                    event,
+                    then,
+                    timeout,
+                },
+            );
+            id
+        }
+
+        fn fence(&mut self, ordering: Option<AccessOrdering>) -> ProtocolNodeId {
+            let id = self.control(ControlStep::Fence, Vec::new());
+            if let Some(ordering) = ordering {
+                self.fences.insert(id, ordering);
+            }
+            id
+        }
+
+        /// An attempt whose instances are `(class, location)` accesses.
+        fn attempt(
+            &mut self,
+            ordering: Option<AccessOrdering>,
+            instances: &[(AccessClass, Option<usize>)],
+        ) -> ProtocolNodeId {
+            let id = self.control(ControlStep::Attempt, Vec::new());
+            let instances = instances
+                .iter()
+                .enumerate()
+                .map(|(at, (class, location))| AttemptInstance {
+                    transition: ModelTransition::new(
+                        format!("\"op{}x{at}\"", id.0),
+                        None,
+                        Vec::new(),
+                        quire_canonical::Limits::new(4096),
+                    )
+                    .expect("a short transition text is valid"),
+                    access: InstanceAccess::Access {
+                        class: *class,
+                        location: location.map(field),
+                    },
+                    local: Vec::new(),
+                })
+                .collect();
+            self.accesses.attempts.insert(
+                id,
+                WeakAttempt {
+                    node: format!("n{}", id.0),
+                    parallel: String::new(),
+                    ordering,
+                    instances,
+                },
+            );
+            id
+        }
+
+        /// The program of the tree rooted at `root`. A `Program` borrows
+        /// what it holds, so each call copies the tree into a new one.
+        fn program(&self, root: ProtocolNodeId) -> Program<'static> {
+            let controls = self
+                .controls
+                .iter()
+                .map(|(id, control)| {
+                    let copy = Control {
+                        step: control.step,
+                        name: String::new(),
+                        text: String::new(),
+                        parent: None,
+                        children: control.children.clone(),
+                    };
+                    (*id, copy)
+                })
+                .collect();
+            let loops = self
+                .loops
+                .iter()
+                .map(|(id, looped)| {
+                    let copy = Loop {
+                        body: looped.body,
+                        exhausted: looped.exhausted,
+                        max: looped.max,
+                        post_test: false,
+                        guard: LoopGuard::Package,
+                        proof: None,
+                    };
+                    (*id, copy)
+                })
+                .collect();
+            let awaits = self
+                .awaits
+                .iter()
+                .map(|(id, awaited)| {
+                    let copy = Await {
+                        event: awaited.event,
+                        then: awaited.then,
+                        timeout: awaited.timeout,
+                    };
+                    (*id, copy)
+                })
+                .collect();
+            run_tree::program(root, controls, loops, awaits, self.fences.clone())
+        }
+
+        /// The shapes the walk finds from `root`.
+        fn walked(
+            &self,
+            root: ProtocolNodeId,
+        ) -> Result<BTreeSet<LoadBufferingShape>, ProtocolRefusal> {
+            load_buffering_shapes(&self.program(root), &self.governing, &self.accesses)
+        }
+
+        /// The shapes the recursive oracle finds from `root`.
+        fn recursive(
+            &self,
+            root: ProtocolNodeId,
+        ) -> Result<BTreeSet<LoadBufferingShape>, ProtocolRefusal> {
+            let mut found = BTreeSet::new();
+            oracle(
+                &self.program(root),
+                &self.governing,
+                &self.accesses,
+                root,
+                false,
+                Pending::new(),
+                &mut found,
+            )
+            .map(|_| found)
+        }
+    }
+
+    fn field(location: usize) -> Location {
+        Location::AnyField {
+            field: DeclarationKey {
+                package: "test".to_owned(),
+                node: format!("f{location}"),
+            },
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            usize::try_from(self.0 % u64::try_from(bound).expect("bound fits")).expect("fits")
+        }
+    }
+
+    /// A random control of at most `depth` levels and about `budget` nodes;
+    /// one in about two hundred references is broken (a missing control,
+    /// ordering, loop or await), so the walk's refusals are exercised too.
+    fn random(rng: &mut Rng, tree: &mut Tree, depth: usize, budget: &mut usize) -> ProtocolNodeId {
+        if rng.below(200) == 0 {
+            return ProtocolNodeId(usize::MAX - rng.below(4));
+        }
+        let leaf = depth == 0 || *budget == 0;
+        *budget = budget.saturating_sub(1);
+        let choice = if leaf { rng.below(2) } else { rng.below(8) };
+        let children = |rng: &mut Rng, tree: &mut Tree, budget: &mut usize, most: usize| {
+            let count = rng.below(most + 1);
+            (0..count)
+                .map(|_| random(rng, tree, depth - 1, budget))
+                .collect::<Vec<_>>()
+        };
+        match choice {
+            0 => {
+                let ordering = [
+                    None,
+                    Some(AccessOrdering::Relaxed),
+                    Some(AccessOrdering::Acquire),
+                ][rng.below(3)];
+                let classes = [
+                    AccessClass::Load,
+                    AccessClass::Store,
+                    AccessClass::Rmw,
+                    AccessClass::Local,
+                ];
+                let instances: Vec<_> = (0..rng.below(3))
+                    .map(|_| {
+                        let location = match rng.below(4) {
+                            0 => None,
+                            location => Some(location),
+                        };
+                        (classes[rng.below(4)], location)
+                    })
+                    .collect();
+                tree.attempt(ordering, &instances)
+            }
+            1 => {
+                let ordering = [
+                    None,
+                    Some(AccessOrdering::Relaxed),
+                    Some(AccessOrdering::Acquire),
+                    Some(AccessOrdering::SeqCst),
+                    Some(AccessOrdering::Release),
+                ][rng.below(5)];
+                let ordering = if ordering.is_none() && rng.below(3) != 0 {
+                    Some(AccessOrdering::Relaxed)
+                } else {
+                    ordering
+                };
+                tree.fence(ordering)
+            }
+            2 | 3 => {
+                let kids = children(rng, tree, budget, 3);
+                tree.control(ControlStep::Sequence, kids)
+            }
+            4 => {
+                let kids = children(rng, tree, budget, 3);
+                let id = tree.control(ControlStep::Parallel, kids);
+                match rng.below(3) {
+                    0 => {}
+                    1 => {
+                        tree.governing.insert(id, MemoryModelName::Sc);
+                    }
+                    _ => {
+                        tree.governing.insert(id, MemoryModelName::Ra);
+                    }
+                }
+                id
+            }
+            5 => {
+                let kids = children(rng, tree, budget, 3);
+                tree.control(ControlStep::Choice, kids)
+            }
+            6 => {
+                let body = random(rng, tree, depth - 1, budget);
+                let exhausted = (rng.below(2) == 0).then(|| random(rng, tree, depth - 1, budget));
+                let max = [None, Some(0), Some(1), Some(2), Some(7)][rng.below(5)];
+                if rng.below(40) == 0 {
+                    // A `repeat` control with no loop record.
+                    return tree.control(ControlStep::Repeat, Vec::new());
+                }
+                tree.repeat(body, exhausted, max)
+            }
+            _ => {
+                let event = random(rng, tree, depth - 1, budget);
+                let then = random(rng, tree, depth - 1, budget);
+                let timeout = random(rng, tree, depth - 1, budget);
+                if rng.below(40) == 0 {
+                    // An `await` control with no await record.
+                    return tree.control(ControlStep::Await, Vec::new());
+                }
+                tree.awaiting(event, then, timeout)
+            }
+        }
+    }
+
+    /// The heap-stack walk finds the same load-buffering shapes, and the same
+    /// refusal, as the recursive walk it replaces, on random `run` trees 1 to
+    /// 40 levels deep of every control kind.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn walk_matches_the_recursive_walk_on_random_run_trees() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let (mut shapes, mut refusals) = (0, 0);
+        for round in 0..4000 {
+            let mut tree = Tree::default();
+            let depth = 1 + round % 40;
+            let mut budget = 60;
+            let inner = random(&mut rng, &mut tree, depth, &mut budget);
+            // Most roots are an `ra` parallel of two branches, the first a
+            // relaxed load, `inner` and stores to two other locations, so a
+            // load left pending through any control of `inner` makes a shape.
+            let root = if rng.below(4) == 0 {
+                inner
+            } else {
+                let store = tree.attempt(
+                    None,
+                    &[(AccessClass::Store, Some(1)), (AccessClass::Store, Some(2))],
+                );
+                let load = tree.attempt(
+                    Some(AccessOrdering::Relaxed),
+                    &[(AccessClass::Load, Some(3))],
+                );
+                let first = tree.control(ControlStep::Sequence, vec![load, inner, store]);
+                let other = random(&mut rng, &mut tree, depth, &mut budget);
+                let root = tree.control(ControlStep::Parallel, vec![first, other]);
+                tree.governing.insert(root, MemoryModelName::Ra);
+                root
+            };
+            let (walked, recursive) = (tree.walked(root), tree.recursive(root));
+            assert_eq!(walked, recursive, "round {round}");
+            match &walked {
+                Ok(found) => shapes += usize::from(!found.is_empty()),
+                Err(_) => refusals += 1,
+            }
+        }
+        assert!(shapes > 200, "the generator finds shapes: {shapes}");
+        assert!(
+            refusals > 200,
+            "the generator exercises refusals: {refusals}"
+        );
+    }
+
+    const DEPTH: usize = 100_000;
+
+    fn on_small_stack<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(run)
+            .expect("the thread starts")
+            .join()
+            .expect("no overflow on a 512 KiB stack")
+    }
+
+    /// An `ra` parallel whose one branch is `inner` then a store to location
+    /// 2: the relaxed load of location 1 that `inner` leaves pending forms the
+    /// one shape with it.
+    fn load_then_store(
+        tree: &mut Tree,
+        inner: ProtocolNodeId,
+        load: ProtocolNodeId,
+    ) -> ProtocolNodeId {
+        let store = tree.attempt(None, &[(AccessClass::Store, Some(2))]);
+        let branch = tree.control(ControlStep::Sequence, vec![inner, store]);
+        let root = tree.control(ControlStep::Parallel, vec![branch]);
+        tree.governing.insert(root, MemoryModelName::Ra);
+        let shape = LoadBufferingShape {
+            load: tree.accesses.attempts[&load].instances[0]
+                .transition
+                .clone(),
+            store: tree.accesses.attempts[&store].instances[0]
+                .transition
+                .clone(),
+        };
+        let found = tree.walked(root).expect("the walk completes");
+        assert_eq!(found, BTreeSet::from([shape]));
+        root
+    }
+
+    /// A 100,000-deep nest of `sequence`s, each the first child of the one
+    /// above with an attempt after it, walks on a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn deep_nested_sequences_walk_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut tree = Tree::default();
+            let load = tree.attempt(None, &[(AccessClass::Load, Some(1))]);
+            let mut inner = load;
+            for _ in 0..DEPTH {
+                let local = tree.attempt(None, &[(AccessClass::Local, None)]);
+                inner = tree.control(ControlStep::Sequence, vec![inner, local]);
+            }
+            load_then_store(&mut tree, inner, load);
+        });
+    }
+
+    /// A 100,000-deep nest of `repeat`s, each the one-pass body of the one
+    /// above with an `exhausted` fence, walks on a 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn deep_repeat_bodies_walk_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut tree = Tree::default();
+            let load = tree.attempt(None, &[(AccessClass::Load, Some(1))]);
+            let relaxed = tree.fence(Some(AccessOrdering::Relaxed));
+            let mut inner = load;
+            for _ in 0..DEPTH {
+                inner = tree.repeat(inner, Some(relaxed), Some(1));
+            }
+            load_then_store(&mut tree, inner, load);
+        });
+    }
+
+    /// A 100,000-deep chain of `await`s, each the `then` of the one above,
+    /// walks on a 512 KiB stack; every event, `then` and `timeout` is read.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn deep_await_chain_walks_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut tree = Tree::default();
+            let load = tree.attempt(None, &[(AccessClass::Load, Some(1))]);
+            let event = tree.attempt(None, &[(AccessClass::Local, None)]);
+            let timeout = tree.fence(Some(AccessOrdering::Relaxed));
+            let mut inner = load;
+            for _ in 0..DEPTH {
+                inner = tree.awaiting(event, inner, timeout);
+            }
+            load_then_store(&mut tree, inner, load);
+        });
+    }
+
+    /// A broken reference at the bottom of a 100,000-deep nest of
+    /// `sequence`s, `parallel`s and `choice`s is the walk's refusal, on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn a_deep_broken_reference_is_refused_on_a_small_stack() {
+        on_small_stack(|| {
+            let mut tree = Tree::default();
+            let mut inner = ProtocolNodeId(usize::MAX);
+            let steps = [
+                ControlStep::Sequence,
+                ControlStep::Parallel,
+                ControlStep::Choice,
+            ];
+            for level in 0..DEPTH {
+                inner = tree.control(steps[level % 3], vec![inner]);
+            }
+            assert_eq!(
+                tree.walked(inner),
+                Err(ProtocolRefusal::fault("a-node-is-a-control"))
+            );
+        });
     }
 }

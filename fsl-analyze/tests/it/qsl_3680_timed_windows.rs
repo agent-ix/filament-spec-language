@@ -1,0 +1,518 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! QSL-3680's focused exact `on each` time-window acceptance check.
+
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_analyze::analyze::AnalyzeRecord;
+use fsl_eval::model_subject::ModelSubject;
+use ix_trace_rs::trace;
+use serde_json::Value as Json;
+
+#[path = "timed_world.rs"]
+mod timed_world;
+
+fn ratio(numerator: i64, denominator: i64) -> Rational {
+    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+}
+
+fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed_world::World {
+    let body = format!("{}\n{declarations}", timed_world::DENSE);
+    let document = timed_world::document(&["x"], operations);
+    timed_world::world_over(
+        &document,
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &body,
+        &["c"],
+    )
+}
+
+fn on_each_window_world(claim: &str) -> timed_world::World {
+    on_each_window_world_for(claim)
+}
+
+fn on_each_window_world_for(claim: &str) -> timed_world::World {
+    timed_world_with(
+        &[("send", &["phase"]), ("reply", &["phase"])],
+        &format!(
+            "pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
+             post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
+             delay M::Call::send ~ discrete {{ 2 ms: 1 }};\n\
+             pre Reply using v on M::Call::reply {{ self.phase = 1 }}\n\
+             post Replied using v on M::Call::reply {{ self.phase = 2 }}\n\
+             delay M::Call::reply ~ discrete {{ 10 ms: 1 }};\n\
+             reward cost on M::Call::send = 1;\n\
+             reward cost on M::Call::reply = 3;\n\
+             workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
+             probabilistic Probe using ev on M under Even on each (c: M::Call) when (c.phase = 1)\n\
+                 with alpha 0.4, beta 0.4, indifference 0.05 {{ {claim} }}\n"
+        ),
+    )
+}
+
+fn on_each_multi_instance_world() -> timed_world::World {
+    let body = format!(
+        "{}\n{}",
+        timed_world::DENSE,
+        "pre Send using v on M::Call::send { self.phase = 0 }\n\
+         post Sent using v on M::Call::send { self.phase = 1 }\n\
+         delay M::Call::send ~ discrete { 2 ms: 1 };\n\
+         pre Reply using v on M::Call::reply { self.phase = 1 }\n\
+         post Replied using v on M::Call::reply { self.phase = 2 }\n\
+         delay M::Call::reply ~ discrete { 10 ms: 1 };\n\
+         reward cost on M::Call::send = 1;\n\
+         reward cost on M::Call::reply = 3;\n\
+         workload Even on M { weight Call::send = 1; weight Call::reply = 1; }\n\
+         probabilistic Probe using ev on M under Even on each (c: M::Call) when (c.phase = 1)\n\
+             with alpha 0.4, beta 0.4, indifference 0.05 { mean of (fraction holds(c.late = true) over [0, 5 ms] weighted by cost) <= 0.9 }"
+    );
+    let document =
+        timed_world::scoped_document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]);
+    let mut world = timed_world::world_over(
+        &document,
+        "profile ev = \"filament.temporal.timed/v1\";\n",
+        &body,
+        &["c", "d"],
+    );
+    let snapshot = world
+        .snapshots
+        .values_mut()
+        .next()
+        .expect("initial snapshot");
+    let mut value: Json = serde_json::from_slice(snapshot).expect("snapshot JSON");
+    let objects = value["populations"][0]["objects"]
+        .as_array_mut()
+        .expect("population objects");
+    let c = objects
+        .iter_mut()
+        .find(|object| object["key"] == "c")
+        .unwrap();
+    c["fields"]["late"] = serde_json::json!({"boolean": false});
+    let d = objects
+        .iter_mut()
+        .find(|object| object["key"] == "d")
+        .unwrap();
+    d["fields"]["phase"] = serde_json::json!({"integer": "1"});
+    d["fields"]["late"] = serde_json::json!({"boolean": true});
+    *snapshot = value.to_string().into_bytes();
+    world
+}
+
+fn on_each_fork_window_world() -> timed_world::World {
+    timed_world_with(
+        &[("activate", &["phase"]), ("skip", &["phase"]), ("reply", &["phase"])],
+        "pre Activate using v on M::Call::activate { self.phase = 0 }\n\
+         post Activated using v on M::Call::activate { self.phase = 1 }\n\
+         delay M::Call::activate ~ discrete { 1 ms: 1 };\n\
+         pre Skip using v on M::Call::skip { self.phase = 0 }\n\
+         post Skipped using v on M::Call::skip { self.phase = 2 }\n\
+         delay M::Call::skip ~ discrete { 1 ms: 1 };\n\
+         pre Reply using v on M::Call::reply { self.phase = 1 }\n\
+         post Replied using v on M::Call::reply { self.phase = 2 }\n\
+         delay M::Call::reply ~ discrete { 1 ms: 1 };\n\
+         workload Even on M { weight Call::activate = 1; weight Call::skip = 1; weight Call::reply = 1; }\n\
+         probabilistic Probe using ev on M under Even on each (c: M::Call) when (c.phase = 1)\n\
+             with alpha 0.4, beta 0.4, indifference 0.05 { probability >= 0.75 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1] }\n",
+    )
+}
+
+fn settle(world: &timed_world::World) -> AnalyzeRecord {
+    let request = fsl_analyze::exact_probabilistic::ProductRequest {
+        subject: ModelSubject {
+            simulation: world.request(),
+            proof_bounds: Vec::new(),
+        },
+        claim: world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Probe")
+            .expect("the claim checks"),
+        limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+    };
+    let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
+    fsl_analyze::analyze::analyze_items(
+        &engines,
+        vec![fsl_analyze::analyze::exact_probabilistic_item(
+            fsl_foundation::RequestIndex::new(0),
+            request,
+        )],
+        &Cancel::new(),
+        fsl_replay::CertificationPolicy::AdmitAny,
+    )
+    .remove(0)
+}
+
+fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
+    let witness = record.probabilistic_counterexample.as_ref()?;
+    let evidence = witness.evidence();
+    let envelope: Json = serde_json::from_slice(evidence.subsystem.as_ref()?.as_bytes()).ok()?;
+    let initial = URL_SAFE_NO_PAD.encode(evidence.initial_key.as_bytes());
+    let root = envelope["roots"]
+        .as_array()?
+        .iter()
+        .find(|root| root["initial"] == initial)?;
+    let row = &root["reset"]["value"];
+    let integer = |name: &str| -> Option<Integer> {
+        Some(Integer::from(row[name].as_str()?.parse::<i64>().ok()?))
+    };
+    Rational::new(integer("numerator")?, integer("denominator")?).ok()
+}
+
+fn settled_record(record: &AnalyzeRecord, context: &str) -> (String, Option<Rational>) {
+    let Some(terminal) = record.terminal() else {
+        panic!("{context}: expected a terminal result for this exact route: {record:#?}");
+    };
+    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
+        .expect("the outcome serializes");
+    let word = outcome["result"]
+        .as_str()
+        .expect("a result word")
+        .to_owned();
+    if word != "proved" && word != "refuted" {
+        panic!("{context}: unexpected exact result {word}: {record:#?}");
+    }
+    let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
+        Some(evidence.value.clone())
+    } else if let Some(value) = subsystem_value(record) {
+        Some(value)
+    } else {
+        record
+            .probabilistic_counterexample
+            .as_ref()
+            .map(|witness| ratio(1, 1).sub(witness.mass().expect("a witness mass")))
+    };
+    (word, value)
+}
+
+fn exact_settled(world: &timed_world::World, context: &str) -> (String, Option<Rational>) {
+    settled_record(&settle(world), context)
+}
+
+fn proved(value: Rational) -> (String, Option<Rational>) {
+    ("proved".to_owned(), Some(value))
+}
+
+fn refuted(value: Rational) -> (String, Option<Rational>) {
+    ("refuted".to_owned(), Some(value))
+}
+
+/// FR-204-AC-57: one shared workload free-delay action before
+/// two activation roots has conditional extrema 0 and 1. The waiting loop and
+/// reset action are improper; both extrema select a proper activation edge.
+#[trace("FR-204-AC-57")]
+#[test]
+fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
+    use filament_exact::{
+        EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
+        UniverseId,
+    };
+    use fsl_analyze::exact_probabilistic::{
+        build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ProbEdge,
+        ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedObjective,
+    };
+    use fsl_eval::simulation::model::ScheduledIdentity;
+
+    let key = |model| ProbKey {
+        binding: None,
+        activation_binding: None,
+        model: vec![model],
+        monitor: None,
+        accumulator: None,
+        pending: None,
+        certificate_state: None,
+    };
+    let mut prefix = ProbProduct {
+        states: vec![key(0), key(1), key(2), key(3)],
+        kind: ProductKind::Mdp,
+        edges: Vec::new(),
+        initial: Vec::new(),
+        decided: Vec::new(),
+        labels: vec![Vec::new(); 4],
+        fairness_operations: Vec::new(),
+        fairness: Vec::new(),
+    };
+    let ids = prefix.ids().collect::<Vec<_>>();
+    assert_eq!(ids.len(), 4);
+    let initial = ids[0];
+    let row = ids[1];
+    let zero_root = ids[2];
+    let one_root = ids[3];
+    prefix.initial = vec![(0, None, initial)];
+    let identity = ScheduledIdentity {
+        operation: "fixture::choose".to_owned(),
+        receiver: ObjectReference::new(
+            UniverseId::new(
+                NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 0)
+                    .expect("universe key"),
+            ),
+            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Call")),
+            ObjectId::new("c").expect("object key"),
+        ),
+        arguments: Vec::new(),
+    };
+    let edge = |from, choice, to| ProbEdge {
+        from,
+        choice,
+        action: None,
+        draw: None,
+        to,
+        probability: ratio(1, 1),
+        elapsed: ratio(0, 1),
+        rewards: Vec::new(),
+    };
+    prefix.edges = vec![
+        edge(initial, ProductAction::UnitDelay, initial),
+        edge(initial, ProductAction::FreeDelays(Vec::new()), row),
+        edge(
+            row,
+            ProductAction::FreeDelays(vec![FreeDelayRow {
+                given: Vec::new(),
+                free: vec![(identity.clone(), fsl_replay::FreeDelay::Tick(0))],
+            }]),
+            zero_root,
+        ),
+        edge(
+            row,
+            ProductAction::FreeDelays(vec![FreeDelayRow {
+                given: Vec::new(),
+                free: vec![(identity, fsl_replay::FreeDelay::Tick(1))],
+            }]),
+            one_root,
+        ),
+        edge(zero_root, ProductAction::TerminalStutter, zero_root),
+        edge(one_root, ProductAction::TerminalStutter, one_root),
+    ];
+    let (reset, terminal) = build_reset_process_for_test(
+        &prefix,
+        &[(zero_root, ratio(0, 1)), (one_root, ratio(1, 1))],
+    )
+    .expect("reset construction succeeds")
+    .expect("activation is reachable");
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    for (objective, expected, choice) in [
+        (UnboundedObjective::Min, ratio(0, 1), 1),
+        (UnboundedObjective::Max, ratio(1, 1), 2),
+    ] {
+        let (values, policy) =
+            decide_reset_process_for_test(&reset, &terminal, objective, &limits, &Cancel::new())
+                .expect("the reset process has a proper exact optimum");
+        assert_eq!(values[initial.index()], expected);
+        assert_eq!(policy[initial.index()], Some(1));
+        assert_eq!(policy[row.index()], Some(choice - 1));
+        assert!(matches!(
+            &reset.outgoing(row)[choice - 1].choice,
+            ProductAction::FreeDelays(_)
+        ));
+    }
+}
+
+#[trace("TC-709", "FR-204-AC-57", "FR-875-AC-11")]
+#[test]
+fn exact_on_each_windows_reset_and_condition_on_activation() {
+    for (claim, expected) in [
+        (
+            "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by cost) <= 0.25",
+            refuted(ratio(1, 1)),
+        ),
+        (
+            "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]",
+            proved(ratio(1, 1)),
+        ),
+        (
+            "probability >= 0.5 [accumulate cost from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 3]",
+            proved(ratio(1, 1)),
+        ),
+    ] {
+        assert_eq!(
+            exact_settled(&on_each_window_world(claim), claim),
+            expected,
+            "{claim}"
+        );
+    }
+    assert_eq!(
+        exact_settled(&on_each_fork_window_world(), "Fork"),
+        proved(ratio(1, 1)),
+        "the non-activating half is excluded from the conditional value"
+    );
+}
+
+#[trace("TC-709", "FR-204-AC-57")]
+#[test]
+fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
+    let record = settle(&on_each_multi_instance_world());
+    let terminal = record
+        .terminal()
+        .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
+    let outcome = serde_json::to_value(fsl_replay::OutcomeItem::from_terminal(terminal))
+        .expect("the outcome serializes");
+    assert_eq!(outcome["result"], "refuted", "{record:#?}");
+    let document = record
+        .probabilistic_counterexample
+        .as_ref()
+        .and_then(|witness| witness.evidence().subsystem.as_ref())
+        .expect("the refutation carries the full exact certificate");
+    let document = document.as_bytes();
+    let envelope: Json = serde_json::from_slice(document).expect("certificate JSON");
+    let roots = envelope["roots"].as_array().expect("instance roots");
+    assert_eq!(roots.len(), 2, "{envelope:#}");
+    let mut values = Vec::new();
+    let mut value_positions = Vec::new();
+    let mut instances = Vec::new();
+    for root in roots {
+        instances.push(root["instance"].clone());
+        let activations = root["activations"].as_array().expect("activation roots");
+        assert_eq!(activations.len(), 1, "{root:#}");
+        let activated_at_initial = activations[0]["key"] == root["initial"];
+        let row = &root["reset"]["value"];
+        let numerator = Integer::from(row["numerator"].as_str().unwrap().parse::<i64>().unwrap());
+        let denominator =
+            Integer::from(row["denominator"].as_str().unwrap().parse::<i64>().unwrap());
+        let value = Rational::new(numerator, denominator).expect("nonzero denominator");
+        values.push(value.clone());
+        value_positions.push((value, activated_at_initial));
+    }
+    instances.sort_by_key(|instance| instance.to_string());
+    instances.dedup();
+    assert_eq!(instances.len(), 2, "{envelope:#}");
+    values.sort();
+    assert_eq!(values, vec![ratio(0, 1), ratio(1, 1)], "{envelope:#}");
+    value_positions.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(
+        value_positions,
+        vec![(ratio(0, 1), false), (ratio(1, 1), true)],
+        "one instance activates after the initial position and the other at it: {envelope:#}"
+    );
+}
+
+const WINDOW_CLAIM: &str =
+    "probability >= 0.5 [steps from holds(c.phase = 1) until holds(c.phase = 2) within 10 ms <= 1]";
+
+fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
+    fsl_replay::ProbabilityDocumentLimits {
+        bytes: 1 << 20,
+        storage_bytes: 1 << 22,
+        states: 4096,
+        edges: 65_536,
+        scalar_bits: 1 << 20,
+        accounting: timed_world::METER,
+    }
+}
+
+/// The separate checker's verdict on `bytes` as the claim `Probe` of `world`.
+fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(), String> {
+    let claims = world.package.graph().probabilistic_model().claims();
+    let identity = fsl_analyze::analyze::claim_identity(
+        world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Probe")
+            .expect("the claim checks"),
+    )
+    .expect("identity");
+    match world
+        .checker()
+        .check_document(claims, &identity, bytes, window_limits(), &Cancel::new())
+    {
+        Ok(
+            fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)
+            | fsl_replay::ExactProbabilityCertificateCheck::AcceptedVacuous(_),
+        ) => Ok(()),
+        other => Err(format!("{other:?}")),
+    }
+}
+
+fn honest_window_document(world: &timed_world::World) -> Json {
+    let record = settle(world);
+    let terminal = record.terminal().expect("a terminal result");
+    let bytes = terminal
+        .exact_certificate_document()
+        .expect("a retained document");
+    serde_json::from_slice(bytes).expect("canonical document JSON")
+}
+
+/// FR-204-AC-57, FR-1051-AC-11, FR-1051-AC-13 (R-63): every single mutation of
+/// the accepted on-each window envelope is rejected by the separate checker.
+#[trace("FR-204-AC-57", "FR-1051-AC-11", "FR-1051-AC-13")]
+#[test]
+fn on_each_timed_window_document_rejects_each_single_mutation() {
+    let world = on_each_window_world(WINDOW_CLAIM);
+    let document = honest_window_document(&world);
+    assert_eq!(
+        document["objective"]["profile"],
+        "filament.probability-objective/on-each-timed-window/v1"
+    );
+    // The reset ranking is an existence witness of descent toward the
+    // target: raising one rank keeps every row's own descent and survives where
+    // no predecessor sits exactly one rank above it. Each such survivor is
+    // listed with that reason; any other survivor fails the test.
+    let mut allowed = Vec::new();
+    let result = loop {
+        let outcome = fsl_certificate_mutation::check_document(
+            fsl_certificate_mutation::Fixture {
+                route: "R-63 on-each-timed-window/v1",
+                name: "on-each-window-steps",
+                document: document.clone(),
+                allowed_to_survive: allowed.clone(),
+            },
+            |bytes| match check_window_document(&world, bytes) {
+                Ok(()) => fsl_certificate_mutation::Verdict::Accepted,
+                Err(_) => fsl_certificate_mutation::Verdict::Rejected,
+            },
+        );
+        match outcome {
+            Ok(count) => break count,
+            Err(fsl_certificate_mutation::HarnessError::UnexpectedSurvivor {
+                member,
+                mutation: fsl_certificate_mutation::MutationKind::RankPlus,
+                ..
+            }) if member.contains("/reset/ranking/") && member.ends_with("/rank") => {
+                allowed.push(fsl_certificate_mutation::AllowedMutation {
+                    id: fsl_certificate_mutation::MutationId {
+                        member,
+                        kind: fsl_certificate_mutation::MutationKind::RankPlus,
+                    },
+                    reason: "A higher rank still descends to the target and no predecessor needs the old rank, so the reset process remains a valid proof of descent.".into(),
+                });
+            }
+            Err(error) => panic!("every unlisted mutation is rejected: {error:?}"),
+        }
+    };
+    assert!(result > 0, "the fixture has generated single mutations");
+    let registered = fsl_certificate_mutation::registered_routes();
+    fsl_certificate_mutation::require_routes(&["R-63"], registered.iter().map(String::as_str))
+        .expect("R-63 is registered by its Routes-table id");
+}
+
+/// FR-204-AC-57, FND-001: an activation document whose route is forged to the
+/// region route is refused although the envelope is otherwise honest: the
+/// checker decides the route itself.
+#[trace("FR-204-AC-57")]
+#[test]
+fn on_each_timed_window_checker_refuses_a_forged_route() {
+    let world = on_each_window_world(WINDOW_CLAIM);
+    let honest = honest_window_document(&world);
+    check_window_document(&world, &serde_json::to_vec(&honest).unwrap())
+        .expect("the honest document is accepted");
+    let mut forged = honest.clone();
+    let mut changed = 0;
+    for root in forged["roots"].as_array_mut().expect("roots") {
+        for activation in root["activations"].as_array_mut().expect("activations") {
+            let inner = URL_SAFE_NO_PAD
+                .decode(activation["document"].as_str().expect("document"))
+                .expect("base64");
+            let mut inner: Json = serde_json::from_slice(&inner).expect("inner JSON");
+            assert_eq!(inner["objective"]["timed"]["route"], "digital");
+            inner["objective"]["timed"]["route"] = "region".into();
+            activation["document"] = URL_SAFE_NO_PAD
+                .encode(serde_json::to_vec(&inner).unwrap())
+                .into();
+            changed += 1;
+        }
+    }
+    assert!(changed > 0, "the fixture has activations");
+    let error = check_window_document(&world, &serde_json::to_vec(&forged).unwrap())
+        .expect_err("a forged route is refused");
+    assert!(error.contains("ObjectiveMismatch"), "{error}");
+}

@@ -321,7 +321,11 @@ impl Handoff {
 
 /// The class of every state `system` reaches, breadth first.
 fn classes(system: &ModelSystem<'_>) -> Vec<(Vec<u8>, TerminalClass)> {
-    let mut queue: std::collections::VecDeque<_> = system.initial().into_iter().collect();
+    let mut queue: std::collections::VecDeque<_> = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .collect();
     let mut seen: Vec<Vec<u8>> = Vec::new();
     let mut classes = Vec::new();
     while let Some(state) = queue.pop_front() {
@@ -384,6 +388,8 @@ fn package_state_graph_value(
     );
     let package_run = check_state_graph(
         StateGraphRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             subject: ModelSubject {
                 simulation: world.simulation(input.input()),
                 proof_bounds: Vec::new(),
@@ -470,6 +476,8 @@ fn source_state_graph_run(
         .find(|claim| claim.name() == claim_name)
         .expect("source claim is checked");
     let request = StateGraphRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
         subject: ModelSubject {
             simulation: world.simulation(ModelCheckInput::source(&world.package)),
             proof_bounds: Vec::new(),
@@ -511,7 +519,11 @@ fn assert_terminal_node_is_the_only_open_successor(
     assert_eq!(*cause, fsl_replay::OpenCause::UndecidedSuccessor);
     assert_eq!(run.graph.nodes[open_node.index()].depth, 1);
     assert_eq!(
-        run.graph.nodes[open_node.index()].key.as_bytes(),
+        run.graph.nodes[open_node.index()]
+            .key
+            .as_ref()
+            .expect("exact mode retains full state keys")
+            .as_bytes(),
         unknown_terminal[0].0.as_slice(),
         "the open node is the terminal state whose predicate refuses"
     );
@@ -1168,7 +1180,12 @@ fn one_identity_refused_terminal_is_inconclusive_and_names_done() {
     let package_system =
         ModelSystem::new(world.simulation(input.input())).expect("the package admits");
     let classify = |system: &ModelSystem<'_>| {
-        let state = system.initial().into_iter().next().expect("initial state");
+        let state = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
+            .into_iter()
+            .next()
+            .expect("initial state");
         let expansion = system.successors(&state).expect("expands");
         system
             .terminal_class(&state, !expansion.successors.is_empty())
@@ -1609,6 +1626,8 @@ fn an_uncovered_identitys_invariant_is_refused_and_its_snapshot_admitted() {
         .expect("the invariant is checked");
     let outcome = check_model(
         ModelCheckRequest {
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
             subject: ModelSubject {
@@ -1671,6 +1690,7 @@ fn settled_items(world: &Two, items: Option<serde_json::Value>) -> Vec<serde_jso
             engines: &engines,
             limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
             certification: Default::default(),
+            invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
         &Cancel::new(),
@@ -1741,7 +1761,7 @@ fn another_identitys_terminal_any_does_not_opt_the_read_identity_out() {
 /// FSpec FR-368-AC-22: a subject that reads both identities has no anchor for
 /// a derived item, so the item the request names settles `unsupported` and
 /// FR-620's default items write no derived deadlock item.
-#[trace("TC-431", "FR-368-AC-22")]
+#[trace("FSpec-FR-368-AC-22")]
 #[test]
 fn a_subject_reading_both_identities_has_no_derived_item() {
     let world = two_models("");

@@ -313,6 +313,7 @@ pub mod fairness;
 pub mod hyper;
 pub mod model_subject;
 pub mod probabilistic;
+pub mod semantic_incomplete;
 pub mod simulation;
 pub mod smt;
 pub mod temporal;
@@ -323,5 +324,18 @@ pub(crate) mod test_ids;
 
 #[cfg(test)]
 pub(crate) mod test_clock_reference;
+
+#[cfg(test)]
+#[path = "../../tests/support/native_clock.rs"]
+pub(crate) mod test_native_clock;
+
+#[cfg(test)]
+pub(crate) mod test_native_clock_model;
+
+#[cfg(test)]
+#[cfg(not(feature = "allocation-counter-tests"))]
+#[global_allocator]
+static TEST_ALLOCATOR: fsv_failing_allocator::FailingAllocator =
+    fsv_failing_allocator::FailingAllocator;
 
 mod policy_budget;

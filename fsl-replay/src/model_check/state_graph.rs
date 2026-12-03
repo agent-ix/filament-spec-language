@@ -9,7 +9,6 @@ use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
-use crate::witness::FamilyPayload;
 use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::SampleProvenance;
@@ -21,7 +20,7 @@ use fsl_package::ObligationIdentity;
 use fsl_route::deadlock::ItemObligation;
 use fsl_semantics::check::PredicateRole;
 use fsl_semantics::check::StateGraphForm;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::certificate::state_graph::StateGraphCertificate;
 use crate::model_check::counterexample::ModelStep;
@@ -114,27 +113,43 @@ pub enum WitnessSource {
 
 /// FSpec FR-393's witness source on the wire: numeric provenance values are
 /// decimal strings, never JSON numbers.
-#[derive(Serialize)]
-#[serde(tag = "type", rename_all = "kebab-case")]
-enum WitnessSourceWire {
-    Sampled { seed: String, trace_index: String },
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum WitnessSourceWire {
+    /// A seeded walk.
+    Sampled {
+        /// The run's seed.
+        seed: String,
+        /// The walk's index in the run.
+        trace_index: String,
+    },
+    /// A path over the explored graph.
     Explored,
-    Unrolled { depth: String },
+    /// An unrolled witness.
+    Unrolled {
+        /// The depth that produced the path.
+        depth: String,
+    },
+}
+
+impl From<&WitnessSource> for WitnessSourceWire {
+    fn from(source: &WitnessSource) -> Self {
+        match source {
+            WitnessSource::Sampled(provenance) => Self::Sampled {
+                seed: provenance.seed.to_string(),
+                trace_index: provenance.trace.to_string(),
+            },
+            WitnessSource::Explored => Self::Explored,
+            WitnessSource::Unrolled { depth } => Self::Unrolled {
+                depth: depth.to_string(),
+            },
+        }
+    }
 }
 
 impl Serialize for WitnessSource {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        match self {
-            Self::Sampled(provenance) => WitnessSourceWire::Sampled {
-                seed: provenance.seed.to_string(),
-                trace_index: provenance.trace.to_string(),
-            },
-            Self::Explored => WitnessSourceWire::Explored,
-            Self::Unrolled { depth } => WitnessSourceWire::Unrolled {
-                depth: depth.to_string(),
-            },
-        }
-        .serialize(serializer)
+        WitnessSourceWire::from(self).serialize(serializer)
     }
 }
 
@@ -167,13 +182,15 @@ pub enum TrapClosure {
     Product,
 }
 
-/// FR-170's typed state-graph evidence carried by a witness envelope.
+/// FR-170's typed state-graph evidence. `S` is how each witness path was
+/// found: [`WitnessSource`] as an engine knows it, or [`WitnessSourceWire`]
+/// as an FSpec FR-393 document records it. Replay reads no source.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum GraphEvidence {
+pub enum GraphEvidence<S = WitnessSource> {
     /// One path for each initial state, with the source of each path.
     Witness {
         /// The paths in initial-state order and how each was found.
-        paths: Vec<(WitnessPath, WitnessSource)>,
+        paths: Vec<(WitnessPath, S)>,
         /// The instance: see [`GraphEvidence::over`].
         over: Vec<fsl_eval::model_subject::ModelInstance>,
     },
@@ -208,7 +225,7 @@ pub enum GraphEvidence {
     },
 }
 
-impl GraphEvidence {
+impl<S> GraphEvidence<S> {
     /// The instance the evidence is for: one bound object per object
     /// parameter, in parameter order, and none for a claim without one. A
     /// state-graph claim has at most one `over` parameter; an HP-5 clause may
@@ -220,46 +237,6 @@ impl GraphEvidence {
             | Self::Trap { over, .. }
             | Self::PathPair { over, .. }
             | Self::Undefined { over, .. } => over,
-        }
-    }
-}
-
-impl crate::witness::FamilyPayload for GraphEvidence {
-    fn measured_bytes(&self) -> usize {
-        let path_bytes = |path: &ModelPath| {
-            std::mem::size_of_val(path).saturating_add(
-                path.steps
-                    .len()
-                    .saturating_mul(std::mem::size_of::<ModelStep>()),
-            )
-        };
-        match self {
-            Self::Witness { paths, .. } => {
-                paths
-                    .iter()
-                    .fold(std::mem::size_of_val(self), |total, (path, _)| {
-                        total.saturating_add(match path {
-                            WitnessPath::Path(path) => path_bytes(path),
-                            WitnessPath::Lasso(lasso) => path_bytes(&lasso.path),
-                        })
-                    })
-            }
-            Self::Trap { stem, .. } | Self::Undefined { stem, .. } => {
-                std::mem::size_of_val(self).saturating_add(path_bytes(stem))
-            }
-            Self::PathPair {
-                stem,
-                first,
-                second,
-                ..
-            } => std::mem::size_of_val(self)
-                .saturating_add(path_bytes(stem))
-                .saturating_add(first.len().saturating_mul(std::mem::size_of::<ModelStep>()))
-                .saturating_add(
-                    second
-                        .len()
-                        .saturating_mul(std::mem::size_of::<ModelStep>()),
-                ),
         }
     }
 }
@@ -278,7 +255,7 @@ pub struct GraphEvidenceEnvelope {
     run_limits: ScalarLimits,
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
-    family_payload: GraphEvidence,
+    family_payload: Vec<u8>,
     zone_certificate: Option<Box<crate::ZoneCertificate<ItemObligation<()>>>>,
 }
 
@@ -295,7 +272,7 @@ impl GraphEvidenceEnvelope {
         run_limits: ScalarLimits,
         declared_domains: Vec<DeclaredDomain>,
         backend: BackendId,
-        family_payload: GraphEvidence,
+        family_payload: Vec<u8>,
     ) -> Self {
         Self {
             obligation_identity,
@@ -365,8 +342,9 @@ impl GraphEvidenceEnvelope {
         &self.backend
     }
 
-    /// The typed evidence payload.
-    pub fn family_payload(&self) -> &GraphEvidence {
+    /// The evidence: the RFC 8785 bytes of its FSpec FR-393 `graph-evidence`
+    /// document, which replay reads and checks.
+    pub fn family_payload(&self) -> &[u8] {
         &self.family_payload
     }
 
@@ -385,7 +363,7 @@ impl GraphEvidenceEnvelope {
                     .sum::<usize>(),
             )
             .saturating_add(self.backend.as_str().len())
-            .saturating_add(self.family_payload.measured_bytes())
+            .saturating_add(self.family_payload.len())
             .saturating_add(self.zone_certificate.as_ref().map_or(0, |certificate| {
                 certificate.nodes.len() * std::mem::size_of::<crate::CertNode>()
                     + certificate.edges.len() * std::mem::size_of::<crate::CertEdge>()
@@ -446,6 +424,16 @@ pub struct GraphUndefined {
     pub cause: UndefinedCause,
 }
 
+impl GraphUndefined {
+    /// Whether `found` is this evaluation's cause. FSpec FR-391 writes a cause
+    /// as its catalogued reason only, so two causes agree when their reasons
+    /// do; a family record's `fields` are not on the wire.
+    #[must_use]
+    pub fn has_cause(&self, found: &UndefinedCause) -> bool {
+        crate::outcome::undefined_reason(&self.cause) == crate::outcome::undefined_reason(found)
+    }
+}
+
 /// FR-168's decision for one state-graph item instance, or its item-level
 /// `NoInstance` marker when FR-125 derives no instances.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -502,6 +490,16 @@ pub enum StateGraphOutcome {
         /// Concrete witnesses for a reduced `Possible` proof, one per
         /// initial state. `None` for `AlwaysPossible`.
         witnesses: Option<Vec<GraphWitness>>,
+    },
+    /// The fingerprinted exploration completed without a decisive witness;
+    /// collisions make its clean closure insufficient for a proof.
+    FingerprintComplete {
+        /// The selected fingerprint width, in bits.
+        fingerprint_bits: u8,
+        /// The exact run seed used by HMAC-SHA-256.
+        fingerprint_seed: [u8; 32],
+        /// Every canonical-key input occurrence, including repeats.
+        fingerprint_key_inputs: u64,
     },
     /// A selected reduction's preservation table rejects this form before
     /// expansion (FR-169, ADR-021 RV-2).

@@ -19,10 +19,9 @@ use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::model_check::ModelCheckRefusal;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    settle_model_check, CertificateRequest, DisagreementCause, IncompleteCause, InconclusiveCause,
-    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal,
-    ModelTraceSettlement, ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample,
-    TerminalValue,
+    settle_model_check, DisagreementCause, IncompleteCause, InconclusiveCause, ModelCheckItem,
+    ModelCheckLimits, ModelCheckOutcome, ModelCheckRecord, ModelTraceRefusal, ModelTraceSettlement,
+    ReplayRefusal, ResultLabel, RunStats, TemporalCounterexample, TerminalValue,
 };
 use ix_trace_rs::trace;
 
@@ -372,24 +371,29 @@ pub(crate) fn settle_en1(
     settle_model_check(
         outcome,
         &ModelCheckLimits::default(),
-        &CertificateRequest {
-            temporal_clock_selections: &[],
-            subject: subject(
+        &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            &subject(
                 &fixture.package,
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
                 UNLIMITED,
             ),
-            item: ModelCheckItem::Clause {
+            &[],
+            &ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
                 letters: &letters,
             },
-            smt_encoding: fsl_replay::SmtEncodingLimits::default(),
-        },
+            Some(&fsl_replay::node_occurrence(
+                &fixture.package.graph().temporal_clauses()[0],
+            )),
+            fsl_replay::SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause"),
         &Cancel::new(),
         |payload| replay_with(fixture, payload.clone(), atom),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-131-AC-3: a `Violated` outcome given to the settlement map as EN-1's,

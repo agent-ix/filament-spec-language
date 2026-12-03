@@ -3,11 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_semantic_value::identity_limits::IdentityLimits;
+use ix_trace_rs::implements;
+
 use super::identity::{DeliveryIdentity, MessageOccurrence, ProtocolTransition, ThreadPath};
 use super::memory::MemoryModel;
 use super::{Entry, ProtocolRefusal, ProtocolState, ProtocolSystem};
 use crate::simulation::model::encode::{value_enc, Enc, Typing};
-use crate::simulation::{EncodingRefusal, StateKey, SubjectSystem};
+use crate::simulation::model::ModelKeyExpansionError;
+use crate::simulation::{EncodingRefusal, StateKey, TransitionSystem};
 
 type MessageLabels = BTreeMap<MessageOccurrence, MessageOccurrence>;
 type DeliveryLabels = BTreeMap<(MessageOccurrence, u64), u64>;
@@ -79,13 +83,34 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Refuses if a protocol identity cannot be encoded.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn canonical_state_with_reads(
         &self,
         state: &ProtocolState<M>,
         message_reads: &BTreeSet<String>,
         delivery_reads: &BTreeSet<String>,
     ) -> Result<ProtocolState<M>, EncodingRefusal> {
-        self.canonical_protocol(state, message_reads, delivery_reads)
+        self.canonical_state_with_reads_and_identity(
+            state,
+            message_reads,
+            delivery_reads,
+            super::identity_limits(),
+        )
+    }
+
+    /// Canonicalize delivery labels under the caller's identity allowance.
+    ///
+    /// # Errors
+    /// Preserves canonical byte-limit and allocation refusals.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn canonical_state_with_reads_and_identity(
+        &self,
+        state: &ProtocolState<M>,
+        message_reads: &BTreeSet<String>,
+        delivery_reads: &BTreeSet<String>,
+        identity: IdentityLimits,
+    ) -> Result<ProtocolState<M>, EncodingRefusal> {
+        self.canonical_protocol(state, message_reads, delivery_reads, identity)
             .map(|canonical| canonical.state)
     }
 
@@ -106,21 +131,49 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     ///
     /// # Errors
     /// Refuses if a protocol identity cannot be encoded.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn cycle_key_with_reads(
         &self,
         state: &ProtocolState<M>,
         message_reads: &BTreeSet<String>,
         delivery_reads: &BTreeSet<String>,
     ) -> Result<StateKey, EncodingRefusal> {
-        let canonical = self.canonical_state_with_reads(state, message_reads, delivery_reads)?;
-        self.canonical_state_key(&canonical)
+        self.cycle_key_with_reads_and_identity(
+            state,
+            message_reads,
+            delivery_reads,
+            super::identity_limits(),
+        )
     }
 
+    /// Encode the delivery quotient key under the caller's identity allowance.
+    ///
+    /// # Errors
+    /// Preserves canonical byte-limit and allocation refusals.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn cycle_key_with_reads_and_identity(
+        &self,
+        state: &ProtocolState<M>,
+        message_reads: &BTreeSet<String>,
+        delivery_reads: &BTreeSet<String>,
+        identity: IdentityLimits,
+    ) -> Result<StateKey, EncodingRefusal> {
+        let canonical = self.canonical_state_with_reads_and_identity(
+            state,
+            message_reads,
+            delivery_reads,
+            identity,
+        )?;
+        self.encoded_state_key(&canonical, identity)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn canonical_protocol(
         &self,
         state: &ProtocolState<M>,
         message_reads: &BTreeSet<String>,
         delivery_reads: &BTreeSet<String>,
+        identity: IdentityLimits,
     ) -> Result<CanonicalProtocol<M>, EncodingRefusal> {
         let mut message_reads = message_reads.clone();
         message_reads.extend(delivery_reads.iter().cloned());
@@ -155,7 +208,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             entry.message.path().clone(),
                         ))
                     {
-                        let payload = encode(&value_enc(&entry.payload, self.model.typing()))?;
+                        let payload =
+                            encode(&value_enc(&entry.payload, self.model.typing()), identity)?;
                         let info = queued
                             .entry(entry.message.clone())
                             .or_insert(QueuedMessage {
@@ -227,7 +281,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         concrete_delivery,
                         self.model.typing(),
                     );
-                    entry.bytes = encode(&entry.enc)?;
+                    entry.bytes = encode(&entry.enc, identity)?;
                     entry.message = canonical_message.clone();
                     entry_origins.insert(
                         (canonical_message, concrete_delivery),
@@ -302,7 +356,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if key.fifo.is_none() && !channel.send_ordered && !delivery_read {
                     let mut ordered = queue
                         .drain(..)
-                        .map(|entry| Ok((encode(&without_delivery(&entry))?, entry)))
+                        .map(|entry| Ok((encode(&without_delivery(&entry), identity)?, entry)))
                         .collect::<Result<Vec<_>, EncodingRefusal>>()?;
                     ordered.sort_by(|left, right| left.0.cmp(&right.0));
                     *queue = ordered.into_iter().map(|(_, entry)| entry).collect();
@@ -349,7 +403,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         canonical_delivery,
                         self.model.typing(),
                     );
-                    entry.bytes = encode(&entry.enc)?;
+                    entry.bytes = encode(&entry.enc, identity)?;
                     entries.push((origin.2, entry.enc.clone()));
                     *next = next.checked_add(1).ok_or_else(|| {
                         EncodingRefusal::NoEncoding(
@@ -418,13 +472,30 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             crate::simulation::model::ModelFinding,
         >,
     ) -> Result<(), super::ExpansionStop> {
+        self.canonical_successors_with_identity(expansion, super::identity_limits())
+            .map_err(|_| super::broken())
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn canonical_successors_with_identity(
+        &self,
+        expansion: &mut crate::simulation::Expansion<
+            ProtocolTransition,
+            ProtocolState<M>,
+            crate::simulation::model::ModelFinding,
+        >,
+        identity: IdentityLimits,
+    ) -> Result<(), EncodingRefusal> {
         if let (Some(message_reads), Some(delivery_reads)) =
             (&self.message_reads, &self.delivery_reads)
         {
             for (_, state) in &mut expansion.successors {
-                *state = self
-                    .canonical_state_with_reads(state, message_reads, delivery_reads)
-                    .map_err(|_| super::broken())?;
+                *state = self.canonical_state_with_reads_and_identity(
+                    state,
+                    message_reads,
+                    delivery_reads,
+                    identity,
+                )?;
             }
         }
         Ok(())
@@ -436,6 +507,21 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         transition: &ProtocolTransition,
         target: &ProtocolState<M>,
     ) -> Result<Option<(ProtocolTransition, ProtocolState<M>)>, super::ExpansionStop> {
+        self.concrete_cycle_step_with_identity(source, transition, target, super::identity_limits())
+            .map_err(|error| match error {
+                ModelKeyExpansionError::Expansion(stop) => stop,
+                ModelKeyExpansionError::Key(_) => super::broken(),
+            })
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn concrete_cycle_step_with_identity(
+        &self,
+        source: &ProtocolState<M>,
+        transition: &ProtocolTransition,
+        target: &ProtocolState<M>,
+        identity: IdentityLimits,
+    ) -> Result<Option<(ProtocolTransition, ProtocolState<M>)>, ModelKeyExpansionError> {
         let (Some(message_reads), Some(delivery_reads)) =
             (&self.message_reads, &self.delivery_reads)
         else {
@@ -446,13 +532,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }) {
             return Ok(None);
         }
-        let canonical = self
-            .canonical_protocol(source, message_reads, delivery_reads)
-            .map_err(|_| super::broken())?;
-        let wanted = self
-            .cycle_key_with_reads(target, message_reads, delivery_reads)
-            .map_err(|_| super::broken())?;
-        let expansion = self.expand_bounded(source)?.0;
+        let canonical = self.canonical_protocol(source, message_reads, delivery_reads, identity)?;
+        let wanted = self.cycle_key_with_reads_and_identity(
+            target,
+            message_reads,
+            delivery_reads,
+            identity,
+        )?;
+        let expansion = self.expand_bounded_with_identity(source, identity)?.0;
         for (candidate, state) in expansion.successors {
             let renamed = candidate.relabel_cycle_labels(
                 &canonical.entries,
@@ -468,15 +555,20 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 },
             );
             if renamed == *transition
-                && self
-                    .cycle_key_with_reads(&state, message_reads, delivery_reads)
-                    .map_err(|_| super::broken())?
-                    == wanted
+                && self.cycle_key_with_reads_and_identity(
+                    &state,
+                    message_reads,
+                    delivery_reads,
+                    identity,
+                )? == wanted
             {
                 return Ok(Some((candidate, state)));
             }
         }
-        Err(ProtocolRefusal::fault("a-cycle-edge-has-a-concrete-successor").into())
+        Err(super::ExpansionStop::from(ProtocolRefusal::fault(
+            "a-cycle-edge-has-a-concrete-successor",
+        ))
+        .into())
     }
 }
 
@@ -513,6 +605,7 @@ fn entry_with_labels(
     )
 }
 
-fn encode(value: &Enc) -> Result<Vec<u8>, EncodingRefusal> {
-    crate::simulation::key::canonical_bytes(value, super::identity_limits())
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
+fn encode(value: &Enc, identity: IdentityLimits) -> Result<Vec<u8>, EncodingRefusal> {
+    crate::simulation::key::canonical_bytes(value, identity)
 }

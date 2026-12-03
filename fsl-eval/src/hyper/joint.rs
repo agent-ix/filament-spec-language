@@ -12,6 +12,7 @@ use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 
 use crate::automaton::{Atom, Letter};
 use crate::hyper::product::{ComponentStep, Halt, HyperTransition};
@@ -120,7 +121,26 @@ impl<'r, 's> Joint<'r, 's> {
         if slot.is_none() {
             *slot = Some(halt);
         }
+        if let Some(Halt::Encoding(EncodingRefusal::Allocation { requested })) = slot.as_ref() {
+            return ExpansionStop::allocation(*requested);
+        }
+        if let Some(Halt::Atom(AtomStop::Unobservable(stop))) = slot.as_ref() {
+            if stop.allocation_requested.is_some() {
+                return *stop;
+            }
+        }
+        if let Some(Halt::Atom(AtomStop::Refused(outcome))) = slot.as_ref() {
+            if let Some(stop) = outcome.allocation_stop() {
+                return stop;
+            }
+        }
+        if let Some(Halt::Expansion { stop, .. }) = slot.as_ref() {
+            if stop.allocation_requested.is_some() {
+                return *stop;
+            }
+        }
         ExpansionStop {
+            allocation_requested: None,
             cause: STOPPED,
             limit: None,
         }
@@ -157,6 +177,7 @@ impl<'r, 's> Joint<'r, 's> {
 
     /// The letter of the joint position `components`, read once per tuple of
     /// model states.
+    #[implements("FR-090-AC-27")]
     pub(super) fn reading(&self, components: &[ModelSimState]) -> Result<Reading, ExpansionStop> {
         let state_keys = self.state_keys(components)?;
         if let Some(known) = self.readings.borrow().get(&state_keys) {
@@ -243,6 +264,10 @@ impl<'r, 's> Joint<'r, 's> {
                 Matched::Undefined { conjunct, cause }
             }
             Ok(MatchReading::Fault(fault)) => return Err(self.record(Halt::Fault(fault))),
+            Ok(MatchReading::Refused {
+                outcome: outcome @ crate::simulation::model::ClauseOutcome::Allocation { .. },
+                ..
+            }) => return Err(self.record(Halt::Atom(AtomStop::Refused(outcome)))),
             Ok(MatchReading::Refused { .. }) | Err(_) => Matched::Refused,
         })
     }

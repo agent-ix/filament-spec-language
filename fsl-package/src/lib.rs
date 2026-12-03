@@ -30,6 +30,13 @@ pub use source_enum_catalog::{
 mod reference_catalog;
 #[cfg(feature = "std")]
 pub use reference_catalog::{ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration};
+#[cfg(feature = "std")]
+mod semantic_reference;
+#[cfg(feature = "std")]
+pub use semantic_reference::{
+    consume_semantic_reference, SemanticReferenceError, SemanticReferenceErrorCode,
+    SemanticReferenceSupport,
+};
 
 /// FR-286: the typed refusal pairs produced by package admission and emission.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
@@ -41,7 +48,13 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 #[cfg(feature = "std")]
 mod abstraction_bindings;
 #[cfg(feature = "std")]
+mod analysis_emission;
+#[cfg(feature = "std")]
 mod analysis_view;
+#[cfg(feature = "std")]
+pub use analysis_emission::{
+    AnalysisEmission, EmissionGraph, EmissionIdentity, EmissionIdentityKind,
+};
 #[cfg(feature = "std")]
 mod composition_context;
 #[cfg(feature = "std")]
@@ -75,6 +88,8 @@ pub use model_relation_form::{
     PackageModelRelationForm,
 };
 #[cfg(feature = "std")]
+pub use occurrence_source::{UseSourceCoordinate, UseSourceRefusal};
+#[cfg(feature = "std")]
 mod bare;
 #[cfg(feature = "std")]
 mod clock_authority;
@@ -90,6 +105,8 @@ mod bare_state_graph;
 mod bare_synthesis;
 #[cfg(feature = "std")]
 mod bare_term;
+#[cfg(feature = "std")]
+pub use bare_term::BareUseProjectionRefusal;
 #[cfg(feature = "std")]
 mod bare_terminal;
 #[cfg(feature = "std")]
@@ -114,6 +131,8 @@ mod emit;
 mod equality_file;
 pub mod evaluation_view;
 mod export;
+#[cfg(all(test, feature = "std"))]
+mod heavy_test;
 #[cfg(feature = "std")]
 mod introduced_binders;
 #[cfg(feature = "std")]
@@ -159,7 +178,10 @@ pub use bare::{
     IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
-pub use bare_slot::{BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure};
+pub use bare_slot::{
+    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
+    ProtocolProofKind,
+};
 #[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;
@@ -202,7 +224,8 @@ pub use emit::write_operand_slots;
 #[cfg(feature = "std")]
 pub use emit::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
-    declaration_less_function_id, emit_checked, emit_checked_with_cancel,
+    declaration_less_function_id, emit_checked, emit_checked_for_analysis,
+    emit_checked_for_analysis_with_cancel, emit_checked_with_cancel,
     emit_checked_with_protocol_results,
     emit_checked_with_protocol_results_and_temporal_selections_and_cancel,
     emit_checked_with_temporal_selections, emit_checked_with_temporal_selections_and_cancel,
@@ -228,7 +251,8 @@ pub use evaluation_view::{
 pub use export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
 #[cfg(feature = "std")]
 pub use filament_contract_model::{
-    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm, ValueForm,
+    CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeKind, CheckedTerm,
+    CheckedUseLocationSlot, ValueForm,
 };
 #[cfg(feature = "std")]
 pub use native_row::{NativeRowError, NativeRowErrorCode};
@@ -532,8 +556,9 @@ mod package_admission;
 pub use dependency_artifact::DependencyArtifact;
 #[cfg(feature = "std")]
 pub use package_admission::{
-    admit_checked_package_with_catalog, checked_package_evidence,
-    read_checked_package_with_extensions, PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+    admit_checked_package_with_catalog, admit_checked_package_with_evidence,
+    checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
+    PackageAdmissionReaderFailure, PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
 mod package_admission_test_api {
@@ -541,67 +566,79 @@ mod package_admission_test_api {
     use std::sync::Arc;
 
     use filament_contract_model::NativeJoinBudget;
+    use fsl_semantics::model::intake::PackageInput;
 
     use crate::{CheckedPackageV2, PackageAdmissionRefusal, V2ReadLimits};
-    use filament_contract_model::CheckedPackageEvidence;
+
+    /// A test fixture's package documents, either before or after intake.
+    pub trait PackageDocumentSource {
+        /// Materializes the documents in the admission reader's owned form.
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>>;
+    }
+
+    impl PackageDocumentSource for BTreeMap<String, Vec<u8>> {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.clone()
+        }
+    }
+
+    impl PackageDocumentSource for PackageInput {
+        fn package_documents(&self) -> BTreeMap<String, Vec<u8>> {
+            self.iter()
+                .map(|(identity, bytes)| (identity.clone(), bytes.as_ref().clone()))
+                .collect()
+        }
+    }
 
     /// Admit a fixture package without an extension catalog. Test-only.
-    pub fn admit_checked_package(
+    pub fn admit_checked_package<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         limits: V2ReadLimits,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-        crate::package_admission::admit_checked_package(bytes, documents, limits)
+        crate::package_admission::admit_checked_package(
+            bytes,
+            &documents.package_documents(),
+            limits,
+        )
     }
 
     /// Admit a fixture package with dependency evidence. Test-only.
-    pub fn admit_checked_package_with_dependencies(
+    pub fn admit_checked_package_with_dependencies<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
         limits: V2ReadLimits,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
         crate::package_admission::admit_checked_package_with_dependencies(
             bytes,
-            documents,
+            &documents.package_documents(),
             dependencies,
             limits,
         )
     }
 
     /// Admit a fixture package against evidence and a shared read budget. Test-only.
-    pub fn admit_checked_package_with_budget(
+    pub fn admit_checked_package_with_budget<D: PackageDocumentSource + ?Sized>(
         bytes: &[u8],
-        documents: &BTreeMap<String, Vec<u8>>,
+        documents: &D,
         dependencies: &BTreeMap<String, Arc<CheckedPackageV2>>,
         limits: V2ReadLimits,
         budget: &mut NativeJoinBudget,
     ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
         crate::package_admission::admit_checked_package_with_budget(
             bytes,
-            documents,
+            &documents.package_documents(),
             dependencies,
             limits,
             budget,
-        )
-    }
-
-    /// Admit fixture bytes against supplied evidence and a shared read budget. Test-only.
-    pub fn admit_checked_package_with_evidence(
-        bytes: &[u8],
-        evidence: &CheckedPackageEvidence,
-        limits: V2ReadLimits,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-        crate::package_admission::admit_checked_package_with_evidence(
-            bytes, evidence, limits, budget,
         )
     }
 }
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use package_admission_test_api::{
     admit_checked_package, admit_checked_package_with_budget,
-    admit_checked_package_with_dependencies, admit_checked_package_with_evidence,
+    admit_checked_package_with_dependencies, PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 mod native_join_failure;

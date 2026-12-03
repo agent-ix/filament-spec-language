@@ -42,9 +42,9 @@ use fsl_eval::simulation::{
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
 use fsl_replay::statistical::{
-    ClaimForm, Confidence, MeasureValue, OnEachRead, RecordedReading, SampledWitness,
-    StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal, TestProvenance,
-    TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
+    ClaimForm, Confidence, MeasureHorizon, MeasureValue, OnEachRead, RecordedReading,
+    SampledWitness, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalRefusal,
+    TestProvenance, TimedSampling, WitnessReadStop, WitnessReader, WitnessReading, WitnessValue,
 };
 use fsl_replay::{
     ClaimPredicate, UndefinedEvaluation, UndefinedLocus, UndefinedSite,
@@ -159,7 +159,70 @@ pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, cancel, None)
+    check_statistical_inner(request, cancel, None, None)
+}
+
+/// Backend output keeps the engine's native refusal distinct from a typed
+/// reference conversion refusal made against that engine's actual runtime.
+pub(crate) enum StatisticalOutputRefusal {
+    Statistical(StatisticalRefusal),
+    Reference(fsl_replay::ReferenceOutputError),
+    Wire(fsl_replay::CounterexampleWireError),
+}
+
+#[implements("FR-940-AC-61", "FR-741-AC-1")]
+pub(crate) fn check_statistical_with_references(
+    request: StatisticalRequest<'_>,
+    cancel: &Cancel,
+) -> Result<
+    (
+        StatisticalOutcome,
+        crate::analyze::reference_output::StatisticalOutput,
+    ),
+    StatisticalOutputRefusal,
+> {
+    use crate::analyze::reference_output::StatisticalOutput;
+    use fsl_replay::ReferenceOutputKind;
+    let mut converted = Ok(StatisticalOutput::default());
+    let mut write = |system: &ModelSystem<'_>, outcome: &mut StatisticalOutcome| {
+        let verdict = if let StatisticalOutcome::Completed(verdict) = &*outcome {
+            match fsl_replay::statistical_verdict_wire(verdict) {
+                Ok(wire) => Some(wire),
+                Err(cause) => {
+                    converted = Err(StatisticalOutputRefusal::Wire(cause));
+                    return;
+                }
+            }
+        } else {
+            None
+        };
+        converted = crate::analyze::reference_output::with_system(system, cancel, |scope| {
+            let mut output = StatisticalOutput::default();
+            if let Some(verdict) = &verdict {
+                output.verdict =
+                    Some(scope.retain_output(verdict, ReferenceOutputKind::StatisticalVerdict)?);
+            }
+            if let StatisticalOutcome::Unsupported { cause, .. } = &*outcome {
+                use fsl_replay::statistical::StatisticalUnsupported;
+                output.transition = match cause {
+                    StatisticalUnsupported::NotMarkov(cause) => {
+                        Some(scope.retain_transition(&cause.drawn_transition)?)
+                    }
+                    StatisticalUnsupported::NotStochastic { identity, .. } => {
+                        Some(scope.retain_transition(identity)?)
+                    }
+                    StatisticalUnsupported::TotalAboveDrawRange { .. }
+                    | StatisticalUnsupported::NotStochasticIdleTail { .. } => None,
+                };
+            }
+            Ok(output)
+        })
+        .map(Option::unwrap_or_default)
+        .map_err(StatisticalOutputRefusal::Reference);
+    };
+    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+        .map_err(StatisticalOutputRefusal::Statistical)?;
+    converted.map(|output| (outcome, output))
 }
 
 /// The model-sample event visible to the test-only worker observer.
@@ -208,14 +271,17 @@ where
             },
         )
     });
-    check_statistical_inner(request, cancel, Some(adapter))
+    check_statistical_inner(request, cancel, Some(adapter), None)
 }
+
+type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
 
 #[implements("FR-191-AC-8")]
 fn check_statistical_inner(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
     worker_observer: Option<WorkerSampleObserver>,
+    output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
     let StatisticalRequest {
         subject,
@@ -263,6 +329,9 @@ fn check_statistical_inner(
     let system =
         ModelSystem::new_with_work_scope(subject.simulation.clone(), scope.clone(), cancel)
             .map_err(|failure| match failure {
+                fsl_eval::simulation::model::ProbabilityAdmissionFailure::NativeConstruction(
+                    stop,
+                ) => StatisticalRefusal::NativeConstruction(stop),
                 fsl_eval::simulation::model::ProbabilityAdmissionFailure::Admission(failure) => {
                     StatisticalRefusal::Admission(Box::new(failure))
                 }
@@ -438,6 +507,9 @@ fn check_statistical_inner(
             witness.wire = Some(fsl_replay::sampled_witness_wire(witness, &spelling));
         }
     }
+    if let Some(output) = output {
+        output(&system, &mut outcome);
+    }
     Ok(outcome)
 }
 
@@ -472,7 +544,9 @@ fn open<'s, 'a, 'c>(
         None
     };
     let bindings = bindings(system, claim)?;
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(StatisticalRefusal::NativeConstruction)?;
     let mut tests = Vec::with_capacity(initial.len().saturating_mul(bindings.len()));
     for index in 0..initial.len() {
         let index = u32::try_from(index).map_err(|_| StatisticalRefusal::TooManyTests {
@@ -1245,6 +1319,7 @@ impl From<SampleHalt> for Ended {
 /// invariant, which settles `failed` (FR-192).
 fn broken() -> SampleHalt {
     SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
+        allocation_requested: None,
         cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
         limit: None,
     })
@@ -1280,6 +1355,22 @@ struct Cursor {
 }
 
 impl Shared<'_, '_, '_> {
+    /// The claim's declared finite horizon for a censored measure.
+    #[implements("FSpec-FR-410-AC-7")]
+    pub(super) fn measure_horizon(&self, measure: &Measure<'_>) -> Option<MeasureHorizon> {
+        match &measure.timed_within {
+            Some(value) => self
+                .timed_system
+                .as_ref()
+                .filter(|timed| !timed.is_free_delay())
+                .map(|timed| MeasureHorizon::Time {
+                    value: value.clone(),
+                    unit: timed.source().unit.clone(),
+                }),
+            None => Some(MeasureHorizon::Steps(measure.within)),
+        }
+    }
+
     /// The binding index of `test`, and the test's start.
     fn start(&self, test: &TestSubject) -> Result<(usize, ModelSimState), SampleHalt> {
         let binding = self
@@ -1411,17 +1502,23 @@ fn compares(bound: &CheckedBound, value: &MeasureValue) -> bool {
     match (bound, value) {
         (CheckedBound::AtMost(c), MeasureValue::Value(value)) => value <= c,
         (CheckedBound::AtLeast(c), MeasureValue::Value(value)) => value >= c,
-        (CheckedBound::AtMost(_), MeasureValue::Censored) => false,
-        (CheckedBound::AtLeast(_), MeasureValue::Censored) => true,
+        (CheckedBound::AtMost(_), MeasureValue::Censored { .. }) => false,
+        (CheckedBound::AtLeast(_), MeasureValue::Censored { .. }) => true,
     }
 }
 
 /// The sample a bounded measure's reading counts: its value, censored where
 /// it was activated and never ended, or not activated.
-fn judged(judge: &MeasureJudge, value: Option<MeasureValue>, active: bool) -> Sample {
+#[implements("FSpec-FR-410-AC-7")]
+fn judged(
+    judge: &MeasureJudge,
+    value: Option<MeasureValue>,
+    active: bool,
+    horizon: Option<MeasureHorizon>,
+) -> Sample {
     let value = match (value, judge) {
         (Some(value), _) => value,
-        (None, _) if active => MeasureValue::Censored,
+        (None, _) if active => MeasureValue::Censored { horizon },
         // ADR-024 PF-4, ST-6: a quantile is conditioned on activation.
         (None, MeasureJudge::Quantile(_)) => return Sample::NotActivated,
         // PF-3's probability is over every behaviour, and FR-189 gives the
@@ -1676,10 +1773,15 @@ impl<'c> Shared<'_, '_, 'c> {
                 break;
             }
         }
-        let Reading::Measure { judge, .. } = &self.reading else {
+        let Reading::Measure { measure, judge } = &self.reading else {
             return Err(broken().into());
         };
-        Ok(Read::Sample(judged(judge, value, active)))
+        Ok(Read::Sample(judged(
+            judge,
+            value,
+            active,
+            self.measure_horizon(measure),
+        )))
     }
 
     /// A fraction of the positions `[0, h]` (ADR-024 PF-2): unweighted over
@@ -2051,6 +2153,7 @@ impl ModelWalk<'_, '_, '_> {
                     .ok_or_else(broken)?;
                 let state = timed
                     .initial()
+                    .map_err(|stop| Ended::Halt(SampleHalt::Expansion(stop)))?
                     .into_iter()
                     .nth(usize::try_from(self.test.initial).unwrap_or(usize::MAX))
                     .ok_or_else(broken)?;
@@ -2361,6 +2464,9 @@ impl From<SampleHalt> for WitnessReadStop {
                 SampleStop::TotalAboveDrawRange(TotalAboveDrawRange { total })
             }
             SampleHalt::Expansion(stop) => SampleStop::Expansion(stop),
+            SampleHalt::FamilyIncomplete(cause) => {
+                return Self::FamilyIncomplete(cause);
+            }
             SampleHalt::GeneratorMismatch { supplied } => {
                 SampleStop::GeneratorMismatch { supplied }
             }
@@ -2376,6 +2482,7 @@ impl From<SampleHalt> for WitnessReadStop {
             | SampleHalt::IdleTailUndecided(_)
             | SampleHalt::MaxSampleSteps { .. } => {
                 return Self::Sample(Box::new(SampleStop::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
                     limit: None,
                 })));

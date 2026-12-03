@@ -8,11 +8,17 @@
 
 #![no_main]
 
+use fsl_cst::ParserContext;
+use ix_trace_rs::trace;
 use libfuzzer_sys::fuzz_target;
 
-fuzz_target!(|data: &[u8]| {
+#[trace("FR-356-AC-7")]
+fn deep_input(data: &[u8]) {
+    let parser = ParserContext::new();
     let input = fsl_bench::deep_input::DeepInput::from_bytes(data);
     // Either outcome is a result; reaching here without a panic, abort or
     // overflow is what the target checks.
-    let _outcome = input.compile();
-});
+    let _outcome = input.compile_with_context(&parser);
+}
+
+fuzz_target!(|data: &[u8]| deep_input(data));

@@ -2821,10 +2821,14 @@ impl ModuleWalk {
         child_base: &Path,
     ) -> Result<(WalkModule, Vec<syn::Item>)> {
         let explicit = module.attrs.iter().find_map(path_attribute);
-        // A `#[path]` file and a `mod.rs` own their directory; any other
-        // module file keeps its children in a directory named after it.
+        // A `mod.rs` owns its directory. Any other module file, including a
+        // `#[path]` file, keeps children in a directory named after the module.
         let (file, owns_directory) = match explicit {
-            Some(relative) => (path_base.join(relative), true),
+            Some(relative) => {
+                let file = path_base.join(relative);
+                let owns_directory = file.file_name().is_some_and(|name| name == "mod.rs");
+                (file, owns_directory)
+            }
             None => {
                 let file = child_base.join(format!("{name}.rs"));
                 if file.exists() {
@@ -5805,6 +5809,18 @@ mod tests {
         let cached = walk();
         fs::remove_file(first.path().join("tests/it/words.rs")).expect("remove a module");
         assert!(Arc::ptr_eq(&cached, &walk()), "the root was parsed again");
+    }
+
+    #[test]
+    #[trace("FR-356-AC-10")]
+    fn a_path_module_file_uses_its_named_directory_for_nested_modules() {
+        let root = root_walk(workspace_root(), "fsl-conformance/tests/it/main.rs")
+            .expect("the conformance target's shared replay fixture resolves its modules");
+        assert!(root.files.iter().any(|module| {
+            module
+                .path
+                .ends_with("fsl-replay/tests/it/vault_world/tp4/false_claim.rs")
+        }));
     }
 
     #[test]

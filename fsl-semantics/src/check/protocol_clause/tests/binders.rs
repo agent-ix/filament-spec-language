@@ -335,7 +335,7 @@ fn a_later_sequence_step_cannot_reuse_a_nested_steps_active_binder() {
 /// everywhere in the protocol (`BinderKind::Input` and
 /// `BinderKind::ActivationParameter`); a record binder reusing either
 /// name refuses.
-#[trace("TC-510", "FR-113")]
+#[trace("TC-510")]
 #[test]
 fn a_record_binder_shadowing_the_protocols_own_input_parameter_refuses() {
     let source = recovery_flow("Main::Committed", "").replacen(
@@ -353,7 +353,7 @@ fn a_record_binder_shadowing_the_protocols_own_input_parameter_refuses() {
     );
 }
 
-#[trace("TC-510", "FR-113")]
+#[trace("TC-510")]
 #[test]
 fn a_record_binder_shadowing_the_protocols_own_activation_parameter_refuses() {
     let source = recovery_flow("Main::Committed", "")
@@ -370,10 +370,10 @@ fn a_record_binder_shadowing_the_protocols_own_activation_parameter_refuses() {
 }
 
 /// SR-765 FND-003: a `dimension`/`unit` declaration participates in the
-/// package-wide half of FR-113's no-shadowing rule the same way an
+/// package-wide half of the requirement's no-shadowing rule the same way an
 /// alias or a function does, not just `Scope::named_types`'s composites,
 /// enums and object types.
-#[trace("TC-512", "FR-113")]
+#[trace("TC-512")]
 #[test]
 fn a_record_binder_shadowing_a_native_dimension_declaration_refuses() {
     let source = format!("dimension tried;\n{}", recovery_flow("Main::Committed", ""));

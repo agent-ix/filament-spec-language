@@ -21,7 +21,7 @@
 //! dependency graph holds a cycle settles `unsupported` before any premise is
 //! read or any request is written (FSpec FR-489 "Cycles").
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::NodeKey;
@@ -121,6 +121,9 @@ pub(super) struct CompositionFacts {
     assumptions: Vec<Vec<usize>>,
     /// The package of each `components` entry and of each named clause.
     components: ComponentPackages,
+    /// The first interface mismatch the declaration gives, recomputed from
+    /// checked or admitted facts for provider counterexample admission.
+    pub(super) declared_mismatch: Option<fsl_replay::planner::InterfaceMismatch>,
 }
 
 /// One derived slot.
@@ -188,6 +191,7 @@ impl CompositionFacts {
             slots,
             assumptions: composition.item().assumptions,
             components,
+            declared_mismatch: None,
         }
     }
 
@@ -198,12 +202,18 @@ impl CompositionFacts {
     /// # Errors
     ///
     /// The original projection refusal; no missing package fact is replaced.
+    #[implements("FR-1044-AC-14")]
     pub(super) fn of_admitted(
         root: &BarePackage<'_>,
         view: &CompositionView<'_>,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, PackageCompositionRefusal> {
         let projected = PackageComposition::from_view(root, view, budget)?;
+        let declared_mismatch = if projected.cycles().is_empty() {
+            projected.interface_mismatch_with_budget(budget)?
+        } else {
+            None
+        };
         let clause_at = |at: usize| {
             projected
                 .clauses()
@@ -270,6 +280,7 @@ impl CompositionFacts {
             slots,
             assumptions: projected.assumptions().to_vec(),
             components: ComponentPackages::new(by_name, by_clause),
+            declared_mismatch,
         })
     }
 
@@ -285,30 +296,22 @@ impl CompositionFacts {
             .collect()
     }
 
-    /// The peer guarantee nodes the slot at `at` is checked under, sorted:
-    /// the clause nodes of the `component-guarantee` entries its
-    /// `assumptions` array names (FSpec FR-491 "Assumption binding"); empty
+    /// The declaration-derived peer slot indices for the slot at `at`
+    /// (FSpec FR-491 "Assumption binding"); empty
     /// for a slot of another role.
-    fn assumed_at(&self, slots: &[SlotFacts], at: usize) -> Vec<NodeKey> {
+    #[implements("FR-530-AC-10")]
+    fn assumed_at<'a>(&'a self, slots: &[SlotFacts], at: usize) -> &'a [usize] {
         let Some(slot) = slots.get(at) else {
-            return Vec::new();
+            return &[];
         };
         if slot.derived.role != SlotRole::ComponentGuarantee {
-            return Vec::new();
+            return &[];
         }
         let entry = slots[..at]
             .iter()
             .filter(|slot| slot.derived.role == SlotRole::ComponentGuarantee)
             .count();
-        let peers: BTreeSet<&NodeKey> = self
-            .assumptions
-            .get(entry)
-            .into_iter()
-            .flatten()
-            .filter_map(|position| slots.get(*position)?.guarantee.as_ref())
-            .map(|clause| &clause.node)
-            .collect();
-        peers.into_iter().cloned().collect()
+        self.assumptions.get(entry).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -1007,10 +1010,8 @@ fn unavailable(index: RequestIndex, name: &str, failure: &Unavailable) -> Box<Re
 /// The caller's `premises` with the node ids of each `component-guarantee`
 /// key that holds index segments resolved to their structural form against
 /// the graph of the slot's component package (FSpec FR-322 "Scope"), so that
-/// the list a result wrote can be restated as written. A peer clause id of the
-/// key's `assumptions` resolves against the graph of the package of the
-/// component of the peer guarantee the declaration's assumption set names at
-/// that position.
+/// the list a result wrote can be restated as written. The key's `assumptions`
+/// stays the peer slot vector derived from the owning declaration.
 ///
 /// # Errors
 ///
@@ -1076,12 +1077,8 @@ fn restate<F: CompositionFront>(
             continue;
         }
         let assumed = facts.assumed_at(slots, at);
-        let mut needed = vec![package];
-        needed.extend(assumed.iter().filter_map(|node| packages.of_clause(node)));
-        for identity in needed {
-            if !graphs.contains_key(identity) {
-                graphs.insert(identity.to_owned(), front.component_graph(identity));
-            }
+        if !graphs.contains_key(package) {
+            graphs.insert(package.to_owned(), front.component_graph(package));
         }
         let graph_of = |package: &str| match graphs.get(package) {
             Some(Ok(graph)) => Ok(Some(graph)),
@@ -1091,24 +1088,7 @@ fn restate<F: CompositionFront>(
         let Some(graph) = graph_of(package)? else {
             return Err(invalid());
         };
-        let mut peers = Vec::with_capacity(assumed.len());
-        for node in &assumed {
-            let peer = match packages.of_clause(node) {
-                Some(package) => graph_of(package)?,
-                None => None,
-            };
-            peers.extend(peer);
-        }
-        let carried = key
-            .pointer("/temporal/subject/assumptions")
-            .and_then(Value::as_array)
-            .map_or(0, Vec::len);
-        if peers.len() != assumed.len() || carried != assumed.len() {
-            // Another assumption set than the declaration derives: the
-            // comparison refuses the list at `/premises`.
-            continue;
-        }
-        match component_key_structural(graph, Some(package), key, &peers) {
+        match component_key_structural(graph, Some(package), key, assumed) {
             Ok(structural) => *key = structural,
             Err(ComponentKeyRefusal::IndexOutOfRange { pointer, .. }) => {
                 // FSpec FR-272: `malformed_wire` carries no cause.

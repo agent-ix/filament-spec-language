@@ -475,6 +475,17 @@ envelope reads, and the driver can show them.
   a request lacking members SHALL carry `{"missing": [...]}`, and one it
   writes for a `format` the entry does not read SHALL carry `{"path":
   "/format", "accepted": [...]}`.
+- An `execute` diagnostic for a strict package read that reaches a configured
+  limit SHALL carry `{"kind": K, "bound": B, "actual": A, "setting": S}`
+  in `details`, using the catalog fields of `LimitExceeded`; it may also carry
+  `path` when the reader supplies a package pointer.
+- A `resource_exhausted` diagnostic whose cause is `allocation-failed` SHALL
+  carry `requested`, the original native allocator's physically refused byte
+  request as a canonical unsigned decimal string. When evaluation retains an
+  expression location, it SHALL carry `location` in the existing FR-207
+  expression-location form, using that original declaration and child path.
+  These fields are physical failure evidence, not a configured limit,
+  counter, or inferred source region. An absent location is omitted.
 - Every other diagnostic, a source, profile or compile-stage diagnostic
   included, SHALL carry `details` `null`: its `locus`, `cause` and payload
   members already locate it.
@@ -500,6 +511,12 @@ meaning and one JSON kind, and no other member is written:
 | `stage` | string | the fault's stage identifier |
 | `invariant` | string | the fault's invariant identifier |
 | `capability` | string | the valid meaning the selected producer does not implement, for FSpec FR-272's `unimplemented-meaning` cause |
+| `kind` | string | the reached limit's catalog cause |
+| `bound` | string | the configured limit bound as a canonical unsigned decimal |
+| `actual` | string | the attempted counter value as a canonical unsigned decimal |
+| `setting` | string | the FR-255 setting name that raises the limit |
+| `requested` | string | the original native allocator's physically refused byte request, as a canonical unsigned decimal |
+| `location` | object | the original retained FR-207 expression location; only with `requested` for `allocation-failed`, never an inferred source region |
 
 `missing` is written alone, and `accepted` only with `path` `/format`; both
 are additive to the vocabulary, so a document that carries neither stays
@@ -978,6 +995,9 @@ member goes untested against a real writer's bytes.
 | FR-286-AC-38 | The outcome document of FR-1047-AC-1's refusal serializes with one diagnostic whose `details` is exactly `{"missing":["/request/models",["/request/program","/request/package"],["/request/call","/request/clause","/request/items"]]}`; the document of FR-1047-AC-5's `native-analyze/1` run refusal serializes with `details` exactly `{"accepted":["native-run/1","native-monitor/1","native-replay/1"],"path":"/format"}`; both validate against `OUTCOME_SCHEMA_1`. | Test (TC-3201) |
 | FR-286-AC-39 | `compile_outcome_with_overrides` over FR-810-AC-1's request (`output` `{"package": "spine.package.json"}`, the request file in directory `reqs`) returns a document with `operation` `package`, `result` exactly `{"kind":"packaged","package":{"bytes":N,"output":"reqs/spine.package.json","handoff":null}}` with `N` the length of `package_bytes()`, `artifacts` `[]`, valid against `OUTCOME_SCHEMA_1`; the same request without `output` has `"output":null`; with `RequestOverrides::output` `cli.package.json` has `"output":"cli.package.json"`; with FR-665-AC-1's `handoff` and no `output` has `"handoff":"reqs/<directory>"`, `D` the `directory` member joined to `reqs`. A compile refusal and a `check` outcome have `result` `null`. | Test (TC-3203) |
 | FR-286-AC-40 | For each `selection` of "Missing selections", the diagnostic its producer writes carries `selection` equal to that string, `code` `missing_import`, `cause` `missing-selection`, and `hint` equal to that row's text byte for byte; the document validates against `OUTCOME_SCHEMA_1`, which accepts exactly those nine `selection` values; the diagnostic of `UnresolvedDependency` carries no `selection` and the pair's catalog `hint`; `hint_for(Code::MissingImport, Some("missing-selection"), Some(<selection>))` returns the row's text for each of the nine, and `check_hint_catalog` returns `Ok`. | Test (TC-3203) |
+| FR-286-AC-41 | Each object reference a step of a `protocol-analysis-counterexample` body writes, the receiver, actor and reference arguments of a step's `transition` and the references of its `send_record`, in `history_a`, `history_b` and every `defeats_per_branch` play, is FSpec FR-181's typed reference with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21), never the engine's text spelling, on the Source and the checked-Package route alike, so each validates against FSpec's `TypedValue`. FR-941 reads a supplied trace's steps in this same form: a supplied step whose written transition and send record equal the engine's own transition respelled this way replays. A step that holds the engine text is not refused when the document is read (FR-941 "Read" checks shape only); it matches no successor, so it is stale at its position in the replay phase and the item settles `declined` `invalid-input`, `invalid-value`, `details.position` that step's position (FR-941 "Replay"). For `role Holder each L::Lock from locks` refuted at the key `m`, the step reference identity is `"6d"`, in the histories of an `indistinguishable-histories` body and the plays of an `environment-defeat` body. FR-741-AC-7 owns the other references an analyze result writes. | Test (TC-2066) |
+| FR-286-AC-42 | A request-stage strict package-read limit refusal in source export, package synthesis or package-run serializes `details.kind`, `details.bound`, `details.actual` and `details.setting` as the exact catalog fields of the `LimitExceeded`; `details.path` is retained when the reader supplies one, and each document validates against `OUTCOME_SCHEMA_1`. | Test (TC-3300, TC-721) |
+| FR-286-AC-43 | An outcome produced from a real native allocation failure retains `resource_exhausted` / `allocation-failed` and `details.requested` equal to that allocator's original failed request. It retains an available original expression location in `details.location` using FR-207's codec, omits that member when none is retained, and writes no configured `bound` or `setting`. The document validates against `OUTCOME_SCHEMA_1`; a noncanonical `requested`, an unknown location member, or a location without `requested` is rejected by that schema. | Test |
 
 ## Status
 

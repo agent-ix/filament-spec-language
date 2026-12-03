@@ -29,9 +29,11 @@
 //! the shared activation capacity.
 
 use std::collections::BTreeMap;
+use std::convert::Infallible;
 
-use filament_checked::model::temporal::{Activation, CheckedFormula, FormulaNode};
+use filament_checked::model::temporal::{Activation, CheckedFormula, FormulaNode, FormulaNodeId};
 use filament_exact::{Integer, Rational};
+use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
 use super::tick_shape::{temporal_leaves, TickShape};
 
@@ -322,6 +324,101 @@ fn q(value: i128) -> Rational {
     Rational::from_integer(Integer::from(value))
 }
 
+/// How a temporal operator reads one operand expression: `(index, event)`
+/// to its value.
+type Read<'r> = &'r mut dyn FnMut(usize, usize) -> Val;
+
+/// What an open expression node combines once its operands are read.
+#[derive(Clone, Copy)]
+enum Pending {
+    Not,
+    And,
+    Or,
+    Implies,
+    /// The temporal operator `(node, event)`: its value is computed again
+    /// over the operand values, in the order the first pass read them.
+    Temporal(usize, usize),
+}
+
+/// The walk of [`TickMonitorReference::expr`]: an expression node at an
+/// event. A Boolean node names its operands; a temporal operator is computed
+/// once with a reader that only records the operand expressions it reads,
+/// which become its children, and once more on exit with their values.
+struct Operands<'m, 'f> {
+    monitor: &'m TickMonitorReference<'f>,
+}
+
+impl Fold for Operands<'_, '_> {
+    type Node = (usize, usize);
+    type Frame = Pending;
+    type Out = Val;
+    type Err = Infallible;
+
+    fn enter(
+        &mut self,
+        (index, pos): (usize, usize),
+        kids: &mut Kids<'_, '_, (usize, usize)>,
+    ) -> Result<Entered<Pending, Val>, Infallible> {
+        let monitor = self.monitor;
+        let binary = |pending, a: &FormulaNodeId, b: &FormulaNodeId, kids: &mut Kids<'_, '_, _>| {
+            kids.extend([(a.index(), pos), (b.index(), pos)]);
+            Entered::Open(pending)
+        };
+        Ok(match &monitor.spec.formula.nodes()[index] {
+            FormulaNode::Constant(value) => Entered::Done(Val::of(*value)),
+            FormulaNode::Holds if monitor.spec.unprojectable.contains(&index) => {
+                Entered::Done(Val {
+                    atom: Some(index),
+                    ..Val::UNKNOWN
+                })
+            }
+            FormulaNode::Holds => Entered::Done(
+                monitor.events[pos]
+                    .atoms
+                    .get(&index)
+                    .map_or(Val::UNKNOWN, |value| Val::of(*value)),
+            ),
+            FormulaNode::Aggregate => Entered::Done(Val::UNKNOWN),
+            FormulaNode::Not(operand) => {
+                kids.push((operand.index(), pos));
+                Entered::Open(Pending::Not)
+            }
+            FormulaNode::And(a, b) => binary(Pending::And, a, b, kids),
+            FormulaNode::Or(a, b) => binary(Pending::Or, a, b, kids),
+            FormulaNode::Implies(a, b) => binary(Pending::Implies, a, b, kids),
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                let mut reads = Vec::new();
+                let value = monitor.temporal_val_reading(index, pos, &mut |child, at| {
+                    reads.push((child, at));
+                    Val::UNKNOWN
+                });
+                if reads.is_empty() {
+                    Entered::Done(value)
+                } else {
+                    kids.extend(reads);
+                    Entered::Open(Pending::Temporal(index, pos))
+                }
+            }
+        })
+    }
+
+    fn exit(&mut self, pending: Pending, kids: &mut [Val]) -> Result<Val, Infallible> {
+        let operand = |at: usize| kids.get(at).copied().unwrap_or(Val::UNKNOWN);
+        Ok(match pending {
+            Pending::Not => operand(0).not(),
+            Pending::And => operand(0).and(operand(1)),
+            Pending::Or => operand(0).or(operand(1)),
+            Pending::Implies => operand(0).not().or(operand(1)),
+            Pending::Temporal(index, pos) => {
+                let mut values = kids.iter().copied();
+                self.monitor.temporal_val_reading(index, pos, &mut |_, _| {
+                    values.next().unwrap_or(Val::UNKNOWN)
+                })
+            }
+        })
+    }
+}
+
 /// The streaming reference evaluator of one plan.
 pub struct TickMonitorReference<'f> {
     spec: TickMonitorSpec<'f>,
@@ -523,36 +620,31 @@ impl<'f> TickMonitorReference<'f> {
     }
 
     /// The value of the Boolean expression `index` at event `pos`.
+    ///
+    /// A temporal operator reads its operand expressions at other events,
+    /// and they may hold temporal operators again, so the expression and
+    /// every operator it reaches are walked from one heap stack
+    /// ([`Operands`]).
     fn expr(&self, index: usize, pos: usize) -> Val {
-        match &self.spec.formula.nodes()[index] {
-            FormulaNode::Constant(value) => Val::of(*value),
-            FormulaNode::Holds if self.spec.unprojectable.contains(&index) => Val {
-                atom: Some(index),
-                ..Val::UNKNOWN
-            },
-            FormulaNode::Holds => self.events[pos]
-                .atoms
-                .get(&index)
-                .map_or(Val::UNKNOWN, |value| Val::of(*value)),
-            FormulaNode::Aggregate => Val::UNKNOWN,
-            FormulaNode::Not(operand) => self.expr(operand.index(), pos).not(),
-            FormulaNode::And(a, b) => self.expr(a.index(), pos).and(self.expr(b.index(), pos)),
-            FormulaNode::Or(a, b) => self.expr(a.index(), pos).or(self.expr(b.index(), pos)),
-            FormulaNode::Implies(a, b) => self
-                .expr(a.index(), pos)
-                .not()
-                .or(self.expr(b.index(), pos)),
-            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => self.temporal_val(index, pos),
-        }
+        let Ok(value) = fold(&mut Operands { monitor: self }, (index, pos));
+        value
     }
 
     /// The value of the temporal operator `node` at event `pos`.
     fn temporal_val(&self, node: usize, pos: usize) -> Val {
+        self.temporal_val_reading(node, pos, &mut |child, at| self.expr(child, at))
+    }
+
+    /// The value of the temporal operator `node` at event `pos`, reading each
+    /// operand expression it needs through `read`. Which operands it reads,
+    /// and in what order, depends on the buffers only, never on a value
+    /// `read` returns.
+    fn temporal_val_reading(&self, node: usize, pos: usize, read: Read<'_>) -> Val {
         if self.cells.contains_key(&node) {
-            return self.cell_val(node, pos);
+            return self.cell_val(node, pos, read);
         }
         if let Some(elem) = self.elems.iter().find(|e| e.node == node && e.pos == pos) {
-            return self.elem_val(elem);
+            return self.elem_val_reading(elem, read);
         }
         self.ufinal
             .get(&(node, pos))
@@ -560,7 +652,7 @@ impl<'f> TickMonitorReference<'f> {
             .unwrap_or(Val::UNKNOWN)
     }
 
-    fn cell_val(&self, node: usize, pos: usize) -> Val {
+    fn cell_val(&self, node: usize, pos: usize, read: Read<'_>) -> Val {
         let Some(cells) = self.cells.get(&node) else {
             return Val::UNKNOWN;
         };
@@ -573,40 +665,49 @@ impl<'f> TickMonitorReference<'f> {
         }
         match cell.set {
             Some(value) => value,
-            None => self.compute(node, pos, cell.t_first),
+            None => self.compute_reading(node, pos, cell.t_first, read),
         }
     }
 
     /// An operand of `owner` at `cell`: lost when the cell was merged.
     fn operand(&self, owner: usize, child: usize, cell: &Cell) -> Val {
+        self.operand_reading(owner, child, cell, &mut |child, at| self.expr(child, at))
+    }
+
+    fn operand_reading(&self, owner: usize, child: usize, cell: &Cell, read: Read<'_>) -> Val {
         if cell.lost {
             return Val::lost_by(Lost::Buffer(owner));
         }
-        self.expr(child, cell.first)
+        read(child, cell.first)
     }
 
     /// Evaluate the interval operator `node` for the instance at event `pos`
     /// (tick `tick`) over its buffer.
     fn compute(&self, node: usize, pos: usize, tick: i128) -> Val {
+        self.compute_reading(node, pos, tick, &mut |child, at| self.expr(child, at))
+    }
+
+    fn compute_reading(&self, node: usize, pos: usize, tick: i128, read: Read<'_>) -> Val {
         let (Some(info), Some(cells)) = (self.shape.node(node), self.cells.get(&node)) else {
             return Val::UNKNOWN;
         };
         let polar = |value: Val| if info.dual { value.not() } else { value };
-        let phi = |cell: &Cell| match info.left {
-            Some(child) => polar(self.operand(node, child, cell)),
+        let phi = |cell: &Cell, read: Read<'_>| match info.left {
+            Some(child) => polar(self.operand_reading(node, child, cell, read)),
             None => Val::TRUE,
         };
-        let psi = |cell: &Cell| polar(self.operand(node, info.right, cell));
+        let psi =
+            |cell: &Cell, read: Read<'_>| polar(self.operand_reading(node, info.right, cell, read));
         let mut acc = self.summary.get(&node).copied().unwrap_or(Val::FALSE);
         if info.future {
             let mut prefix = Val::TRUE;
             for cell in cells.iter().filter(|cell| cell.first >= pos) {
                 let same = cell.first == pos && cell.last == pos;
                 let member = self.member(node, cell.t_first - tick, cell.t_last - tick, same);
-                acc = acc.or(Self::member_val(member).and(psi(cell)).and(prefix));
+                acc = acc.or(Self::member_val(member).and(psi(cell, read)).and(prefix));
                 prefix = prefix.and(self.guard(
                     node,
-                    phi(cell),
+                    phi(cell, read),
                     cell.t_first - tick,
                     cell.t_last - tick,
                     same,
@@ -628,12 +729,12 @@ impl<'f> TickMonitorReference<'f> {
                 acc = acc
                     .and(self.guard(
                         node,
-                        phi(cell),
+                        phi(cell, read),
                         tick - cell.t_last,
                         tick - cell.t_first,
                         same,
                     ))
-                    .or(Self::member_val(member).and(psi(cell)));
+                    .or(Self::member_val(member).and(psi(cell, read)));
             }
             if let Some(start) = self
                 .history_start
@@ -666,8 +767,22 @@ impl<'f> TickMonitorReference<'f> {
         node: usize,
         origin: (usize, i128),
         cell: &Cell,
+        acc: (Val, Val),
+        carrier: usize,
+    ) -> (Val, Val) {
+        self.fold_cell_reading(node, origin, cell, acc, carrier, &mut |child, at| {
+            self.expr(child, at)
+        })
+    }
+
+    fn fold_cell_reading(
+        &self,
+        node: usize,
+        origin: (usize, i128),
+        cell: &Cell,
         (acc, pfx): (Val, Val),
         carrier: usize,
+        read: Read<'_>,
     ) -> (Val, Val) {
         let Some(info) = self.shape.node(node) else {
             return (acc, pfx);
@@ -680,9 +795,9 @@ impl<'f> TickMonitorReference<'f> {
             )
         } else {
             (
-                polar(self.expr(info.right, cell.first)),
+                polar(read(info.right, cell.first)),
                 info.left
-                    .map_or(Val::TRUE, |left| polar(self.expr(left, cell.first))),
+                    .map_or(Val::TRUE, |left| polar(read(left, cell.first))),
             )
         };
         // A distance below the interval's lower bound holds no witness
@@ -706,8 +821,12 @@ impl<'f> TickMonitorReference<'f> {
     }
 
     fn elem_val(&self, elem: &Elem) -> Val {
+        self.elem_val_reading(elem, &mut |child, at| self.expr(child, at))
+    }
+
+    fn elem_val_reading(&self, elem: &Elem, read: Read<'_>) -> Val {
         let Some(info) = self.shape.node(elem.node) else {
-            return self.expr(elem.node, elem.pos);
+            return read(elem.node, elem.pos);
         };
         let polar = |value: Val| if info.dual { value.not() } else { value };
         let (mut acc, mut pfx) = (elem.acc, elem.pfx);
@@ -719,12 +838,13 @@ impl<'f> TickMonitorReference<'f> {
                 .flatten()
                 .filter(|cell| cell.last >= elem.pos)
             {
-                (acc, pfx) = self.fold_cell(
+                (acc, pfx) = self.fold_cell_reading(
                     elem.node,
                     (elem.pos, self.events[elem.pos].tick),
                     cell,
                     (acc, pfx),
                     carrier,
+                    read,
                 );
             }
         }
@@ -1360,4 +1480,397 @@ pub fn definitely_before(uncertainty: &Rational, a: i128, b: i128) -> bool {
     // a's cover is [a - u, a + 1 + u), b's is [b - u, b + 1 + u): the
     // latest point of a is open at a + 1 + u.
     q(a).add(&q(1)).add(uncertainty) <= q(b).sub(uncertainty)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use filament_checked::construct;
+    use filament_checked::model::temporal::{
+        Activation, BinaryTemporal, FormulaNode, FormulaNodeId, UnaryTemporal,
+    };
+    use filament_exact::{Integer, Rational};
+    use ix_trace_rs::trace;
+
+    use super::{
+        Cell, Elem, Lost, Membership, TickBound, TickMonitorReference, TickMonitorSpec, TickStep,
+        Val, BOTH, ONLY_F,
+    };
+
+    impl TickMonitorReference<'_> {
+        /// The recursive evaluation the heap-stack walk replaced: each
+        /// operand expression a temporal operator reads is evaluated by a
+        /// native call.
+        fn expr_recursive(&self, index: usize, pos: usize) -> Val {
+            match &self.spec.formula.nodes()[index] {
+                FormulaNode::Constant(value) => Val::of(*value),
+                FormulaNode::Holds if self.spec.unprojectable.contains(&index) => Val {
+                    atom: Some(index),
+                    ..Val::UNKNOWN
+                },
+                FormulaNode::Holds => self.events[pos]
+                    .atoms
+                    .get(&index)
+                    .map_or(Val::UNKNOWN, |value| Val::of(*value)),
+                FormulaNode::Aggregate => Val::UNKNOWN,
+                FormulaNode::Not(operand) => self.expr_recursive(operand.index(), pos).not(),
+                FormulaNode::And(a, b) => self
+                    .expr_recursive(a.index(), pos)
+                    .and(self.expr_recursive(b.index(), pos)),
+                FormulaNode::Or(a, b) => self
+                    .expr_recursive(a.index(), pos)
+                    .or(self.expr_recursive(b.index(), pos)),
+                FormulaNode::Implies(a, b) => self
+                    .expr_recursive(a.index(), pos)
+                    .not()
+                    .or(self.expr_recursive(b.index(), pos)),
+                FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                    self.temporal_val_recursive(index, pos)
+                }
+            }
+        }
+
+        // The recursive bodies of the temporal reads, as the walk's
+        // predecessor wrote them: each reads its operands through
+        // `expr_recursive`, never through the walk's `*_reading` helpers.
+        /// The value of the temporal operator `node` at event `pos`.
+        fn temporal_val_recursive(&self, node: usize, pos: usize) -> Val {
+            if self.cells.contains_key(&node) {
+                return self.cell_val_recursive(node, pos);
+            }
+            if let Some(elem) = self.elems.iter().find(|e| e.node == node && e.pos == pos) {
+                return self.elem_val_recursive(elem);
+            }
+            self.ufinal
+                .get(&(node, pos))
+                .copied()
+                .unwrap_or(Val::UNKNOWN)
+        }
+
+        fn cell_val_recursive(&self, node: usize, pos: usize) -> Val {
+            let Some(cells) = self.cells.get(&node) else {
+                return Val::UNKNOWN;
+            };
+            let Some(index) = cells.iter().position(|c| c.first <= pos && pos <= c.last) else {
+                return Val::UNKNOWN;
+            };
+            let cell = &cells[index];
+            if cell.lost {
+                return Val::lost_by(Lost::Buffer(node));
+            }
+            match cell.set {
+                Some(value) => value,
+                None => self.compute_recursive(node, pos, cell.t_first),
+            }
+        }
+
+        /// An operand of `owner` at `cell`: lost when the cell was merged.
+        fn operand_recursive(&self, owner: usize, child: usize, cell: &Cell) -> Val {
+            if cell.lost {
+                return Val::lost_by(Lost::Buffer(owner));
+            }
+            self.expr_recursive(child, cell.first)
+        }
+
+        /// Evaluate the interval operator `node` for the instance at event `pos`
+        /// (tick `tick`) over its buffer.
+        fn compute_recursive(&self, node: usize, pos: usize, tick: i128) -> Val {
+            let (Some(info), Some(cells)) = (self.shape.node(node), self.cells.get(&node)) else {
+                return Val::UNKNOWN;
+            };
+            let polar = |value: Val| if info.dual { value.not() } else { value };
+            let phi = |cell: &Cell| match info.left {
+                Some(child) => polar(self.operand_recursive(node, child, cell)),
+                None => Val::TRUE,
+            };
+            let psi = |cell: &Cell| polar(self.operand_recursive(node, info.right, cell));
+            let mut acc = self.summary.get(&node).copied().unwrap_or(Val::FALSE);
+            if info.future {
+                let mut prefix = Val::TRUE;
+                for cell in cells.iter().filter(|cell| cell.first >= pos) {
+                    let same = cell.first == pos && cell.last == pos;
+                    let member = self.member(node, cell.t_first - tick, cell.t_last - tick, same);
+                    acc = acc.or(Self::member_val(member).and(psi(cell)).and(prefix));
+                    prefix = prefix.and(self.guard(
+                        node,
+                        phi(cell),
+                        cell.t_first - tick,
+                        cell.t_last - tick,
+                        same,
+                    ));
+                }
+                if !self.closed(node, tick) {
+                    acc = acc.or(Val {
+                        open: BOTH,
+                        closed: ONLY_F,
+                        lost: None,
+                        atom: None,
+                    }
+                    .and(prefix));
+                }
+            } else {
+                for cell in cells.iter().filter(|cell| cell.last <= pos) {
+                    let same = cell.first == pos && cell.last == pos;
+                    let member = self.member(node, tick - cell.t_last, tick - cell.t_first, same);
+                    acc = acc
+                        .and(self.guard(
+                            node,
+                            phi(cell),
+                            tick - cell.t_last,
+                            tick - cell.t_first,
+                            same,
+                        ))
+                        .or(Self::member_val(member).and(psi(cell)));
+                }
+                if let Some(start) = self
+                    .history_start
+                    .filter(|_| !self.summary.contains_key(&node))
+                {
+                    // History before the marker is gone: an event there could have
+                    // been in the window, and nothing says whether it was.
+                    let before = start - 1;
+                    if self.member(node, tick - before, tick - before, false) != Membership::No {
+                        acc = acc.or(Val::UNKNOWN);
+                    }
+                }
+            }
+            polar(acc)
+        }
+
+        fn fold_cell_recursive(
+            &self,
+            node: usize,
+            origin: (usize, i128),
+            cell: &Cell,
+            (acc, pfx): (Val, Val),
+            carrier: usize,
+        ) -> (Val, Val) {
+            let Some(info) = self.shape.node(node) else {
+                return (acc, pfx);
+            };
+            let polar = |value: Val| if info.dual { value.not() } else { value };
+            let (psi, phi) = if cell.lost {
+                (
+                    Val::lost_by(Lost::Buffer(carrier)),
+                    Val::lost_by(Lost::Buffer(carrier)),
+                )
+            } else {
+                (
+                    polar(self.expr_recursive(info.right, cell.first)),
+                    info.left.map_or(Val::TRUE, |left| {
+                        polar(self.expr_recursive(left, cell.first))
+                    }),
+                )
+            };
+            // A distance below the interval's lower bound holds no witness
+            // (`[a, *]`, FR-943).
+            let member = Self::member_val(self.member(
+                node,
+                cell.t_first - origin.1,
+                cell.t_last - origin.1,
+                cell.first == origin.0 && cell.last == origin.0,
+            ));
+            (
+                acc.or(member.and(psi).and(pfx)),
+                pfx.and(self.guard(
+                    node,
+                    phi,
+                    cell.t_first - origin.1,
+                    cell.t_last - origin.1,
+                    cell.first == origin.0 && cell.last == origin.0,
+                )),
+            )
+        }
+
+        fn elem_val_recursive(&self, elem: &Elem) -> Val {
+            let Some(info) = self.shape.node(elem.node) else {
+                return self.expr_recursive(elem.node, elem.pos);
+            };
+            let polar = |value: Val| if info.dual { value.not() } else { value };
+            let (mut acc, mut pfx) = (elem.acc, elem.pfx);
+            if let Some(carrier) = self.carrier(elem.node) {
+                for cell in self
+                    .cells
+                    .get(&carrier)
+                    .into_iter()
+                    .flatten()
+                    .filter(|cell| cell.last >= elem.pos)
+                {
+                    (acc, pfx) = self.fold_cell_recursive(
+                        elem.node,
+                        (elem.pos, self.events[elem.pos].tick),
+                        cell,
+                        (acc, pfx),
+                        carrier,
+                    );
+                }
+            }
+            let open = Val {
+                open: BOTH,
+                closed: ONLY_F,
+                lost: None,
+                atom: None,
+            };
+            polar(acc.or(open.and(pfx)))
+        }
+    }
+
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, bound: u64) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0 % bound
+        }
+    }
+
+    fn q(value: u64) -> Rational {
+        Rational::from_integer(Integer::from(value))
+    }
+
+    /// A random formula of at most `depth` levels over atoms `atoms`, written
+    /// parent first into `nodes`; returns its index.
+    fn random(
+        rng: &mut Rng,
+        nodes: &mut Vec<FormulaNode>,
+        bounds: &mut BTreeMap<usize, TickBound>,
+        atoms: &mut Vec<usize>,
+        depth: u32,
+    ) -> usize {
+        let at = nodes.len();
+        nodes.push(FormulaNode::Holds);
+        let choice = if depth == 0 { 0 } else { rng.below(9) };
+        let id = FormulaNodeId::from_arena_index;
+        let node = match choice {
+            0 | 1 => {
+                atoms.push(at);
+                FormulaNode::Holds
+            }
+            2 => FormulaNode::Not(id(random(rng, nodes, bounds, atoms, depth - 1))),
+            3..=5 => {
+                let left = random(rng, nodes, bounds, atoms, depth - 1);
+                let right = random(rng, nodes, bounds, atoms, depth - 1);
+                match choice {
+                    3 => FormulaNode::And(id(left), id(right)),
+                    4 => FormulaNode::Or(id(left), id(right)),
+                    _ => FormulaNode::Implies(id(left), id(right)),
+                }
+            }
+            6 | 7 => {
+                let operator = [
+                    UnaryTemporal::Eventually,
+                    UnaryTemporal::Always,
+                    UnaryTemporal::Once,
+                    UnaryTemporal::Historically,
+                ][usize::try_from(rng.below(4)).expect("fits")];
+                let operand = random(rng, nodes, bounds, atoms, depth - 1);
+                FormulaNode::Unary {
+                    operator,
+                    interval: None,
+                    operand: id(operand),
+                }
+            }
+            _ => {
+                let operator = [
+                    BinaryTemporal::Until,
+                    BinaryTemporal::Release,
+                    BinaryTemporal::Since,
+                    BinaryTemporal::Triggered,
+                ][usize::try_from(rng.below(4)).expect("fits")];
+                let left = random(rng, nodes, bounds, atoms, depth - 1);
+                let right = random(rng, nodes, bounds, atoms, depth - 1);
+                FormulaNode::Binary {
+                    operator,
+                    interval: None,
+                    left: id(left),
+                    right: id(right),
+                }
+            }
+        };
+        if matches!(node, FormulaNode::Unary { .. } | FormulaNode::Binary { .. })
+            && rng.below(3) != 0
+        {
+            let lower = rng.below(2);
+            bounds.insert(
+                at,
+                TickBound {
+                    lower: q(lower),
+                    lower_closed: rng.below(2) == 0,
+                    upper: (rng.below(4) != 0).then(|| q(lower + 1 + rng.below(3))),
+                    upper_closed: rng.below(2) == 0,
+                },
+            );
+        }
+        nodes[at] = node;
+        at
+    }
+
+    /// FR-251-AC-7: on random formulas with nested past and future operators,
+    /// bounded and unbounded, and random readings and watermarks, the value
+    /// of every subformula at every event read through the heap-stack walk
+    /// equals the value of the native recursion it replaced, after every
+    /// step.
+    #[trace("FR-251-AC-7", "TC-902")]
+    #[test]
+    fn the_operand_walk_matches_the_recursive_evaluation() {
+        let mut rng = Rng(0x2545_F491_4F6C_DD1D);
+        let mut compared = 0_u64;
+        for _ in 0..300 {
+            let (mut nodes, mut bounds, mut atoms) = (Vec::new(), BTreeMap::new(), Vec::new());
+            let depth = 1 + u32::try_from(rng.below(5)).expect("fits");
+            random(&mut rng, &mut nodes, &mut bounds, &mut atoms, depth);
+            let formula = construct::checked_formula(nodes, FormulaNodeId::from_arena_index(0));
+            let mut monitor = TickMonitorReference::new(TickMonitorSpec {
+                formula: &formula,
+                activation: Activation::Each { guarded: false },
+                bounds,
+                uncertainty: Rational::new(Integer::from(1_i64), Integer::from(4_i64))
+                    .expect("nonzero"),
+                width_bits: 20,
+                max_reading_gap: 100,
+                capacities: BTreeMap::new(),
+                activation_capacity: 16,
+                unprojectable: BTreeSet::new(),
+                exact: rng.below(2) == 0,
+            });
+            let mut tick = 0_u64;
+            for _ in 0..6 {
+                let step = if rng.below(5) == 0 {
+                    TickStep::Watermark {
+                        boundary: tick + rng.below(3),
+                    }
+                } else {
+                    tick += rng.below(3) + 1;
+                    TickStep::Reading {
+                        reading: tick,
+                        atoms: atoms
+                            .iter()
+                            .map(|atom| (*atom, rng.below(2) == 0))
+                            .collect(),
+                        guard: true,
+                    }
+                };
+                if monitor.step(&step).is_err() {
+                    continue;
+                }
+                for index in 0..formula.nodes().len() {
+                    for pos in 0..monitor.events.len() {
+                        assert_eq!(
+                            monitor.expr(index, pos),
+                            monitor.expr_recursive(index, pos),
+                            "node {index} at event {pos}"
+                        );
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert!(
+            compared > 10_000,
+            "the generator compares enough: {compared}"
+        );
+    }
 }

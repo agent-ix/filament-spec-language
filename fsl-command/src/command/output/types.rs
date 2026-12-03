@@ -56,6 +56,15 @@ pub(super) struct Diagnostic<'a> {
     pub path: &'a str,
     pub span: LocatedSpan,
     pub upstream: Option<&'a ir::Diagnostic>,
+    /// FR-272's unbuilt feature name, carried by a located native refusal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<&'a str>,
+    /// FR-272's owning declaration for an unimplemented feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<&'a str>,
+    /// FR-272's exact selected profile for an unimplemented feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<&'a str>,
     /// FR-001: `cause` and `label`, on an `invalid_source_identity`
     /// refusal only.
     #[serde(flatten)]
@@ -114,6 +123,13 @@ pub(super) enum Details<'a> {
         source: &'a SourceIdentity,
         path: &'a str,
         span: Option<LocatedSpan>,
+    },
+    /// An extension-definition refusal with its caller-input position.
+    SpineInputLocus {
+        source: &'a SourceIdentity,
+        path: &'a str,
+        span: Option<LocatedSpan>,
+        locus: &'a fsl_replay::OutcomeLocus,
     },
     ImportedSpine {
         path: &'a str,
@@ -236,6 +252,20 @@ pub(super) enum SpineOutcome {
         limit: &'static str,
         value: String,
         setting: &'static str,
+    },
+    /// A semantic family cause, distinct from meter exhaustion and
+    /// relationship incompleteness.
+    #[serde(rename = "incomplete")]
+    FamilyIncomplete {
+        /// The shared family catalog code.
+        code: String,
+        /// The shared family catalog cause.
+        cause: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        fields: Option<std::collections::BTreeMap<String, String>>,
+        /// The source occurrence index, when supplied by the cause.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        occurrence_index: Option<usize>,
     },
     #[serde(rename = "incomplete")]
     IncompleteReasons {

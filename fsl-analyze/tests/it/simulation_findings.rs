@@ -32,6 +32,12 @@ fn assert_violation(finding: &Value, trace: u64, position: u64) {
     assert_eq!(finding["self"]["type"], "reference", "{finding}");
     assert_eq!(finding["self"]["identity"], "61", "{finding}");
     assert_eq!(
+        finding["self"]["object_type"],
+        json!({"owner_effective_type": null, "original": {
+            "package": "test/counter", "node": "ix://test/counter/Counter"}}),
+        "{finding}"
+    );
+    assert_eq!(
         finding["trace"].to_string().trim_matches('"'),
         trace.to_string()
     );
@@ -44,8 +50,14 @@ fn assert_violation(finding: &Value, trace: u64, position: u64) {
 /// FR-634-AC-6, FSpec FR-181-AC-33: the run that reaches `value = 3` is
 /// reported with its finding; no claim is settled.
 #[test]
-#[trace("TC-2976", "FR-634-AC-6", "FSpec-TC-2013", "FSpec-FR-181-AC-33")]
-
+#[trace(
+    "TC-2976",
+    "FR-634-AC-6",
+    "FSpec-TC-2013",
+    "FSpec-FR-181-AC-33",
+    "FR-940-AC-61"
+)]
+#[trace("FSpec-FR-181-AC-21")]
 fn a_violated_invariant_is_a_finding_on_the_violating_run() {
     let ws = Workspace::new("simulation-findings-violated");
     let request = counter_request(

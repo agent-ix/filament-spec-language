@@ -1,16 +1,16 @@
 ---
 id: TC-901
-title: "The quire fences of spec artifacts are checked against the objects they declare"
+title: "The Filament fences of spec artifacts are checked against the objects they declare"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-355
     type: verifies
 ---
-# TC-901: The quire fences of spec artifacts are checked against the objects they declare
+# TC-901: The Filament fences of spec artifacts are checked against the objects they declare
 
 ## Description
 
-Verify that `check_fences` checks every `quire` fence of an artifact
+Verify that `check_fences` checks every `filament` fence of an artifact
 inventory as a state invariant of the object its artifact declares, reports
 each refusal at the artifact's path, line and column, keeps checking after a
 refusal, ignores fences of other languages, and is deterministic and
@@ -43,14 +43,14 @@ alias `Accounts`.
    first line holding only `true and` and the expression on its second
    line; check it with CRLF line endings, then with LF line endings.
 5. Check an artifact whose only fence is labelled `text`; then an artifact
-   with a `quire` fence whose frontmatter names the object type `gadget`,
+   with a `filament` fence whose frontmatter names the object type `gadget`,
    which no supplied manifest declares.
 6. Check step 2's inventory twice; then check it with a cancelled `Cancel`.
 7. Separately check an inventory refused by FR-056, an inventory whose fence
    extraction is unavailable, and an inventory whose configured check limit
    is reached after an earlier fence could otherwise have been checked.
 8. Record the verification and offset-translation calls for every extracted
-   `quire` fence body; assert each body's `SourceMap::verify` runs before the
+   `filament` fence body; assert each body's `SourceMap::verify` runs before the
    first offset translation, and a failed verification leaves its offsets
    untranslated.
 9. Inspect `check_fences` and its callees for reads of filesystem paths,

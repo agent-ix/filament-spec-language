@@ -18,6 +18,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_exact::ValueType;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 use super::domain::Odometer;
 use super::walk::{exhausted, stop};
@@ -44,7 +45,10 @@ pub enum RowReading {
 
 /// The observation of one state, which [`ModelSystem::read_row`] reads.
 #[derive(Clone, Debug)]
-pub struct StateObservation(fsl_semantics::model::observation::Observation);
+pub struct StateObservation(
+    fsl_semantics::model::observation::Observation,
+    std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
+);
 
 impl StateObservation {
     /// The admitted object environment used to evaluate model reads at this
@@ -55,6 +59,18 @@ impl StateObservation {
 }
 
 impl ModelSystem<'_> {
+    /// Borrow an observation's admitted environment only when this runtime
+    /// produced it. Each system constructs its own evaluation-meter Arc;
+    /// shared probability work and prepared model owners do not share it.
+    #[implements("FR-940-AC-61")]
+    pub fn observation_environment<'observation>(
+        &self,
+        observation: &'observation StateObservation,
+    ) -> Option<&'observation fsl_semantics::model::object_environment::ObjectEnvironment> {
+        std::sync::Arc::ptr_eq(&self.shared_meter, &observation.1)
+            .then_some(observation.environment())
+    }
+
     /// The identity of the one domain package this system is over; `None`
     /// for a system over several selected models.
     pub fn model(&self) -> Option<&str> {
@@ -72,9 +88,20 @@ impl ModelSystem<'_> {
     }
 
     /// The initial states, in the order the system was given them.
-    pub fn initial_states(&self) -> &[ModelSimState] {
+    pub fn initial_states(&self) -> Result<&[ModelSimState], ExpansionStop> {
+        if let Some(initial) = self.initial_all.get() {
+            return Ok(initial);
+        }
+        let _initialization = self.initial_generation.lock().map_err(|_| stop(BROKEN))?;
+        if let Some(initial) = self.initial_all.get() {
+            return Ok(initial);
+        }
+        let initial = self.generated_initial().collect::<Result<Vec<_>, _>>()?;
+        let _ = self.initial_all.set(initial);
         self.initial_all
-            .get_or_init(|| self.generated_initial().collect())
+            .get()
+            .map(Vec::as_slice)
+            .ok_or_else(|| stop(BROKEN))
     }
 
     /// The initial states, generated one at a time from the documents' states
@@ -82,11 +109,16 @@ impl ModelSystem<'_> {
     /// [`Self::initial_states`] lists them. No state past the last one pulled is
     /// cloned or built, so an exponential set is never held.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-752-AC-12")]
-    pub fn generated_initial(&self) -> Box<dyn Iterator<Item = ModelSimState> + '_> {
+    pub fn generated_initial(
+        &self,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, ExpansionStop>> + '_> {
         if self.initial_domain {
             let states = super::initial_domain::states(self);
             #[cfg(feature = "test-support")]
-            return Box::new(states.inspect(|_| {
+            return Box::new(states.inspect(|state| {
+                if state.is_err() {
+                    return;
+                }
                 let _ = self.generated_initial.try_update(
                     std::sync::atomic::Ordering::Relaxed,
                     std::sync::atomic::Ordering::Relaxed,
@@ -98,15 +130,18 @@ impl ModelSystem<'_> {
         }
         #[cfg(feature = "test-support")]
         {
-            super::generated(
-                &self.initial_base,
-                &self.initial_stages,
-                &self.generated_initial,
+            Box::new(
+                super::generated(
+                    &self.initial_base,
+                    &self.initial_stages,
+                    &self.generated_initial,
+                )
+                .map(Ok),
             )
         }
         #[cfg(not(feature = "test-support"))]
         {
-            super::generated(&self.initial_base, &self.initial_stages)
+            Box::new(super::generated(&self.initial_base, &self.initial_stages).map(Ok))
         }
     }
 
@@ -119,13 +154,36 @@ impl ModelSystem<'_> {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    pub(super) fn generated_initial_at(
+        &self,
+        index: usize,
+    ) -> Result<Option<ModelSimState>, ExpansionStop> {
+        let mut initial = self.generated_initial();
+        for _ in 0..index {
+            if initial.next().transpose()?.is_none() {
+                return Ok(None);
+            }
+        }
+        initial.next().transpose()
+    }
+
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
-    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+        self.generated_initial_for_check_with_identity(max_states, symmetry, identity_limits())
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    pub(crate) fn generated_initial_for_check_with_identity<'s>(
+        &'s self,
+        max_states: usize,
+        symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
     ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
         if self.initial_domain {
             let mut recipes = super::initial_domain::recipes(self);
@@ -135,12 +193,18 @@ impl ModelSystem<'_> {
                 if done {
                     return None;
                 }
-                let recipe = recipes.next()?;
+                let recipe = match recipes.next()? {
+                    Ok(recipe) => recipe,
+                    Err(stop) => {
+                        done = true;
+                        return Some(Err(InitialStateRefusal::Expansion(stop)));
+                    }
+                };
                 let projected = recipe
                     .overrides()
                     .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))
                     .and_then(|overrides| {
-                        self.initial_projection_key(&recipe.base, &overrides, symmetry)
+                        self.initial_projection_key(&recipe.base, &overrides, symmetry, identity)
                     });
                 let key = match projected {
                     Ok(key) => key,
@@ -296,7 +360,7 @@ impl ModelSystem<'_> {
                         );
                 }
             }
-            let projected_key = self.initial_projection_key(base, &overrides, symmetry);
+            let projected_key = self.initial_projection_key(base, &overrides, symmetry, identity);
             let key = match projected_key {
                 Ok(key) => key,
                 Err(refusal) => {
@@ -323,21 +387,12 @@ impl ModelSystem<'_> {
             if cfg!(debug_assertions) {
                 let comparison = match symmetry.filter(|group| !group.is_trivial()) {
                     Some(group) => self
-                        .canonicalise(&generated, group)
+                        .canonicalise_with_identity(&generated, group, identity)
                         .ok()
-                        .and_then(|(canonical, _)| {
-                            self.state_key(
-                                &canonical,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .ok()
-                        })
+                        .and_then(|(canonical, _)| self.state_key(&canonical, identity).ok())
                         .map(|(bytes, _)| bytes),
                     _ => self
-                        .state_key(
-                            &generated,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
+                        .state_key(&generated, identity)
                         .ok()
                         .map(|(bytes, _)| bytes),
                 };
@@ -359,22 +414,25 @@ impl ModelSystem<'_> {
         }))
     }
 
-    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
     fn initial_projection_key(
         &self,
         base: &ModelSimState,
         overrides: &encode::InitialOverrides,
         symmetry: Option<&crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
     ) -> Result<Vec<u8>, InitialStateRefusal> {
-        let limits = identity_limits();
+        let limits = identity;
         let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
-            let limits = quire_canonical::Limits::new(identity_limits().input_bytes);
+            let limits = quire_canonical::Limits::new(identity.input_bytes);
             let mut placeholders = Vec::new();
             for class in &group.classes {
                 let text = match encode::declaration_text(&class.population, limits) {
                     Ok(text) => text,
-                    Err(_) => {
-                        return Err(InitialStateRefusal::Expansion(stop(BROKEN)));
+                    Err(error) => {
+                        return Err(InitialStateRefusal::Encoding(
+                            crate::simulation::EncodingRefusal::of(&error, identity),
+                        ));
                     }
                 };
                 placeholders.push((
@@ -419,8 +477,10 @@ impl ModelSystem<'_> {
                         limits,
                     ) {
                         Ok(bytes) => bytes,
-                        Err(_) => {
-                            return Err(InitialStateRefusal::Expansion(stop(BROKEN)));
+                        Err(error) => {
+                            return Err(InitialStateRefusal::Encoding(
+                                crate::simulation::EncodingRefusal::of(&error, identity),
+                            ));
                         }
                     };
                     sorted.push((bytes, key));
@@ -480,7 +540,7 @@ impl ModelSystem<'_> {
                 &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// Read an admitted package mapping expression against this system's
@@ -503,7 +563,7 @@ impl ModelSystem<'_> {
             &mut Meter::new(self.meter),
         )
         .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// The synthesized observation of `state`, built once for every row read
@@ -524,6 +584,7 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// As [`Self::observe`].
+    #[implements("FR-940-AC-61")]
     pub fn observe_with_history(
         &self,
         state: &ModelState,
@@ -535,7 +596,7 @@ impl ModelSystem<'_> {
             .observation(state, state_document())
             .map_err(|_| stop(BROKEN))?;
         observation.environment = observation.environment.with_history(history);
-        Ok(StateObservation(observation))
+        Ok(StateObservation(observation, self.shared_meter.clone()))
     }
 
     /// Evaluate the history update `row` of one step (FR-138): its reads of
@@ -563,7 +624,7 @@ impl ModelSystem<'_> {
                 &mut Meter::new(self.meter),
             )
             .map_err(|_| stop(BROKEN))?;
-        reading(&evaluation.outcome)
+        reading(&evaluation.outcome, evaluation.location.as_ref())
     }
 
     /// FR-181's typed canonical bytes of `value`, which key a history value
@@ -620,7 +681,7 @@ impl ModelSystem<'_> {
         objects: &[ObjectReference],
     ) -> Result<BoundedDomain, ExpansionStop> {
         let domain = self
-            .domain_with_clocks(value_type, objects)
+            .domain_with_clocks(value_type, objects)?
             .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
         let cardinality = domain.len();
         if cardinality > u128::from(self.limits.max_candidates) {
@@ -678,7 +739,10 @@ impl ModelSystem<'_> {
 ///
 /// A `match` over [`FamilyOutcome`] would have to name its probe-only
 /// variant (FR-063), so the two real arms are tested in turn.
-fn reading(outcome: &FamilyOutcome<Value>) -> Result<RowReading, ExpansionStop> {
+fn reading(
+    outcome: &FamilyOutcome<Value>,
+    location: Option<&filament_semantic_value::location::ExpressionLocation>,
+) -> Result<RowReading, ExpansionStop> {
     if let FamilyOutcome::Evaluated(kernel) = outcome {
         return Ok(match kernel {
             Outcome::Completed(value) => RowReading::Value(value.clone()),
@@ -696,10 +760,15 @@ fn reading(outcome: &FamilyOutcome<Value>) -> Result<RowReading, ExpansionStop> 
     if let FamilyOutcome::FamilyEvaluated(family) = outcome {
         return Ok(match family {
             FamilyResult::Refused(cause) => {
-                RowReading::Undetermined(ClauseOutcome::FamilyRefused(cause.catalog_code()))
+                RowReading::Undetermined(ClauseOutcome::family_refusal(cause.as_ref(), location))
             }
             FamilyResult::Undefined(cause) => {
                 RowReading::Undefined(UndefinedCause::Family(cause.undefined_record()))
+            }
+            FamilyResult::Incomplete(cause) => {
+                RowReading::Undetermined(ClauseOutcome::FamilyIncomplete(
+                    crate::semantic_incomplete::snapshot(cause.as_ref()),
+                ))
             }
         });
     }
@@ -788,7 +857,7 @@ impl ModelSystem<'_> {
                 .and_then(|fields| fields.iter().find(|declared| declared.key == *field))
                 .ok_or_else(|| stop(BROKEN))?;
             let domain = self
-                .domain_with_clocks(&declared.value_type, &references)
+                .domain_with_clocks(&declared.value_type, &references)?
                 .ok_or_else(|| exhausted(ExpansionLimit::MaxCandidates))?;
             domains.push((domain, declared.optional));
         }

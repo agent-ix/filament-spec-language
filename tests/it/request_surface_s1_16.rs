@@ -97,7 +97,9 @@ fn run_with_model(
     for (name, member) in members {
         request[name] = member;
     }
-    if request["model_based_test"]["initial"].is_string() {
+    if request["model_based_test"]["initial"].is_string()
+        || request["verification_plan"]["initial"].is_string()
+    {
         let snapshot_path = directory.path().join("spine-snapshot.json");
         let bytes = std::fs::read(&snapshot_path).expect("the spine snapshot exists");
         let mut snapshot: Value = serde_json::from_slice(&bytes).expect("a JSON snapshot");
@@ -113,6 +115,29 @@ fn run_with_model(
     write_request(
         directory.path(),
         &json!({"format": "native-run/1", "request": request}),
+    )
+}
+
+/// Run a request with one checked native library dependency. The importing
+/// source and dependency use the same healthy spine fixtures as `run`.
+fn run_with_library(unit: &str, library: &str, member: (&str, Value)) -> (u8, Value) {
+    let directory = tempfile::tempdir().unwrap();
+    spine::write(directory.path(), Case::Healthy).unwrap();
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    std::fs::write(directory.path().join("library.native"), library).unwrap();
+    let mut app_source = source("unit.native");
+    app_source["identity"] = json!("app");
+    let mut lib_source = source("library.native");
+    lib_source["identity"] = json!("lib");
+    let mut request = json!({
+        "models":[{"format":"semantic-ir/2.0.0","source":source("spine-model.semantic-ir.json")}],
+            "program":{"source":app_source},
+            "libraries":[{"identity":"lib","source":lib_source}]
+    });
+    request[member.0] = member.1;
+    write_request(
+        directory.path(),
+        &json!({"format":"native-run/1","request":request}),
     )
 }
 
@@ -396,7 +421,6 @@ fn a_passing_run_records_tested_and_never_proved() {
 /// `{"type": "integer", "value": "1"}`; plan lengths `Int[0, 0]` make the goal `infeasible`
 /// with a closure certificate and every no-plan member present and `null`.
 #[test]
-#[trace("FR-1010")]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-6")]
 fn the_planner_returns_optimal_and_infeasible_with_certificates() {
     let unit = |lengths: &str| {
@@ -443,33 +467,63 @@ fn the_planner_returns_optimal_and_infeasible_with_certificates() {
 
 // ---- FR-756: TLA+ and Lean export --------------------------------------
 
-/// FR-756-AC-1: each profile echoes its id and family and classifies the
-/// counter's state clause `value <= 5` `preserved`; two exports are byte-equal.
+/// FR-756-AC-1: the TLA profile echoes its id and family; two exports are byte-equal.
 #[test]
 #[trace("TC-2106", "FR-756-AC-1")]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
-fn tla_and_lean_exports_echo_their_profile_and_preserve_a_finite_invariant() {
-    for (profile, family) in [
-        ("filament.output.tla2/v1", "tla"),
-        ("filament.output.lean4/v1", "lean"),
-    ] {
-        let export = || {
-            crate::plan_export_surface::counter_export(
-                json!({"profile": profile, "obligations": ["Bounded"]}),
-            )
-        };
-        let (_, first) = export();
-        let (_, second) = export();
-        assert_eq!(first, second, "deterministic");
-        assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
-        assert_eq!(first["export"]["target_family"], family, "{first}");
+fn tla_export_echoes_its_profile_and_family() {
+    let profile = "filament.output.tla2/v1";
+    let export = || {
+        crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        )
+    };
+    let (first_exit, first) = export();
+    let (second_exit, second) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(first, second, "deterministic");
+    assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
+    assert_eq!(first["export"]["target_family"], "tla", "{first}");
+}
+
+/// FR-756-AC-1: the Lean profile echoes its id and family; two exports are byte-equal.
+#[test]
+#[trace("TC-2106", "FR-756-AC-1")]
+#[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
+fn lean_export_echoes_its_profile_and_family() {
+    let profile = "filament.output.lean4/v1";
+    let export = || {
+        crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        )
+    };
+    let (first_exit, first) = export();
+    let (second_exit, second) = export();
+    assert_eq!(first_exit, 0, "{first}");
+    assert_eq!(second_exit, 0, "{second}");
+    assert_eq!(first, second, "deterministic");
+    assert_eq!(first["export"]["mapping_profile_id"], profile, "{first}");
+    assert_eq!(first["export"]["target_family"], "lean", "{first}");
+}
+
+/// FR-756-AC-1: both target profiles preserve the counter's finite state invariant.
+#[test]
+#[trace("TC-2106", "FR-756-AC-1")]
+#[trace("FSpec-TC-1604", "FSpec-FR-651-AC-1")]
+fn finite_invariant_is_preserved_by_tla_and_lean_exports() {
+    for profile in ["filament.output.tla2/v1", "filament.output.lean4/v1"] {
+        let (exit, value) = crate::plan_export_surface::counter_export(
+            json!({"profile": profile, "obligations": ["Bounded"]}),
+        );
+        assert_eq!(exit, 0, "{value}");
         assert_eq!(
-            first["export"]["records"][0]["obligation"], "Bounded",
-            "{first}"
+            value["export"]["records"][0]["obligation"], "Bounded",
+            "{value}"
         );
         assert_eq!(
-            first["export"]["records"][0]["disposition"], "preserved",
-            "{first}"
+            value["export"]["records"][0]["disposition"], "preserved",
+            "{value}"
         );
     }
 }
@@ -666,6 +720,53 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
         "{value}"
     );
     assert_eq!(exit, 22, "{value}");
+}
+
+#[trace("FR-621-AC-31", "FR-128-AC-18")]
+#[test]
+fn an_unused_temporal_declaration_does_not_change_verification_steps() {
+    const PLAN: &str = "terminal Stop using v on Config when { true };\n\
+        pre NeverUpdate using v on Config::ConfigVersion::attemptUpdate { false }\n\
+        temporal Never using tp over (c: Config::ConfigVersion) clock \"model-steps\" on origin { always holds(false) }\n\
+        temporal Ready using tp over (c: Config::ConfigVersion) clock \"model-steps\" on origin { always holds(true) }\n\
+        verify Release using v {\n\
+          check safe claim Never method model_check domain Config::ConfigVersion bound 1;\n\
+          check ready claim Ready method model_check domain Config::ConfigVersion bound 1;\n\
+          check timely claim Ready method model_check domain Config::ConfigVersion depends [safe];\n\
+        }\n";
+    let header = MODEL_HEADER.replace(
+        "profile v = \"filament.model.complete/v1\";",
+        "profile v = \"filament.model.complete/v1\";\nprofile ep = \"filament.temporal.event-position.false-extension/v1\";\nprofile tp = \"filament.temporal.infinite-trace/v1\";",
+    );
+    let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
+    let directory = bump_directory(&format!("{header}{PLAN}{unused}"), &["c1"], true);
+    let mut request = json!({"format": "native-run/1", "request": {
+        "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
+        "program": {"source": source("unit.native")},
+        "verification_plan": {"plan": "Release", "execute": true,
+            "initial": "s.json"},
+        "requirements": {"backend": "en-1"},
+        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}}}});
+    let (expected_exit, expected) = write_request(directory.path(), &request);
+    request["request"].as_object_mut().unwrap().remove("clocks");
+    let (actual_exit, actual) = write_request(directory.path(), &request);
+    assert_eq!(
+        expected["verification_plan"]["dispositions"]["ready"]["status"], "proved",
+        "{expected}"
+    );
+    assert_eq!(
+        expected["verification_plan"]["dispositions"]["safe"]["status"], "refuted",
+        "{expected}"
+    );
+    assert_eq!(
+        expected["verification_plan"]["dispositions"]["timely"]["status"], "blocked",
+        "{expected}"
+    );
+    assert_eq!(
+        actual["verification_plan"]["dispositions"],
+        expected["verification_plan"]["dispositions"]
+    );
+    assert_eq!(actual_exit, expected_exit);
 }
 
 /// A state-subject request with neither initial states nor a supplied finite
@@ -968,6 +1069,49 @@ fn a_plan_synthesis_runs_the_plan_search_not_the_enumerator() {
     assert!(outcome.get("candidates").is_none(), "{value}");
 }
 
+/// FR-255-AC-55: a plan synthesis applies a caller's observation setting: one
+/// byte refuses the initial snapshot naming `observation.input_bytes`, and a
+/// generous setting lets the plan search run.
+#[test]
+#[trace("FR-255-AC-55")]
+fn a_plan_synthesis_applies_the_callers_observation_setting() {
+    let unit = format!(
+        "{PLAN_HEADER}type Lengths = Int[0, 3];\n\
+         synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
+         satisfies {{ Reach.length >= 1 }};\n"
+    );
+    let run_under = |bytes: u64| {
+        let directory = tempfile::tempdir().unwrap();
+        crate::support::plan_model::write(directory.path());
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let limits = std::collections::BTreeMap::from([(Setting::ObservationInputBytes, bytes)]);
+        write_request_overridden(
+            directory.path(),
+            &json!({"format": "native-run/1", "request": {
+                "models": [{"format": "semantic-ir/2.0.0", "source": source("planning-model.semantic-ir.json")}],
+                "program": {"source": source("unit.native")},
+                "synthesis": {"declaration": "Reach", "initial": "planning-initial.json"}
+            }}),
+            &fsl_command::command::RequestOverrides {
+                limits: Some(&limits),
+                ..Default::default()
+            },
+        )
+    };
+    let (exit, value) = run_under(1_048_576);
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(
+        value["synthesis"]["format"], "filament.plan-outcome/v1",
+        "{value}"
+    );
+    let (exit, value) = run_under(1);
+    assert_ne!(exit, 0, "{value}");
+    assert!(
+        value.to_string().contains("observation.input_bytes"),
+        "{value}"
+    );
+}
+
 /// FSpec FR-194-AC-10: a search stopped by its work limit is `incomplete`
 /// naming the limit, never `no-candidate`.
 #[test]
@@ -1009,7 +1153,7 @@ fn reach(objective: &str, policy: Value) -> Value {
 #[test]
 #[trace("TC-2105", "FR-755-AC-3")]
 #[trace("FSpec-TC-1603", "FSpec-FR-650-AC-4")]
-#[ignore = "QSL-2874: positive-length canonical policy monitors remain required after wiring and lambda"]
+#[trace("FSpec-TC-1603", "FSpec-FR-803-AC-2")]
 fn the_planner_keeps_plans_within_policy() {
     let value = reach("", json!(["NotOne"]));
     let result = &value["synthesis"];
@@ -1111,7 +1255,6 @@ fn a_test_seam_named_on_the_wire_is_an_unknown_member() {
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-2")]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-4")]
 #[trace("FSpec-TC-1604", "FSpec-FR-297-AC-5")]
-#[ignore = "QSL-2873: Lean profile, obligation refusal and family check not implemented yet"]
 fn lean_export_refusals_and_family_check() {
     let unit = format!(
         "{MODEL_HEADER}invariant Low using v on Config::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
@@ -1156,18 +1299,51 @@ fn lean_export_refusals_and_family_check() {
 }
 
 /// FSpec FR-651-AC-5: TLC's reachable state count and verdict over the
-/// counter's TLA+ export equal FSL's exploration of the same model, six
-/// states with `Bounded` holding; the export reports no native count.
+/// counter's TLA+ export equal FSL's independent analyze result; the export
+/// reports no native count.
 #[test]
 #[trace("FSpec-TC-1604", "FSpec-FR-651-AC-5")]
-#[ignore = "QSL-2873: TLA+ export conformance with an observer not implemented yet"]
 fn tla_export_agrees_with_fsl_exploration() {
+    let (analysis_exit, analysis) = crate::plan_export_surface::counter_analysis();
+    assert_eq!(analysis_exit, 0, "{analysis}");
+    let fsl_item = analysis["items"]
+        .as_array()
+        .and_then(|items| items.first())
+        .expect("FSL analyzed the Bounded item");
+    let fsl_states = fsl_item["exploration"]["states"]
+        .as_str()
+        .and_then(|states| states.parse::<u64>().ok())
+        .expect("FSL reported explored states");
+    let fsl_verdict = match fsl_item["category"].as_str() {
+        Some("success") => "holds",
+        Some("violation") => "violated",
+        other => panic!("unexpected FSL result {other:?}: {fsl_item}"),
+    };
     let (_, value) = crate::plan_export_surface::counter_export(json!({
         "profile": "filament.output.tla2/v1", "obligations": ["Bounded"], "observer": "tlc"}));
     let export = &value["export"];
     assert!(export.get("native").is_none(), "{value}");
-    assert_eq!(export["observer"]["reachable_states"], 6, "{value}");
-    assert_eq!(export["observer"]["verdict"], "holds", "{value}");
+    let observer = &export["observer"];
+    match observer["outcome"].as_str() {
+        Some("tool-not-found") => assert_eq!(observer["reason"], "tlc not found", "{value}"),
+        Some("tool-unavailable") => {
+            assert_eq!(observer["tool"], "tlc", "{value}");
+            assert!(
+                observer["reason"]
+                    .as_str()
+                    .is_some_and(|reason| reason.contains("accepted versions: none")),
+                "{value}"
+            );
+        }
+        Some("completed") => {
+            assert_eq!(
+                observer["reachable_states"], fsl_states,
+                "{value}; FSL: {analysis}"
+            );
+            assert_eq!(observer["verdict"], fsl_verdict, "{value}; FSL: {analysis}");
+        }
+        other => panic!("unexpected TLC observer outcome {other:?}: {value}"),
+    }
 }
 
 /// FR-757-AC-2 and AC-3: native and `tl-mltl` verdicts agree at every
@@ -1397,6 +1573,140 @@ fn model_based_test_request_rules() {
                 && message.contains("mutually exclusive")
         }),
         "{conflict}"
+    );
+}
+
+/// FR-190 accepts the exact structural identity of a callable declared in an
+/// imported package; FR-192 emits the same identity for an alias-qualified
+/// verification-plan claim.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-29", "FSpec-FR-190-AC-48")]
+#[trace("FSpec-TC-1600", "FSpec-FR-192-AC-13")]
+fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_testing() {
+    let library = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        predicate Nonneg using v (q: Int[0, 3]): Boolean { q >= 0 }\n";
+    let app_header = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.model.complete/v1\";\n\
+        import \"lib\" as l;\n\
+        model Config = \"example/config-version\";\n\
+        type Counts = Int[0, 3];\n";
+    let unit = format!(
+        "{app_header}\
+         verify Release using v {{\n\
+           check libraryCheck claim l::Nonneg method model_based_test domain Counts bound 20;\n\
+         }}\n"
+    );
+    let (exit, emitted) = run_with_library(
+        &unit,
+        &library,
+        (
+            "verification_plan",
+            json!({"plan":"Release","emit":true,"execute":true,"seed":7}),
+        ),
+    );
+    assert_eq!(exit, 0, "{emitted}");
+    let document = &emitted["verification_plan"]["document"];
+    assert_eq!(document["package"], "app", "{emitted}");
+    let node_id = document["nodes"][0]["claim"]["node"].clone();
+    assert!(node_id.is_object(), "{emitted}");
+    assert_eq!(node_id["package"], "lib", "{emitted}");
+    assert_eq!(
+        document["nodes"][0]["domain"]["package"], "app",
+        "{emitted}"
+    );
+    assert_eq!(
+        document["nodes"][0]["domain"]["node"], "Counts",
+        "{emitted}"
+    );
+    let plan_run = &emitted["verification_plan"]["dispositions"]["libraryCheck"];
+    assert_eq!(plan_run["status"], "tested", "{emitted}");
+    assert_eq!(plan_run["result"]["package"], "app", "{emitted}");
+    assert_eq!(plan_run["result"]["clause"]["package"], "lib", "{emitted}");
+
+    let (exit, direct) = run_with_library(
+        app_header,
+        &library,
+        (
+            "model_based_test",
+            json!({"clause":node_id,"seed":7,"max_cases":20}),
+        ),
+    );
+    assert_eq!(exit, 0, "{direct}");
+    assert_eq!(direct["model_based_test"]["result"], "tested", "{direct}");
+    assert_eq!(direct["model_based_test"]["package"], "app", "{direct}");
+    assert_eq!(
+        direct["model_based_test"]["clause"]["package"], "lib",
+        "{direct}"
+    );
+
+    let (exit, refusal) = run_with_library(
+        app_header,
+        &library,
+        (
+            "model_based_test",
+            json!({"clause":{"package":"lib","path":[],"ordinal":0},
+                "seed":7,"max_cases":20}),
+        ),
+    );
+    assert_eq!(exit, 20, "{refusal}");
+    assert_eq!(refusal["cause"], "invalid-value", "{refusal}");
+}
+
+/// FR-192 permits the model-qualified operation anchor only for
+/// `model_based_test`, and the emitted node is the operation frame identity.
+#[test]
+#[trace("FSpec-TC-1600", "FSpec-FR-192-AC-14")]
+#[trace("FSpec-TC-1600", "FSpec-FR-190-AC-37")]
+fn qsl3967_model_based_plan_operation_anchor_emits_the_frame_node_for_direct_selection() {
+    let model = crate::support::plan_model::document();
+    let unit = format!(
+        "{MODEL_HEADER}post Updates using v on Config::ConfigVersion::attemptUpdate {{ true }}\n\
+         verify Release using v {{\n\
+           check tested claim Config::ConfigVersion::attemptUpdate method model_based_test domain Config::ConfigVersion bound 20;\n\
+         }}\n"
+    );
+    let (exit, emitted) = run_with_model(
+        &unit,
+        true,
+        vec![(
+            "verification_plan",
+            json!({"plan":"Release","emit":true,"execute":true,
+                "initial":"spine-snapshot.json","seed":7,"max_trace_length":8}),
+        )],
+        Some(&model),
+    );
+    assert_eq!(exit, 21, "{emitted}");
+    let node_id = emitted["verification_plan"]["document"]["nodes"][0]["claim"]["node"].clone();
+    assert!(node_id.is_object(), "{emitted}");
+    let planned = &emitted["verification_plan"]["dispositions"]["tested"];
+    assert_eq!(planned["status"], "unsupported", "{emitted}");
+    assert_frame_diagnostic(&planned["result"]);
+
+    let (exit, direct) = run_with_model(
+        &format!(
+            "{MODEL_HEADER}post Updates using v on Config::ConfigVersion::attemptUpdate {{ true }}\n"
+        ),
+        true,
+        vec![(
+            "model_based_test",
+            json!({"clause":node_id,"seed":7,"max_cases":20,
+                "max_trace_length":8,"initial":"spine-snapshot.json"}),
+        )],
+        Some(&model),
+    );
+    assert_eq!(exit, 21, "{direct}");
+    assert_frame_diagnostic(&direct["model_based_test"]);
+}
+
+fn assert_frame_diagnostic(record: &Value) {
+    assert_eq!(record["result"], "unsupported", "{record}");
+    assert!(record.get("cause").is_none(), "{record}");
+    let expected = br#"{"cause":"unsupported-requested-capability","code":"unsupported_projection","detail":{"form":"frame","kind":"operation-contract","reason":"no-contract-level-reading"}}"#;
+    assert_eq!(
+        fsl_foundation::canonical_json::encode(&record["diagnostic"]).expect("canonical JSON"),
+        expected,
+        "{record}"
     );
 }
 
@@ -2045,7 +2355,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
     }
 }
 
-/// FR-1039 Outputs (TC-3019): a `clause` run of a temporal clause over record
+/// Outputs (TC-3019): a `clause` run of a temporal clause over record
 /// samples, over the unit's handoff `{"directory": D}` with the source
 /// removed, returns the source route's result document, byte-equal, and the
 /// verdict the lasso's slots give (`Settles` and `Recurs` over lassos whose
@@ -2053,7 +2363,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
 /// and `{file, equality}` it refuses `invalid-request` with
 /// `requires: directory`.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2104,10 +2414,10 @@ fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     }
 }
 
-/// FR-1039 (TC-3019): an evaluated refusal on a lasso retains its complete
+/// (TC-3019): an evaluated refusal on a lasso retains its complete
 /// source disposition, including its caller-rendered region, on both routes.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-1039-AC-11")]
+#[trace("TC-3019", "FR-1039-AC-11")]
 fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_routes() {
     let unit = package_refusal_unit("filament.temporal.infinite-trace/v1");
     let clause = json!({"selection":{"temporal":{"name":"C","trace":
@@ -2224,7 +2534,7 @@ fn assert_names_handoff_run(document: &Value) {
 /// answered with the same report, byte-equal and with the same exit code,
 /// over the handoff `{"directory": D}`.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     let unit = lasso_unit();
     let directory = tempfile::tempdir().unwrap();
@@ -2249,7 +2559,7 @@ fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
 /// source route, so a clause the package does not declare gives the same
 /// refusal on both.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn an_incomplete_snapshot_refuses_before_a_missing_clause_on_both_routes() {
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], false);
@@ -2492,16 +2802,21 @@ fn the_checker_names_its_ieee_operand_binders_with_a_hash() {
 #[test]
 #[trace("TC-2601", "FR-931-AC-1")]
 #[trace("FR-312-AC-3", "TC-2455", "FR-865-AC-5")]
+#[trace("TC-3065", "FR-931-AC-15")]
 fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
-    let unit = low(EVENT_POSITION, LOW_BODY);
+    let unit = format!(
+        "{}record Reading {{ ok: Boolean; }}\ntemporal External using t over (r: Reading) clock \"events\" on origin {{ always [0, 1] holds(r.ok) }}\n",
+        low(EVENT_POSITION, LOW_BODY)
+    );
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
 
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
+        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}},
         "tl_lowering": {"clause": "Low"}
     }});
     let path = directory.path().join("request.json");
@@ -2556,6 +2871,96 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert_eq!(limited.category().exit_code(), 22);
     let refusal = limited.value().expect("a refusal outcome document");
     assert!(refusal.to_string().contains("dependent_bytes"), "{refusal}");
+
+    let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its stage limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the stage limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["kind"], "region",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["source"]["identity"], "test:s1-16:unit.native",
+        "{outcome}"
+    );
+
+    let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its emit limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the emit limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(outcome["last_stage"], "S4", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert!(outcome["diagnostics"][0]["locus"].is_null(), "{outcome}");
+    let fsl_command::command::RunCause::SpineRun(refusal) = &error.cause else {
+        panic!("the emit limit remains a typed spine run refusal: {error}")
+    };
+    let fsl_replay::spine::RunRefusal::Compile(compile) = refusal.as_ref() else {
+        panic!("the emit limit remains a typed compile refusal: {error}")
+    };
+    let fsl_replay::spine::CompileRefusal::Limit(limit) = compile.as_ref() else {
+        panic!("the emit limit retains its original typed limit: {error}")
+    };
+    assert!(
+        matches!(
+            limit.locus(),
+            Some(fsl_foundation::diagnostic::Locus::Occurrence(_))
+        ),
+        "{error:?}"
+    );
 }
 
 /// FR-931-AC-2's timed case: `Low` under the timed profile is unsupported
@@ -3270,7 +3675,7 @@ fn remove_type_argument_aliases(directory: &Path) {
 /// aliases), and a copy of the package with the alias removed prints
 /// `count<Int[0, 4]>`.
 #[test]
-#[trace("TC-2601", "FR-931-AC-16")]
+#[trace("TC-2601", "FR-931-AC-16", "FR-1039-AC-7")]
 fn a_named_count_type_argument_prints_over_the_package() {
     let model = model_with_xs();
     let identity = "test:s1-16:unit.native";
@@ -3522,10 +3927,10 @@ fn package_clause_selection_outcomes(
     }
 }
 
-/// FR-1039 Outputs: finite observations and distinct lasso slots have the
+/// Outputs: finite observations and distinct lasso slots have the
 /// source outcome, including undefined conditions, with no source file available.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_snapshot_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3551,10 +3956,10 @@ fn package_clause_selections_snapshot_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: model behaviours are re-executed over the package world;
+/// Outputs: model behaviours are re-executed over the package world;
 /// a terminal state's true and undefined conditions retain the source outcomes.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_model_results_match_source() {
     for (body, objects, expected) in [
         ("holds(c.versionNumber <= 2)", SelectionObjects::Present, 0),
@@ -3577,10 +3982,10 @@ fn package_clause_selections_model_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: timed snapshots use exact intervals, finite completeness
+/// Outputs: timed snapshots use exact intervals, finite completeness
 /// and the lasso period, authenticating the same selected clock occurrence.
 #[test]
-#[trace("TC-3019", "FR-1039", "FR-267-AC-42")]
+#[trace("TC-3019", "FR-267-AC-42")]
 fn package_clause_selections_timed_results_match_source() {
     for (objects, expected) in [
         (SelectionObjects::Present, 0),
@@ -3606,10 +4011,10 @@ fn package_clause_selections_timed_results_match_source() {
     }
 }
 
-/// FR-1039 Outputs: violated snapshot clauses follow the same traced
+/// Outputs: violated snapshot clauses follow the same traced
 /// decisive decision walk and return the source route's complete record.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn package_clause_snapshot_violations_match_source_decisive_locations() {
     let unit = bump_low().replace(LOW_BODY, "holds(c.versionNumber > 2)");
     package_clause_selection_outcomes(
@@ -3733,17 +4138,23 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
 /// The decisive walk follows the taken `if` arm and authored connective to
 /// the quantifier which supplied the actual false element.
 #[test]
-#[trace("TC-840", "FR-330-AC-12")]
+#[trace("TC-840", "FR-330-AC-12", "FR-531-AC-71", "FR-265-AC-3")]
 fn package_remainder_decisive_walk_reaches_the_quantifier_through_branches() {
-    let unit = format!("{}\nfunction ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n",
-        bump_low().replace(LOW_BODY,
-        "holds(if c.versionNumber >= 0 then (true and forall(n in ints(sequence[3, c.versionNumber, 5]): n > 0)) else true)"));
-    package_clause_selection_outcomes(
-        &unit,
-        &[(json!({"finite": ["s0", "s1"]}), 10)],
-        false,
-        SelectionObjects::Present,
-    );
+    for body in [
+        "holds(if c.versionNumber >= 0 then (true and forall(n in ints(sequence[3, c.versionNumber, 5]): n > 0)) else true)",
+        "holds(let k = c.versionNumber in if k >= 0 then (true and forall(n in ints(sequence[3, k, 5]): n > 0)) else true)",
+    ] {
+        let unit = format!(
+            "{}\nfunction ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] pure {{ xs }}\n",
+            bump_low().replace(LOW_BODY, body),
+        );
+        package_clause_selection_outcomes(
+            &unit,
+            &[(json!({"finite": ["s0", "s1"]}), 10)],
+            false,
+            SelectionObjects::Present,
+        );
+    }
 }
 
 /// FR-931 keeps canonical text and first-formula-use numbering even when
@@ -4079,10 +4490,10 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     prepare_run(&path, RunLimits::default()).expect("the next invocation has fresh budgets");
 }
 
-/// FR-1039 Outputs: timed record samples share the snapshot timed evaluator,
+/// Outputs: timed record samples share the snapshot timed evaluator,
 /// with a selected role clock and exact endpoint inclusion.
 #[test]
-#[trace("TC-3019", "FR-1039")]
+#[trace("TC-3019")]
 fn package_clause_selections_timed_samples_match_source() {
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -4121,14 +4532,18 @@ fn package_clause_selections_timed_samples_match_source() {
     }
 }
 
-/// Actual shared atoms preserve support positions and caller whitespace; a
-/// differing spelling selects the checked canonical label on both routes.
+/// Shared atoms retain each authored whole-use spelling and selected region
+/// beside unchanged support positions and complete source/package equality.
 #[test]
 #[trace(
     "TC-1295",
     "FR-501-AC-31",
     "FR-1039-AC-10",
     "FR-283-AC-18",
+    "FR-283-AC-19",
+    "FR-531-AC-65",
+    "FR-531-AC-66",
+    "FR-531-AC-70",
     "FR-267-AC-42"
 )]
 fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes() {
@@ -4136,17 +4551,15 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
     let clocks = json!({"sensor": {"kind": "timestamped_event", "timestamp_unit": "ms"}});
     let profile = "filament.temporal.timestamped-event.finite-window/v1";
     for progressed in [false, true] {
-        for (body, label, candidates) in [
-            ("always[0,5] holds( p.ok )", "holds( p.ok )", 1),
+        for (body, labels) in [
+            ("always[0,5] holds( p.ok )", &["holds( p.ok )"][..]),
             (
                 "always[0,5] (holds( p.ok ) and holds( p.ok ))",
-                "holds( p.ok )",
-                2,
+                &["holds( p.ok )", "holds( p.ok )"][..],
             ),
             (
                 "always[0,5] (holds( p.ok ) and holds(p.ok))",
-                "holds(p.ok)",
-                2,
+                &["holds( p.ok )", "holds(p.ok)"][..],
             ),
         ] {
             let profile = if progressed { EVENT_POSITION } else { profile };
@@ -4189,7 +4602,12 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             assert_eq!(expected.0, 10, "source {body}: {}", expected.1);
             assert_eq!(
                 expected.1["support"],
-                Value::Array(vec![json!({"position":1,"atom":label}); candidates]),
+                Value::Array(
+                    labels
+                        .iter()
+                        .map(|label| json!({"position":1,"atom":label}))
+                        .collect()
+                ),
                 "{}",
                 expected.1
             );
@@ -4198,7 +4616,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             let package_bytes = std::fs::read(directory.path().join("package.json")).unwrap();
             let package = fsl_package::admit_checked_package(
                 &package_bytes,
-                &Default::default(),
+                &fsl_semantics::model::intake::PackageInput::new(),
                 fsl_replay::spine::SpineLimits::default().imports,
             )
             .expect("the genuine package strictly admits");
@@ -4229,7 +4647,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
                 .sum();
             assert_eq!(
                 expression_regions,
-                candidates * 2,
+                labels.len() * 2,
                 "{body}: both claims share the actual node and retain their own source rows"
             );
             std::fs::write(directory.path().join("caller.native"), &unit).unwrap();
@@ -4239,7 +4657,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             caller["formal_revision"] = json!(9);
             let request = json!({"format":"native-run/1", "request": {"models":[],
             "package":{"directory":"handoff"}, "sources":[caller], "clause":clause}});
-            package_window_adapter_controls(&package, directory.path(), &unit, label, candidates);
+            package_window_adapter_controls(&package, directory.path(), &unit, body, labels);
             let actual = write_request(directory.path(), &request);
             assert_eq!(actual, expected, "package {body}");
             fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&actual.1).unwrap())
@@ -4275,8 +4693,8 @@ fn package_window_adapter_controls(
     package: &filament_contract_model::CheckedPackageV2,
     directory: &Path,
     unit: &str,
-    label: &str,
-    support_count: usize,
+    body: &str,
+    labels: &[&str],
 ) {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
@@ -4304,9 +4722,18 @@ fn package_window_adapter_controls(
             &mut budget,
         )
         .expect("the one bounded join admits the caller's actual witnesses");
+    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let packages = fsl_semantics::model::intake::PackageInput::default();
     let model = fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.model)
-        .expect("the admitted record package supplies its own type world");
+        .expect("the admitted record package supplies its own type world")
+        .with_reference_budget(
+            std::sync::Arc::clone(&native_join_budget),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        );
+    assert!(std::sync::Arc::ptr_eq(
+        model.input().reference_budget().unwrap().0,
+        &native_join_budget,
+    ));
     let row = package
         .temporal_clause_names()
         .unwrap()
@@ -4341,57 +4768,67 @@ fn package_window_adapter_controls(
         )
         .unwrap()
     };
-    let declaration = region(&row.declaration_region);
-    let atom = view
+    // The fixture independently records the exact authored byte offsets.
+    // The admitted Formula row must select those bytes at this actual claim/use.
+    let declaration_start = unit.find("temporal StampedPulse ").unwrap();
+    let formula_start = declaration_start + unit[declaration_start..].find(body).unwrap();
+    let authored_offsets = body
+        .match_indices("holds(")
+        .map(|(offset, _)| offset)
+        .collect::<Vec<_>>();
+    assert_eq!(authored_offsets.len(), labels.len());
+    let holds = view
         .formula_graph()
         .iter()
-        .find(|entry| entry.kind() == Some(fsl_package::checked_views::FormulaOperation::Holds))
-        .unwrap()
-        .node;
-    let candidates = package
-        .source_map()
-        .iter()
-        .filter(|entry| {
-            entry.node_id == *atom
-                && entry.role == filament_contract_model::CheckedOccurrenceRole::Expression
+        .enumerate()
+        .filter(|(_, entry)| {
+            entry.kind() == Some(fsl_package::checked_views::FormulaOperation::Holds)
         })
-        .flat_map(|entry| entry.regions.iter())
-        .map(region)
-        .filter(|region| {
-            region.source() == declaration.source()
-                && region.start() >= declaration.start()
-                && region.end() <= declaration.end()
-        })
+        .map(|(position, _)| position)
         .collect::<Vec<_>>();
-    let expected_region = match candidates.as_slice() {
-        [only] => only.clone(),
-        [_, _, ..] => declaration.clone(),
-        _ => panic!("the genuine atom has caller regions"),
-    };
-    let first_atom = clause
-        .formula()
-        .nodes()
-        .iter()
-        .position(|node| matches!(node, filament_checked::model::temporal::FormulaNode::Holds))
+    assert_eq!(holds.len(), labels.len());
+    let formula_rows = package
+        .checked_term_data()
+        .unwrap()
+        .use_locations
+        .as_ref()
         .unwrap();
+    let mut expected_regions = std::collections::BTreeMap::new();
+    let mut expected_use_regions = std::collections::BTreeMap::new();
+    for ((position, offset), label) in holds.iter().zip(&authored_offsets).zip(labels) {
+        assert!(body[*offset..].starts_with(*label));
+        let start = formula_start + *offset;
+        let expected = SourceRegion::new(
+            RawSourceRef::new(&source_identity.authority, &source_identity.identity).unwrap(),
+            u64::try_from(start).unwrap(),
+            u64::try_from(start + label.len()).unwrap(),
+        )
+        .unwrap();
+        let selected = formula_rows
+            .iter()
+            .filter(|selected| {
+                selected.root.declaration == row.declaration
+                    && selected.root.occurrence == row.occurrence
+                    && selected.root.slot
+                        == filament_contract_model::CheckedUseLocationSlot::Formula
+                    && selected.visit == u64::try_from(*position).unwrap()
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(selected.len(), 1, "one exact Formula root/visit row");
+        assert_eq!(region(&selected[0].region), expected);
+        let source_atom = source_clause.formula().node_id(*position).unwrap();
+        expected_use_regions.insert(*position, expected.clone());
+        expected_regions.insert(source_atom, expected);
+    }
+    // This explicit legacy key-only control supplies no claim/use context.
+    let first_atom = holds[0];
     let projected = bare.project_holds(&key, first_atom).unwrap();
     let projection = projected.projection();
     let location = projection.location(projection.root()).unwrap();
     assert!(
         projection.source_at_location(&bare, location).is_err(),
-        "global sharing does not identify the selected claim's occurrence"
+        "the legacy structural selector does not identify an authored claim/use"
     );
-    let scoped = projection.source_at_location_within(&bare, location, &declaration);
-    if support_count == 1 {
-        let scoped = scoped.unwrap().unwrap();
-        assert_eq!(scoped.source(), declaration.source());
-        assert!(scoped.start() >= declaration.start() && scoped.end() <= declaration.end());
-    } else {
-        assert!(matches!(
-            scoped,
-            Err(fsl_package::occurrence_source::OccurrenceSourceRefusal::AmbiguousRegion)
-        ));
-    }
     let positions = [true, false, true]
         .map(|ok| replay::sample_position(&json!({"ok":{"boolean":ok}}).to_string()));
     let progress = replay::ProgressAssertion {
@@ -4445,7 +4882,7 @@ fn package_window_adapter_controls(
     };
     let accounting = fsl_replay::AccountingLimits::default().0;
     let run = |sources: &[Source], ledger, capacity, accounting| {
-        replay::run_package_sampled_authenticated(
+        replay::run_package_sampled_authenticated_with_budget(
             &replay::PackageSampledRequest {
                 package: &bare,
                 sources,
@@ -4459,6 +4896,7 @@ fn package_window_adapter_controls(
                 accounting,
             },
             package,
+            std::sync::Arc::clone(&native_join_budget),
         )
     };
     let full = run(
@@ -4472,6 +4910,44 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
+    let before_legacy = {
+        let owner = native_join_budget.lock().unwrap();
+        (owner.consumed(), owner.read_storage_consumed())
+    };
+    let legacy = replay::run_package_sampled_authenticated(
+        &replay::PackageSampledRequest {
+            package: &bare,
+            sources: &sources,
+            ledger: None,
+            progress_capacity: limits.progress.covered_positions,
+            evaluator: (&bare).into(),
+            name: "StampedPulse",
+            clause: Some((&source_clause, &key)),
+            types: model.input().types,
+            trace: &trace,
+            accounting,
+        },
+        package,
+    )
+    .expect("the legacy no-ledger entry keeps its supported native result");
+    let after_legacy = {
+        let owner = native_join_budget.lock().unwrap();
+        (owner.consumed(), owner.read_storage_consumed())
+    };
+    assert_eq!(
+        after_legacy, before_legacy,
+        "the no-ledger entry cannot consume or replace an unrelated original owner"
+    );
+    assert_eq!(
+        replay::write_clause_run_result(&legacy).unwrap(),
+        replay::write_clause_run_result(&full).unwrap(),
+        "the complete native result agrees with the explicit original-ledger entry"
+    );
+    let legacy_window = legacy.finite_window.as_ref().unwrap();
+    let full_window = full.finite_window.as_ref().unwrap();
+    assert_eq!(legacy_window.support, full_window.support);
+    assert_eq!(legacy_window.atom_regions, expected_regions);
+    assert_eq!(legacy_window.atom_regions, full_window.atom_regions);
     // FR-267 "Run identity wire": both library producers over the admitted
     // package bind it, and the claim they drove.
     let bound = full.binding.as_deref().expect("the sampled run binds");
@@ -4515,18 +4991,15 @@ fn package_window_adapter_controls(
     let window = full.finite_window.as_ref().unwrap();
     assert_eq!(
         window.support,
-        vec![
-            replay::FiniteWindowSupport {
+        labels
+            .iter()
+            .map(|label| replay::FiniteWindowSupport {
                 position: 1,
-                atom: label.to_owned()
-            };
-            support_count
-        ]
+                atom: (*label).to_owned(),
+            })
+            .collect::<Vec<_>>()
     );
-    assert!(!window.atom_regions.is_empty());
-    for actual in window.atom_regions.values() {
-        assert_eq!(actual, &expected_region);
-    }
+    assert_eq!(window.atom_regions, expected_regions);
     let checked = crate::support::front_end::checked(
         source_identity.clone(),
         "unit.native",
@@ -4535,26 +5008,16 @@ fn package_window_adapter_controls(
         &replay::DependencyInput::default(),
     )
     .unwrap();
-    let node = checked
-        .package()
-        .graph()
-        .temporal_clauses()
-        .iter()
-        .find(|node| node.clause().name() == "StampedPulse")
-        .unwrap();
-    let first = node
-        .clause()
-        .formula()
-        .nodes()
-        .iter()
-        .position(|node| matches!(node, fsl_semantics::check::FormulaNode::Holds { .. }))
-        .unwrap();
-    let rendered =
-        replay::render_clause_atom(checked.package(), &sources, "StampedPulse", first).unwrap();
-    assert_eq!(
-        (rendered.name.as_str(), &rendered.region),
-        (label, &expected_region)
-    );
+    for (position, label) in holds.iter().zip(labels) {
+        let expected_region = &expected_use_regions[position];
+        let rendered =
+            replay::render_clause_atom(checked.package(), &sources, "StampedPulse", *position)
+                .unwrap();
+        assert_eq!(
+            (rendered.name.as_str(), &rendered.region),
+            (*label, expected_region)
+        );
+    }
     let ledger = full
         .ledger
         .as_ref()
@@ -4585,18 +5048,17 @@ fn package_window_adapter_controls(
         ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_))
     ));
     let mut invalid = vec![
-        Vec::new(),
-        vec![source(
-            SourceIdentity::new("other", "reference"),
-            unit.as_bytes(),
-        )],
-        vec![source(source_identity.clone(), b"short")],
+        (None, Vec::new()),
+        (
+            None,
+            vec![source(
+                SourceIdentity::new("other", "reference"),
+                unit.as_bytes(),
+            )],
+        ),
+        (None, vec![source(source_identity.clone(), b"short")]),
     ];
-    let mut selected_regions = candidates.clone();
-    if candidates.len() > 1 {
-        selected_regions.push(declaration);
-    }
-    for selected in selected_regions {
+    for (&position, selected) in &expected_use_regions {
         let end = usize::try_from(selected.end()).unwrap();
         assert!(end > 0 && end < unit.len());
         let mut bytes = unit.as_bytes().to_vec();
@@ -4605,9 +5067,12 @@ fn package_window_adapter_controls(
             std::str::from_utf8(&bytes).is_ok(),
             "the caller supplies valid UTF-8 with a split region endpoint"
         );
-        invalid.push(vec![source(source_identity.clone(), &bytes)]);
+        invalid.push((
+            Some(position),
+            vec![source(source_identity.clone(), &bytes)],
+        ));
     }
-    for missing in invalid {
+    for (affected, missing) in invalid {
         let refusal = run(
             &missing,
             None,
@@ -4622,9 +5087,40 @@ fn package_window_adapter_controls(
             *refusal,
             replay::RunRefusal::SourceNotSupplied { .. }
         ));
-        assert!(
-            matches!(replay::render_clause_atom(checked.package(), &missing, "StampedPulse", first), Err(ref refusal) if matches!(**refusal, replay::RunRefusal::SourceNotSupplied { .. }))
-        );
+        let mut unaffected = 0;
+        for (position, label) in holds.iter().zip(labels) {
+            let expected_region = &expected_use_regions[position];
+            if affected.is_none() || affected == Some(*position) {
+                assert!(
+                    matches!(replay::render_clause_atom(checked.package(), &missing, "StampedPulse", *position), Err(ref refusal) if matches!(**refusal, replay::RunRefusal::SourceNotSupplied { .. })),
+                    "the affected consuming use must refuse its missing or split-endpoint source"
+                );
+            } else {
+                let selected = &expected_use_regions[&affected.unwrap()];
+                let disjoint = expected_region.end() <= selected.end() - 1
+                    || expected_region.start() >= selected.end() + 1;
+                if disjoint {
+                    let rendered = replay::render_clause_atom(
+                        checked.package(),
+                        &missing,
+                        "StampedPulse",
+                        *position,
+                    )
+                    .expect("an unaffected disjoint consuming use still has its caller text");
+                    assert_eq!(
+                        (rendered.name.as_str(), &rendered.region),
+                        (*label, expected_region)
+                    );
+                    unaffected += 1;
+                }
+            }
+        }
+        if affected.is_some() && holds.len() > 1 {
+            assert!(
+                unaffected > 0,
+                "the shared-atom fixture exercises per-use locality"
+            );
+        }
     }
 }
 
@@ -4741,9 +5237,22 @@ fn assert_package_refusal_sources(member: &str) {
         json!({"file":"caller.native","span":span})
     );
     if member == "clause" {
+        assert_eq!(
+            refusal["location"]["origin"],
+            json!({"kind":"type-declaration","name":"temporal 0 holds 1"})
+        );
+        assert_eq!(refusal["location"]["path"], json!([0, 0]));
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&expected.1).unwrap())
             .unwrap();
     }
+    let mut expected_package_report = expected.1.clone();
+    if member == "clause" {
+        // The exact consuming rows carry the source-relative path and region,
+        // but no source arena declaration index for a TypeDeclaration owner.
+        expected_package_report["disposition"]["outcome"]["location"]["origin"] =
+            json!({"kind":"expression"});
+    }
+    let expected_package_outcome = outcome(&expected_package_report);
     let mut request = json!({"format":"native-run/1","request":{
         "models":models,"package":{"directory":"handoff"},"sources":[caller]
     }});
@@ -4755,12 +5264,21 @@ fn assert_package_refusal_sources(member: &str) {
         assert_eq!(actual.0, expected.0, "package {member}: {}", actual.1);
         assert_eq!(
             outcome(&actual.1),
-            refusal,
+            expected_package_outcome,
             "package {member}: {}",
             actual.1
         );
         if member == "clause" {
-            assert_eq!(actual, expected, "all original condition report fields");
+            assert_eq!(
+                outcome(&actual.1)["location"]["origin"],
+                json!({"kind":"expression"})
+            );
+            assert_eq!(outcome(&actual.1)["location"]["path"], json!([0, 0]));
+            assert_eq!(
+                actual,
+                (expected.0, expected_package_report.clone()),
+                "every condition report field except the explicitly asserted native owner is identical"
+            );
             fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&actual.1).unwrap())
                 .unwrap();
         }

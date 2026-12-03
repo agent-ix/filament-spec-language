@@ -9,24 +9,26 @@
 //! segments, so the claim's key changes with each of them. Lowering keys the
 //! claim and S4 writes each node under the same keys, so both read this module.
 
+use filament_checked::model::domain_package::DomainPackageRef;
 use filament_exact::{NodeKey, PathSegment, Rational, Value};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use fsl_foundation::walk::{drop_children, fold, Entered, Fold, Kids};
+use ix_trace_rs::implements;
 
 use super::claim::{BoundedMeasure, Event, ProbForm, Weighting};
 use super::{
     CheckedProbabilisticClaim, CheckedProbabilisticModel, Delay, DelayDistribution, ProbScheduler,
     RandomParameter, Reward, Workload,
 };
+use crate::check::node_path;
 use crate::model::key::declaring_node_key;
+
+mod owned_operations;
 
 /// The `probabilistic` node key of `form` with `operand`.
 fn key(package: &str, form: &str, operand: Vec<PathSegment>) -> Option<NodeKey> {
-    let mut path = vec![
-        PathSegment::Text("probabilistic".into()),
-        PathSegment::Text(form.into()),
-    ];
-    path.extend(operand);
-    NodeKey::new(package, path, 0).ok()
+    let path = node_path::probabilistic_path(form, operand).ok()?;
+    node_path::node_key(package, path, 0).ok()
 }
 
 /// An exact weight in its FR-205 canonical spelling, `n` or `n/d`.
@@ -87,13 +89,39 @@ impl RandomParameter {
 }
 
 impl Workload {
+    /// The model node a workload refers to in `package`. A single object-type
+    /// lineage uses its `model` node; a selected package with unrelated
+    /// operation owners uses the package's `model_root`.
+    #[implements("FR-740-AC-9")]
+    #[must_use]
+    pub fn model_node_key(&self, package: &str) -> Option<NodeKey> {
+        if let Some(model) = self.model_key() {
+            return declaring_node_key(model, package);
+        }
+
+        let mut selected_package = None;
+        for (operation, _) in self.weights() {
+            let owner = &operation.declaring_key()?.package;
+            if selected_package.is_some_and(|selected| selected != owner) {
+                return None;
+            }
+            selected_package = Some(owner);
+        }
+        let identity = selected_package?;
+        super::super::model_root_key(&DomainPackageRef {
+            identity: identity.clone(),
+        })
+        .ok()
+    }
+
     /// The key of the workload's `workload` node in `package`, or `None` when
-    /// no model type declares its operations. Its weights are spelled in
+    /// it has no model node or root to reference. Its weights are spelled in
     /// ascending (declaring node, operation name) order, so the order they are
     /// written in changes nothing.
+    #[implements("FR-740-AC-9")]
     #[must_use]
     pub fn node_key(&self, package: &str) -> Option<NodeKey> {
-        let model = declaring_node_key(self.model_key()?, package)?;
+        let model = self.model_node_key(package)?;
         let mut weights = Vec::with_capacity(self.weights().len());
         for (operation, weight) in self.weights() {
             let declaring = declaring_node_key(operation.declaring_key()?, package)?;
@@ -404,7 +432,7 @@ impl CheckedProbabilisticClaim {
 /// the nodes it references are keyed, each exact value is its canonical text.
 /// The claim's path spells it ([`Statement::spell`]) and S4 writes the same
 /// tree as the body's terms, so the path and the body cannot disagree.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub enum Statement {
     /// A text literal.
     Text(String),
@@ -472,24 +500,338 @@ impl Statement {
     /// or a rational, since its position fixes it.
     #[ix_trace_rs::string_edge]
     pub fn spell(&self, path: &mut Vec<PathSegment>) {
-        match self {
-            Self::Text(text) => path.push(PathSegment::Text(text.clone())),
-            Self::Ref(key) | Self::Formula { root: key, .. } => {
-                path.push(PathSegment::Node(key.clone()));
+        let Ok(()) = fold(
+            &mut Spell {
+                path,
+                marker: std::marker::PhantomData,
+            },
+            Spelled::Statement(self),
+        );
+    }
+}
+
+/// A node of the walk that spells a [`Statement`]: a statement, or the name
+/// of an aggregate binding, which spells before the binding's value.
+#[derive(Clone, Copy)]
+enum Spelled<'a> {
+    Statement(&'a Statement),
+    Name(&'static str),
+}
+
+/// [`Statement::spell`]'s walk, on the heap stack of [`fold`] so an aggregate
+/// nested any deep costs no native stack.
+struct Spell<'p, 'a> {
+    path: &'p mut Vec<PathSegment>,
+    marker: std::marker::PhantomData<&'a ()>,
+}
+
+impl<'a> Fold for Spell<'_, 'a> {
+    type Node = Spelled<'a>;
+    type Frame = ();
+    type Out = ();
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: Spelled<'a>,
+        kids: &mut Kids<'_, '_, Spelled<'a>>,
+    ) -> Result<Entered<(), ()>, Self::Err> {
+        let path = &mut *self.path;
+        match node {
+            Spelled::Name(name) => path.push(PathSegment::Text(name.into())),
+            Spelled::Statement(Statement::Text(text)) => {
+                path.push(PathSegment::Text(text.clone()));
             }
-            Self::Exact { kind, ty, text } => {
+            Spelled::Statement(Statement::Ref(key) | Statement::Formula { root: key, .. }) => {
+                path.push(PathSegment::Node(key.clone()))
+            }
+            Spelled::Statement(Statement::Exact { kind, ty, text }) => {
                 path.push(PathSegment::Text((*kind).into()));
                 if *kind == "quantity" {
                     path.push(PathSegment::Node(ty.clone()));
                 }
                 path.push(PathSegment::Text(text.clone()));
             }
-            Self::Aggregate(members) => {
+            Spelled::Statement(Statement::Aggregate(members)) => {
+                for (name, value) in members {
+                    kids.push(Spelled::Name(name));
+                    kids.push(Spelled::Statement(value));
+                }
+                return Ok(Entered::Open(()));
+            }
+        }
+        Ok(Entered::Done(()))
+    }
+
+    fn exit(&mut self, (): (), _: &mut [()]) -> Result<(), Self::Err> {
+        Ok(())
+    }
+}
+
+impl Drop for Statement {
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        // An aggregate nests as deep as its source: drop the members from an
+        // explicit stack, not one native frame per level.
+        drop_children(self, |statement, pending| {
+            if let Self::Aggregate(members) = statement {
+                pending.extend(members.drain(..).map(|(_, member)| member));
+            }
+        });
+    }
+}
+
+impl Clone for Statement {
+    /// Cloned from a heap stack, so an aggregate nested any deep costs no
+    /// native stack.
+    fn clone(&self) -> Self {
+        let Ok(copy) = fold(&mut Duplicate(std::marker::PhantomData), self);
+        copy
+    }
+}
+
+/// [`Statement::clone`]'s walk: a leaf copies, an aggregate rebuilds from its
+/// copied members under the same names.
+struct Duplicate<'a>(std::marker::PhantomData<&'a ()>);
+
+impl<'a> Fold for Duplicate<'a> {
+    type Node = &'a Statement;
+    type Frame = Vec<&'static str>;
+    type Out = Statement;
+    type Err = std::convert::Infallible;
+
+    fn enter(
+        &mut self,
+        node: &'a Statement,
+        kids: &mut Kids<'_, '_, &'a Statement>,
+    ) -> Result<Entered<Vec<&'static str>, Statement>, Self::Err> {
+        Ok(match node {
+            Statement::Text(text) => Entered::Done(Statement::Text(text.clone())),
+            Statement::Ref(key) => Entered::Done(Statement::Ref(key.clone())),
+            Statement::Formula { root, nodes } => Entered::Done(Statement::Formula {
+                root: root.clone(),
+                nodes: nodes.clone(),
+            }),
+            Statement::Exact { kind, ty, text } => Entered::Done(Statement::Exact {
+                kind,
+                ty: ty.clone(),
+                text: text.clone(),
+            }),
+            Statement::Aggregate(members) => {
+                kids.extend(members.iter().map(|(_, member)| member));
+                Entered::Open(members.iter().map(|(name, _)| *name).collect())
+            }
+        })
+    }
+
+    fn exit(
+        &mut self,
+        names: Vec<&'static str>,
+        kids: &mut [Statement],
+    ) -> Result<Statement, Self::Err> {
+        Ok(Statement::Aggregate(
+            names
+                .into_iter()
+                .zip(
+                    kids.iter_mut()
+                        .map(|kid| std::mem::replace(kid, Statement::Aggregate(Vec::new()))),
+                )
+                .collect(),
+        ))
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use filament_exact::{NodeKey, PathSegment};
+
+    use super::key;
+
+    /// A `probabilistic` node is `["probabilistic", form, operand...]` at
+    /// ordinal 0: the one constructor every producer in this module calls,
+    /// compared with a hand-written key for each form it keys.
+    #[test]
+    fn a_probabilistic_key_is_the_tag_form_and_operands() {
+        let operand = NodeKey::new("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
+        for form in [
+            "random_parameter",
+            "workload",
+            "delay_distribution",
+            "reward",
+            "weight",
+        ] {
+            let expected = NodeKey::new(
+                "p",
+                vec![
+                    PathSegment::Text("probabilistic".to_owned()),
+                    PathSegment::Text(form.to_owned()),
+                    PathSegment::Node(operand.clone()),
+                    PathSegment::Text("x".to_owned()),
+                ],
+                0,
+            )
+            .unwrap();
+            assert_eq!(
+                key(
+                    "p",
+                    form,
+                    vec![
+                        PathSegment::Node(operand.clone()),
+                        PathSegment::Text("x".to_owned())
+                    ]
+                ),
+                Some(expected),
+                "{form}"
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod stack_safe_tests {
+    use filament_exact::{NodeKey, PathSegment};
+    use ix_trace_rs::trace;
+
+    use super::Statement;
+    use crate::small_stack::on_small_stack;
+
+    fn key(index: usize) -> NodeKey {
+        NodeKey::new(
+            "fixture".to_owned(),
+            vec![PathSegment::Text(format!("n{index}"))],
+            0,
+        )
+        .expect("a fixture key is a valid structural identity")
+    }
+
+    /// The old recursive body of [`Statement::spell`].
+    fn spell_recursive(statement: &Statement, path: &mut Vec<PathSegment>) {
+        match statement {
+            Statement::Text(text) => path.push(PathSegment::Text(text.clone())),
+            Statement::Ref(key) | Statement::Formula { root: key, .. } => {
+                path.push(PathSegment::Node(key.clone()));
+            }
+            Statement::Exact { kind, ty, text } => {
+                path.push(PathSegment::Text((*kind).into()));
+                if *kind == "quantity" {
+                    path.push(PathSegment::Node(ty.clone()));
+                }
+                path.push(PathSegment::Text(text.clone()));
+            }
+            Statement::Aggregate(members) => {
                 for (name, value) in members {
                     path.push(PathSegment::Text((*name).into()));
-                    value.spell(path);
+                    spell_recursive(value, path);
                 }
             }
         }
+    }
+
+    /// Every statement of nesting up to `depth`.
+    fn shapes(depth: usize) -> Vec<Statement> {
+        let mut all = vec![
+            Statement::Text("t".to_owned()),
+            Statement::Ref(key(1)),
+            Statement::Formula {
+                root: key(2),
+                nodes: vec![key(3), key(4)],
+            },
+            Statement::Exact {
+                kind: "integer",
+                ty: key(5),
+                text: "7".to_owned(),
+            },
+            Statement::Exact {
+                kind: "quantity",
+                ty: key(6),
+                text: "1/2".to_owned(),
+            },
+            Statement::Aggregate(Vec::new()),
+        ];
+        if depth > 0 {
+            let inner = shapes(depth - 1);
+            for first in &inner {
+                all.push(Statement::Aggregate(vec![("a", first.clone())]));
+                for second in inner.iter().take(4) {
+                    all.push(Statement::Aggregate(vec![
+                        ("a", first.clone()),
+                        ("b", second.clone()),
+                    ]));
+                }
+            }
+        }
+        all
+    }
+
+    fn nested(depth: usize) -> Statement {
+        (0..depth).fold(Statement::Text("x".to_owned()), |inner, level| {
+            Statement::Aggregate(vec![("n", inner), ("m", Statement::Ref(key(level % 7)))])
+        })
+    }
+
+    /// FR-356-AC-11: `spell` writes the segments the recursive body wrote.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_statement_spell_matches_recursive() {
+        let corpus = shapes(2);
+        assert!(corpus.len() > 50, "{}", corpus.len());
+        for statement in &corpus {
+            let (mut walked, mut recursed) = (vec![PathSegment::Text("p".to_owned())], Vec::new());
+            recursed.extend(walked.iter().cloned());
+            statement.spell(&mut walked);
+            spell_recursive(statement, &mut recursed);
+            assert_eq!(walked, recursed);
+        }
+    }
+
+    /// FR-356-AC-11: `spell` of an aggregate nested 100,000 levels runs on a
+    /// 512 KiB stack and writes every segment.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_statement_spell_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let statement = nested(DEPTH);
+            let mut path = Vec::new();
+            statement.spell(&mut path);
+            // Per level: two names and one reference; the innermost text.
+            assert_eq!(path.len(), DEPTH * 3 + 1);
+        });
+    }
+
+    /// FR-356-AC-11: the iterative clone equals the value it copies.
+    #[trace("FR-356-AC-11")]
+    #[test]
+    fn stack_safe_statement_clone_matches_the_original() {
+        for statement in shapes(2) {
+            let copy = statement.clone();
+            assert_eq!(copy, statement);
+        }
+    }
+
+    /// FR-356-AC-11: a statement nested 100,000 aggregates deep clones on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_statement_clone_deep() {
+        const DEPTH: usize = 100_000;
+        on_small_stack(|| {
+            let statement = nested(DEPTH);
+            let copy = statement.clone();
+            let mut spelled = Vec::new();
+            copy.spell(&mut spelled);
+            assert_eq!(spelled.len(), DEPTH * 3 + 1);
+            // `Eq` and `Debug` of a deep statement are the derived
+            // recursion: no public route compares or prints one (the claim
+            // path spells it), so they stay derived (decision D3).
+        });
+    }
+
+    /// FR-356-AC-8: a statement nested 1,000,000 aggregates deep drops on a
+    /// 512 KiB stack.
+    #[trace("FR-356-AC-8", "FR-356-AC-11", "TC-902")]
+    #[test]
+    fn stack_safe_drop_statement() {
+        on_small_stack(|| drop(nested(1_000_000)));
     }
 }

@@ -190,9 +190,14 @@ entry defines no result type of its own.
 | --- | --- | --- |
 | clause identity, `over`, activation, captures, requirement entries | `temporal_subject` (FR-515) over the package | the same view |
 | formula operations, intervals, operand edges and `holds` atoms | `formula_graph()` | the checked formula, cross-checked to the view |
+| closed step intervals of the public temporal clause form, including the original-ledger consuming-use entry | the admitted formula operation's interval and operand edges, through the same conversion used by the run-form entry | the source clause's checked formula and its closed step endpoints |
+| a finite record-trace window aggregate atom | the admitted aggregate operation, its kind, past-window bounds, normalized minimum count, comparison and threshold, and its value/filter/predicate consuming uses | the checked source aggregate and the existing finite-window evaluator's record, selected locus and original caller allowance |
 | instance-bound atoms | the checked predicate view's `binders()` (FR-515) | the same view |
 | profile, and the evaluator profile it names | the lock's `profile_selections` row of the clause's `temporal_profile` law | the same row, and the source clause's profile |
 | bounded probability-event formula, atom predicates, owning occurrence/binder and step horizon (FR-940 "Bounded probability-event package form") | the typed `probabilistic_claims` form's formula reference; the admitted temporal formula nodes, their intervals/operand edges and `holds` expression nodes; the `claim_names` occurrence and declaration region, admitted `over` parameter, and the lock's temporal `profile_selections` | the checked probabilistic claim's formula arena, predicate map, occurrence, binder, horizon and selected profile |
+| exact `on each` reachability activation, its trigger's name, type and binder level, and its optional guard | the admitted probabilistic claim's `activation`, its referenced trigger parameter and guard expression, with the occurrence's admitted `over` parameter when present | the checked claim's activation and the same guard evaluator used for source predicates |
+| a bounded probability formula's unique compatible temporal profile | the lock's `temporal_profile` selections, restricted to the profile admitted for the formula's closed step intervals | the formula claim's selected event-position false-extension profile |
+| a probabilistic measure's unique compatible temporal profile | the lock's `temporal_profile` selections, restricted to the existing evaluator's admitted profiles for that measure form | the measure claim's selected temporal profile |
 | clock configuration and clock name | the `temporal_bindings` row keyed `{ declaration, role, ordinal }` | the same row, and the source clause's clock name |
 | activation map | `activation_relation(package)` (FR-449 rows) | the same |
 | package identity of a progress binding and of a result identity | the package's `name()` | the source identity labels |
@@ -206,6 +211,30 @@ entry defines no result type of its own.
 | clause name, capture names and capture value types | the occurrence's `temporal_clause_names` row, the captures argument's binding names and the typed result types of the capture initializer terms | the source clause's `name()` and `captures()` |
 | arithmetic exactness and bounds | the lock and the nodes' types | the same, through the source |
 | the package's FR-825 source requirement records: each source record's occurrence key, capability kind and extent, its request index (its position in package order), and for a `value-validity` record its owner function, application occurrence, result bound, direct conversion, path condition, extent roots and object types, or for a source-owned function pre/post `operation-contract` record its result-bound type, invariant flag, optional operation anchor, model-object references and ordered populations with their member types, ordinals and optional maxima | the `requirement_items` rows and their `claim`/`value_validity` or source-owned `claim`/`operation_contract` nodes required by FSpec FR-825, through Contract IR's `requirement_items()` and record accessors; generated relation/refinement operation-contract items have no source row or record node | the same FR-825 source rows of its own S4 emission, through `AdmittedPackageRead` |
+
+**Temporal clause form intervals.** The public `temporal_clause_form` and
+`temporal_clause_form_for_use` entries SHALL retain the same admitted closed
+step intervals as `temporal_clause_run_form` and its consuming-use companion.
+Reading an interval SHALL NOT change the selected temporal profile, permit an
+otherwise unsupported formula, or erase an unconvertible interval. The
+consuming-use entry SHALL charge its original cumulative native ledger and
+preserve that ledger's first unpaid charge and locus.
+
+**Exact per-instance activation.** For a source-decided exact reachability
+claim activated `on each`, the package entry SHALL retain the trigger's binder
+identity, optional guard and original `over` binding in the shared checked
+activation and predicate values. The guard SHALL run through the existing
+predicate evaluator with the same bound values and accounting as source.
+This projection SHALL NOT replace `on each` with origin activation, construct a
+source body, invent a work allowance, or change the existing exact evaluator's
+claim-form admission.
+
+**Unique compatible probability profile.** A package probability reader SHALL
+consider only temporal-profile selections admitted for the selected form by
+its existing evaluator. A single compatible selection SHALL remain readable
+when the lock also contains profiles used by unrelated declarations. Multiple
+compatible selections SHALL NOT be resolved by lock order, source spelling,
+an unrelated declaration or an assumed infinite-trace profile.
 
 **Requirement records in the bytes.** S4 SHALL write every source requirement
 record FR-825 requires from `CheckedGraph::requirements()` (FR-062 "Records")
@@ -344,6 +373,126 @@ Every row of the in-process column that names the source is replaced on the
 bare route by the bytes column, and FR-532 and FR-533 state that the in-process
 routes then read the bytes column too, so that one value exists per fact.
 
+### Captured consuming-use locations
+
+The public emission operation SHALL own one finite use-location producer
+allowance, with independent caller settings `emit.use_location_work_units`
+and `emit.use_location_storage` (FR-255). Each defaults to 16777216 at the
+public limits/configuration boundary. Omitted producer settings in the
+compatibility `EmitLimits::new(output_bytes)` API resolve to these same
+published defaults; explicit zero remains zero. No helper SHALL choose a
+default, derive an allowance from output bytes, reuse an I2 read allowance,
+or retain the earlier S3 operation's meter as the new emission's allowance.
+
+The operation SHALL pass that single caller ledger and its original Cancel
+through root discovery, selected-edge traversal, occurrence inspection,
+source-map joins, native identity/text copies, row and scratch storage,
+sorting, path interning/deltas, and FR-621 graph-only declaration-identity
+indexes. Each operation SHALL admit its work and
+requested storage before inspection, allocation or mutation; successful
+spend SHALL remain cumulative across roots and helpers without reset or
+refund. Native identity and text-copy costs SHALL use the existing native-row
+accounting owner. A callback denial SHALL retain its original cause; physical
+allocation failure and checked-size overflow SHALL remain distinct typed
+resource failures with their producer locus. Allocation failures SHALL preserve
+the requested bytes or additional entry count where the owning API exposes it,
+and otherwise the original opaque reservation error; no inferred allocator
+layout SHALL be reported as an actual byte request. Denial or
+cancellation SHALL return no partial emission. The existing output-byte
+ceiling and later I2 reader allowances retain their separate scopes.
+
+The nominated IR/model cohort does not expose the paid prefix of a failed
+consuming-use cursor setup. FSL SHALL NOT enter that unavailable bounded
+reconstruction operation: its narrow boundary is typed
+setup-accounting-unavailable with tracking reference QSL-3930, before any
+provider setup work occurs. There is no provider failure to manufacture at
+that boundary. FSL SHALL NOT infer a prefix, reproduce a private tariff,
+reset an allowance, or leave uncertain work reusable by a later item.
+Static attribution remains supported by selecting the exact typed rows of
+the immutable, already admitted checked-term sidecar under the original
+native allowance; it does not repeat semantic admission or rebuild a root
+walk. A whole exact-root row range SHALL be borrowed once for a multi-visit
+projection. The provider upgrade belongs to the later dependency cohort;
+no current pin move or package-wide gate is implied by this boundary.
+
+A cached complete emission may reuse its already retained metadata without
+inventing another traversal or allocation charge. Each returned artifact still
+undergoes its ordinary output-byte admission. Exact producer-boundary controls
+SHALL use fresh source owners so a cache hit cannot conceal the work or storage
+operation under test.
+
+FSL SHALL emit FSpec FR-322's `checked_term_data.use_locations` from the
+original checking/lowering traversal. Each association retains the assigned
+expression occurrence, actual consuming edge, selected source region and
+semantic source-relative path before structural sharing can erase them.
+Deferred occurrence insertion resolves the original captured association;
+neither source occurrence rank nor a later graph walk selects it.
+
+The producer SHALL retain the actual declaration and claim occurrence for
+each temporal, state or hyper root and the provider's closed consuming-slot
+vocabulary, including aggregate thresholds. Formula visit coordinates
+count preorder multiplicity before deduplication. Hyper wrapper traversal
+keeps the owning hyper claim, rather than inventing a wrapper occurrence.
+The existing `body_locations` channel remains the sole function-body
+location carrier and keeps its existing walk.
+
+The emitter SHALL sort rows by producing structural declaration key, claim
+occurrence, the provider-owned slot ordering and visit before converting
+identities to document-held references. Conversion preserves the complete
+canonical node vector and indices. Source paths are encoded independently
+of wire visits in the provider's relative form; no expanded full-path table
+or new node identity recipe is introduced.
+
+The package consumer SHALL select each exact root/visit from Contract IR's
+admitted checked-term sidecar and pair it with its captured occurrence,
+region and relative path. The sealed package's strict admission already
+owns coverage and association validation; attribution SHALL NOT repeat a
+semantic graph walk or select a candidate by text, containment or rank.
+Native work and storage remain within the invocation's existing finite
+admission allowance. Each visited row, identity/source copy and path-link
+operation is admitted before inspection, allocation or mutation. Missing
+or inconsistent rows retain their typed refusal and expose no partial
+successful projection; neither a coarser declaration locus nor candidate
+matching supplies missing facts. An operation that specifically needs the
+unavailable bounded cursor reconstruction uses the QSL-3930 boundary above.
+
+Decision recording and decisive-witness traversal SHALL agree on the actual
+projected control position independently of admitted source-row availability
+(FR-265-AC-3). A reader's runtime control position is not a source location,
+occurrence, region or native AST index and SHALL NOT populate those fields.
+A node with an admitted source location retains its existing location-based
+decision report. An `if` or authored connective without its own source row
+records the runtime-only decision its derivation needs. A `let`, `not` or path-ending node that needs
+no recorded decision SHALL NOT require a source location merely to take its
+existing derivation step. Runtime control positions follow the actual
+projected child structure under the original caller allowance, without
+entering callee bodies or inventing decisions. Existing captured callee-body
+locations and the absence of source facts on atomic or rowless nodes remain
+unchanged.
+
+The consuming-use report attribution introduced here serves the named-atom and
+decision-support paths of FR-283 and the supported timestamped/supplied-sample
+aggregate paths of FR-501. The producer and admitted-row accessor retain the
+complete closed root/slot vocabulary, including StateCondition. This does not
+assign an original use to a normalized timed guard-part predicate: such a
+predicate can be synthesized from several source terms, and its existing timed
+carrier does not identify a selected original consuming edge. Existing timed
+normalization and evaluation retain their accepted behavior; neither selecting
+the first equal node nor imposing a new whole-package refusal supplies that
+missing association.
+
+Public compatibility entry points that did not accept a native-join ledger
+retain their established unmetered evaluator/projection contract. They SHALL
+select labels from the same admitted exact Formula root and visit through the
+existing unmetered metadata owner, without choosing candidates by text or
+containment and without manufacturing a finite, default or replacement
+allowance. Such a compatibility call makes no bounded native-join claim. A
+production entry with an original native ledger SHALL always use the
+budget-explicit rooted path; a denial or poisoned ledger SHALL NOT fall back
+to compatibility evaluation. Supplying the original ledger through an explicit
+companion preserves the ordinary supported result while retaining its genuine
+cumulative spend.
+
 ### What the bytes do not carry
 
 The package holds no source text and no source spans beyond its source map (FR-528
@@ -362,12 +511,32 @@ the bytes carry, and the in-process routes spell them the same way:
 - a binder is its `NodeKey`, and its declared name only where the admitted binder
   node carries one;
 - a location is the one the package's own location rows give (`protocol_locations`
-  for a protocol slot, `body_locations` for a function body), and none where the
+  for a protocol slot, `body_locations` for a function body, and the exact
+  consuming root's `use_locations` for claim terms), and none where the
   wire carries none (FR-390: FSL never invents one);
 - a progress binding and a result identity use the package `name()` and the clause
   occurrence, and carry no source authority or source identity label.
 
 ### Capability inventory
+
+For the analysis families in
+[FR-940 "Single front-end completion"](./FR-940-analyze-through-one-sealed-package-read-view.md),
+this inventory distinguishes the existing source entry's argument type from
+the package facts required by the shared front end. A source-only argument
+is not a permanent second analysis implementation. When the shared analysis
+front end evaluates that capability, its package producer and reader SHALL
+carry the corresponding facts under their owning contract. An unmet entry
+is unfinished producer/reader work, not permission to retain a second
+analysis front end or narrow an existing source capability.
+
+When an analysis entry adapts a checked-source argument to admitted package
+facts, that adapter SHALL preserve the original frame, binding order,
+prepared model and reference owners, semantic charge log and original
+cancellation or denial. Admission and projection retain their existing
+native-join charges; they acquire no semantic meter or fresh grant. A
+source declaration that has no admitted representation is not reconstructed
+from empty or invented package rows. The source-availability exception and
+typed whole-read refusal remain as FR-940 states.
 
 Every capability of `EvidencePackage` and of `evaluate_protocol_slot` is available
 from the bare package, or is listed here with the reason it needs source:
@@ -384,8 +553,9 @@ from the bare package, or is listed here with the reason it needs source:
 | `call_requirements` (the items of a called function, FR-395) | available as `BarePackage::call_requirements(function)`: the `value-validity` rows whose record's `owner` is the function node `declaration.qualified_name` resolves (FR-945), each with its row index as request index, in package order; the empty list for a function that owns none; never rebuilt from the graph |
 | `evaluate`, `evaluate_with_session_limits`, `evaluate_execute_expression_with_session_limits` (a `CheckedExpression`) | unmet parity: their argument is a source-checked value a bytes-only consumer cannot hold; the slot call is its package form |
 | `evaluate_package_capture` | available; evaluates the selected temporal clause's capture initializer at its index with the supplied `over` value and earlier captures |
-| `evaluate_holds`, `evaluate_model_holds`, `evaluate_holds_traced`, `evaluate_guard`, `evaluate_model_guard`, `evaluate_hyper_holds`, `evaluate_step_predicate`, `evaluate_model_relation_transitions`, `evaluate_clause`, `evaluate_clause_set`, `evaluate_value_invariants`, `check_separation`, `evaluate_frame`, `evaluate_collection_write`, `evaluate_state_predicate`, `evaluate_state_predicate_at_absent_key` | required in a package form for analysis of a selected package (FR-940 "Package forms of the source-checked evaluators"): each source form takes a source-checked clause, node or state clause, which analysis from source keeps reading from its `CheckedGraph`; the two model variants additionally take the reference bindings for FR-107 model-read accounting; the evidence route takes the `holds` valuations as request facts (FR-516) |
-| `evaluate_current_value_invariants`, `evaluate_value_invariant_selection` (FR-652: the type invariants over one admitted current snapshot, or over a no-clause request's snapshot and optional invocation values) | unmet parity: the type invariants are read from the source declarations, which the bytes do not carry; the bare package refuses at the `Package` locus with `unknown_required_feature`/`unsupported-feature`, reason `needs-source-declaration`, and charges nothing; their package form is not part of this inventory |
+| `evaluate_holds_for_use`, `evaluate_package_capture_for_use`, `evaluate_model_holds_for_use`, `evaluate_holds_traced_for_use`, `evaluate_guard_for_use`, `evaluate_model_guard_for_use` | package entries consume the actual claim's holds, capture or activation-guard slot and the caller's original native ledger; model variants retain reference bindings, and the traced entry retains its observation and receiver trail. Exact attribution uses the admitted consuming-use rows; unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable before provider entry (AC-69), without a replacement allowance |
+| `evaluate_holds`, `evaluate_model_holds`, `evaluate_holds_traced`, `evaluate_guard`, `evaluate_model_guard`, `evaluate_hyper_holds`, `evaluate_step_predicate`, `evaluate_model_relation_transitions`, `evaluate_clause`, `evaluate_clause_observed`, `evaluate_clause_with_observation`, `evaluate_clause_set`, `evaluate_value_invariants`, `check_separation`, `evaluate_frame`, `evaluate_collection_write`, `evaluate_state_predicate`, `evaluate_state_predicate_at_absent_key` | required in a package form for analysis of a selected package (FR-940 "Package forms of the source-checked evaluators"): each source form takes a source-checked clause, node or state clause, whose package facts feed the shared analysis front end under FR-940; the source entry is an adapter to that input; the two model variants additionally take the reference bindings for FR-107 model-read accounting; the evidence route takes the `holds` valuations as request facts (FR-516) |
+| `evaluate_current_value_invariants`, `evaluate_value_invariant_selection` (FR-652: the type invariants over one admitted current snapshot, or over a no-clause request's snapshot and optional invocation values) | unmet parity: the type invariants are read from the source declarations, which the bytes do not carry; the bare package refuses at the `Package` locus with `unknown_required_feature`/`unsupported-feature`, reason `needs-source-declaration`, and charges nothing; their package form is a required producer/reader prerequisite for FR-940's shared analysis front end, not a permanent exclusion |
 
 ### The identity file
 
@@ -1283,6 +1453,20 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-62 | A `BarePackage` whose root and library views hold unequal unit definitions, or unequal dimension definitions, under one node key refuses `world()` and `world_with_source_objects()` with the internal fault whose invariant is `authenticated-unit-definitions-agree` and yields no unit table; views whose definitions under one key are equal give one world holding that definition once. A crate-internal `fsl-package` test that sets the view unit tables verifies this: no public route builds unequal definitions under one key once the artifact names are checked. | Test (TC-1331) |
 | FR-531-AC-63 | For a package whose dependency closure holds its own name, directly and through a library, the FR-850 directory loader refuses `invalid_package`/`definition-cycle`, with or without an artifact supplied under that name. `read_checked_package`, supplied every package the closure selects, refuses the same code and cause, whatever the content of the package supplied under that name, and refuses a direct selection of the name with no package supplied under it as `missing_import`/`missing-selection`. A replay given a `HandoffSupply` holding every package the closure selects returns `ReplayRefusal::CatalogPackage` with code `invalid_package` and cause `definition-cycle`, at `/lock/dependency_selections/0` for a direct selection of the root's name and `/lock/dependency_selections/0/lock/dependency_selections/0` through one library (FSpec FR-322-AC-551). Each refusal precedes any item evaluation, and no `BarePackage` is built. | Test (TC-1331) |
 | FR-531-AC-64 | For a checked source unit declaring `object ConfigVersion { versionNumber: Integer; operation probe(): Integer; operation size(): Integer; }`, `body sizeA using P on ConfigVersion::size() { 1 }`, `pre rootCall using P on ConfigVersion::probe { self.size() > 0 }` and `pre versioned using P on ConfigVersion::size { self.versionNumber > 0 }`, source-route evaluation of `versioned` and evaluation of the `BarePackage` read from the unit's emitted checked bytes, given the same `ConfigVersion` object with `versionNumber = 1` and the same remaining budget, both return `Completed(true)` with equal charge logs. The strict reader admits the package; the bytes route does not refuse `missing-type-representation` while reading `versionNumber`. | Test (TC-1331) |
+| FR-531-AC-65 | A native checked-unit corpus exercising every FSpec FR-322 consuming slot emits complete, strict-reader-admitted use-location channels. Repeated equal expressions, a repeated occurrence reached through two parents, equal declarations with distinct claim occurrences, both hyper match domains and aggregate thresholds preserve their original captured associations. Rows follow structural declaration/claim/slot/visit order before held-ID conversion; final node indices and structural identities are unchanged. | Test (TC-1331) |
+| FR-531-AC-66 | A consuming use whose admitted source-map entry has multiple regions retains its explicitly selected original region, even when it is not the first listed region or its captured occurrence ordinal descends. Changing only a captured semantic source path changes the relative path rows and typed cursor result without changing graph identity or region. Removing a required row, changing its root/slot to a foreign use or selecting a region outside its source-map entry refuses at the provider's exact row locus before evaluation. | Test (TC-1331) |
+| FR-531-AC-67 | Deep and shared-use producer fixtures emit and read under finite caller limits without retaining every expanded full path. The measured complete native allowance succeeds; one-short work or storage admission preserves its typed first unpaid charge and yields no partial projection. A denied use-location cursor fuses, drops safely and restarts only under a fresh caller allowance. Existing function-body repeated-region/path and strict missing-row controls retain their original results. | Test (TC-1331) |
+| FR-531-AC-68 | For a fresh checked owner with multiple consuming roots and nested/shared formula and expression edges, the measured complete producer work and storage allowances each succeed exactly and one unit short returns the typed first unpaid producer locus, configured bound, attempted count and corresponding emit.use_location setting, with no emission. Roots that fit separately still deny when their combined spend exceeds the one operation allowance; explicit zero and original pre/during-operation cancellation are preserved. Native ID/text copies and path scratch/delta storage are admitted before allocation. Source cursor allocation failure and checked-size overflow retain distinct resource causes. Emission output bytes and later I2 limits remain independent. Public limits/configuration and the compatibility constructor expose the same finite published defaults; changing only one setting changes only its own allowance. | Test, Inspection |
+| FR-531-AC-69 | Exact root/visit attribution consumes the already admitted typed rows under the original native ledger and one borrowed root range serves multiple visits. Repeating a missing-row query remains fully accounted and a one-short allowance returns the original native denial before further inspection. The unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable with QSL-3930 before provider entry; repeated failures perform no hidden provider work and cannot reuse uncertain spend. Unrelated supported rows and the source-graph callback keep their ordinary results. | Test, Inspection |
+| FR-531-AC-70 | A supported public sampled-package call made through the legacy no-native-ledger entry and through the explicit original-ledger companion retains the same completed result, support labels and selected Formula regions. The legacy call does not mutate an unrelated caller ledger or invent an allowance. The companion charges the supplied cumulative owner; an exhausted supplied owner retains its original typed stop and never falls back to legacy evaluation. | Test (TC-1331) |
+| FR-531-AC-71 | The checked-source and rooted package routes for TC-840's conditional/let/authored-connective quantifier-through-branches corpus retain the same truth, decisive quantifier, index, binding and source span. A projected rowless `if` records and retrieves its actual runtime decision, and decision-free derivation steps do not fault merely because their node has no source row. Rowless controls retain `None` for admitted source location and selected region, and retain their original node-carried occurrence where one is available; their runtime control position is not serialized as a source or native AST coordinate. Callee-body and atomic-location controls retain their existing source facts or absence. The same original caller ledger pays any runtime-position traversal/storage, with its typed first-unpaid denial and no replacement allowance. | Test (TC-840), Inspection |
+| FR-531-AC-72 | The Counter clause `eventually[1,3] holds(c.value = 3)` settles proved with equal complete source/package records. Both public clause-form readers and both run-form readers retain its closed endpoints 1 and 3; neither public clause-form reader returns `Pending(interval)`. An original native ledger that already denied a charge retains that charge and its locus when passed to the consuming-use entry, with no replacement allowance. | Test |
+| FR-531-AC-73 | Link's exact `on each (m: M::Msg) when (not m.delivered)` eventual-delivery claim under `Even` settles from its source and its source-free handoff with the same full item, conditional certificate or reproduced witness, exit and guard charges. Threshold 9/10 proves and threshold 99/100 refutes at the hand value 391/400. The unguarded counterpart retains its trigger binder and the same source result; package projection never substitutes origin activation or returns `Pending(probabilistic-exact-eventual-form)` for these source-decided cases. | Test |
+| FR-531-AC-74 | A Link package carrying an unrelated infinite-trace temporal clause and the event-position `eventually[0,2] holds(m.delivered)` probability claim retains the latter's uniquely compatible event-position profile. Source and source-free package requests return the same complete item, exact certificate and exit, without `Pending(probabilistic-bounded-profile)`. | Test |
+| FR-531-AC-75 | A Link package carrying an unrelated infinite-trace temporal clause and an event-position mean-of-fraction claim over `[0,2]` retains the mean's uniquely compatible event-position profile. Source and source-free package requests return the same complete item, exact certificate and exit, without `Pending(probabilistic-measure-profile)`. A lock with two compatible profiles supplies no authority to select the first one. | Test |
+| FR-531-AC-76 | For `record Reading { level: Int[0,9]; }` and the event-position clause `always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)`, a native run over finite samples `[0,2,3]` and the same run over the source-deleted checked handoff both exit 0 with the same true, closed-scope record, claim identity and complete evaluation report. A threshold of 1 instead of 5 refutes on both routes with the same reproduced witness and locus. The package form retains the aggregate operation and its checked facts, without `Pending(aggregate)`, and uses the existing aggregate evaluator and original caller limits/cancellation. This criterion grants neither aggregate admission over a model subject nor support for a trace kind the source route refuses. | Test |
+| FR-531-AC-77 | At position 2 of the finite record trace with levels `[1,4,2]`, position-window aggregates over `past[0,2]` retain the hand values sum 7, minimum 1, maximum 4 and median (`quantile 0.5`) 2. At position 3 of levels `[1,0,1,1]`, `fraction holds(r.level > 0) over past[0,3]` retains 3/4. Each equality and its unequal-threshold neighbour return equal whole source/package reports and usage. An absent filter remains absent, and an authored value, filter, predicate or nonliteral threshold reads its original consuming slot and binder frame; source-free execution uses the same aggregate evaluator. A finite aggregate request with `clause.accounting.work_units = 0` returns the source route's incomplete result, configured limit and original usage on both routes, without an invented allowance. | Test |
+| FR-531-AC-78 | For the record and filtered count in AC76, a progressed event-position trace of samples `[0,2,3]`, with watermark 3, completeness through 3, authoritative origin and open scope/execution, returns equal whole source/package native-run reports when the caller explicitly supplies the same real whole source text under its original identity: threshold 5 gives the source's true decisive witness, and threshold 1 gives its violation and counterexample, including exact authored support labels and usage. Separately, package-only evaluation without source text retains those true/false results, while the full report path without the required bytes returns the original `SourceNotSupplied` refusal, as FR-283 requires. A zero-work request returns the same incomplete cause, configured limit, admitted progress ledger and usage without requiring a label. The package route supplies its admitted aggregate facts to the existing window evaluator and its window-position visit seam; it retains the original claim, progress binding, consuming-use ledger, caller meter and window-value limit. No handoff discovery, canonical-print replacement, new material provider or source recompilation supplies report text. Source admission and window semantics are unchanged. | Test |
 
 ## Dependencies
 

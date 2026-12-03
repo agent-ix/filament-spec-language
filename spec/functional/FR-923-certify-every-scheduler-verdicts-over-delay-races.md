@@ -50,7 +50,8 @@ scheduler has nothing left to choose: minimum and maximum are both
   conditioned on its window, as ADR-026 SD-3 states, and the least delay `m`
   wins.
 - An identity with no `delay` declaration SHALL have its delay chosen by the
-  scheduler after the draw, as FR-196's `FreeDelays` rows give it.
+  scheduler after the draw, as FR-196's `FreeDelays` rows give it (on a region
+  document a free delay is a class delta, FR-204 "Class rows").
 - When two or more identities tie at `m`, the scheduler SHALL choose the
   winner after the draw. A `FreeDelays` row under every scheduler SHALL carry
   that choice as `tie`, the winning identity, present exactly when the row's

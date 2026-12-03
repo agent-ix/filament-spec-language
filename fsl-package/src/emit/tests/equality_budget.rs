@@ -371,7 +371,7 @@ fn source_evaluation_view_preserves_the_equality_denial_and_exact_stage_limit() 
     )
     .expect("same complete native pass");
     let need = measure.consumed();
-    let domains = BTreeMap::new();
+    let domains = fsl_semantics::model::intake::PackageInput::new();
     let limits = |work, storage| {
         V2ReadLimits::fixture()
             .with_work(work)

@@ -22,6 +22,7 @@ use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::bound::{FiniteBound, FiniteBoundKind, ProofBound};
 use fsl_foundation::diagnostic::Code;
 use fsl_package::CheckedPackage;
+use ix_trace_rs::implements;
 
 use super::argument::{declaration_of, enum_declarations};
 use super::ReplayRefusal;
@@ -242,6 +243,34 @@ struct Open {
     declaration: NodeKey,
     entered: Path,
     parent: Option<Rc<Open>>,
+}
+
+impl Drop for Step {
+    /// A path shared by deep positions links one step per level; the steps
+    /// this one alone owns drop from a heap stack (FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let pending: Vec<Rc<Step>> = self.parent.take().into_iter().collect();
+        fsl_foundation::walk::drop_owned(pending, |step, pending| {
+            if let Ok(mut owned) = Rc::try_unwrap(step) {
+                pending.extend(owned.parent.take());
+            }
+        });
+    }
+}
+
+impl Drop for Open {
+    /// The enclosing composites drop from a heap stack, as [`Step`]'s do
+    /// (FR-356-AC-8).
+    #[implements("FR-356-AC-8")]
+    fn drop(&mut self) {
+        let pending: Vec<Rc<Open>> = self.parent.take().into_iter().collect();
+        fsl_foundation::walk::drop_owned(pending, |open, pending| {
+            if let Ok(mut owned) = Rc::try_unwrap(open) {
+                pending.extend(owned.parent.take());
+            }
+        });
+    }
 }
 
 /// The child indexes `path` holds, root first.
@@ -516,5 +545,62 @@ impl Positions {
                 .get(key)
                 .is_some_and(|bound| position.declared.reached_by(bound))
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Open, Step};
+    use filament_exact::NodeKey;
+    use ix_trace_rs::trace;
+    use std::rc::Rc;
+
+    /// FR-356-AC-8: a 100,000-deep chain of shared path steps and open
+    /// composites drops on a 512 KiB stack, and a link another owner still
+    /// holds survives.
+    #[trace("FR-356-AC-8")]
+    #[test]
+    fn a_deep_path_and_composite_chain_drops_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let declaration = NodeKey::new(
+                    "fixture",
+                    vec![filament_exact::PathSegment::Text("a".to_owned())],
+                    0,
+                )
+                .expect("a node");
+                let mut path = None;
+                let mut composites: Option<Rc<Open>> = None;
+                let mut mid: Option<Rc<Open>> = None;
+                for index in 0..100_000_u32 {
+                    path = Some(Rc::new(Step {
+                        index,
+                        parent: path,
+                    }));
+                    composites = Some(Rc::new(Open {
+                        declaration: declaration.clone(),
+                        entered: path.clone(),
+                        parent: composites,
+                    }));
+                    if index == 49_999 {
+                        mid = composites.clone();
+                    }
+                }
+                drop(composites);
+                drop(path);
+                // The shared mid-chain link and its 50,000-link tail survive.
+                let mut length = 0;
+                let mut next = mid.as_ref();
+                while let Some(open) = next {
+                    length += 1;
+                    next = open.parent.as_ref();
+                }
+                assert_eq!(length, 50_000);
+                drop(mid);
+            })
+            .expect("the thread starts")
+            .join()
+            .expect("the drop does not overflow the stack");
     }
 }

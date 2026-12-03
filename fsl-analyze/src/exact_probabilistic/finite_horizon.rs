@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeSet, VecDeque};
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Identifier, Integer, Rational, Value};
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::Zero as _;
@@ -515,6 +515,226 @@ fn policy_failure(error: UnboundedError) -> FhError {
     }
 }
 
+/// FR-196's activated reset process and the terminal value of each of its
+/// states.
+pub type ResetProcess = (ProbProduct, Vec<Option<Rational>>);
+
+/// Build FR-196's reset process from a timed prefix graph. A state with no
+/// positive-probability path to activation resets directly to the initial
+/// state; every waiting end-component state receives the additional Reset
+/// action. Activating states remain terminal copies, whose values are supplied
+/// by the independently solved post-activation products.
+#[implements("FR-196-AC-16", "FR-204-AC-39")]
+pub(crate) fn build_reset_process(
+    prefix: &ProbProduct,
+    active: &[(ProbStateId, Rational)],
+) -> Result<Option<ResetProcess>, FhError> {
+    let count = prefix.states.len();
+    let Some((_, _, initial_id)) = prefix.initial.first() else {
+        return Err(FhError::InvalidState);
+    };
+    let active_ids = active
+        .iter()
+        .map(|(state, _)| state.index())
+        .collect::<BTreeSet<_>>();
+    if active_ids.iter().any(|state| *state >= count) {
+        return Err(FhError::InvalidState);
+    }
+    let mut reaches_activation = vec![false; count];
+    let mut reverse = vec![Vec::new(); count];
+    for edge in &prefix.edges {
+        if edge.probability > rational_zero() {
+            reverse
+                .get_mut(edge.to.index())
+                .ok_or(FhError::InvalidState)?
+                .push(edge.from.index());
+        }
+    }
+    let mut pending = active_ids.iter().copied().collect::<VecDeque<_>>();
+    for state in &active_ids {
+        *reaches_activation
+            .get_mut(*state)
+            .ok_or(FhError::InvalidState)? = true;
+    }
+    while let Some(state) = pending.pop_front() {
+        for predecessor in reverse.get(state).ok_or(FhError::InvalidState)? {
+            let reached = reaches_activation
+                .get_mut(*predecessor)
+                .ok_or(FhError::InvalidState)?;
+            if !*reached {
+                *reached = true;
+                pending.push_back(*predecessor);
+            }
+        }
+    }
+    if !reaches_activation
+        .get(initial_id.index())
+        .copied()
+        .ok_or(FhError::InvalidState)?
+    {
+        return Ok(None);
+    }
+
+    let mut product = prefix.clone();
+    let mut reset_at = BTreeSet::new();
+    for (state, reaches) in reaches_activation.iter().copied().enumerate() {
+        if !active_ids.contains(&state) && !reaches {
+            reset_at.insert(state);
+        }
+    }
+    let mut by_state = vec![Vec::new(); count];
+    for edge in &product.edges {
+        if !reset_at.contains(&edge.from.index()) {
+            by_state
+                .get_mut(edge.from.index())
+                .ok_or(FhError::InvalidState)?
+                .push(edge.clone());
+        }
+    }
+    for state in &reset_at {
+        by_state
+            .get_mut(*state)
+            .ok_or(FhError::InvalidState)?
+            .push(ProbEdge {
+                from: ProbStateId(*state),
+                choice: ProductAction::Reset,
+                action: None,
+                draw: None,
+                to: *initial_id,
+                probability: rational_one(),
+                elapsed: rational_zero(),
+                rewards: Vec::new(),
+            });
+    }
+    product.edges = by_state.into_iter().flatten().collect();
+    let waiting = (0..count)
+        .filter(|state| !active_ids.contains(state))
+        .collect::<BTreeSet<_>>();
+    let graph = Graph::new(&product).map_err(policy_failure)?;
+    let components =
+        super::unbounded::maximal_end_components_from(&graph, waiting).map_err(policy_failure)?;
+    for component in components {
+        for state in component {
+            if reset_at.contains(&state) {
+                continue;
+            }
+            by_state = vec![Vec::new(); count];
+            for edge in &product.edges {
+                by_state
+                    .get_mut(edge.from.index())
+                    .ok_or(FhError::InvalidState)?
+                    .push(edge.clone());
+            }
+            by_state
+                .get_mut(state)
+                .ok_or(FhError::InvalidState)?
+                .push(ProbEdge {
+                    from: ProbStateId(state),
+                    choice: ProductAction::Reset,
+                    action: None,
+                    draw: None,
+                    to: *initial_id,
+                    probability: rational_one(),
+                    elapsed: rational_zero(),
+                    rewards: Vec::new(),
+                });
+            product.edges = by_state.into_iter().flatten().collect();
+            reset_at.insert(state);
+        }
+    }
+    product.kind = ProductKind::Mdp;
+    let mut terminal = vec![None; count];
+    for (state, value) in active {
+        let slot = terminal
+            .get_mut(state.index())
+            .ok_or(FhError::InvalidState)?;
+        if slot.replace(value.clone()).is_some() {
+            return Err(FhError::InvalidState);
+        }
+    }
+    Ok(Some((product, terminal)))
+}
+
+/// Optimize FR-196's reset process by one proper expected-reward policy.
+/// Every edge entering an activation state pays that state's independently
+/// checked post-window value. Maximization is reduced to minimizing the
+/// complementary payoff, preserving one shared waiting policy.
+#[implements("FR-196-AC-16", "FR-204-AC-39")]
+pub(crate) fn decide_reset_process(
+    product: &ProbProduct,
+    terminal: &[Option<Rational>],
+    objective: UnboundedObjective,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
+    if terminal.len() != product.states.len() {
+        return Err(UnboundedError::InvalidState);
+    }
+    let mut scale = BigInt::from(1_u8);
+    for value in terminal.iter().flatten() {
+        if value < &rational_zero() || value > &rational_one() {
+            return Err(UnboundedError::InvalidState);
+        }
+        scale = scale.lcm(value.denominator().as_big());
+        if scale.bits() > limits.max_rational_bits {
+            return Err(UnboundedError::MaxRationalBits);
+        }
+    }
+    let reward_name =
+        Identifier::new("qsl3680_reset_payoff").map_err(|_| UnboundedError::MissingReward)?;
+    let target = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
+    let mut reward_product = product.clone();
+    for edge in &mut reward_product.edges {
+        let payoff = terminal
+            .get(edge.to.index())
+            .and_then(Option::as_ref)
+            .map(|value| {
+                let scaled = value.numerator().as_big() * (&scale / value.denominator().as_big());
+                if objective == UnboundedObjective::Max {
+                    &scale - scaled
+                } else {
+                    scaled
+                }
+            })
+            .unwrap_or_else(|| BigInt::from(0_u8));
+        edge.rewards.retain(|(name, _)| name != &reward_name);
+        edge.rewards.push((
+            reward_name.clone(),
+            Value::Integer(Integer::from_big(payoff)),
+        ));
+    }
+    let solved = super::decide_expected_reward(
+        &reward_product,
+        &target,
+        reward_name.as_str(),
+        UnboundedObjective::Min,
+        limits,
+        cancel,
+    )?;
+    let denominator = Integer::from_big(scale);
+    let values = solved
+        .values
+        .iter()
+        .enumerate()
+        .map(|(index, result)| {
+            if let Some(Some(post)) = terminal.get(index) {
+                return Ok(post.clone());
+            }
+            let super::ExtRational::Finite(reward) = result else {
+                return Err(UnboundedError::InvalidState);
+            };
+            let scaled = reward
+                .div(&Rational::from_integer(denominator.clone()))
+                .ok_or(UnboundedError::InvalidState)?;
+            Ok(match objective {
+                UnboundedObjective::Min => scaled,
+                UnboundedObjective::Max => rational_one().sub(&scaled),
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((values, solved.policy))
+}
+
 /// Decide the graph in which every end component is one state, by policy
 /// iteration. A component's representative (its least member) takes the
 /// component's exit actions as its own actions, with every edge into a member
@@ -706,53 +926,286 @@ struct ZeroTimeSolver<'p> {
     solved_components: Vec<bool>,
 }
 
-impl ZeroTimeSolver<'_> {
+impl<'p> ZeroTimeSolver<'p> {
+    /// The value of `state`: its expectation under the objective's best
+    /// choice, or its component's best exit for a member of a zero-time end
+    /// component.
+    ///
+    /// The depth-first evaluation runs on an explicit stack of [`ZeroTimeCall`]
+    /// frames, one per open call of the five steps it is made of (a state's
+    /// value, an ordinary state's choices, one choice's expectation, a
+    /// component's exits, one exit's expectation), so a zero-time path of any
+    /// length is decided in constant native stack. Every state is read, every
+    /// value stored and every error raised in the order of the depth-first
+    /// recursion over those steps.
     fn value(&mut self, state: usize) -> Result<Rational, FhError> {
-        if let Some(value) = self.values.get(state).and_then(Clone::clone) {
-            return Ok(value);
+        let mut calls = vec![ZeroTimeCall::Value {
+            state,
+            started: false,
+        }];
+        let mut returned = None;
+        loop {
+            let Some(call) = calls.last_mut() else {
+                return match returned {
+                    Some(Returned::Value(value)) => Ok(value),
+                    _ => Err(FhError::InvalidState),
+                };
+            };
+            match self.resume(call, returned.take())? {
+                Resumed::Call(next) => calls.push(next),
+                Resumed::Again => {}
+                Resumed::Return(value) => {
+                    calls.pop();
+                    returned = Some(value);
+                }
+            }
         }
-        if self.visiting.get(state).copied().unwrap_or(true) {
-            return Err(FhError::Cycle);
-        }
-        let Some(component) = self.component_of.get(state).copied().flatten() else {
-            return self.ordinary_value(state);
-        };
-        self.component_value(component)?;
-        self.values
-            .get(state)
-            .and_then(Clone::clone)
-            .ok_or(FhError::InvalidState)
     }
 
-    fn ordinary_value(&mut self, state: usize) -> Result<Rational, FhError> {
-        if let Some(value) = self.values.get(state).and_then(Clone::clone) {
-            return Ok(value);
-        }
-        if self.visiting.get(state).copied().unwrap_or(true) {
-            return Err(FhError::Cycle);
-        }
-        if let Some(slot) = self.visiting.get_mut(state) {
-            *slot = true;
-        }
-        let value = if let Some(value) = self.terminal.get(state).cloned().flatten() {
-            value
-        } else {
-            let state_id = ProbStateId(state);
-            let groups = action_groups(self.product, state_id)?;
-            if groups.is_empty() {
-                return Err(FhError::MissingAction);
+    /// Run `call` from where it stopped, given the value of the call it made
+    /// last (`None` when it starts or resumes without one), up to its next
+    /// call, its return, or the end of its set-up.
+    fn resume(
+        &mut self,
+        call: &mut ZeroTimeCall<'p>,
+        returned: Option<Returned>,
+    ) -> Result<Resumed<'p>, FhError> {
+        match call {
+            ZeroTimeCall::Value { state, started } => {
+                let state = *state;
+                if *started {
+                    return match returned {
+                        // An ordinary state's value is its own call's.
+                        Some(Returned::Value(value)) => Ok(Resumed::Return(Returned::Value(value))),
+                        // A member's value was stored by its component's call.
+                        _ => self
+                            .values
+                            .get(state)
+                            .and_then(Clone::clone)
+                            .map(|value| Resumed::Return(Returned::Value(value)))
+                            .ok_or(FhError::InvalidState),
+                    };
+                }
+                *started = true;
+                if let Some(value) = self.values.get(state).and_then(Clone::clone) {
+                    return Ok(Resumed::Return(Returned::Value(value)));
+                }
+                if self.visiting.get(state).copied().unwrap_or(true) {
+                    return Err(FhError::Cycle);
+                }
+                Ok(Resumed::Call(
+                    match self.component_of.get(state).copied().flatten() {
+                        None => ZeroTimeCall::Ordinary {
+                            state,
+                            groups: None,
+                            candidates: Vec::new(),
+                            next: 0,
+                        },
+                        Some(component) => ZeroTimeCall::Component {
+                            component,
+                            members: None,
+                            exits: Vec::new(),
+                            member: 0,
+                            groups: Vec::new(),
+                            choice: 0,
+                        },
+                    },
+                ))
             }
-            let mut candidates = Vec::with_capacity(groups.len());
-            for (choice_index, edges) in groups.iter().enumerate() {
-                let value = self.expectation(edges)?;
-                candidates.push((choice_index, value));
+            ZeroTimeCall::Ordinary {
+                state,
+                groups,
+                candidates,
+                next,
+            } => {
+                let state = *state;
+                let Some(groups) = groups else {
+                    if let Some(value) = self.values.get(state).and_then(Clone::clone) {
+                        return Ok(Resumed::Return(Returned::Value(value)));
+                    }
+                    if self.visiting.get(state).copied().unwrap_or(true) {
+                        return Err(FhError::Cycle);
+                    }
+                    if let Some(slot) = self.visiting.get_mut(state) {
+                        *slot = true;
+                    }
+                    if let Some(value) = self.terminal.get(state).cloned().flatten() {
+                        return self.ordinary_decided(state, value);
+                    }
+                    let found = self.groups(state)?;
+                    if found.is_empty() {
+                        return Err(FhError::MissingAction);
+                    }
+                    *groups = Some(found);
+                    return Ok(Resumed::Again);
+                };
+                if let Some(Returned::Value(value)) = returned {
+                    candidates.push((*next - 1, value));
+                }
+                if let Some(edges) = groups.get_mut(*next) {
+                    let edges = std::mem::take(edges);
+                    *next += 1;
+                    return Ok(Resumed::Call(ZeroTimeCall::Expectation {
+                        edges,
+                        mass: rational_zero(),
+                        value: rational_zero(),
+                        next: 0,
+                    }));
+                }
+                let (choice, value) = self
+                    .extreme(std::mem::take(candidates))
+                    .ok_or(FhError::InvalidState)?;
+                if let Some(slot) = self.policy.get_mut(state) {
+                    *slot = Some(choice);
+                }
+                self.ordinary_decided(state, value)
             }
-            let (choice, value) = self.extreme(candidates).ok_or(FhError::InvalidState)?;
-            if let Some(slot) = self.policy.get_mut(state) {
-                *slot = Some(choice);
+            ZeroTimeCall::Expectation {
+                edges,
+                mass,
+                value,
+                next,
+            } => {
+                if let (Some(Returned::Value(successor)), Some(edge)) =
+                    (returned, next.checked_sub(1).and_then(|at| edges.get(at)))
+                {
+                    *value = value.add(&edge.probability.mul(&successor));
+                }
+                if let Some(edge) = edges.get(*next) {
+                    *mass = mass.add(&edge.probability);
+                    *next += 1;
+                    return Ok(Resumed::Call(ZeroTimeCall::Value {
+                        state: edge.to.index(),
+                        started: false,
+                    }));
+                }
+                if *mass != rational_one() {
+                    return Err(FhError::InvalidProbability);
+                }
+                Ok(Resumed::Return(Returned::Value(std::mem::replace(
+                    value,
+                    rational_zero(),
+                ))))
             }
-            value
-        };
+            ZeroTimeCall::Component {
+                component,
+                members,
+                exits,
+                member,
+                groups,
+                choice,
+            } => {
+                let component = *component;
+                let Some((members, member_set)) = members else {
+                    if self
+                        .solved_components
+                        .get(component)
+                        .copied()
+                        .unwrap_or(false)
+                    {
+                        return Ok(Resumed::Return(Returned::Done));
+                    }
+                    let list = self
+                        .components
+                        .get(component)
+                        .cloned()
+                        .ok_or(FhError::InvalidState)?;
+                    let set = list.iter().copied().collect::<BTreeSet<_>>();
+                    for state in &list {
+                        if let Some(slot) = self.visiting.get_mut(*state) {
+                            *slot = true;
+                        }
+                    }
+                    *members = Some((list, set));
+                    return Ok(Resumed::Again);
+                };
+                if let Some(Returned::Exit(exit_value, internal_mass)) = returned {
+                    let state = members
+                        .get(member.checked_sub(1).ok_or(FhError::InvalidState)?)
+                        .copied()
+                        .ok_or(FhError::InvalidState)?;
+                    let denominator = rational_one().sub(&internal_mass);
+                    if !denominator.is_zero() {
+                        let value = exit_value
+                            .div(&denominator)
+                            .ok_or(FhError::InvalidProbability)?;
+                        if !rational_fits(&value, self.max_rational_bits) {
+                            return Err(FhError::InvalidProbability);
+                        }
+                        exits.push((state, *choice - 1, value));
+                    }
+                }
+                loop {
+                    if let Some(edges) = groups.get_mut(*choice) {
+                        *choice += 1;
+                        let internal = edges.iter().all(|edge| {
+                            edge.probability.is_zero() || member_set.contains(&edge.to.index())
+                        });
+                        if internal {
+                            continue;
+                        }
+                        let edges = std::mem::take(edges)
+                            .into_iter()
+                            .map(|edge| (edge, member_set.contains(&edge.to.index())))
+                            .collect();
+                        return Ok(Resumed::Call(ZeroTimeCall::Exit {
+                            edges,
+                            outside: rational_zero(),
+                            internal: rational_zero(),
+                            next: 0,
+                        }));
+                    }
+                    let Some(state) = members.get(*member).copied() else {
+                        break;
+                    };
+                    *member += 1;
+                    *groups = self.groups(state)?;
+                    *choice = 0;
+                }
+                let members = std::mem::take(members);
+                self.component_decided(component, &members, std::mem::take(exits))?;
+                Ok(Resumed::Return(Returned::Done))
+            }
+            ZeroTimeCall::Exit {
+                edges,
+                outside,
+                internal,
+                next,
+            } => {
+                if let (Some(Returned::Value(successor)), Some((edge, _))) =
+                    (returned, next.checked_sub(1).and_then(|at| edges.get(at)))
+                {
+                    *outside = outside.add(&edge.probability.mul(&successor));
+                }
+                while let Some(&(edge, member)) = edges.get(*next) {
+                    *next += 1;
+                    if edge.probability.is_zero() {
+                        continue;
+                    }
+                    if member {
+                        *internal = internal.add(&edge.probability);
+                    } else {
+                        return Ok(Resumed::Call(ZeroTimeCall::Value {
+                            state: edge.to.index(),
+                            started: false,
+                        }));
+                    }
+                }
+                Ok(Resumed::Return(Returned::Exit(
+                    std::mem::replace(outside, rational_zero()),
+                    std::mem::replace(internal, rational_zero()),
+                )))
+            }
+        }
+    }
+
+    /// The choices of `state`, grouped by action.
+    fn groups(&self, state: usize) -> Result<Vec<Vec<&'p ProbEdge>>, FhError> {
+        action_groups(self.product, ProbStateId(state))
+    }
+
+    /// Store `value` as the value of the ordinary state `state`.
+    fn ordinary_decided(&mut self, state: usize, value: Rational) -> Result<Resumed<'p>, FhError> {
         if !rational_fits(&value, self.max_rational_bits) {
             return Err(FhError::InvalidProbability);
         }
@@ -762,53 +1215,17 @@ impl ZeroTimeSolver<'_> {
         if let Some(slot) = self.visiting.get_mut(state) {
             *slot = false;
         }
-        Ok(value)
+        Ok(Resumed::Return(Returned::Value(value)))
     }
 
-    fn component_value(&mut self, component: usize) -> Result<(), FhError> {
-        if self
-            .solved_components
-            .get(component)
-            .copied()
-            .unwrap_or(false)
-        {
-            return Ok(());
-        }
-        let members = self
-            .components
-            .get(component)
-            .cloned()
-            .ok_or(FhError::InvalidState)?;
-        let member_set = members.iter().copied().collect::<BTreeSet<_>>();
-        for state in &members {
-            if let Some(slot) = self.visiting.get_mut(*state) {
-                *slot = true;
-            }
-        }
-        let mut exits = Vec::new();
-        for state in &members {
-            let groups = action_groups(self.product, ProbStateId(*state))?;
-            for (choice_index, edges) in groups.iter().enumerate() {
-                let internal = edges.iter().all(|edge| {
-                    edge.probability.is_zero() || member_set.contains(&edge.to.index())
-                });
-                if internal {
-                    continue;
-                }
-                let (exit_value, internal_mass) = self.exit_expectation(edges, &member_set)?;
-                let denominator = rational_one().sub(&internal_mass);
-                if denominator.is_zero() {
-                    continue;
-                }
-                let value = exit_value
-                    .div(&denominator)
-                    .ok_or(FhError::InvalidProbability)?;
-                if !rational_fits(&value, self.max_rational_bits) {
-                    return Err(FhError::InvalidProbability);
-                }
-                exits.push((*state, choice_index, value));
-            }
-        }
+    /// Give every member of `component` the value of its best exit (zero
+    /// when it has none) and record that exit in the policy.
+    fn component_decided(
+        &mut self,
+        component: usize,
+        members: &[usize],
+        exits: Vec<(usize, usize, Rational)>,
+    ) -> Result<(), FhError> {
         let best = match self.objective {
             FhObjective::Min => exits.iter().min_by(|left, right| left.2.cmp(&right.2)),
             FhObjective::Max => exits.iter().max_by(|left, right| left.2.cmp(&right.2)),
@@ -818,7 +1235,7 @@ impl ZeroTimeSolver<'_> {
             .as_ref()
             .map(|exit| exit.2.clone())
             .unwrap_or_else(rational_zero);
-        for state in &members {
+        for state in members {
             if let Some(slot) = self.values.get_mut(*state) {
                 *slot = Some(value.clone());
             }
@@ -830,51 +1247,12 @@ impl ZeroTimeSolver<'_> {
             if let Some(slot) = self.policy.get_mut(exit_state) {
                 *slot = Some(exit_choice);
             }
-            expand_zero_time_component_policy(
-                self.product,
-                &members,
-                exit_state,
-                &mut self.policy,
-            )?;
+            expand_zero_time_component_policy(self.product, members, exit_state, &mut self.policy)?;
         }
         if let Some(slot) = self.solved_components.get_mut(component) {
             *slot = true;
         }
         Ok(())
-    }
-
-    fn exit_expectation(
-        &mut self,
-        edges: &[&super::ProbEdge],
-        members: &BTreeSet<usize>,
-    ) -> Result<(Rational, Rational), FhError> {
-        let mut outside = rational_zero();
-        let mut internal = rational_zero();
-        for edge in edges {
-            if edge.probability.is_zero() {
-                continue;
-            }
-            if members.contains(&edge.to.index()) {
-                internal = internal.add(&edge.probability);
-            } else {
-                let value = self.value(edge.to.index())?;
-                outside = outside.add(&edge.probability.mul(&value));
-            }
-        }
-        Ok((outside, internal))
-    }
-
-    fn expectation(&mut self, edges: &[&super::ProbEdge]) -> Result<Rational, FhError> {
-        let mut mass = rational_zero();
-        let mut value = rational_zero();
-        for edge in edges {
-            mass = mass.add(&edge.probability);
-            value = value.add(&edge.probability.mul(&self.value(edge.to.index())?));
-        }
-        if mass != rational_one() {
-            return Err(FhError::InvalidProbability);
-        }
-        Ok(value)
     }
 
     fn extreme(&self, candidates: Vec<(usize, Rational)>) -> Option<(usize, Rational)> {
@@ -887,6 +1265,69 @@ impl ZeroTimeSolver<'_> {
                 .max_by(|left, right| left.1.cmp(&right.1)),
         }
     }
+}
+
+/// One open call of [`ZeroTimeSolver::value`]'s depth-first evaluation.
+enum ZeroTimeCall<'p> {
+    /// The value of a state: memoized, an ordinary state's, or its
+    /// component's. `started` once it made its one call.
+    Value { state: usize, started: bool },
+    /// An ordinary state: its choices once read, the value of each choice
+    /// finished so far, and the next choice to evaluate.
+    Ordinary {
+        state: usize,
+        groups: Option<Vec<Vec<&'p ProbEdge>>>,
+        candidates: Vec<(usize, Rational)>,
+        next: usize,
+    },
+    /// One choice's expectation: its edges, the mass and value summed so
+    /// far, and the next edge.
+    Expectation {
+        edges: Vec<&'p ProbEdge>,
+        mass: Rational,
+        value: Rational,
+        next: usize,
+    },
+    /// A zero-time end component: its members (and as a set) once opened,
+    /// the exits found so far, the next member to read, and the choices of
+    /// the member being read with the next one to try.
+    Component {
+        component: usize,
+        members: Option<(Vec<usize>, BTreeSet<usize>)>,
+        exits: Vec<(usize, usize, Rational)>,
+        member: usize,
+        groups: Vec<Vec<&'p ProbEdge>>,
+        choice: usize,
+    },
+    /// One exit's expectation: its edges with whether each stays in the
+    /// component, the value leaving it and the mass staying so far, and the
+    /// next edge.
+    Exit {
+        edges: Vec<(&'p ProbEdge, bool)>,
+        outside: Rational,
+        internal: Rational,
+        next: usize,
+    },
+}
+
+/// What a finished [`ZeroTimeCall`] hands to the call that made it.
+enum Returned {
+    /// A state's or a choice's value.
+    Value(Rational),
+    /// A component is solved; its members' values are stored.
+    Done,
+    /// An exit's value leaving the component and its mass staying in it.
+    Exit(Rational, Rational),
+}
+
+/// What resuming a [`ZeroTimeCall`] decided.
+enum Resumed<'p> {
+    /// It makes this call next.
+    Call(ZeroTimeCall<'p>),
+    /// It finished with this result.
+    Return(Returned),
+    /// It finished its set-up; resume it again.
+    Again,
 }
 
 /// Expand the selected MEC exit into a proper policy: every other member
@@ -1478,6 +1919,7 @@ fn action_groups(
 
 fn action_equal(left: &ProductAction, right: &ProductAction) -> bool {
     match (left, right) {
+        (ProductAction::Reset, ProductAction::Reset) => true,
         (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
         (ProductAction::PostState(left), ProductAction::PostState(right)) => left == right,
         (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
@@ -1622,6 +2064,7 @@ mod tests {
     fn product() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1664,6 +2107,7 @@ mod tests {
     fn scheduler_product() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1709,6 +2153,7 @@ mod tests {
     fn zero_time_mec_collapses_to_the_objectives_best_exit() {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -1790,6 +2235,7 @@ mod tests {
     fn zero_time_mec_policy_takes_the_canonical_shortest_path_to_its_exit() {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -2003,6 +2449,7 @@ mod tests {
     fn leaky_cycle_beside_an_end_component() -> ProbProduct {
         let key = |model| super::super::ProbKey {
             binding: None,
+            activation_binding: None,
             model: vec![model],
             monitor: None,
             accumulator: None,
@@ -2098,3 +2545,6 @@ mod tests {
         assert_eq!(policy, [Some(0), Some(0), Some(1), None, None]);
     }
 }
+
+#[cfg(test)]
+mod zero_time_tests;

@@ -220,7 +220,7 @@ fn enumerate_controlled(
             }
         }
     };
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let [first] = initial.as_slice() else {
         return Err(ExactProbabilityGraphError::UnsupportedInitial.into());
     };
@@ -399,6 +399,7 @@ fn enumerate_controlled(
     }
     Ok((
         CheckerGraph {
+            initial_states: vec![root.clone()],
             initial: root,
             states,
             scheduler_actions: Default::default(),

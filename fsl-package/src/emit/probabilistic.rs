@@ -16,8 +16,9 @@ use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion, CheckedTerm, LiteralKind,
 };
+use fsl_semantics::check::BuiltinScalar;
 
-use filament_exact::{NodeKey, PathSegment, Rational, UnitId, Value};
+use filament_exact::{NodeKey, Rational, UnitId, Value};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::wire_id::StructuralIds;
 use fsl_semantics::check::{
@@ -160,18 +161,12 @@ fn scalar_type(
     graph: &CheckedGraph,
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
-    form: &str,
+    scalar: BuiltinScalar,
     region: &CheckedSourceRegion,
 ) -> Result<CheckedNodeId, EmitRefusal> {
-    let key = NodeKey::new(
-        graph.package_name(),
-        vec![
-            PathSegment::Text("scalar_type".into()),
-            PathSegment::Text(form.into()),
-        ],
-        0,
-    )
-    .map_err(encoding)?;
+    let form = scalar.form();
+    let key = fsl_semantics::check::builtin_scalar_type_key(graph.package_name(), scalar)
+        .map_err(encoding)?;
     let id = node_id(ids, key);
     push_scalar_type(nodes, source_map, &id, form, region);
     Ok(id)
@@ -247,17 +242,38 @@ fn random_parameter_node(
     let key = random
         .node_key(graph.package_name())
         .ok_or_else(unwritable)?;
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
-    let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
+    let rational = scalar_type(
+        ids,
+        graph,
+        nodes,
+        source_map,
+        BuiltinScalar::Rational,
+        &region,
+    )?;
     let mut rows = Vec::with_capacity(random.support().len());
     for support in random.support() {
         let value = match support.value.0.clone() {
             Value::Boolean(value) => {
-                let type_id = scalar_type(ids, graph, nodes, source_map, "boolean", &region)?;
+                let type_id = scalar_type(
+                    ids,
+                    graph,
+                    nodes,
+                    source_map,
+                    BuiltinScalar::Boolean,
+                    &region,
+                )?;
                 literal(&type_id, LiteralKind::Boolean, &value)?
             }
             Value::Integer(value) => {
-                let type_id = scalar_type(ids, graph, nodes, source_map, "integer", &region)?;
+                let type_id = scalar_type(
+                    ids,
+                    graph,
+                    nodes,
+                    source_map,
+                    BuiltinScalar::Integer,
+                    &region,
+                )?;
                 literal(&type_id, LiteralKind::Integer, &value.to_string())?
             }
             Value::Rational(value) => literal(&rational, LiteralKind::Rational, &spelling(&value))?,
@@ -298,6 +314,7 @@ fn random_parameter_node(
     })
 }
 
+#[implements("FR-740-AC-9")]
 fn workload_node(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -315,14 +332,22 @@ fn workload_node(
         )
     };
     let region = region_of(graph, &location)?;
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
-    let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
-    // A workload whose operations no single model type's lineage declares
-    // has no model node to hang from; QSL-2444 tracks emitting it.
-    let (_, model) = workload
-        .model_key()
-        .and_then(|declaration| model_node(ids, graph.package_name(), nodes, declaration))
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
+    let rational = scalar_type(
+        ids,
+        graph,
+        nodes,
+        source_map,
+        BuiltinScalar::Rational,
+        &region,
+    )?;
+    let model_key = workload
+        .model_node_key(graph.package_name())
         .ok_or_else(unwritable)?;
+    let model = node_id(ids, model_key);
+    if !nodes.iter().any(|node| node.node_id == model) {
+        return Err(unwritable());
+    }
     let key = workload
         .node_key(graph.package_name())
         .ok_or_else(unwritable)?;
@@ -338,17 +363,6 @@ fn workload_node(
         weights.push((declaring, operation.name().to_owned(), weight.clone()));
     }
     weights.sort_by(|left, right| (&left.0, &left.1).cmp(&(&right.0, &right.1)));
-    // FSpec FR-640 Reader rule 3 reads a workload's operation names as distinct, so
-    // one that weighs two declarations of a name (a subtype of two parents
-    // that each declare it) is refused here with its locus; the reader rule is
-    // QSL-2707.
-    if weights
-        .iter()
-        .enumerate()
-        .any(|(at, (_, name, _))| weights[..at].iter().any(|(_, earlier, _)| earlier == name))
-    {
-        return Err(unwritable());
-    }
     let rows = weights
         .iter()
         .map(|(declaring, operation, weight)| {
@@ -482,8 +496,15 @@ fn delay_node(
                 .flatten()
         })
         .ok_or_else(unwritable)?;
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
-    let rational = scalar_type(ids, graph, nodes, source_map, "rational", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
+    let rational = scalar_type(
+        ids,
+        graph,
+        nodes,
+        source_map,
+        BuiltinScalar::Rational,
+        &region,
+    )?;
     let time = |value: &Rational| literal(&unit, LiteralKind::Quantity, &spelling(value));
     let (family, parameters) = match delay.distribution() {
         DelayDistribution::Uniform => ("uniform", claim_aggregate(Vec::new())),
@@ -586,7 +607,7 @@ fn reward_node(
     if !typed {
         return Err(unwritable());
     }
-    let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
+    let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
     let body = claim_aggregate(vec![
         claim_binding("declaring", reference(declaring)),
         claim_binding("operation", text_literal(&text, operation.name())?),
@@ -598,23 +619,6 @@ fn reward_node(
         node: node(ids, "reward", &key, body),
         region,
     })
-}
-
-/// The key `key` has now: the timed writer gives a `clock_constraint`, the
-/// `clock_predicate` holding it and the claim naming that one new ids after
-/// S3 keyed them (`renamed`, oldest first).
-#[implements("FR-254-AC-14")]
-fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
-    renamed.iter().fold(
-        key,
-        |current, (old, new)| {
-            if current == old {
-                new
-            } else {
-                current
-            }
-        },
-    )
 }
 
 /// The term of `statement` in a claim body: a text as a text literal, a
@@ -668,7 +672,7 @@ impl<'t> Fold for StatementFold<'_, 't> {
         kids: &mut Kids<'_, '_, &'t Statement>,
     ) -> Result<Entered<Self::Frame, CheckedTerm>, Option<EmitRefusal>> {
         let emitted = |key: &NodeKey| {
-            let id = node_id(self.ids, current_key(self.renamed, key));
+            let id = node_id(self.ids, super::current_key(self.renamed, key));
             self.nodes
                 .iter()
                 .any(|node| node.node_id == id)
@@ -726,7 +730,7 @@ impl<'t> Fold for StatementFold<'_, 't> {
 ///
 /// A claim that is not keyed, or that reads a workload, reward or other node
 /// that has no emitted node.
-#[implements("FR-254-AC-14")]
+#[implements("FR-254-AC-14", "FR-940-AC-39")]
 pub(super) fn write_claim_bodies(
     ids: &StructuralIds,
     graph: &CheckedGraph,
@@ -747,7 +751,7 @@ pub(super) fn write_claim_bodies(
         };
         let claim_id = claim
             .occurrence()
-            .map(|occurrence| node_id(ids, current_key(renamed, occurrence.node())))
+            .map(|occurrence| node_id(ids, super::current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
         let reads = claim.reads(package, model, &rewards);
         match &reads.fault {
@@ -767,7 +771,7 @@ pub(super) fn write_claim_bodies(
             None => {}
         }
         let region = region_of(graph, &claim.declaration_location())?;
-        let text = scalar_type(ids, graph, nodes, source_map, "text", &region)?;
+        let text = scalar_type(ids, graph, nodes, source_map, BuiltinScalar::Text, &region)?;
         // Each node the claim reads is emitted before it.
         let emitted = |key: &NodeKey| {
             let id = node_id(ids, key);
@@ -833,7 +837,17 @@ pub(super) fn write_claim_bodies(
             claim_binding("delays", claim_aggregate(delays)),
         ];
         members.extend(stated);
-        let body = CheckedTerm::aggregate(members);
+        let body = CheckedTerm::Aggregate {
+            members,
+            temporal_profile: matches!(
+                &claim.form,
+                fsl_semantics::check::ProbForm::LongRunFraction { .. }
+            )
+            .then(|| filament_contract_model::CheckedArtifactRef {
+                authority: claim.profile.authority().into(),
+                identity: claim.profile.identity().into(),
+            }),
+        };
         let written = nodes
             .iter_mut()
             .find(|node| node.node_id == claim_id)
@@ -848,6 +862,7 @@ pub(super) fn write_claim_bodies(
 mod stack_safety {
     use super::*;
     use crate::term_scan::deep::{dismantle, on_small_stack, DEPTH};
+    use filament_exact::PathSegment;
 
     fn key(ordinal: u64) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text("k".to_owned())], ordinal).expect("a node key")
@@ -862,7 +877,7 @@ mod stack_safety {
         statement: &Statement,
     ) -> Option<Result<CheckedTerm, EmitRefusal>> {
         let emitted = |key: &NodeKey| {
-            let id = node_id(ids, current_key(renamed, key));
+            let id = node_id(ids, super::super::current_key(renamed, key));
             nodes.iter().any(|node| node.node_id == id).then_some(id)
         };
         Some(match statement {
@@ -959,8 +974,7 @@ mod stack_safety {
     }
 
     /// A statement nested 100,000 aggregates deep is written on a 512 KiB
-    /// stack. `Statement` belongs to `fsl-semantics`, whose drop recurses,
-    /// so the test leaks the source statement.
+    /// stack.
     #[test]
     fn statement_term_writes_a_deep_statement_on_a_small_stack() {
         on_small_stack(|| {
@@ -975,7 +989,6 @@ mod stack_safety {
                 .expect("a writable statement");
             assert!(matches!(term, CheckedTerm::Aggregate { .. }));
             dismantle(term);
-            std::mem::forget(statement);
         });
     }
 }

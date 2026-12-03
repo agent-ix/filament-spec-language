@@ -37,6 +37,7 @@ use fsl_route::{Candidate, EvidenceKind, Registry};
 use fsl_semantics::check::{Capability, NegotiationOutcome};
 use fsl_semantics::model::intake::{package_input, PackageInput};
 use fsl_semantics::model::observation::{document_reference, DocumentProvision, DocumentRef};
+use ix_trace_rs::implements;
 
 use crate::fault_backend::FaultInjectingBackend;
 use crate::matrix::{
@@ -357,6 +358,7 @@ impl Prepared {
 }
 
 /// `check` or `package` over the case's unit.
+#[implements("FR-565-AC-2")]
 fn front_end(
     input: &FrontEndInput,
     packaged: bool,
@@ -380,7 +382,14 @@ fn front_end(
             &checked,
         ))));
     }
-    let (checked, _) = prepared.checked()?;
+    let checked = match prepared.check(defaults, &Cancel::new()) {
+        Ok(checked) => checked.into_value(),
+        Err(failure) => {
+            return Ok(Report::Document(Box::new(OutcomeDocument::from_package(
+                &Err(failure),
+            ))));
+        }
+    };
     let limits = match input.limit {
         FrontEndLimit::OutputBytes(bytes) => PackageLimits::default().with_output_bytes(bytes),
         FrontEndLimit::Default | FrontEndLimit::S3Nodes(_) => PackageLimits::default(),
@@ -486,6 +495,8 @@ fn run_execute(
         &ObjectEnvironment::default(),
         &backends,
         &PrepareLimits::default(),
+        None,
+        None,
         cancel,
     );
     Ok(Report::Document(Box::new(OutcomeDocument::from_run(
@@ -749,6 +760,7 @@ fn run_analyze(
                 items: vec![subject.work(item)?],
                 provision: subject.provision(),
                 certification: Default::default(),
+                invocation: None,
             };
             let limits = AnalyzeLimits {
                 accounting: parameters.accounting,

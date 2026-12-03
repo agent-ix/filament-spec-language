@@ -14,6 +14,8 @@ use serde_json::{json, Value};
 
 mod partial;
 
+pub(crate) mod mutation;
+
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 
 /// The `link` snapshot with the added Boolean `spun` set false (clocks carry no snapshot value).
@@ -205,7 +207,7 @@ fn unreachable_elapsed_quantile_vacuity_passes_the_separate_checker() {
 /// `fsl-probability-check` processes, one process for each emitted document.
 #[trace("TC-633", "FR-198-AC-6")]
 #[test]
-#[ignore = "QSL-3496: a fairness set reads clock regions; incomplete until the region process is built"]
+#[ignore = "QSL-4042: a fairness set on the region route is not built"]
 fn fair_expected_elapsed_documents_pass_the_separate_checker() {
     for (form, optimization) in [
         (

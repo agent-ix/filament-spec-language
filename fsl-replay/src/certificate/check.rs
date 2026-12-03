@@ -136,6 +136,15 @@ pub(super) fn stopped(limit: ModelCheckLimit, value: u64) -> Halt {
     ))
 }
 
+/// Preserve a semantic incomplete result as a product result, not a budget
+/// stop or checker refusal (FR-090-AC-27).
+#[implements("FR-090-AC-27")]
+pub(super) fn family_incomplete(
+    cause: fsl_foundation::semantic_incomplete::SemanticIncomplete,
+) -> Halt {
+    Halt::Check(TemporalCertificateCheck::FamilyIncomplete(cause))
+}
+
 /// Stop `Cancelled` when `cancel` is cancelled.
 pub(super) fn poll(cancel: &Cancel) -> Step<()> {
     if cancel.poll() {
@@ -152,6 +161,11 @@ pub(super) fn poll(cancel: &Cancel) -> Step<()> {
 /// check naming the budget's value, any other stop stops it with no named
 /// limit, and a broken invariant is `checker`'s fault.
 pub(super) fn expansion_halt(stop: &ExpansionStop, budgets: Budgets, checker: Checker) -> Halt {
+    if stop.allocation_requested.is_some() {
+        return Halt::Refusal(ClosureRefusal::from_not_simulated(
+            fsl_eval::simulation::NotSimulated::native_construction(*stop),
+        ));
+    }
     match stop.limit {
         Some(ExpansionLimit::EvaluationMeter(counter)) => stopped(
             ModelCheckLimit::EvaluationMeter { counter },

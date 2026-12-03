@@ -110,7 +110,7 @@ admitted, and each item adds the stage that settled it:
 | An item whose counterexample is built as a typed witness and not replayed | `S7` |
 | An item whose counterexample is replayed (its `replay` member is present) | `S8` |
 | A cancelled request, and an internal failure (an engine or evaluator fault), category internal-failure | `null` (FR-286) |
-| A request whose package, or a dependency an item is analyzed over, has no admitted emission, so the document's node ids cannot be held | `null`; the run reports the emit limit or the strict reader's refusal as its cause, never internal-failure |
+| An item whose package, or a dependency it is analyzed over, has no available graph for an id it must hold | The greatest stage it entered, at least `S4`; it reports the emit limit or unavailable graph's typed cause and does not prevent another item from settling |
 
 A document with several items takes the greatest of `S4` and its items'
 stages. Every settled document therefore names a stage, `S4` or later, and
@@ -164,7 +164,95 @@ whose `node_id` holds an index segment, an index its package does not have, a
 `package` member that names no dependency of the request, or a `package` member
 on an item over the request's own package is not a result of this standard.
 
-A `composition` item writes the node ids of a component slot in the graph of that component's package (FSpec FR-322 "Scope"): every node id in the `key` of each `component-guarantee` entry of `request.premises`, its `claim` node, its subject and fairness ids and the peer clause ids of the subject's `assumptions` included, and the `interface` of an `interface-mismatch` counterexample. The component package is the `package` of the `components` entry of the composition whose `name` is the `component` of the entry's guarantee, which is the package the key's subject identity carries; a peer clause id of a key's `assumptions` is written in the graph of the package of the `components` entry whose `name` is the `component` of the peer guarantee that assumption names, never by the id's own `package` member (a node id's `package` names its owner, not a graph). The index segments of these ids name nodes of those graphs and never of the request package's graph. Every other node id of the item is held in the request package's graph. A premise item of a component writes the same ids with the same graph, so a premise key and the premise item's `request.claim` are equal as written. A node id that has no held form fails the run as an internal failure. A reader resolves a key by the graph of its slot's component package.
+A `composition` item writes the node ids of a component slot in the graph of that component's package (FSpec FR-322 "Scope"): every node id in the `key` of each `component-guarantee` entry of `request.premises`, its `claim` node, its subject and fairness ids and the peer clause ids of the subject's `assumptions` included, and the `interface` of an `interface-mismatch` counterexample. The component package is the `package` of the `components` entry of the composition whose `name` is the `component` of the entry's guarantee, which is the package the key's subject identity carries; a peer clause id of a key's `assumptions` is written in the graph of the package of the `components` entry whose `name` is the `component` of the peer guarantee that assumption names, never by the id's own `package` member (a node id's `package` names its owner, not a graph). The index segments of these ids name nodes of those graphs and never of the request package's graph. Every other node id of the item is held in the request package's graph. A premise item of a component writes the same ids with the same graph, so a premise key and the premise item's `request.claim` are equal as written. A reader resolves a key by the graph of its slot's component package.
+
+Graph availability SHALL be checked per item, only for ids that need the
+graph. An item with no such id SHALL retain its settlement when its package
+cannot emit. An unavailable graph SHALL settle only the item that needs it
+as a disposition carrying the original typed code and cause, without a
+certificate, counterexample or unheld request locus. Its request index and
+authored claim name SHALL be retained. Other items SHALL keep their records,
+accounting, locations and identities. The document's aggregate and exit code
+SHALL include the affected item's disposition. A node absent from an
+available canonical graph remains an internal invariant failure.
+When holding stops an item after its engine ran, `last_stage` SHALL retain
+the greatest stage the item entered; replacing its unwritable result with a
+disposition SHALL NOT erase that execution stage.
+A cause-less emission refusal retains its existing whole-request failure
+representation; the writer SHALL NOT invent a catalog cause to fit an item
+disposition. This does not apply to missing temporal clock selections or
+emission limits, which carry their own typed catalog causes.
+
+When a source package's complete canonical node graph has been written but
+its temporal binding rows lack a selected clock configuration, the emitter
+MAY retain that graph for result identity conversion. It SHALL retain the
+original full node order, after all rekeying, and identify the unavailable
+declaration with its original typed refusal. An item whose ids depend on
+that declaration SHALL receive that refusal; an independent item's ids
+SHALL use their original full graph indices. This retained graph authorizes
+only identity conversion, the identity lookups and automatic source replay below: it SHALL NOT stand in for admitted package bytes
+or an `AnalysisView`, and SHALL NOT supply an engine's missing facts. A
+refusal before the complete graph is available, including its byte limit,
+leaves the graph unavailable.
+
+Construction of the retained declaration-identity indexes SHALL use the same
+caller-owned emission metadata work/storage ledger and original Cancel as
+the consuming-use producer (FR-531). Node and occurrence inspection,
+construction-time index ordering and wrapper searches, retained entries and
+copied role text SHALL be admitted before their work or allocation. Spend SHALL remain cumulative with the
+preceding emission work, without a replacement allowance. A resource refusal
+while constructing these indexes SHALL retain its own typed setting, bound,
+attempted count and original locus; an earlier missing-clock refusal SHALL
+NOT replace it, and no partial identity graph SHALL be published (FR-277).
+
+This emission metadata ledger bounds production of the completed table. Its
+subsequent borrowed exact-kind/occurrence query operates only on that finite,
+immutable index, allocating or copying no row or key payload. The query does
+not receive, resume or replace the completed emission ledger; it retains the
+exact-match result contract below and admits no additional graph, package or
+evaluation facts.
+
+The same retained emission MAY supply a typed declaration-identity table for
+source analysis and its certificate identity lookups: each temporal,
+state-graph or hyper claim's actual declaration kind, claim occurrence and
+`over` reference, read by the existing root parsers from the final emitted
+nodes under their operand rows. A lookup SHALL select the exact kind and
+occurrence, refuse an unavailable declaration, and preserve the ordinary
+unresolved-root result for an unknown node, role or ordinal. It SHALL derive
+no node key or parameter identity from a name. This table supplies no
+predicate, model, binding or evaluation view; the immutable checked source
+remains the source evaluator's authority. Certificate construction and
+checking SHALL continue over the same subject, letters and identities.
+Byte-package requests and actual strict-reader refusals retain strict
+admission. Cancellation and emission limits retain their original causes.
+A cancellation that stops retained-identity construction SHALL remain a
+cancellation and SHALL NOT become a missing-clock-selection cause.
+
+For an available untimed EN-1 temporal declaration, automatic witness replay
+inside source analysis MAY reconstruct its ordinary bounded witness envelope
+without a byte-package request, validate its exact retained declaration
+identity, and independently re-execute it through FR-128's existing checked
+source replay entry. The fresh model system SHALL use the same immutable
+checked source, subject inputs, proof bounds, evaluation limits and selected
+stutter-closure policy. Identity, fairness, trace, formula and witness checks
+SHALL remain in force. This exception supplies no package bytes or admitted
+evaluation view and changes no ordinary external replay or strict-reader
+refusal. Other emission failures SHALL NOT select this exception.
+
+The same rules apply to a run call's requirement items and each planner
+step. Structural requirement selections need no graph conversion;
+document-held selections SHALL use the graph of the exact package that
+supplied their indices. A graph with removed declarations SHALL NOT be used
+as though it were the original package graph.
+
+Source analysis and executed verification steps SHALL collect the available
+clock selections without refusing an absent configured selection before item
+settlement. Present configurations retain FR-640's validation, including wrong
+kinds and unused members. A run carrying `call.requirements` follows the same
+rule: its checked-source call may run when only an unrelated temporal clock
+selection prevents package emission. A call-time admission that needs the
+emitted artifact, including relationship package-digest admission, SHALL retain
+the original emission refusal. No unavailable artifact SHALL be synthesized.
 
 ### Item notes
 
@@ -352,6 +440,12 @@ In `--format text`, the driver prints one line per item,
 basis when present, then one line with the document category, and exits with
 the same code as JSON mode.
 
+## Persisted analyze results
+
+The command library SHALL read a persisted analyze document through the authoritative outcome and native child readers against the admitted invocation context before constructing its typed native result. Fresh analyze output SHALL use the same validation path. The reader SHALL retain typed terminal and time-bearing facts for downstream policy without deciding storage policy. The owner persistence carrier SHALL bind the complete canonical operation meaning beside the existing outcome document; the CLI outcome wire remains unchanged. The bounded writer and reader SHALL share one declared carrier and native validation path. A persisted form whose required proof or evidence cannot be reconstructed by the native reader SHALL return a typed unsupported-form refusal without rejecting the existing fresh command. Initial persisted coverage includes uncertified success, replay-checked value refutations, representable inconclusive records and deterministic resource-incomplete records; certified summary-only proofs and other unsupported evidence-bearing forms remain outside persisted coverage.
+
+Fresh completion SHALL expose the original native terminal records, the owner's typed category and each record's admitted provider origin before persistence admission. A record without an admitted producer SHALL retain an absent origin. Unsupported persistence SHALL leave that fresh completion and its typed cancellation, time-limit, internal-failure and evidence facts available without executing again or reconstructing facts from diagnostic text.
+
 ## Acceptance Criteria
 
 The Counter fixture is FR-620's.
@@ -374,7 +468,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-14 | A hybrid item whose `bounded-solver` proof FSpec FR-193 settles `insufficient-horizon` and whose entry carries a `flowpipe` writes `certificate` with exactly `identity` and `form`; a refuted hybrid item that exact replay reproduces and whose provider entry carried a `validated-witness` writes `certificate` with exactly `identity` and `form`; FSpec FR-652-AC-5's accepted certificate writes `checker`, `accepted` `true` and `form`; its `[1, 10]` variant writes `accepted` `false`, `rule` `jump` and `at` `/certificate/steps/160`; a witness check the work limit stops writes the `incomplete` item with `accepted` `false`, `rule` `work-limit` and an `at` rooted at `/certificate`. | Test (TC-3035) |
 | FR-621-AC-15 | A statistical `probability` item over FR-193's violating model with `max_witnesses` 2, whose engine finds five sampled witnesses, writes a `measured` record with two `witnesses`, the first two in trace-index order, and `notes` `[{"code": "witnesses-beyond-limit", "details": {"kept": "2", "found": "5"}}]`; with `max_witnesses` 8 the item has no `notes` member. A kept witness with a member that has no FSpec FR-410 spelling is left out of `witnesses` and named by one `witness-omitted` note holding its `test`, its `trace` and the pointer `at` of that member, and the notes sort by `code`, then `test` and `trace` by numeric value, so a witness with `test` `"9"` precedes one with `"10"`. In each case the item's record, category, exit code and every identity are those of the same item with `notes` removed. | Test (TC-3136) |
 | FR-621-AC-16 | Over the probability fixture `Eventually`, the `proved` exact item writes `certificate.identity` and `certificate.document` that validate against FSpec's backend-provider `CertificateIdentity` and `ProbabilityCertificate`, with `identity.model` the owning model's identity text and an `identity.node_id` that is the structural id, each path segment a string or a nested node id; the item's `request.claim.node` holds index segments and, resolved through the package graph, equals `certificate.identity.node_id`; the `refuted` exact item `TooLikely` writes a `request.claim` that validates as FSpec's `Locus`, a `counterexample` in which no node id's path holds a node id object; this criterion does not assert that the `counterexample` validates against `CounterexampleEntry`; and the independent EN-5 checker accepts the proved item's `certificate.document` as written, with the item naming the same model, and refuses it when `identity.node_id` is replaced by the held `request.claim.node`; the same checker accepts as written the `ratio` `ProbabilityCertificate` of a workload quantile claim and of an `on each` claim, and refuses it when a part's `identity.model` is not the item's model; and the checker's source route (`check_probability_certificate_source`) reads the identity of an exact `ProbabilityCertificate` in this held form as written when it nests past 128 JSON levels, resolving the document's held ids, and refuses one naming another claim as an identity mismatch without overflowing the stack; this criterion states nothing about the depth a value-bounds `lower` or `upper` document's reader admits. | Test (TC-3154) |
-| FR-621-AC-17 | A composition's component-guarantee premise item writes a `package` member naming its dependency and node ids that index that dependency's graph, so that item holds no node id object whose path holds a node id outside a certificate identity; the composition item writes no `package` member, holds the node ids of each component-guarantee premise key in the graph of that slot's component package (so each key's `claim` equals its premise item's `request.claim` as written, and the item holds no node id object whose path holds a node id outside a certificate identity) and every other node id outside a certificate identity in the request package's graph; and a run whose package has no admitted emission (the emit limit is reached) reports the typed cause, the strict reader's refusal or an unavailable graph, and writes no result with an unheld node id. | Test (TC-3154) |
+| FR-621-AC-17 | A composition's component-guarantee premise item writes a `package` member naming its dependency and node ids that index that dependency's graph, so that item holds no node id object whose path holds a node id outside a certificate identity; the composition item writes no `package` member, holds the node ids of each component-guarantee premise key in the graph of that slot's component package (so each key's `claim` equals its premise item's `request.claim` as written, and the item holds no node id object whose path holds a node id outside a certificate identity) and every other node id outside a certificate identity in the request package's graph; when the emit limit leaves no available graph, only an item requiring that graph reports its typed cause, and the document writes no unheld node id. | Test (TC-3154) |
 | FR-621-AC-18 | A provider verdict carrying each FR-290 unusable-counterexample reason settles its item `inconclusive` with record cause `replay-parity`, no `counterexample` or `replay`, and exactly one item-level `diagnostics` entry `{"code":"invalid_result","cause":"invalid-value","reason":R}`; an item with mapped assignments has no item-level `diagnostics` entry. The document-level `diagnostics` remains unchanged. | Test (TC-774) |
 | FR-621-AC-19 | Starting from `examples/lock/requests/fairness/one-served.json`, set the request format to `native-analyze/1`, set `request.documents` to `[ {"file":"examples/lock/data/lock-free.json"} ]`, and set `request.items` in order to `[{"claim":"ServedWithoutFairness"},{"claim":"ServedIfAcquireIsStronglyFair"},{"claim":"ServedIfEachAcquireIsStronglyFair"}]`. In `command::analyze`'s document, item 0 has `request_index` `0`, `claim_name` `ServedWithoutFairness`, `record.result` `refuted`, and a nonempty `counterexample.loop`. | Test (TC-1581) |
 | FR-621-AC-20 | For the `command::analyze` request defined in AC-19, item 1 has `request_index` `1`, `claim_name` `ServedIfAcquireIsStronglyFair`, `record.result` `refuted`, and a nonempty `counterexample.loop`. | Test (TC-1581) |
@@ -387,6 +481,13 @@ The Counter fixture is FR-620's.
 | FR-621-AC-27 | On a 512 KiB stack, `check_probability_certificate_package` given a package with the deepest operand chain admitted by default checked-package limits (10,000 graph nodes, 9,999 operand links, and at most 1 MiB) and a held certificate whose first value holds an id into node 9,999 and whose next value holds the out-of-range index 10,000 returns typed `Malformed` without overflowing the stack. | Test (TC-3154) |
 | FR-621-AC-28 | On a 512 KiB stack, `check_probability_certificate_source` given source that compiles under default limits to a package with 10,000 graph nodes and 9,999 operand links (within the default 1 MiB package-byte limit), and a held certificate whose first value holds an id into node 9,999 and whose next value holds the out-of-range index 10,000, returns typed `Malformed` without overflowing the stack. | Test (TC-3154) |
 | FR-621-AC-29 | A temporal SMT `proved` result with a supplied certificate rejected by FR-314 and Z3 verdict `Refuted` settles the FSpec FR-331 record as `inconclusive`, `CertificateRejected` with the checker's exact rule and locus and no `cross_check` member. The item carries exactly one `smt-cross-check-disagreement` note with `tool` `z3`, `primary` `proved` and `cross_check` `refuted`; its FR-331 record does not change, and the FR-286 outcome document reads back strictly. The same rejected certificate with Z3 `Proved` has no disagreement note. | Test (TC-774) |
+| FR-621-AC-30 | A request containing an unknown-claim item and an item whose held ids require a package graph, with emission stopped at its byte limit, retains the unknown-claim disposition and its request index; only the graph-dependent item reports the emitter's typed code and cause. Neither item writes an unheld node id, and the aggregate, last stage and exit reflect the two dispositions. The same graph-free item alone settles identically with and without the limit. | Test |
+| FR-621-AC-31 | A source unit contains an unused configured temporal clause with no clock selection. An independent item whose ids require no graph settles as without that clause; an independent item whose nodes have an available canonical emission graph settles with the same structural identities, record, locations and accounting as with an explicit clock selection. An item needing unavailable emission reports its typed cause without changing the independent items. Run requirement items and planner steps retain this isolation; a document-held run requirement selection still resolves against its original full graph, and malformed or duplicate selections keep their existing refusal and member location. | Test |
+| FR-621-AC-32 | An unavailable graph caused by the emitter's `SourceMapInvariant` retains that original typed refusal, code `runtime_invariant` and absent catalog cause, through the existing whole-request failure path. The item writer does not invent an `invalid-value` or other catalog cause and does not construct a replacement item record for it. | Test |
+| FR-621-AC-33 | Fresh successful, refuted, inconclusive and deterministic-budget-incomplete analyze results read back as the same typed native result and category/exit semantics against their admitted context, without executing an engine. | Test |
+| FR-621-AC-34 | Malformed or unknown closed members, wrong types, duplicate/missing/reordered indices, wrong backend, invalid category/terminal pairs and invalid required evidence produce typed refusal; a result bound to different package/request meaning is refused. | Test |
+| FR-621-AC-35 | Reading observes explicit encoded-byte and native-reader quotas and cancellation, returning original typed refusal sources rather than constructing a partial result or resetting invocation budgets. | Test |
+| FR-621-AC-36 | Read and fresh typed facts distinguish provider origin, cancellation, deadline/time-incomplete, internal failure, wall-time-bearing details and deterministic resource-incomplete outcomes without diagnostic-string classification. Other NativeResult command families are unchanged. | Test |
 
 ## Dependencies
 
