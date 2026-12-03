@@ -29,6 +29,12 @@ pub(super) struct Slot {
 /// One source-key bucket in the private memo, ordered by source-key bytes.
 struct KeyGroup {
     source: StateKey,
+    buckets: Vec<ControlBucket>,
+}
+
+/// Fingerprints narrow lookup only; native equality resolves every collision.
+struct ControlBucket {
+    fingerprint: u64,
     controls: Vec<(TaskControl, StateKey)>,
 }
 
@@ -262,9 +268,10 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
     #[implements("FR-249-AC-3")]
     pub(in super::super) fn cached_product_key(&self, at: &TaskLocation) -> Checked<StateKey> {
         funding::spend(self.funding, 1)?;
+        let fingerprint = funding::control_fingerprint(self.funding, at.control())?;
         let mut groups = self.keys.borrow_mut();
         let (mut low, mut high) = (0, groups.len());
-        let mut found = None;
+        let mut source_index = None;
         while low < high {
             funding::spend(self.funding, 1)?;
             let middle = low + (high - low) / 2;
@@ -276,17 +283,36 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                 std::cmp::Ordering::Less => high = middle,
                 std::cmp::Ordering::Greater => low = middle + 1,
                 std::cmp::Ordering::Equal => {
-                    found = Some(middle);
+                    source_index = Some(middle);
                     break;
                 }
             }
         }
-        if let Some(index) = found {
-            for (control, key) in &groups[index].controls {
+        let mut bucket_position = 0;
+        let mut bucket_index = None;
+        if let Some(index) = source_index {
+            let buckets = &groups[index].buckets;
+            let (mut start, mut end) = (0, buckets.len());
+            while start < end {
                 funding::spend(self.funding, 1)?;
-                if funding::same_control(self.funding, at.control(), control)? {
+                let middle = start + (end - start) / 2;
+                match fingerprint.cmp(&buckets[middle].fingerprint) {
+                    std::cmp::Ordering::Less => end = middle,
+                    std::cmp::Ordering::Greater => start = middle + 1,
+                    std::cmp::Ordering::Equal => {
+                        bucket_index = Some(middle);
+                        break;
+                    }
+                }
+            }
+            bucket_position = start;
+            if let Some(bucket) = bucket_index {
+                for (control, key) in &buckets[bucket].controls {
                     funding::spend(self.funding, 1)?;
-                    return Ok(key.clone());
+                    if funding::same_control(self.funding, at.control(), control)? {
+                        funding::spend(self.funding, 1)?;
+                        return Ok(key.clone());
+                    }
                 }
             }
         }
@@ -294,25 +320,43 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
         let control = funding::control(self.funding, at.control())?;
         funding::spend(self.funding, 1)?;
         let retained = key.clone();
-        match found {
-            Some(index) => funding::push(
-                self.funding,
-                &mut groups[index].controls,
-                (control, retained),
-            )?,
-            None => {
-                let mut controls = Vec::new();
-                funding::push(self.funding, &mut controls, (control, retained))?;
+        if let (Some(source), Some(bucket)) = (source_index, bucket_index) {
+            let controls = &mut groups[source].buckets[bucket].controls;
+            if controls.len() == controls.capacity() {
+                funding::spend(self.funding, controls.len())?;
+            }
+            funding::push(self.funding, controls, (control, retained))?;
+        } else {
+            let mut controls = Vec::new();
+            funding::push(self.funding, &mut controls, (control, retained))?;
+            let bucket = ControlBucket {
+                fingerprint,
+                controls,
+            };
+            if let Some(source) = source_index {
+                let buckets = &mut groups[source].buckets;
+                funding::spend(self.funding, buckets.len().saturating_sub(bucket_position))?;
+                if buckets.len() == buckets.capacity() {
+                    funding::spend(self.funding, buckets.len())?;
+                }
+                funding::reserve(self.funding, buckets, 1)?;
+                buckets.insert(bucket_position, bucket);
+            } else {
+                let mut buckets = Vec::new();
+                funding::push(self.funding, &mut buckets, bucket)?;
                 funding::spend(
                     self.funding,
                     groups.len().saturating_sub(low).saturating_add(1),
                 )?;
+                if groups.len() == groups.capacity() {
+                    funding::spend(self.funding, groups.len())?;
+                }
                 funding::reserve(self.funding, &mut groups, 1)?;
                 groups.insert(
                     low,
                     KeyGroup {
                         source: at.source_key().clone(),
-                        controls,
+                        buckets,
                     },
                 );
             }

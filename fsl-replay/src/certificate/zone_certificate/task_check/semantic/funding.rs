@@ -253,11 +253,101 @@ pub(super) fn same_control(
         {
             return Ok(false);
         }
+    }
+    for (left, right) in left.jobs.iter().zip(&right.jobs) {
+        spend(funding, 1)?;
         if !same_transition(funding, &left.release, &right.release)? {
             return Ok(false);
         }
     }
     Ok(true)
+}
+
+/// Private lookup fingerprint, never a state identity or a wire digest.
+/// Collisions must still pass `same_control` before a memo result is reused.
+pub(super) fn control_fingerprint(
+    funding: &dyn Funding,
+    control: &fsl_eval::simulation::model::TaskControl,
+) -> Checked<u64> {
+    use fsl_eval::simulation::model::{CriticalityMode, JobPhase};
+
+    let mut hash = Fingerprint {
+        funding,
+        value: 0xcbf2_9ce4_8422_2325,
+    };
+    hash.count(control.arrival_started.len())?;
+    for started in &control.arrival_started {
+        hash.byte(u8::from(*started))?;
+    }
+    hash.byte(match control.mode {
+        CriticalityMode::Lo => 0,
+        CriticalityMode::Hi => 1,
+    })?;
+    hash.byte(u8::from(control.missed))?;
+    hash.count(control.jobs.len())?;
+    for job in &control.jobs {
+        spend(funding, 1)?;
+        hash.count(job.task_index)?;
+        hash.number(job.slot)?;
+        hash.byte(match job.phase {
+            JobPhase::Pending => 0,
+            JobPhase::Ready => 1,
+            JobPhase::Running => 2,
+        })?;
+        hash.byte(u8::from(job.started))?;
+        hash.field(job.release.operation().as_bytes())?;
+        match job.release.receiver() {
+            None => hash.byte(0)?,
+            Some(receiver) => {
+                hash.byte(1)?;
+                hash.field(receiver.as_bytes())?;
+            }
+        }
+        hash.count(job.release.arguments().len())?;
+        for argument in job.release.arguments() {
+            spend(funding, 1)?;
+            hash.field(argument.as_bytes())?;
+        }
+    }
+    Ok(hash.value)
+}
+
+/// Streaming FNV-1a with explicit length framing. No serialized key or
+/// temporary byte vector is allocated to form this private lookup index.
+struct Fingerprint<'f> {
+    funding: &'f dyn Funding,
+    value: u64,
+}
+
+impl Fingerprint<'_> {
+    fn byte(&mut self, byte: u8) -> Checked<()> {
+        // Admit both arithmetic operations before updating the fingerprint.
+        spend(self.funding, 2)?;
+        self.value ^= u64::from(byte);
+        self.value = self.value.wrapping_mul(0x0000_0100_0000_01b3);
+        Ok(())
+    }
+
+    fn number(&mut self, value: u64) -> Checked<()> {
+        for byte in value.to_le_bytes() {
+            self.byte(byte)?;
+        }
+        Ok(())
+    }
+
+    fn count(&mut self, value: usize) -> Checked<()> {
+        spend(self.funding, 1)?;
+        let value = u64::try_from(value).map_err(|_| TaskAutomatonRefusal::Layout)?;
+        self.number(value)
+    }
+
+    fn field(&mut self, value: &[u8]) -> Checked<()> {
+        self.count(value.len())?;
+        for byte in value {
+            self.byte(*byte)?;
+        }
+        Ok(())
+    }
 }
 
 pub(in super::super) fn sort_owned<T>(
