@@ -286,12 +286,10 @@ fn run_with_accounting(
         return EngineReport::Refused(Refusal::Failed(super::items::BROKEN));
     };
     accounting::update(accounting, |core| {
-        if settled.run.phase_zero_started || settled.run.exploration_started {
-            core.set_method(
-                accounting::exploration_method(&record.value),
-                record.max_depth,
-            )?;
-        }
+        core.set_method(
+            accounting::exploration_method(&record.value),
+            record.max_depth,
+        )?;
         accounting::reached(core, record.limit_reached)
     });
     let spelled = evidence_of(&system, claim, instance)

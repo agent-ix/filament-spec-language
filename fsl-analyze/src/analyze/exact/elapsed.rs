@@ -345,14 +345,7 @@ pub(super) fn run(
     if timed.carries_clocks() {
         return not_yet();
     }
-    let route = crate::exact_probabilistic::timed_route_with_limits(
-        &system,
-        &timed,
-        claim,
-        &limits,
-        cancel,
-        &mut |limits, clocks, stop| accounting::zone(accounting, limits, clocks, stop),
-    );
+    let route = crate::exact_probabilistic::timed_route(&system, &timed, claim, &limits, cancel);
     match route {
         Some(crate::exact_probabilistic::TimedRoute::Stopped(ProductStop::NativeConstruction(
             stop,

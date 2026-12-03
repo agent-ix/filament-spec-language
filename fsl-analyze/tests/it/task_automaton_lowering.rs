@@ -1268,6 +1268,11 @@ fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
         "{item}"
     );
     assert_eq!(certificate["accepted"], true);
+    assert_eq!(
+        item["accounting"]["limits"]["max_check_work"],
+        fsl_replay::CertificateCheckLimits::default().max_check_work,
+        "the explicitly item-assigned checker default belongs to FR331 accounting"
+    );
 }
 
 /// FR-418-AC-20: with `zone_check.max_check_work` below the work the check
@@ -1298,6 +1303,12 @@ fn a_small_max_check_work_settles_limit_reached() {
     assert_eq!(cause["limit"], "max_check_work", "{item}");
     assert_eq!(cause["setting"], "zone_check.max_check_work", "{item}");
     assert!(item.get("certificate").is_none(), "{item}");
+    assert_eq!(item["accounting"]["limits"]["max_check_work"], 3);
+    assert!(item["accounting"]["reached"]
+        .as_array()
+        .expect("actual checker stop")
+        .iter()
+        .any(|name| name == "max_check_work"));
 }
 
 /// FR-418: a concrete refutation bypasses the symbolic pass and carries its

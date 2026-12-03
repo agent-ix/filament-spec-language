@@ -111,8 +111,10 @@ pub struct SingleExistentialRun {
     /// clause's object parameters (ADR-023 HS-3); none for a clause with no
     /// instance (FR-125 `NoInstance`).
     pub instances: Vec<ExistentialInstanceOutcome>,
-    /// The seed phase 0 ran under.
+    /// The seed selected for this run. It is used only when `phase0_started` is true.
     pub seed: u64,
+    /// Whether the native sampler was actually invoked for at least one walk.
+    pub phase0_started: bool,
 }
 
 /// Decide an HP-5 item (FR-181).
@@ -126,6 +128,14 @@ pub struct SingleExistentialRun {
 pub fn check_single_existential(
     request: SingleExistentialRequest<'_>,
     cancel: &Cancel,
+) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+    check_single_existential_capturing(request, cancel, &mut |_, _, _| {})
+}
+
+pub(crate) fn check_single_existential_capturing(
+    request: SingleExistentialRequest<'_>,
+    cancel: &Cancel,
+    on_phase0: &mut dyn FnMut(u64, u64, u64),
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
@@ -156,6 +166,7 @@ pub fn check_single_existential(
         instances(clause, std::slice::from_ref(&system), &|_| Ok(0))?.unwrap_or_default();
     if no_initial {
         return Ok(SingleExistentialRun {
+            phase0_started: false,
             instances: bindings
                 .iter()
                 .map(|binding| ExistentialInstanceOutcome {
@@ -173,13 +184,15 @@ pub fn check_single_existential(
     if clause.profile() == TemporalProfile::EventPositionFalseExtension {
         return decide_closed(&request, &system, &bindings, seed, budgets, cancel);
     }
-    let run = Run {
+    let mut run = Run {
         request: &request,
         system,
         budgets,
         seed,
         cancel,
         walks: WalkMemo::new(),
+        phase0_started: false,
+        on_phase0,
     };
     run.decide(&bindings)
 }
@@ -276,12 +289,14 @@ struct Run<'r, 'a> {
     cancel: &'r Cancel,
     /// The expansions phase 0's walks share: each state is expanded once.
     walks: WalkMemo,
+    phase0_started: bool,
+    on_phase0: &'r mut dyn FnMut(u64, u64, u64),
 }
 
 impl<'a> Run<'_, 'a> {
     #[implements("FR-181-AC-1")]
     fn decide(
-        &self,
+        &mut self,
         bindings: &[Vec<ParameterBinding>],
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         let sampled = match self.sample(bindings)? {
@@ -289,6 +304,7 @@ impl<'a> Run<'_, 'a> {
             Err(halt) => {
                 // Phase 0 stopped before any exploration: nothing is decided.
                 return Ok(SingleExistentialRun {
+                    phase0_started: self.phase0_started,
                     instances: bindings
                         .iter()
                         .map(|binding| ExistentialInstanceOutcome {
@@ -404,6 +420,7 @@ impl<'a> Run<'_, 'a> {
             });
         }
         Ok(SingleExistentialRun {
+            phase0_started: self.phase0_started,
             instances,
             seed: self.seed,
         })
@@ -411,7 +428,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Phase 0 for every instance (FR-166): `Err` is the stop that ended it.
     fn sample(
-        &self,
+        &mut self,
         bindings: &[Vec<ParameterBinding>],
     ) -> Result<Result<Vec<Sampled>, Halt>, ModelCheckRefusal> {
         let count = self.request.subject.simulation.initial.len();
@@ -481,7 +498,7 @@ impl<'a> Run<'_, 'a> {
 
     /// Walk `trace` from `initial` to its first revisit of a state.
     fn walk(
-        &self,
+        &mut self,
         sampler: &filament_semantic_value::selection::DefinitionRef,
         initial: usize,
         trace: u64,
@@ -492,6 +509,10 @@ impl<'a> Run<'_, 'a> {
         let mut states: Vec<ModelSimState> = Vec::new();
         let mut revisit = None;
         let mut stop: Option<Result<Halt, ModelCheckRefusal>> = None;
+        if !self.phase0_started {
+            self.phase0_started = true;
+            (self.on_phase0)(self.seed, limits.witness_samples, limits.max_walk_steps);
+        }
         let walked = fsl_eval::simulation::model::sample_model_walk(
             &self.system,
             initial,
@@ -1538,6 +1559,7 @@ fn decide_closed(
                 },
             };
             return Ok(SingleExistentialRun {
+                phase0_started: false,
                 instances: bindings
                     .iter()
                     .map(|binding| ExistentialInstanceOutcome {
@@ -1581,6 +1603,7 @@ fn decide_closed(
                 }
             };
             return Ok(SingleExistentialRun {
+                phase0_started: false,
                 instances: bindings
                     .iter()
                     .map(|binding| ExistentialInstanceOutcome {
@@ -1769,6 +1792,7 @@ fn decide_closed(
         });
     }
     Ok(SingleExistentialRun {
+        phase0_started: false,
         instances: outcomes,
         seed,
     })

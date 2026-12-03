@@ -665,6 +665,30 @@ fn check_state_graph_with_accounting(
         }
     }
     let views = instances(&request.items, &system)?;
+    capture_accounting(accounting.as_deref_mut(), |record| {
+        let max_depth = request
+            .max_depth
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| AccountingError::UnsafeCount)?;
+        record.set_method(AccountingMethod::Exploration, max_depth)?;
+        for (limit, value) in request.limits.used() {
+            record.set_limit(limit.as_str(), value)?;
+        }
+        if request
+            .items
+            .iter()
+            .any(|item| matches!(item.claim.form(), StateGraphForm::Possible { .. }))
+        {
+            record.set_sampling(seed, Some(request.limits.witness_samples))?;
+            record.set_limit(
+                ModelCheckLimit::MaxWalkSteps.as_str(),
+                request.limits.max_walk_steps,
+            )?;
+        }
+        Ok(())
+    });
+
     // FR-125 Instancing orders the outcomes `requires-bound` (both checks
     // above), `no-initial-state`, then `no-instance`: a subject with no
     // initial state admits no key either.
@@ -751,15 +775,6 @@ fn check_state_graph_with_accounting(
     let check_closure = !declared_symmetry.is_trivial();
     let sample = request.limits.witness_samples != 0 && !possible.is_empty();
     capture_accounting(accounting.as_deref_mut(), |record| {
-        let max_depth = request
-            .max_depth
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| AccountingError::UnsafeCount)?;
-        record.set_method(AccountingMethod::Exploration, max_depth)?;
-        for (limit, value) in request.limits.used() {
-            record.set_limit(limit.as_str(), value)?;
-        }
         record.set_limit(
             ModelCheckLimit::MaxCandidates.as_str(),
             budgets.max_candidates,
@@ -1149,12 +1164,10 @@ fn check_and_settle_state_graph_until(
             );
             capture_accounting(accounting.as_deref_mut(), |core| {
                 crate::analyze::accounting::reached(core, record.limit_reached)?;
-                if run.phase_zero_started || run.exploration_started {
-                    core.set_method(
-                        crate::analyze::accounting::exploration_method(&record.value),
-                        record.max_depth,
-                    )?;
-                }
+                core.set_method(
+                    crate::analyze::accounting::exploration_method(&record.value),
+                    record.max_depth,
+                )?;
                 Ok(())
             });
             if let Some(record) = allocation {
