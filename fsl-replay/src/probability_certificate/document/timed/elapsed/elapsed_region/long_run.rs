@@ -2422,6 +2422,14 @@ fn physical_choices_at_point(
 
 /// Discover potential original due identities before selection, retaining
 /// mixed positive draw rows so selection cannot turn them into neutral work.
+#[implements(
+    "FR-196-AC-28",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 fn potential_physical_choices_at_point(
     point: &TimedState,
     templates: &[PhysicalChoice],
@@ -2434,6 +2442,13 @@ fn potential_physical_choices_at_point(
 
 /// Qualify only an explicitly selected Every identity or positive PM2 scope.
 /// A suppressed or unselected mixed identity is outside this decision.
+#[implements(
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 fn current_physical_choices_at_point(
     point: &TimedState,
     templates: &[PhysicalChoice],
@@ -2444,6 +2459,14 @@ fn current_physical_choices_at_point(
     physical_choices_at_point_with(point, templates, Some((selected, true)), timed, budget)
 }
 
+#[implements(
+    "FR-196-AC-28",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 fn physical_choices_at_point_with(
     point: &TimedState,
     templates: &[PhysicalChoice],
