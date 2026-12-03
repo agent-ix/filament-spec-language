@@ -89,15 +89,17 @@ percentage and exits 2 in both JSON and text modes.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | `qualified` for the run's nonempty scope |
-| 1 | `not-qualified`: at least one in-scope capability is not `passed` |
+| 0 | `qualified` for the run's nonempty scope: every in-scope capability is `passed` and all FR-567 qualification parts pass |
+| 1 | `not-qualified`: at least one in-scope capability is not `passed` or an FR-567 qualification part fails |
 | 2 | refused before any vector executes: no verdict |
 
-- If the scope is nonempty and every in-scope capability is `passed`, then the gate SHALL report
-  `qualified` and exit 0.
-- If any in-scope capability is not `passed`, then the gate SHALL report
-  `not-qualified`, naming every such capability with its outcome, and SHALL
-  exit 1.
+- If the scope is nonempty, every in-scope capability is `passed` and all
+  FR-567 qualification parts pass, then the gate SHALL report `qualified`
+  and exit 0.
+- If any in-scope capability is not `passed` or any FR-567 qualification
+  part fails, then the gate SHALL report `not-qualified`, naming every
+  such capability with its outcome and each part failure as FR-567
+  specifies, and exit 1, including when all corpus capabilities pass.
 - If the corpus location cannot be read, if FSpec FR-336 refuses the corpus,
   if a `--capability` id is absent from the corpus capability inventory
   (FR-351), or if an argument is malformed, then the gate SHALL report the
@@ -119,9 +121,9 @@ percentage and exits 2 in both JSON and text modes.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-353-AC-1 | A fixture corpus whose in-scope vectors all pass, run over the default scope, reports `complete-v1: qualified` and exits 0. | Test |
+| FR-353-AC-1 | A fixture corpus whose in-scope vectors all pass, run over the default scope with all FR-567 qualification parts passing, reports `complete-v1: qualified` and exits 0. With the same passing corpus, a lifecycle-matrix mismatch or parity finding instead reports `not-qualified`, names the part failure as FR-567 specifies and exits 1. | Test |
 | FR-353-AC-2 | The same corpus with one vector's expected cause changed reports `not-qualified`, naming that vector's capability as `failed`, and exits 1; the same corpus with one capability's vectors removed reports `not-qualified`, naming it `uncovered`. Separate one-capability runs settling `unsupported`, `incomplete` and `tool-failure` each report `not-qualified` and exit 1; a missing vector input is the latter case, while a missing corpus is AC-4's exit 2. | Test |
-| FR-353-AC-3 | A run scoped to the capabilities that pass, over the corpus of AC-2, reports `qualified` for that named scope, does not report `complete-v1: qualified`, and exits 0. | Test |
+| FR-353-AC-3 | A run scoped to the capabilities that pass, over the corpus of AC-2 with all FR-567 qualification parts passing, reports `qualified` for that named scope, does not report `complete-v1: qualified`, and exits 0. | Test |
 | FR-353-AC-4 | A run over a corpus location that does not exist reports the I/O refusal, gives no verdict and exits 2. A corpus rejected by FSpec FR-336 is refused before vector execution; for a schema violation, the FSL diagnostic includes the validator instance path (for example, `/contract_version` for an unsupported corpus version), gives no verdict and exits 2. A run with `--capability CAP-Z` that the corpus does not declare refuses naming `CAP-Z`. Runs with `--limit s9.nodes=1`, `--limit s3.nodes=ten`, `--limit s3.nodes=-1`, or two `--limit s3.nodes=5` operands each refuse naming the offending operand. No vector executes and no verdict is emitted in any of them. | Test |
 | FR-353-AC-5 | Valid corpora containing only monitor capabilities, only language capabilities with profiles absent from FSL's catalog, and a mix of those two kinds each resolve to an empty default scope: the gate refuses with cause `empty-scope` and locus the resolved scope, executes no vector, emits no verdict or coverage report, and exits 2 in JSON and text modes. Explicitly selecting one listed monitor-only capability from the same corpus instead reports that capability `uncovered`, coverage zero, `not-qualified` and exit 1. | Test |
 | FR-353-AC-6 | A valid selected run requiring native analysis without a supplied production analysis host returns the typed qualification preflight refusal identifying that absent host. In JSON and text modes it executes no vector, matrix case or parity preparation, emits no verdict or coverage report and exits 2. A run not requiring native analysis does not refuse merely because this host is absent. | Test |
