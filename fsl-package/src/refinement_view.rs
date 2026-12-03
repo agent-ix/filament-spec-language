@@ -62,6 +62,8 @@ pub struct RefinementView<'p> {
     populations: &'p [RefinementPopulation],
     objects: &'p [RefinementObject],
     steps: &'p [RefinementStep],
+    assume: &'p [filament_contract_model::RefinementAssume],
+    ensure: &'p [filament_contract_model::RefinementEnsure],
     abstract_root: &'p CheckedNodeId,
     concrete_root: &'p CheckedNodeId,
 }
@@ -90,6 +92,14 @@ impl<'p> RefinementView<'p> {
     /// The original step rows and application expressions.
     pub fn steps(self) -> &'p [RefinementStep] {
         self.steps
+    }
+    /// The original concrete fairness assumptions.
+    pub fn assume(self) -> &'p [filament_contract_model::RefinementAssume] {
+        self.assume
+    }
+    /// The original abstract fairness guarantees.
+    pub fn ensure(self) -> &'p [filament_contract_model::RefinementEnsure] {
+        self.ensure
     }
     /// The exact admitted abstract model root.
     pub fn abstract_root(self) -> &'p CheckedNodeId {
@@ -144,6 +154,17 @@ pub(crate) fn operation_contract_refinement_view<'p>(
     refinement_view_inner(package, node, false)
 }
 
+/// Read the complete admitted refinement form, including its fairness rows.
+/// The caller remains responsible for selecting the corresponding execution
+/// form and fairness constraints.
+#[implements("FR-940-AC-54")]
+pub(crate) fn refinement_view_with_fairness<'p>(
+    package: &'p CheckedPackageV2,
+    node: &CheckedNodeId,
+) -> Result<RefinementView<'p>, RefinementViewRefusal> {
+    refinement_view_inner(package, node, false)
+}
+
 #[implements("FR-940-AC-54")]
 fn refinement_view_inner<'p>(
     package: &'p CheckedPackageV2,
@@ -164,9 +185,9 @@ fn refinement_view_inner<'p>(
         populations,
         objects,
         steps,
-        histories,
         assume,
         ensure,
+        histories,
         protocol,
         abstract_internal,
         class_catalog,
@@ -211,6 +232,8 @@ fn refinement_view_inner<'p>(
         populations,
         objects,
         steps,
+        assume,
+        ensure,
         abstract_root,
         concrete_root,
     })

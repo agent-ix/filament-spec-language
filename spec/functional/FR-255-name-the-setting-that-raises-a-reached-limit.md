@@ -96,7 +96,7 @@ caller raises or lowers it, and the value is used as given (a limit over a
 NFR-001 (`s1.*`; FR-762 for `s1.diagnostics`), NFR-011 (`s3.*`), FR-082 (`environment.*`), FR-260 (`intake.*`), FR-297 (`inspect.*`), FR-298 (`render.*`),
 NFR-012 and FR-506 (`model.*`, `admission.*`), FR-106 (`observation.*`), FR-523 (`temporal_evidence.*`), FR-111
 (`library.*`), FR-099 (`dependency.*`), FR-098 (`replay.*`), FR-264 (`i2.*`, `emit.*`), FR-1015 (`export.*`),
-FR-003 (`format.*`), FR-294 (`prepare.*`), FR-101 (`explore.*`) and NFR-130 (`evaluation.live_occurrences`). Analysis
+FR-003 (`format.*`), FR-294 (`prepare.*`), FR-101 (`explore.*`), FSpec FR-834 and FSL FR-280 (`generate.*`), and NFR-130 (`evaluation.live_occurrences`). Analysis
 engine limits and the typed inspection operation's limit have their own table
 (Engine limit setting names).
 
@@ -170,6 +170,8 @@ engine limits and the typed inspection operation's limit have their own table
 | `export.output_bytes` | export | input bytes | the export limits' output_bytes: the bytes of the TLA+ or Lean target text (FR-1015) | 16777216 bytes |
 | `export.nodes` | export | node count | the export limits' nodes: the nodes of the dependency closures the mapper reads | 100000 nodes |
 | `export.work_units` | export | work budget | the export limits' work: one unit per node mapped and per region written | 16777216 units |
+| `generate.output_bytes` | generation artifact output | input bytes | `GenerateLimits.output_bytes`: exact artifact payload bytes across items | 16777216 bytes |
+| `generate.work_units` | generation item-target dispatch | work budget | `GenerateLimits.work_units`: one unit per dispatched item-target call | 16777216 units |
 | `export_evidence.max_wall_time` | export_evidence | work budget | the evidence limits' max_wall_time: whole seconds of wall clock a target tool run may take (FR-1022) | 120 seconds |
 | `export_evidence.max_memory` | export_evidence | input bytes | the evidence limits' max_memory: the peak summed resident bytes of the tool's process group (FR-1022) | 2147483648 bytes |
 | `export_evidence.max_output` | export_evidence | input bytes | the evidence limits' max_output: the bytes of a tool's standard output and error (FR-1022) | 4194304 bytes |
@@ -925,6 +927,7 @@ these names through the same operand grammar as the stage settings
 | FR-255-AC-57 | When an `analyze` run is given `--limit i2.work_units=B` (or any other `i2.*` setting), the system shall start every replay re-read of a package it emitted under the replay request's `stage_limits` holding the run's `i2.*` bounds, so that a model whose counterexample replay needs more than the published default and fewer than `B` replays and settles as the violation, and the re-read never runs under the published default in place of the caller's bound (QSL-4020). | Test |
 | FR-255-AC-58 | If a replay re-read exhausts an `i2.*` budget, then the system shall settle the item `inconclusive` `replay_refused` naming the setting (such as `i2.work_units`), its configured bound and the attempted count, and shall not report the bare code `stage_limit_exceeded` alone (QSL-4020). | Test |
 | FR-255-AC-59 | The settings operation lists `export_evidence.max_wall_time`, `export_evidence.max_memory`, `export_evidence.max_output` and `export_evidence.max_artifact` with defaults 120, 2147483648, 4194304 and 16777216; an `export_evidence` run given each of them applies it and a run of every other route, the ordinary export included, given one is refused `invalid-request` naming it, exit 20; a `native-replay/1` request, `analyze` and `monitor` refuse them as unavailable settings. | Test (TC-2872) |
+| FR-255-AC-60 | The settings operation lists `generate.output_bytes=16777216` and `generate.work_units=16777216`; a native-generate run applies each limit, reports its setting and exact bound when reached, and the `generate.work_units` counter charges one unit per dispatched item-target call. Each setting is available to `generate` and refused as unavailable by unrelated operation limits. | Test |
 
 ## Status
 

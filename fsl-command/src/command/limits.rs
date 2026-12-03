@@ -30,6 +30,8 @@ pub enum LimitedOperation {
     Analyze,
     /// `prove`: the request's program or package and its claim items.
     Prove,
+    /// `generate`: a native-generate/1 request and its item targets.
+    Generate,
     /// `monitor`: the request's program, its trace and its clauses.
     Monitor,
     /// `replay`: the `native-replay/1` request.
@@ -43,6 +45,7 @@ impl LimitedOperation {
         match self {
             Self::Analyze => "analyze",
             Self::Prove => "prove",
+            Self::Generate => "generate",
             Self::Monitor => "monitor",
             Self::Replay => "replay",
         }
@@ -274,6 +277,9 @@ const REPLAY_ONLY: &[Setting] = &[
     Setting::ModelCheckMaxAutomatonStates,
 ];
 
+/// What `generate` consumes beyond the shared request and package settings.
+const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes, Setting::GenerateWorkUnits];
+
 /// One command entry point's caller limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CommandLimits {
@@ -305,6 +311,13 @@ impl CommandLimits {
     #[must_use]
     pub fn prove() -> Self {
         Self::new(LimitedOperation::Prove, Self::unused_preparation())
+    }
+
+    /// The `generate` limits with every setting at the request's or published bound.
+    #[must_use]
+    #[implements("FR-255-AC-60")]
+    pub fn generate() -> Self {
+        Self::new(LimitedOperation::Generate, Self::unused_preparation())
     }
 
     /// The `replay` limits with every setting at the request's or the
@@ -370,7 +383,25 @@ impl CommandLimits {
                         || setting.is_emission_limit()
                 }
                 LimitedOperation::Replay => REPLAY_ONLY.contains(&setting),
+                LimitedOperation::Generate => GENERATE_ONLY.contains(&setting),
             }
+    }
+
+    /// The generation-specific output and dispatch-work bounds.
+    #[must_use]
+    #[implements("FR-255-AC-60")]
+    pub fn generate_limits(&self) -> super::generate::GenerateLimits {
+        let bound = |setting, default| self.stage.get(&setting).copied().unwrap_or(default);
+        super::generate::GenerateLimits {
+            work_units: bound(Setting::GenerateWorkUnits, 16_777_216),
+            output_bytes: bound(Setting::GenerateOutputBytes, 16_777_216),
+        }
+    }
+
+    /// Whether the caller explicitly supplied this stage limit, so a
+    /// request-level limit can be rejected on duplicate specification.
+    pub(super) fn has_stage_limit(&self, setting: Setting) -> bool {
+        self.stage.contains_key(&setting)
     }
 
     /// Set the bound `name` names. Every accounting counter is exposed by
@@ -597,6 +628,18 @@ impl SettingLimits for CommandLimits {
                 bounds.push((Setting::MonitorMaxActivations, *bound));
             }
         }
+        if self.operation == LimitedOperation::Generate {
+            bounds.extend([
+                (
+                    Setting::GenerateOutputBytes,
+                    self.generate_limits().output_bytes,
+                ),
+                (
+                    Setting::GenerateWorkUnits,
+                    self.generate_limits().work_units,
+                ),
+            ]);
+        }
         bounds
     }
 
@@ -698,7 +741,7 @@ mod tests {
     }
 
     /// TC-721 step 11, for the settings exposed today: each operation exposes exactly its settings.
-    #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-50")]
+    #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-50", "FR-255-AC-60")]
     #[test]
     fn each_operation_exposes_the_settings_accepted_today() {
         let mut analyze = vec![
@@ -709,6 +752,10 @@ mod tests {
         ];
         analyze.extend(engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
+        assert_eq!(
+            names(&CommandLimits::generate()),
+            expected(&["generate.output_bytes", "generate.work_units"])
+        );
         assert_eq!(names(&monitor()), {
             let mut monitor = vec![
                 "monitor.max_window_values",
