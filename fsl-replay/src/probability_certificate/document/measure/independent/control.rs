@@ -2,6 +2,7 @@
 //! Read-position semantics owned by the finite-horizon certificate checker.
 
 use super::{arithmetic, completed, tick, zero};
+use ix_trace_rs::implements;
 use filament_exact::{
     Identifier, Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
     Value,
@@ -11,6 +12,7 @@ use fsl_eval::probabilistic::{
     MonitorState,
 };
 
+#[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn is_decided(control: MonitorState) -> bool {
     match control {
         MonitorState::Formula(state) => matches!(state, FormulaState::Decided(_)),
@@ -23,6 +25,7 @@ pub(in crate::probability_certificate) fn is_decided(control: MonitorState) -> b
     }
 }
 
+#[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn initial_control(
     plan: &MeasurePlan<'_>,
     meter: &mut Meter,
@@ -44,6 +47,7 @@ pub(in crate::probability_certificate) fn initial_control(
     }
 }
 
+#[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn start(
     plan: &MeasurePlan<'_>,
     truths: &[bool],
@@ -93,6 +97,7 @@ fn fraction_initial(
     Ok((Some(MonitorState::Fraction { remaining }), Some(sums)))
 }
 
+#[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn reads_post(
     plan: &MeasurePlan<'_>,
     control: Option<MonitorState>,
@@ -107,6 +112,7 @@ pub(in crate::probability_certificate) fn reads_post(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn step(
     plan: &MeasurePlan<'_>,
     monitor: Option<MonitorState>,

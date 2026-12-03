@@ -7,8 +7,10 @@ use filament_exact::{
 use fsl_eval::probabilistic::{Accumulator, MeasurePlan, MonitorState};
 use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop};
 use quire_canonical::{Node, NodeRef};
+use ix_trace_rs::implements;
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-196-AC-9")]
 pub(in crate::probability_certificate) fn fraction_control(
     plan: &MeasurePlan<'_>,
     control: NodeRef<'_>,

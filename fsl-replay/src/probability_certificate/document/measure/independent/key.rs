@@ -5,7 +5,9 @@ use filament_exact::{Integer, Rational};
 use fsl_eval::probabilistic::key::MeasureProductKey;
 use fsl_eval::probabilistic::{Accumulator, Amount, MeasurePhase, MonitorState};
 use quire_canonical::{Encode, Error, Sink, Writer};
+use ix_trace_rs::implements;
 
+#[implements("FR-196-AC-6", "FR-196-AC-7")]
 pub(in crate::probability_certificate) fn validate(
     key: &MeasureProductKey<'_, '_>,
 ) -> Result<(), &'static str> {
@@ -34,6 +36,7 @@ pub(in crate::probability_certificate) struct Encoding<'a, 'source, 'budget> {
 }
 
 impl Encode for Encoding<'_, '_, '_> {
+    #[implements("FR-196-AC-6", "FR-196-AC-7")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         let key = self.source;
         validate(key).map_err(|cause| Error::Serialize(cause.into()))?;
