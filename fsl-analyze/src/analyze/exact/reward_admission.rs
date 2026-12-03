@@ -307,9 +307,6 @@ impl Subject<'_, '_> {
             expand,
         };
         if profile != Profile::Acyclic {
-            if profile == Profile::CyclicDtmc && workload.is_none() {
-                return Err(ProbabilityDocumentError::Unsupported);
-            }
             // The original model, before the query is read: a DTMC has one
             // choice at each live state.
             poll(self.cancel)?;

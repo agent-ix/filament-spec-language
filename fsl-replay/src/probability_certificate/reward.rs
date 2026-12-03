@@ -327,9 +327,6 @@ pub(super) fn enumerate(
         )
     };
     if profile != RewardProfile::Acyclic {
-        if profile == RewardProfile::CyclicDtmc && workload.is_none() {
-            return Err(ProbabilityDocumentError::Unsupported);
-        }
         // Original model admission does not evaluate the query predicate or
         // accumulated costs. Its full exploration remains caller-controlled.
         control.phase(RewardProbabilityPhase::Original)?;

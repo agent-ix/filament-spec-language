@@ -443,6 +443,11 @@ fn a_declared_claim_target_refuses_an_unproved_divisor_under_a_kernel_world() {
 #[trace("FR-201-AC-91", "FR-201-AC-36", "FR-201-AC-38", "FSpec-FR-412-AC-45")]
 #[test]
 fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
+    use fsl_replay::{
+        assemble_probability_proof_document, read_probability_proof_document,
+        write_probability_proof_document, ProbabilityProofDocument, ProofProfile,
+    };
+
     let mut source = model("1", 0, "x.phase = 1", ">= 1", true);
     source.body = source
         .body
@@ -451,6 +456,13 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
             "(pre(self.phase) = 1 and self.phase = 2) or (pre(self.phase) = 2 and self.phase = 1)",
             "self.phase = 2",
         );
+    let finite_world = World::new(&source);
+    let finite_bytes = produce(&finite_world, "Cost");
+    let finite_document =
+        read_probability_proof_document(&finite_bytes, limits(), &Cancel::new()).unwrap();
+    assert!(finite_document.document().cyclic_dtmc);
+    assert!(!finite_document.is_cyclic_mdp());
+
     let world = World::with_object_initials(
         &source,
         &["x"],
@@ -460,19 +472,20 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         ],
     );
     let produced = produce(&world, "Cost");
-    let mut wire: serde_json::Value = serde_json::from_slice(&produced).unwrap();
-    assert_eq!(
-        wire["objective"]["profile"],
-        "filament.probability-objective/cyclic-mdp-expected-reward/v1"
-    );
-    // Each state has one actual action. The same supplied proof rows also
-    // exercise the published DTMC profile over these two admitted roots.
-    wire["objective"]["profile"] =
-        serde_json::json!("filament.probability-objective/dtmc-expected-reward/v1");
+    let native = read_probability_proof_document(&produced, limits(), &Cancel::new()).unwrap();
+    assert!(native.is_cyclic_mdp_reward());
+    // The original graph is the same single-distribution graph admitted
+    // above; the additional initial root makes its trap part of the proof.
+    let dtmc = |native: &ProbabilityProofDocument| {
+        let mut base = native.document().clone();
+        base.cyclic_dtmc = true;
+        assemble_probability_proof_document(base, ProofProfile::Exact, Vec::new())
+            .with_positive_infinity_values(native.positive_infinity_values().to_vec())
+    };
+    let document = dtmc(&native);
+    let bytes = write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();
+    let wire: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let encode = |wire: &serde_json::Value| fsl_foundation::canonical_json::encode(wire).unwrap();
-    let bytes = encode(&wire);
-    let document =
-        fsl_replay::read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
     assert!(document.document().cyclic_dtmc);
     assert_eq!(document.positive_infinity_values().len(), 1);
     let finite = document
@@ -565,4 +578,26 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         );
         assert!(probe.has_reached(fsl_replay::RewardProbabilityPhase::Progress));
     }
+
+    let mut nondeterministic = source.clone();
+    let after = "post Aftered using v on M::Item::after { self.phase = 2 }";
+    assert!(nondeterministic.body.contains(after));
+    nondeterministic.body = nondeterministic
+        .body
+        .replace("self.phase > 0", "self.phase >= 0")
+        .replace(
+            after,
+            "post Aftered using v on M::Item::after { self.phase = 1 }",
+        );
+    let nondeterministic = World::new(&nondeterministic);
+    let produced = produce(&nondeterministic, "Cost");
+    let native = read_probability_proof_document(&produced, limits(), &Cancel::new()).unwrap();
+    assert!(native.is_cyclic_mdp_reward());
+    assert!(native.positive_infinity_values().is_empty());
+    let offered =
+        write_probability_proof_document(&dtmc(&native), limits(), &Cancel::new()).unwrap();
+    assert_eq!(
+        check(&nondeterministic, &offered, &Cancel::new(), limits()),
+        Err(ProbabilityDocumentError::Unsupported)
+    );
 }
