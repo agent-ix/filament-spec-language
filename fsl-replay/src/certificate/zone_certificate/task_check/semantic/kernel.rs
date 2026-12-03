@@ -259,6 +259,7 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
 
     /// Reuse only this kernel's independently encoded control keys. Native
     /// StateKey clones retain shared immutable storage rather than copying it.
+    #[implements("FR-249-AC-3")]
     pub(in super::super) fn cached_product_key(&self, at: &TaskLocation) -> Checked<StateKey> {
         funding::spend(self.funding, 1)?;
         let mut groups = self.keys.borrow_mut();

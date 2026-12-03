@@ -231,6 +231,7 @@ impl TaskKernel<'_, '_, '_> {
     /// Derive the immutable scheduler once for urgency and successor storage.
     /// Source invariants, scheduler admission, source urgency and source steps
     /// keep the same evaluation order as the separate operations.
+    #[implements("FR-249-AC-1")]
     pub(in super::super) fn location_data(
         &self,
         at: &TaskLocation,
