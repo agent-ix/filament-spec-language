@@ -23,8 +23,8 @@ fn active(node: &SourceNode) -> bool {
 
 /// Keep complete original controls and key bytes; this is a graph view, never
 /// a newly authored claim with a fresh origin or clock valuation.
-/// Legacy record/container estimates remain unqualified; only direct key
-/// octet copies below use the original byte admission.
+/// Fixed node/corner estimates and surrounding tree storage remain
+/// unqualified; concrete field and vector copies use their original owners.
 #[implements("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn phase_graph(
     graph: &SourceGraph,
@@ -40,24 +40,10 @@ fn phase_graph(
             continue;
         }
         budget.retain(
-            key.as_bytes()
-                .len()
-                .saturating_mul(2)
-                .saturating_add(std::mem::size_of::<SourceNode>())
+            std::mem::size_of::<SourceNode>()
                 .saturating_add(node.frame.corner.len().saturating_mul(128)),
         )?;
-        let mut copied = SourceNode {
-            frame: node.frame.fork(timed, budget)?,
-            control: node.control.clone(),
-            binding: node.binding.clone(),
-            activation: node.activation.clone(),
-            pending: node.pending.clone(),
-            tail: node.tail,
-            // Expansion payloads are consumed only while enumerating source.
-            // Numerical and realization checks retain the authenticated laws.
-            payload: Payload::None,
-            actions: Vec::new(),
-        };
+        let mut copied = node.fork_controls(timed, budget)?;
         // A waiting component can only use original actions whose complete
         // positive support stays waiting. Enabledness is still reconstructed
         // from the original physical frame by the fairness owner.
@@ -72,30 +58,22 @@ fn phase_graph(
             }) {
                 continue;
             }
-            let choice_bytes = match &action.choice {
-                ProductAction::Identity(schedule) => schedule.as_bytes().len(),
-                ProductAction::PostState(key) => key.as_bytes().len(),
-                ProductAction::TerminalStutter
+            match &action.choice {
+                ProductAction::Identity(_)
+                | ProductAction::PostState(_)
+                | ProductAction::TerminalStutter
                 | ProductAction::UnitDelay
                 | ProductAction::EnterIdleDelay
                 | ProductAction::EnterIdleTail
                 | ProductAction::IdleDelay
-                | ProductAction::IdleObserve => 0,
+                | ProductAction::IdleObserve => (),
                 ProductAction::Reset
                 | ProductAction::WorkloadResolve { .. }
                 | ProductAction::FreeDelays(_) => return Err(unavailable()),
-            };
-            budget.retain(
-                choice_bytes.saturating_add(256).saturating_add(
-                    action
-                        .successors
-                        .iter()
-                        .map(|(key, _)| key.as_bytes().len().saturating_add(128))
-                        .sum::<usize>(),
-                ),
-            )?;
+            }
+            budget.reserve_vector(&mut copied.actions, 1)?;
             edges = edges.saturating_add(action.successors.len());
-            copied.actions.push(action.clone());
+            copied.actions.push(action.fork(timed, budget)?);
         }
         nodes.insert(budget.key_copy(key)?, copied);
     }
@@ -111,13 +89,12 @@ fn phase_graph(
     for (key, plans) in &graph.ready_plans {
         budget.work(1)?;
         if is_active && nodes.contains_key(key) {
-            budget.retain(
-                plans
-                    .iter()
-                    .map(|key| key.as_bytes().len().saturating_add(128))
-                    .sum::<usize>(),
-            )?;
-            ready_plans.insert(budget.key_copy(key)?, plans.clone());
+            let copied_key = budget.key_copy(key)?;
+            let mut copied_plans = budget.vector(plans.len())?;
+            for plan in plans {
+                copied_plans.push(budget.key_copy(plan)?);
+            }
+            ready_plans.insert(copied_key, copied_plans);
         }
     }
     let mut zero_time_locks = BTreeSet::new();

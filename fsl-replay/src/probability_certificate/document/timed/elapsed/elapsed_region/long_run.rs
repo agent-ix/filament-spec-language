@@ -974,6 +974,22 @@ impl SourceNode {
     /// Fork the complete original node without dropping expansion history.
     #[implements("FR-204-AC-45")]
     fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+        let mut copied = self.fork_controls(timed, budget)?;
+        copied.payload = self.payload.fork(timed, budget)?;
+        copied.actions = budget.vector(self.actions.len())?;
+        for action in &self.actions {
+            copied.actions.push(action.fork(timed, budget)?);
+        }
+        Ok(copied)
+    }
+
+    /// Fork the original frame and controls for a view that supplies its own
+    /// selected actions and does not enumerate expansion payloads.
+    fn fork_controls(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_>,
+    ) -> Result<Self, Error> {
         budget.work(1)?;
         let frame = self.frame.fork(timed, budget)?;
         let control = {
@@ -1008,11 +1024,6 @@ impl SourceNode {
             .as_ref()
             .map(|bytes| budget.copy_slice(bytes))
             .transpose()?;
-        let payload = self.payload.fork(timed, budget)?;
-        let mut actions = budget.vector(self.actions.len())?;
-        for action in &self.actions {
-            actions.push(action.fork(timed, budget)?);
-        }
         Ok(Self {
             frame,
             control,
@@ -1020,8 +1031,8 @@ impl SourceNode {
             activation,
             pending,
             tail: self.tail,
-            payload,
-            actions,
+            payload: Payload::None,
+            actions: Vec::new(),
         })
     }
 
@@ -3881,6 +3892,99 @@ mod tests {
             }
             _ => panic!("copy changed the original expansion payload variant"),
         }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_control_fork_retains_all_stages_and_the_original_key() {
+        let cancel = crate::Cancel::new();
+        original_node_copy_source(&cancel, |graph, context, budget| {
+            let mut seen = [false; 7];
+            for node in graph.nodes.values() {
+                let stage = match &node.control {
+                    GeneralLongRunControl::Ready { .. } => 0,
+                    GeneralLongRunControl::Free { .. } => 1,
+                    GeneralLongRunControl::Given { .. } => 2,
+                    GeneralLongRunControl::Fire { .. } => 3,
+                    GeneralLongRunControl::Wait { .. } => 4,
+                    GeneralLongRunControl::Tied { .. } => 5,
+                    GeneralLongRunControl::Operation { .. } => 6,
+                };
+                if seen[stage] {
+                    continue;
+                }
+                let copied = node.fork_controls(context.timed, budget).unwrap();
+                assert_eq!(copied.control, node.control);
+                assert_eq!(copied.binding, node.binding);
+                assert_eq!(copied.activation, node.activation);
+                assert_eq!(copied.pending, node.pending);
+                assert_eq!(copied.tail, node.tail);
+                assert!(matches!(copied.payload, Payload::None));
+                assert!(copied.actions.is_empty());
+                assert_eq!(copied.frame.state.anchor(), node.frame.state.anchor());
+                assert_eq!(
+                    copied.frame.state.reached_by(),
+                    node.frame.state.reached_by()
+                );
+                assert_eq!(
+                    copied.frame.key(context, &copied, budget).unwrap(),
+                    node.frame.key(context, node, budget).unwrap(),
+                );
+                seen[stage] = true;
+            }
+            assert!(seen.into_iter().all(|present| present));
+            assert!(graph.nodes.values().any(|node| matches!(
+                &node.payload, Payload::Operation { posts, .. } if !posts.is_empty()
+            ) && node.binding.is_some()
+                && node.activation.is_some()
+                && node.pending.is_some()));
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_control_fork_funds_fields_after_the_original_frame_and_first_deadline() {
+        use filament_exact::CancelCause;
+        let cancel = crate::Cancel::new();
+        original_node_copy_source(&cancel, |graph, context, budget| {
+            let node = graph
+                .nodes
+                .values()
+                .find(|node| {
+                    matches!(
+                        &node.payload, Payload::Operation { posts, .. } if !posts.is_empty()
+                    ) && node.binding.is_some()
+                        && node.activation.is_some()
+                        && node.pending.is_some()
+                })
+                .unwrap();
+            let prefix = *budget.storage;
+            let frame = node.frame.fork(context.timed, budget).unwrap();
+            let frame_bytes = *budget.storage - prefix;
+            assert!(frame_bytes > 0);
+            drop(frame);
+            let spent = *budget.storage;
+            let bound = spent + frame_bytes;
+            budget.limits.storage_bytes = bound;
+            assert!(
+                matches!(node.fork_controls(context.timed, budget), Err(Error::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes, bound: actual_bound, actual,
+            }) if actual_bound == bound && actual > bound)
+            );
+            assert_eq!(
+                *budget.storage, bound,
+                "the original frame fits before control retention stops"
+            );
+            assert!(!node.pending.as_ref().unwrap().is_empty());
+            assert!(matches!(&node.payload, Payload::Operation { posts, .. } if !posts.is_empty()));
+            budget.cancel.cancel(CancelCause::Deadline);
+            budget.cancel.cancel(CancelCause::Requested);
+            assert!(matches!(
+                node.fork_controls(context.timed, budget),
+                Err(Error::Cancelled(CancelCause::Deadline))
+            ));
+            assert_eq!(*budget.storage, bound);
+        });
     }
 
     #[trace("FR-204-AC-45")]
