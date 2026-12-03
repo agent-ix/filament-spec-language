@@ -2281,3 +2281,108 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
         &format!("/semantic_graph/nodes/{domain}/node_id/path/2"),
     );
 }
+
+#[trace("FSpec-FR-825-AC-3", "FSpec-FR-825-AC-10")]
+#[test]
+fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
+    let document = clocked_document_with(false);
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the original model input");
+    let unit = clocked_unit(
+        "invariant Stored using v on Config::ConfigVersion at current { ref(self.x) = ref(self.x) }",
+    );
+    let checked = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the actual Clock source assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the actual source checks: {refusals:?}"));
+    let clause = checked
+        .state_clause("Stored")
+        .expect("original source clause");
+    let (claim, original) = checked
+        .requirements()
+        .iter()
+        .find(|(claim, _)| claim.node() == clause.node() && claim.origin() == clause.claim())
+        .expect("the original checked claim requirement");
+    let references = checked
+        .item_operation_contract_references(claim)
+        .expect("the source requirement exists")
+        .expect("its original model references resolve");
+    let original_bound = original.result_bound().node();
+    let invariant = original.requirements().invariant_clause();
+    let original_occurrence = checked_occurrence(claim.origin()).expect("the original occurrence");
+    let package = CheckedPackage::link(checked);
+    let read = crate::read_evaluation_package(
+        &package,
+        library(),
+        &packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
+    assert!(read.emission().omitted().is_empty());
+    let wire_graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+        read.emission().package().bytes(),
+    )
+    .expect("the actual emitted identity graph");
+    let records = read
+        .admitted()
+        .requirement_items()
+        .iter()
+        .filter_map(|row| match &row.record {
+            Some(filament_contract_model::RequirementRecord::OperationContract(record))
+                if record.invariant =>
+            {
+                Some((row, record))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(row, record)] = records.as_slice() else {
+        panic!("one original invariant requirement: {records:?}");
+    };
+    assert_eq!(row.occurrence, original_occurrence);
+    assert_eq!(record.invariant, invariant);
+    assert_eq!(
+        wire_graph.key(&record.result_bound).unwrap(),
+        original_bound
+    );
+    assert_eq!(
+        record
+            .operation
+            .as_ref()
+            .map(|node| wire_graph.key(node).unwrap()),
+        references.operation
+    );
+    assert_eq!(
+        record
+            .model_objects
+            .iter()
+            .map(|node| wire_graph.key(node).unwrap())
+            .collect::<Vec<_>>(),
+        references.model_objects
+    );
+    assert_eq!(
+        record
+            .populations
+            .iter()
+            .map(|population| (
+                wire_graph.key(&population.member_type).unwrap(),
+                population.ordinal,
+                population.maximum,
+            ))
+            .collect::<Vec<_>>(),
+        references
+            .populations
+            .iter()
+            .map(|population| (
+                population.member_type.clone(),
+                u64::try_from(population.ordinal).unwrap(),
+                population.maximum,
+            ))
+            .collect::<Vec<_>>()
+    );
+}

@@ -621,23 +621,6 @@ fn reward_node(
     })
 }
 
-/// The key `key` has now: the timed writer gives a `clock_constraint`, the
-/// `clock_predicate` holding it and the claim naming that one new ids after
-/// S3 keyed them (`renamed`, oldest first).
-#[implements("FR-254-AC-14")]
-fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
-    renamed.iter().fold(
-        key,
-        |current, (old, new)| {
-            if current == old {
-                new
-            } else {
-                current
-            }
-        },
-    )
-}
-
 /// The term of `statement` in a claim body: a text as a text literal, a
 /// reference as a reference to its emitted node, an exact value as a literal of
 /// its type node. A referenced node is named by its current id
@@ -689,7 +672,7 @@ impl<'t> Fold for StatementFold<'_, 't> {
         kids: &mut Kids<'_, '_, &'t Statement>,
     ) -> Result<Entered<Self::Frame, CheckedTerm>, Option<EmitRefusal>> {
         let emitted = |key: &NodeKey| {
-            let id = node_id(self.ids, current_key(self.renamed, key));
+            let id = node_id(self.ids, super::current_key(self.renamed, key));
             self.nodes
                 .iter()
                 .any(|node| node.node_id == id)
@@ -768,7 +751,7 @@ pub(super) fn write_claim_bodies(
         };
         let claim_id = claim
             .occurrence()
-            .map(|occurrence| node_id(ids, current_key(renamed, occurrence.node())))
+            .map(|occurrence| node_id(ids, super::current_key(renamed, occurrence.node())))
             .ok_or_else(unkeyed)?;
         let reads = claim.reads(package, model, &rewards);
         match &reads.fault {
@@ -884,7 +867,7 @@ mod stack_safety {
         statement: &Statement,
     ) -> Option<Result<CheckedTerm, EmitRefusal>> {
         let emitted = |key: &NodeKey| {
-            let id = node_id(ids, current_key(renamed, key));
+            let id = node_id(ids, super::current_key(renamed, key));
             nodes.iter().any(|node| node.node_id == id).then_some(id)
         };
         Some(match statement {

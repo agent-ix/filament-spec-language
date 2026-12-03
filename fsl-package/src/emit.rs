@@ -7910,6 +7910,23 @@ fn order_dependencies(
     Ok(())
 }
 
+/// The key `key` has now: the timed writer gives a `clock_constraint`, the
+/// `clock_predicate` holding it and the claim naming that one new ids after
+/// S3 keyed them (`renamed`, oldest first).
+#[implements("FR-254-AC-14")]
+fn current_key<'k>(renamed: &'k [(NodeKey, NodeKey)], key: &'k NodeKey) -> &'k NodeKey {
+    renamed.iter().fold(
+        key,
+        |current, (old, new)| {
+            if current == old {
+                new
+            } else {
+                current
+            }
+        },
+    )
+}
+
 /// Resolve original producer keys only through the timed substitutions the
 /// writer actually applied. The shared index keeps its one key per final node
 /// so consumers that reverse it never choose between identity aliases.
@@ -9736,6 +9753,7 @@ fn emit_package_nodes(
         &mut source_map,
         &value_validity_region,
         &omitted_causes,
+        &timed_substitutions,
     )?;
     omitted.extend(value_validity.omitted.iter().cloned());
     omitted.sort_by(|left, right| left.node.cmp(&right.node));

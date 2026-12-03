@@ -225,6 +225,7 @@ fn occurrence_role_wire(role: &CheckedOccurrenceRole) -> &'static str {
 }
 
 struct OperationContractKey<'a> {
+    renamed: &'a [(NodeKey, NodeKey)],
     claim: &'a OccurrenceKey,
     occurrence: &'a CheckedOccurrence,
     result_bound: &'a NodeKey,
@@ -237,6 +238,7 @@ struct OperationContractKey<'a> {
 
 fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, EmitRefusal> {
     let OperationContractKey {
+        renamed,
         claim,
         occurrence,
         result_bound,
@@ -248,27 +250,35 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
     } = input;
     // `derived_node_key` writes the `claim`/`operation_contract` prefix.
     let mut operands = vec![
-        PathSegment::Node(claim.node().clone()),
+        PathSegment::Node(super::current_key(renamed, claim.node()).clone()),
         PathSegment::Text(occurrence_role_wire(&occurrence.role).to_owned()),
         PathSegment::Text(occurrence.ordinal.to_string()),
         PathSegment::Text("bound".to_owned()),
-        PathSegment::Node(result_bound.clone()),
+        PathSegment::Node(super::current_key(renamed, result_bound).clone()),
         PathSegment::Text("invariant".to_owned()),
         PathSegment::Text(if invariant { "true" } else { "false" }.to_owned()),
         PathSegment::Text("operation".to_owned()),
     ];
     match operation {
-        Some(operation) => operands.push(PathSegment::Node(operation.clone())),
+        Some(operation) => operands.push(PathSegment::Node(
+            super::current_key(renamed, operation).clone(),
+        )),
         None => operands.push(PathSegment::Text("none".to_owned())),
     }
     operands.push(PathSegment::Text("objects".to_owned()));
     operands.push(PathSegment::Text(model_objects.len().to_string()));
-    operands.extend(model_objects.iter().cloned().map(PathSegment::Node));
+    operands.extend(
+        model_objects
+            .iter()
+            .map(|key| PathSegment::Node(super::current_key(renamed, key).clone())),
+    );
     operands.push(PathSegment::Text("populations".to_owned()));
     operands.push(PathSegment::Text(populations.len().to_string()));
     for population in populations {
         operands.push(PathSegment::Text("population".to_owned()));
-        operands.push(PathSegment::Node(population.member_type.clone()));
+        operands.push(PathSegment::Node(
+            super::current_key(renamed, &population.member_type).clone(),
+        ));
         operands.push(PathSegment::Text(population.ordinal.to_string()));
         operands.push(PathSegment::Text(
             population
@@ -286,7 +296,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
                 match domain {
                     filament_semantic_value::bound::DomainKey::Node { node, path } => {
                         operands.push(PathSegment::Text("node".to_owned()));
-                        operands.push(PathSegment::Node(node.clone()));
+                        operands.push(PathSegment::Node(super::current_key(renamed, node).clone()));
                         operands.push(PathSegment::Text(path.len().to_string()));
                         operands.extend(
                             path.iter()
@@ -298,7 +308,9 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
                         ordinal,
                     } => {
                         operands.push(PathSegment::Text("population".to_owned()));
-                        operands.push(PathSegment::Node(member_type.clone()));
+                        operands.push(PathSegment::Node(
+                            super::current_key(renamed, member_type).clone(),
+                        ));
                         operands.push(PathSegment::Text(ordinal.to_string()));
                     }
                 }
@@ -317,6 +329,7 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
 }
 
 struct OperationContractAppend<'a> {
+    renamed: &'a [(NodeKey, NodeKey)],
     ids: &'a StructuralIds,
     graph: &'a CheckedGraph,
     claim: &'a OccurrenceKey,
@@ -337,6 +350,7 @@ struct OperationContractAppend<'a> {
 
 fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), EmitRefusal> {
     let OperationContractAppend {
+        renamed,
         ids,
         graph,
         claim,
@@ -367,6 +381,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     let model_object_keys = references.model_objects;
     let population_facts = references.populations;
     let key = operation_contract_key(OperationContractKey {
+        renamed,
         claim,
         occurrence: &checked_occurrence,
         result_bound: &source.result_bound().node(),
@@ -378,7 +393,7 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
     })?;
     let id = node_id(ids, key);
     let claim_key = claim.node();
-    let claim_id = node_id(ids, claim_key);
+    let claim_id = node_id(ids, super::current_key(renamed, claim_key));
     // FSpec FR-825: the record references its state-clause claim or operation
     // frame node, and every reference SHALL resolve in the package. A claim the
     // emitter writes no node for (a timed presence clause, FR-062 "Packaging
@@ -424,17 +439,22 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         *types_written = true;
     }
 
-    let result_bound = node_id(ids, source.result_bound().node());
-    let operation = operation_key.as_ref().map(|key| node_id(ids, key));
+    let result_bound = node_id(
+        ids,
+        super::current_key(renamed, &source.result_bound().node()),
+    );
+    let operation = operation_key
+        .as_ref()
+        .map(|key| node_id(ids, super::current_key(renamed, key)));
     let model_objects = model_object_keys
         .iter()
-        .map(|key| node_id(ids, key))
+        .map(|key| node_id(ids, super::current_key(renamed, key)))
         .collect::<Vec<_>>();
     let populations = population_facts
         .iter()
         .map(|population| {
             Ok(OperationPopulation {
-                member_type: node_id(ids, &population.member_type),
+                member_type: node_id(ids, super::current_key(renamed, &population.member_type)),
                 ordinal: u64::try_from(population.ordinal)
                     .map_err(|_| EmitRefusal::SourceMapInvariant)?,
                 maximum: population.maximum,
@@ -565,6 +585,7 @@ pub(super) fn append(
     source_map: &mut Vec<CheckedSourceMapEntry>,
     regions: &impl Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
     omitted: &Omitted,
+    renamed: &[(NodeKey, NodeKey)],
 ) -> Result<Appended, EmitRefusal> {
     let mut records = HashMap::new();
     let mut operation_records = HashMap::new();
@@ -620,7 +641,7 @@ pub(super) fn append(
         if source.requirements().kind() == Capability::OperationContract
             && !relation_owned(graph, claim)
         {
-            wanted.insert(node_id(ids, claim.node()));
+            wanted.insert(node_id(ids, super::current_key(renamed, claim.node())));
         }
     }
     let written: BTreeSet<CheckedNodeId> = nodes
@@ -636,6 +657,7 @@ pub(super) fn append(
         }
         if source.requirements().kind() == Capability::OperationContract {
             append_operation_contract(OperationContractAppend {
+                renamed,
                 ids,
                 graph,
                 claim,
