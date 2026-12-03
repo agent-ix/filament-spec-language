@@ -294,6 +294,21 @@ fn an_unadmitted_position_or_an_empty_loop_refuses_the_request() {
     assert_eq!(pointer, "/loop");
 }
 
+#[test]
+#[trace("FR-283-AC-3")]
+fn a_model_snapshot_with_sample_authority_still_requires_snapshot_admission() {
+    let world = world(&[("P", "", ALWAYS_SMALL)]);
+    let trace = json!({"format": TRACE_FORMAT, "prefix": [{"identity": {
+        "authority": fsl_replay::spine::SAMPLE_AUTHORITY, "identity": "never-provisioned"
+    }}]})
+    .to_string();
+    let refusal = refused(world.run(&["P"], trace.as_bytes(), UNLIMITED, &Cancel::new()));
+    assert!(
+        matches!(refusal, MonitorRefusal::Admission { position: 0, .. }),
+        "{refusal:?}"
+    );
+}
+
 /// FR-283-AC-5: an undefined evaluation is a violation at the position where
 /// the divisor is zero, with cause `division-by-zero` and no `undefined`
 /// label.

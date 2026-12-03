@@ -750,7 +750,9 @@ impl Runs<'_> {
             let named = node.named_populations();
             for (position, document) in input.documents().enumerate() {
                 self.cancelled()?;
-                if document.authority == fsl_replay::spine::SAMPLE_AUTHORITY {
+                if matches!(&node.clause().over().1, ValueType::Composite(_))
+                    && document.authority == fsl_replay::spine::SAMPLE_AUTHORITY
+                {
                     continue;
                 }
                 let admitted = admit_trace_snapshot(
@@ -815,7 +817,9 @@ impl Runs<'_> {
         authentication: Option<&PackageAuthentication>,
     ) -> Result<ClauseRunReport, Failure> {
         self.cancelled()?;
-        let sampled = (clause.over.is_none() || input.documents().next().is_some())
+        let sampled = self
+            .node(&clause.name)
+            .is_some_and(|node| matches!(&node.clause().over().1, ValueType::Composite(_)))
             && input
                 .documents()
                 .all(|document| document.authority == fsl_replay::spine::SAMPLE_AUTHORITY);
