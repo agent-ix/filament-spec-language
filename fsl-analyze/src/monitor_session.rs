@@ -1347,6 +1347,7 @@ impl<'a> MonitorSession<'a> {
         None
     }
 
+    #[implements("FR-643-AC-7", "FR-644-AC-7")]
     fn commit(
         &mut self,
         priors: Vec<Prior<'a>>,
