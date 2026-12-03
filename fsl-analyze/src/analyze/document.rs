@@ -2377,6 +2377,7 @@ fn resolve_one(
 #[implements("FR-940-AC-55")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-1048-AC-5", "FR-1048-AC-6", "FSpec-FR-785-AC-3")]
+#[implements("FR-636-AC-8", "FR-636-AC-9", "FR-636-AC-10")]
 fn resolve_one_at_occurrence(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -2604,12 +2605,19 @@ fn resolve_one_at_occurrence(
         None
     };
     if applies {
+        let published_options = backend_options
+            .iter()
+            .filter(|(key, _)| {
+                !protocol_analysis_kind || !matches!(key.as_str(), "role_knowledge" | "environment")
+            })
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             registry,
             named.as_ref(),
-            &backend_options,
+            &published_options,
         ) {
             return refused;
         }
@@ -3187,6 +3195,7 @@ fn resolve_schedule_claim(
 
 /// A request member the item cannot read: the item settles `declined`
 /// `invalid-input` `invalid_runtime_input`/`invalid-value` naming `member`.
+#[implements("FR-636-AC-9")]
 fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem {
     let mut detail = Map::new();
     detail.insert("member".to_owned(), json!(member));
@@ -3206,6 +3215,9 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
 
 /// A required protocol-analysis request member was absent.
 /// The protocol-analysis members admitted identically by both intake routes.
+#[implements("FR-636-AC-8")]
+#[implements("FR-636-AC-9")]
+#[implements("FR-636-AC-10")]
 fn protocol_analysis_selection(
     index: RequestIndex,
     name: &str,
@@ -3268,6 +3280,43 @@ fn protocol_analysis_selection(
     if kind == Capability::LocalProjection && role.is_none() {
         return Err(invalid_member(index, name, "options.role"));
     }
+    let mut facts = [None, None];
+    for (at, key) in ["role_knowledge", "environment"].into_iter().enumerate() {
+        let member = format!("options.{key}");
+        let encoded = selection
+            .options
+            .as_ref()
+            .and_then(|options| options.get(key));
+        if kind == Capability::LocalProjection {
+            if encoded.is_some() {
+                return Err(invalid_member_cause(index, name, &member, "unknown-member"));
+            }
+            continue;
+        }
+        let encoded = encoded.ok_or_else(|| invalid_member(index, name, &member))?;
+        let decoded: Option<Vec<String>> = serde_json::from_str(encoded)
+            .map_err(|_| invalid_member_cause(index, name, &member, "invalid-value"))?;
+        facts[at] = Some(match decoded {
+            None => None,
+            Some(values) => {
+                let count = values.len();
+                let unique: std::collections::BTreeSet<_> = values.into_iter().collect();
+                if unique.len() != count {
+                    return Err(invalid_member_cause(index, name, &member, "invalid-value"));
+                }
+                Some(unique)
+            }
+        });
+    }
+    for (key, facts) in ["role_knowledge", "environment"].into_iter().zip(&facts) {
+        if facts
+            .as_ref()
+            .and_then(Option::as_ref)
+            .is_some_and(|set| !set.is_empty())
+        {
+            return Err(invalid_value(index, name, &format!("options.{key}")));
+        }
+    }
     Ok(ProtocolAnalysisSelection {
         profile,
         max_depth,
@@ -3276,7 +3325,8 @@ fn protocol_analysis_selection(
         assessed_root: selection.assessed_root.clone(),
         assessed_root_draft,
         protocol: None,
-        premises: selection.premises.clone(),
+        role_knowledge: facts[0].take(),
+        environment: facts[1].take(),
     })
 }
 
@@ -3284,6 +3334,7 @@ fn invalid_member(index: RequestIndex, name: &str, member: &str) -> ResolvedItem
     invalid_member_cause(index, name, member, "missing-member")
 }
 
+#[implements("FR-636-AC-9", "FR-636-AC-10")]
 fn invalid_member_cause(
     index: RequestIndex,
     name: &str,

@@ -1558,6 +1558,7 @@ impl<'a> PackageProtocolWork<'a> {
                     temporal_clock_selections: &[],
                     subject: run_subject,
                     item: make_item(),
+                    constraint: self.form.reductions.constraint.as_deref(),
                     max_depth: self.clause.as_ref().and(self.form.max_depth),
                     max_store_buffer: self.form.max_store_buffer,
                     max_messages: self.form.max_messages,
@@ -1587,7 +1588,6 @@ impl<'a> PackageProtocolWork<'a> {
                     max_messages: self.form.max_messages,
                     max_live_instances: self.form.max_live_instances,
                 };
-                let constraint = self.form.reductions.constraint.clone();
                 let replay = Box::new(|payload: &TemporalCounterexample<ProtocolTransition>| {
                     self.replay(&trace, letters, payload)
                 });
@@ -1598,7 +1598,6 @@ impl<'a> PackageProtocolWork<'a> {
                         engines: self.limits.engines,
                         replay,
                     },
-                    constraint.as_deref(),
                     &self.form.reductions,
                     cancel,
                 );

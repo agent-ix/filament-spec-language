@@ -7,6 +7,7 @@ use alloc::{
     vec::Vec,
 };
 use core::cmp::Ordering;
+use ix_trace_rs::implements;
 
 /// Why a JSON document could not be encoded canonically.
 #[derive(Debug, thiserror::Error)]
@@ -38,31 +39,72 @@ pub enum CanonicalJsonError {
 /// Returns [`CanonicalJsonError::UnsafeInteger`] for an integer outside the
 /// exact range, or a serialization/encoding error for values that cannot be
 /// represented as canonical JSON.
+#[implements("FR-286-AC-26", "FR-286-AC-32")]
 pub fn encode<T: serde::Serialize + ?Sized>(value: &T) -> Result<Vec<u8>, CanonicalJsonError> {
     let json = serde_json::to_value(value)?;
-    reject_unsafe_integer(&json)?;
+    let result = encode_value(&json);
+    crate::node_wire::discard_node_json(json);
+    result
+}
+
+/// Encode an existing JSON tree without invoking its recursive Serde adapter.
+///
+/// This has the same canonical ordering and integer refusal as [`encode`].
+/// The borrowed tree remains with its caller, including on refusal.
+///
+/// # Errors
+///
+/// Returns an unsafe-integer refusal or the shared canonical encoder's error.
+#[implements("FR-286-AC-26", "FR-286-AC-32")]
+pub fn encode_value(json: &serde_json::Value) -> Result<Vec<u8>, CanonicalJsonError> {
+    reject_unsafe_integer(json)?;
     Ok(quire_canonical::to_vec(
-        &json,
+        json,
         quire_canonical::Limits::new(u64::MAX),
     )?)
 }
 
+#[implements("FR-286-AC-32")]
 fn reject_unsafe_integer(root: &serde_json::Value) -> Result<(), CanonicalJsonError> {
-    let mut pending = vec![(root, String::new())];
-    while let Some((value, pointer)) = pending.pop() {
+    enum Token<'a> {
+        Key(&'a str),
+        Index(usize),
+        Root,
+    }
+    enum Task<'a> {
+        Visit(&'a serde_json::Value, Token<'a>),
+        Restore(usize),
+    }
+    let mut pending = vec![Task::Visit(root, Token::Root)];
+    let mut pointer = String::new();
+    while let Some(task) = pending.pop() {
+        let (value, token) = match task {
+            Task::Restore(length) => {
+                pointer.truncate(length);
+                continue;
+            }
+            Task::Visit(value, token) => (value, token),
+        };
+        let length = pointer.len();
+        match token {
+            Token::Root => {}
+            Token::Key(key) => push_pointer(&mut pointer, key),
+            Token::Index(index) => push_pointer(&mut pointer, &index.to_string()),
+        }
+        pending.push(Task::Restore(length));
         match value {
             serde_json::Value::Number(number) => {
                 if let Some(integer) = number.as_i64() {
                     if integer.unsigned_abs() > 9_007_199_254_740_991 {
                         return Err(CanonicalJsonError::UnsafeInteger {
-                            pointer,
+                            pointer: pointer.clone(),
                             value: integer.to_string(),
                         });
                     }
                 } else if let Some(integer) = number.as_u64() {
                     if integer > 9_007_199_254_740_991 {
                         return Err(CanonicalJsonError::UnsafeInteger {
-                            pointer,
+                            pointer: pointer.clone(),
                             value: integer.to_string(),
                         });
                     }
@@ -70,14 +112,14 @@ fn reject_unsafe_integer(root: &serde_json::Value) -> Result<(), CanonicalJsonEr
             }
             serde_json::Value::Array(values) => {
                 for (index, child) in values.iter().enumerate().rev() {
-                    pending.push((child, child_pointer(&pointer, &index.to_string())));
+                    pending.push(Task::Visit(child, Token::Index(index)));
                 }
             }
             serde_json::Value::Object(members) => {
                 let mut ordered: Vec<_> = members.iter().collect();
                 ordered.sort_unstable_by(|(left, _), (right, _)| utf16_cmp(left, right));
                 for (key, child) in ordered.into_iter().rev() {
-                    pending.push((child, child_pointer(&pointer, key)));
+                    pending.push(Task::Visit(child, Token::Key(key)));
                 }
             }
             serde_json::Value::Null | serde_json::Value::Bool(_) | serde_json::Value::String(_) => {
@@ -87,9 +129,8 @@ fn reject_unsafe_integer(root: &serde_json::Value) -> Result<(), CanonicalJsonEr
     Ok(())
 }
 
-fn child_pointer(parent: &str, token: &str) -> String {
-    let mut pointer = String::with_capacity(parent.len() + token.len() + 1);
-    pointer.push_str(parent);
+#[implements("FR-286-AC-32")]
+fn push_pointer(pointer: &mut String, token: &str) {
     pointer.push('/');
     for character in token.chars() {
         match character {
@@ -98,7 +139,6 @@ fn child_pointer(parent: &str, token: &str) -> String {
             other => pointer.push(other),
         }
     }
-    pointer
 }
 
 fn utf16_cmp(left: &str, right: &str) -> Ordering {
@@ -107,6 +147,8 @@ fn utf16_cmp(left: &str, right: &str) -> Ordering {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
+
     use ix_trace_rs::trace;
 
     use super::*;
@@ -133,5 +175,45 @@ mod tests {
 
         let boundary = serde_json::json!({"n": 9_007_199_254_740_991_u64});
         assert!(encode(&boundary).is_ok());
+    }
+
+    #[trace("FR-286-AC-26", "FR-286-AC-32")]
+    #[test]
+    fn borrowed_encoding_and_integer_refusal_walk_deep_trees() {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn(|| {
+                let mut value = serde_json::Value::Null;
+                for _ in 0..100_000 {
+                    value = serde_json::Value::Array(vec![value]);
+                }
+                let bytes = encode_value(&value).expect("borrowed deep tree encodes");
+                assert_eq!(bytes.len(), 200_004);
+                assert!(bytes.starts_with(b"[[["));
+                crate::node_wire::discard_node_json(value);
+
+                let mut value = serde_json::json!(9_007_199_254_740_992_u64);
+                for _ in 0..100_000 {
+                    value = serde_json::Value::Array(vec![value]);
+                }
+                let error = encode_value(&value).expect_err("deep unsafe integer refuses");
+                let CanonicalJsonError::UnsafeInteger {
+                    pointer,
+                    value: number,
+                } = error
+                else {
+                    panic!("expected unsafe-integer refusal");
+                };
+                assert_eq!(pointer.len(), 200_000);
+                assert!(pointer
+                    .bytes()
+                    .enumerate()
+                    .all(|(index, byte)| byte == if index % 2 == 0 { b'/' } else { b'0' }));
+                assert_eq!(number, "9007199254740992");
+                crate::node_wire::discard_node_json(value);
+            })
+            .expect("small-stack worker starts")
+            .join()
+            .expect("encoding, refusal and owner cleanup complete");
     }
 }

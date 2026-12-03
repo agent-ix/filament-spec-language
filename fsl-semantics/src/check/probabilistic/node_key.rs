@@ -23,6 +23,8 @@ use super::{
 use crate::check::node_path;
 use crate::model::key::declaring_node_key;
 
+mod owned_operations;
+
 /// The `probabilistic` node key of `form` with `operand`.
 fn key(package: &str, form: &str, operand: Vec<PathSegment>) -> Option<NodeKey> {
     let path = node_path::probabilistic_path(form, operand).ok()?;
@@ -430,7 +432,7 @@ impl CheckedProbabilisticClaim {
 /// the nodes it references are keyed, each exact value is its canonical text.
 /// The claim's path spells it ([`Statement::spell`]) and S4 writes the same
 /// tree as the body's terms, so the path and the body cannot disagree.
-#[derive(Debug, Eq, PartialEq)]
+#[derive(Eq)]
 pub enum Statement {
     /// A text literal.
     Text(String),

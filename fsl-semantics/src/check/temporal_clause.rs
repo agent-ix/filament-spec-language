@@ -2193,6 +2193,7 @@ const MODEL_STEPS: &str = "model-steps";
 /// profile, pushes its refusal onto `refusals` and joins no set. Each
 /// operation member comes with the index of the written constraint it was
 /// first read from.
+#[implements("FR-212-AC-3")]
 fn checked_fairness(
     form: &TemporalClauseForm,
     bounded: bool,
@@ -2215,7 +2216,12 @@ fn checked_fairness(
             over,
         ) {
             Ok(operation) => operation,
-            Err(TemporalCause::UnresolvedFairnessOperation { name, span }) => {
+            Err(mut refusal @ TemporalCause::UnresolvedFairnessOperation { .. }) => {
+                let TemporalCause::UnresolvedFairnessOperation { name, span } = &mut refusal else {
+                    unreachable!("the unresolved operation branch retains its variant");
+                };
+                let name = std::mem::take(name);
+                let span = *span;
                 match resolve_protocol_target(&name, declarations.protocols) {
                     TargetLookup::Found(protocol, target) => {
                         let constraint = CheckedProtocolFairness {

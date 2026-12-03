@@ -28,7 +28,7 @@ fn protocol_deadlock_agrees_with_projection() {
                  "options": {"role": "Seller"},
                  "temporal": {"profile": "bounded-static", "max_depth": 16, "subject": subject}},
                 {"claim": "Flow", "kind": "realizability", "assessed_root": root,
-                 "premises": {"role_knowledge": [], "environment": []},
+                 "options": {"role_knowledge": "[]", "environment": "[]"},
                  "temporal": {"profile": "bounded-static", "max_depth": 16, "max_history": 16, "subject": subject}},
             ]}),
         ));
@@ -94,7 +94,7 @@ fn refuted_realizability_agrees_with_projection_and_deadlock() {
                 projection("Seller"),
                 projection("Warehouse"),
                 {"claim": "Flow", "kind": "realizability", "assessed_root": root(),
-                 "premises": {"role_knowledge": [], "environment": []},
+                 "options": {"role_knowledge": "[]", "environment": "[]"},
                  "temporal": {"profile": "bounded-static", "max_depth": 16,
                               "max_history": 16, "subject": subject}},
             ]}),
@@ -202,7 +202,7 @@ fn realizable_protocols_have_no_unexplained_deadlock() {
                  "options": {"role": "Seller"},
                  "temporal": {"profile": "bounded-static", "max_depth": 16, "subject": subject}},
                 {"claim": "Flow", "kind": "realizability", "assessed_root": root(),
-                 "premises": {"role_knowledge": [], "environment": []},
+                 "options": {"role_knowledge": "[]", "environment": "[]"},
                  "temporal": {"profile": "bounded-static", "max_depth": 16,
                               "max_history": 16, "subject": subject}},
             ]}),
@@ -240,7 +240,7 @@ fn realizable_protocols_have_no_unexplained_deadlock() {
              "options": {"role": "Seller"},
              "temporal": {"profile": "bounded-static", "max_depth": 16, "subject": subject}},
             {"claim": "Flow", "kind": "realizability", "assessed_root": root(),
-             "premises": {"role_knowledge": [], "environment": []},
+             "options": {"role_knowledge": "[]", "environment": "[]"},
              "temporal": {"profile": "bounded-static", "max_depth": 16,
                           "max_history": 16, "subject": subject}},
         ]}),
@@ -291,7 +291,7 @@ fn a_symbolic_capacity_settles_from_the_capacities_binding() {
             subject["protocol"]["capacities"] = capacities;
         }
         let item = json!({"claim": "Flow", "kind": "realizability", "assessed_root": root(),
-            "premises": {"role_knowledge": [], "environment": []},
+            "options": {"role_knowledge": "[]", "environment": "[]"},
             "temporal": {"profile": "bounded", "max_depth": 16, "max_history": 16,
                          "subject": subject}});
         analyze(&litmus_request(&ws, unit, json!({"items": [item]}))).item(0)

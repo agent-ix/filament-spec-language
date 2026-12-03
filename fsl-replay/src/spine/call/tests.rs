@@ -622,6 +622,150 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
     ));
 }
 
+#[trace("FSpec-FR-650-AC-4")]
+#[test]
+fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_complete() {
+    use fsl_semantics::model::population::{
+        AdmissionChargePoint, AdmissionIncomplete, AdmissionLimitKind, PopulationAdmissionLimits,
+    };
+
+    const MODEL: &str = include_str!("../../../../examples/config-version/model.semantic-ir.json");
+    const PACKAGE: &str = "example/config-version";
+    let program_source = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model Config = {PACKAGE:?};\n\
+         function accepted using v(p: Population<Config::ConfigVersion>[2]): Boolean pure {{ true }}\n"
+    );
+    let packages = fsl_semantics::model::intake::package_input([MODEL.as_bytes()])
+        .expect("the config-version model admits");
+    let population = format!("ix://{PACKAGE}/config_history");
+    let snapshot = |members: &[(&str, i64)]| {
+        let objects: Vec<_> = members
+            .iter()
+            .map(|(key, version)| {
+                serde_json::json!({
+                    "key": key,
+                    "type": format!("ix://{PACKAGE}/ConfigVersion"),
+                    "fields": {
+                        "versionNumber": {"integer": version.to_string()},
+                        "parent": {"absent": {}}
+                    }
+                })
+            })
+            .collect();
+        let bytes = serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "t", "identity": "ix://t/call"},
+            "observation": "current",
+            "anchor": {"kind": "handler", "name": "validate"},
+            "model": {"identity": PACKAGE},
+            "populations": [{"population": population, "complete": true, "objects": objects}]
+        })
+        .to_string();
+        crate::spine::SuppliedObservation::from_document("snapshot", bytes.into_bytes())
+            .expect("the test snapshot parses")
+    };
+    let invoke = |members: &[(&str, i64)], admission_limits| {
+        run(
+            source(),
+            "fixture".to_owned(),
+            "qsl-4096-population-call.native",
+            program_source.as_bytes(),
+            &packages,
+            &DependencyInput::default(),
+            SpineLimits::default(),
+            &Call {
+                clocks: Default::default(),
+                wire_arguments: vec![WireArgument {
+                    parameter: "p".to_owned(),
+                    value: serde_json::json!({"population": population}),
+                    selected_object: None,
+                }],
+                canonical_values: false,
+                snapshot: Some(CallSnapshot {
+                    observation: snapshot(members),
+                    limits: fsl_semantics::model::observation::ObservationLimits::default(),
+                    admission_limits,
+                    relationship_selection: None,
+                    relationship_extents: None,
+                    relationship_navigation: None,
+                }),
+                function: "accepted".to_owned(),
+                arguments: Vec::new(),
+                accounting: default_accounting(1_000_000),
+                supplied: Default::default(),
+                backend: filament_eval::ExecutionBackendChoice::Interpreter,
+                live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
+            },
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &Cancel::new(),
+        )
+    };
+
+    let refusal = invoke(
+        &[("root", 1)],
+        PopulationAdmissionLimits::default().with_population_members(0),
+    )
+    .expect_err("the named required population is incomplete at the caller's limit");
+    assert_eq!(refusal.category(), Category::Incomplete);
+    assert_eq!(refusal.code().as_str(), "resource_exhausted");
+    let projected = crate::outcome::OutcomeDocument::from_run_refusal(
+        crate::Operation::Execute,
+        refusal.as_ref(),
+    );
+    let projected: serde_json::Value =
+        serde_json::from_slice(&projected.to_bytes().expect("the refusal projects"))
+            .expect("the refusal document is JSON");
+    assert_eq!(projected["category"], "incomplete");
+    assert_eq!(projected["result"]["kind"], "incomplete");
+    assert_eq!(projected["result"]["limit"], "admission.population_members");
+    assert_eq!(
+        projected["diagnostics"][0]["details"],
+        serde_json::json!({
+            "position": 0,
+            "limit_kind": "population_members",
+            "limit": 0,
+            "setting": "admission.population_members",
+            "consumed": 0,
+            "next_charge": 1,
+            "charge_point": "binding.member"
+        })
+    );
+    let expected = AdmissionIncomplete {
+        limit_kind: AdmissionLimitKind::PopulationMembers,
+        limit: 0,
+        consumed: 0,
+        next_charge: 1,
+        charge_point: AdmissionChargePoint::BindingMember,
+    };
+    let RunRefusal::PopulationIncomplete {
+        position: 0,
+        incomplete,
+    } = *refusal
+    else {
+        panic!("population admission must preserve its typed incomplete result");
+    };
+    assert_eq!(incomplete, expected);
+
+    let empty = invoke(&[], PopulationAdmissionLimits::default())
+        .expect("an empty complete population is admissible");
+    assert!(matches!(
+        empty,
+        CallOutcome::Completed(CallValue::Boolean(true))
+    ));
+
+    let complete = invoke(
+        &[("root", 1), ("next", 2)],
+        PopulationAdmissionLimits::default(),
+    )
+    .expect("a population within the default caller limit is admissible");
+    assert!(matches!(
+        complete,
+        CallOutcome::Completed(CallValue::Boolean(true))
+    ));
+}
+
 #[test]
 #[trace("TC-792", "FR-100-AC-14", "FR-100-AC-16")]
 fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {

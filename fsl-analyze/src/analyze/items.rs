@@ -345,12 +345,7 @@ pub(super) fn run_protocol_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel| {
-            settle_protocol_item(
-                item,
-                None,
-                &fsl_route::reductions::Reductions::default(),
-                cancel,
-            )
+            settle_protocol_item(item, &fsl_route::reductions::Reductions::default(), cancel)
         },
     )
 }
@@ -361,7 +356,6 @@ pub(super) fn run_protocol_item(
 #[implements("FR-1048-AC-5")]
 pub(super) fn settle_protocol_item(
     item: ProtocolItem<'_>,
-    constraint: Option<&str>,
     reductions: &fsl_route::reductions::Reductions,
     cancel: &Cancel,
 ) -> EngineReport {
@@ -394,7 +388,7 @@ pub(super) fn settle_protocol_item(
         .collect();
     let over = request.subject.over.clone();
     let simulation = request.subject.model.simulation.clone();
-    match check_protocol_retaining(request, constraint, reductions, cancel, &retained) {
+    match check_protocol_retaining(request, reductions, cancel, &retained) {
         Ok(outcome) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
             let record = fsl_replay::settle_protocol_check(

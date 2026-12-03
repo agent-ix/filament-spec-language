@@ -668,8 +668,8 @@ fn assert_request_refusal(run: &crate::analyze_cli_support::Run, pointer: &str) 
 
 /// FR-1044-AC-4: a caller may only restate the derived slot list; a
 /// mistyped member refuses the request at its exact pointer, a different
-/// list refuses the item, and another kind's `premises` is untouched.
-#[trace("FR-1044-AC-4")]
+/// list refuses the item, and unrelated claim lookup retains its own refusal.
+#[trace("FR-1044-AC-4", "FR-636-AC-11")]
 #[test]
 fn a_caller_may_only_restate_the_derived_premise_keys() {
     let ws = Workspace::new("compose-ac4");
@@ -796,15 +796,18 @@ fn a_caller_may_only_restate_the_derived_premise_keys() {
     assert_eq!(document["items"].as_array().map(Vec::len), Some(2));
 }
 
-/// FR-1044-AC-4(e): an FR-571 `realizability` item's `premises` is not
-/// refused for being a member of an item that is no composition.
-#[trace("FR-1044-AC-4")]
+/// Realizability's string options remain independent of composition arrays.
+#[trace("FR-636-AC-11")]
 #[test]
-fn a_realizability_item_keeps_its_premises() {
+fn a_realizability_item_uses_string_options() {
     let item = crate::protocol_item_bounds::realizability(
         json!({"profile": "bounded-static", "max_depth": 16, "max_history": 16}),
     );
-    assert!(item["premises"].is_object(), "{item}");
+    assert!(item.get("premises").is_none(), "{item}");
+    assert_eq!(
+        item["options"],
+        json!({"role_knowledge": "[]", "environment": "[]"})
+    );
     let run = crate::protocol_item_bounds::run_items("compose-ac4e", vec![item]);
     assert_eq!(run.exit, 0, "{}", run.document());
     assert_eq!(label(&run.item(0)), "proved", "{}", run.item(0));

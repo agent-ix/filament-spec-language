@@ -275,7 +275,7 @@ fn check_refusal_json_and_text_include_every_diagnostic() {
 }
 
 #[test]
-#[trace("TC-2198", "FR-762-AC-7")]
+#[trace("FR-762-AC-7")]
 fn syntax_messages_match_the_diagnostic_goldens() {
     let cases = [
         // The header and profile are already a complete unit. A bare `{`

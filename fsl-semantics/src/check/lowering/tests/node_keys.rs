@@ -47,7 +47,7 @@ fn graph_body(graph: &FslCheckedGraph, name: &str) -> NodeKey {
 }
 
 /// Repeated field text must retain its position in a constructed value's key.
-#[trace("TC-415", "FR-093")]
+#[trace("TC-415")]
 #[test]
 fn repeated_record_operands_keep_identity_when_reordered() {
     let first = "function makeA using v(): R pure { R { a: \"c\", b: \"b\" } }";

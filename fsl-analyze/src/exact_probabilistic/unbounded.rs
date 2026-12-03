@@ -5092,7 +5092,7 @@ mod tests {
         assert_eq!(product.kind, ProductKind::Mdp);
     }
 
-    /// Trace: FR-198's unbounded temporal forms.
+ /// Trace: the requirement's unbounded temporal forms.
     #[trace("TC-633", "FR-198-AC-3")]
     #[test]
     fn until_stops_when_the_left_predicate_fails() {
@@ -5131,7 +5131,7 @@ mod tests {
         );
     }
 
-    /// Trace: FR-198's unbounded temporal forms.
+ /// Trace: the requirement's unbounded temporal forms.
     #[trace("TC-633", "FR-198-AC-3")]
     #[test]
     fn always_is_the_complement_of_eventually_not() {

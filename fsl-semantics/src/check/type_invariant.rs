@@ -116,7 +116,6 @@ impl TypeInvariantDeclaration {
 
 /// A refusal of a type invariant's checking: the clause it is about and the
 /// refusal itself (FR-366 "Parse and check").
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TypeInvariantRefusal {
     /// The clause's declaration key.
     pub clause: DeclarationKey,

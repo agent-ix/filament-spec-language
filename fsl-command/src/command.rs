@@ -50,7 +50,8 @@ pub use monitor::{
 };
 pub use output::NativeResult;
 pub use prove::{
-    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits, ProveResult,
+    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
+    prove_with_providers_and_limits_and_certification, ProveResult,
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
@@ -5034,6 +5035,17 @@ impl RequestOverrides<'_> {
         named.then_some(limits)
     }
 
+    /// The caller's population-binding limits for a call snapshot.
+    fn population_admission_limits(
+        &self,
+    ) -> fsl_semantics::model::population::PopulationAdmissionLimits {
+        let mut limits = fsl_semantics::model::population::PopulationAdmissionLimits::default();
+        for (setting, bound) in self.limits.into_iter().flatten() {
+            fsl_foundation::SettingLimits::set_bound(&mut limits, *setting, *bound);
+        }
+        limits
+    }
+
     /// `request`'s accounting limits with each counter the caller names
     /// replaced.
     fn accounting_over(
@@ -5829,6 +5841,7 @@ fn prepare_complete_run(
         spine_call.snapshot = Some(fsl_replay::spine::CallSnapshot {
             observation,
             limits,
+            admission_limits: overrides.population_admission_limits(),
             relationship_selection: call.relationships.clone(),
             relationship_extents,
             relationship_navigation,
@@ -6426,10 +6439,10 @@ mod tests {
         ));
     }
 
-    /// FR-866 / FR-869: a raised `s1.input_bytes` raises check's source read
+ /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
-    #[trace("FR-866", "TC-2457")]
+    #[trace("TC-2457")]
     fn check_source_read_ceiling_never_undercuts_the_s1_limit() {
         assert_eq!(check_source_read_ceiling(0), TOTAL_BYTES);
         assert_eq!(check_source_read_ceiling(TOTAL_BYTES), TOTAL_BYTES);

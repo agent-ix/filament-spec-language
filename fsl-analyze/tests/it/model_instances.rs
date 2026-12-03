@@ -1829,7 +1829,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
     ));
 }
 
-/// FR-337: the guard of `on each (y: Dog) when (g)` is read
+/// the guard of `on each (y: Dog) when (g)` is read
 /// through the production letters at every instance, with `y` bound to the
 /// same reference as the clause's `over`. Over `animals` (`k` a `Dog`, `t` a
 /// `Cat`) and `dogs` (`d`), the guard `G` reads false at `t` and true at `k`
@@ -1837,7 +1837,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
 /// whose guard holds) while a `when (false)` guard makes the same property
 /// hold vacuously. A guard that reads a field through the absent `Cat` is
 /// undefined there, naming `t`.
-#[trace("TC-520", "FR-337")]
+#[trace("TC-520")]
 #[test]
 fn a_guarded_activation_is_read_through_the_production_letters_at_each_instance() {
     let world = world(
@@ -1900,13 +1900,13 @@ fn a_guarded_activation_is_read_through_the_production_letters_at_each_instance(
     assert_eq!(AtomReading::Undefined(evaluation.cause.clone()), absent_key);
 }
 
-/// FR-337 and FR-391: the populations a guard names join the clause's. Over
+/// and FR-391: the populations a guard names join the clause's. Over
 /// `x: Dog`, covered by `animals` and `dogs`, a body that names no
 /// population has those two population domains; a guard that names `lamps`,
 /// which does not cover `Dog`, adds `lamps` to the clause's named populations
 /// and to its unbounded population domains, as a `holds` atom naming it does;
 /// a guard that reads a `Dog` field adds that object to the record's elements.
-#[trace("TC-520", "FR-337")]
+#[trace("TC-520")]
 #[test]
 fn the_populations_a_guard_names_join_the_clauses() {
     let world = world(

@@ -104,7 +104,7 @@ fn guarded_int_narrowing_checks_and_lowers_to_numeric_narrow() {
     assert_parameter_narrow(&graph);
 }
 
-#[trace("FR-093-AC-67", "FR-096", "FSpec-FR-149", "TC-3135")]
+#[trace("FR-093-AC-67", "FSpec-FR-149", "TC-3135")]
 #[test]
 fn unguarded_int_narrowing_refuses_unproved_range() {
     assert_unproved("function f using v(q: Int[0,20]): Int[0,9] pure { convert<Int[0,9]>(q) }");
@@ -237,7 +237,7 @@ fn float_to_integer_narrowing_stays_refused() {
     assert_eq!(errors[0].cause.code(), Code::IllTyped);
 }
 
-#[trace("FR-093-AC-67", "FR-096", "FSpec-FR-149", "TC-3135")]
+#[trace("FR-093-AC-67", "FSpec-FR-149", "TC-3135")]
 #[test]
 fn historical_narrowing_corpus_now_reports_unproved_range() {
     for source in [

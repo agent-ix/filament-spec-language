@@ -107,7 +107,7 @@ fn assert_parity(name: &str, claim: &str) -> Value {
 }
 
 /// FR-247-AC-1: an EDF task set that fits proves with a certified closed form.
-#[trace("TC-1593", "FR-940")]
+#[trace("TC-1593")]
 #[test]
 fn a_package_edf_task_set_that_fits_equals_the_source() {
     let item = assert_parity("package-sched-edf-fits", "FullEdf");
@@ -118,7 +118,7 @@ fn a_package_edf_task_set_that_fits_equals_the_source() {
 
 /// FR-247-AC-2: an over-utilized EDF task set refutes with the exact
 /// utilization 11/10.
-#[trace("TC-1593", "FR-940")]
+#[trace("TC-1593")]
 #[test]
 fn a_package_edf_overload_refutes_as_the_source_does() {
     let item = assert_parity("package-sched-edf-over", "OverEdf");
@@ -130,7 +130,7 @@ fn a_package_edf_overload_refutes_as_the_source_does() {
 }
 
 /// FR-633-AC-2: a fixed-priority response that meets its bound proves.
-#[trace("TC-1593", "FR-940")]
+#[trace("TC-1593")]
 #[test]
 fn a_package_fixed_priority_response_that_meets_its_bound_equals_the_source() {
     let item = assert_parity("package-sched-fp-meets", "AResponse5");
@@ -143,7 +143,7 @@ fn a_package_fixed_priority_response_that_meets_its_bound_equals_the_source() {
 
 /// FR-633-AC-2: a response of 5 against a bound of 4 refutes with the task,
 /// job, iterates, response and bound of the source route's miss.
-#[trace("TC-1593", "FR-940")]
+#[trace("TC-1593")]
 #[test]
 fn a_package_fixed_priority_response_miss_refutes_as_the_source_does() {
     let item = assert_parity("package-sched-fp-miss", "AResponse4");
@@ -160,7 +160,7 @@ fn a_package_fixed_priority_response_miss_refutes_as_the_source_does() {
 
 /// FR-633-AC-1: a fixed-priority schedulable claim and an AMC claim settle
 /// beside the others, in the request's order.
-#[trace("TC-1593", "FR-940")]
+#[trace("TC-1593")]
 #[test]
 fn package_schedulability_items_keep_the_requests_order() {
     let items = json!([{"claim": "OverEdf"}, {"claim": "CtlFp"}, {"claim": "McAmc"},
@@ -438,7 +438,7 @@ fn malformed_package_rows_refuse_a_schedulability_item_typed() {
 /// The package orders a task set's rows by task name, not by declaration:
 /// a set declared out of name order, with jitter and blocking, settles with
 /// the source route's whole document for every closed-form analysis.
-#[trace("TC-1593", "FR-940")]
+#[trace("TC-1593")]
 #[test]
 fn a_package_task_set_declared_out_of_name_order_equals_the_source() {
     let source = "language \"ix:native\" edition \"1-draft\";\n\

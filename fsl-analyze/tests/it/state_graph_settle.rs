@@ -355,7 +355,7 @@ fn state_graph_worker_counts_preserve_ordered_results() {
 }
 
 #[test]
-#[trace("FR-259", "FR-1046-AC-7")]
+#[trace("FR-1046-AC-7")]
 fn a_state_graph_replay_allocation_stops_before_the_next_real_instance() {
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let request = || StateGraphRequest {

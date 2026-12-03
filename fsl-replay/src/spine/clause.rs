@@ -32,8 +32,10 @@ use fsl_semantics::model::observation::{
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
+mod checked_admission;
 mod clause_state;
 mod correction;
+mod disposition_walk;
 mod late_data;
 mod ledger_wire;
 mod model_trace;
@@ -427,7 +429,6 @@ pub enum ClauseRunStage {
 
 /// FR-109's disposition: one record per non-`Evaluate` stage, or the S6a
 /// outcome (FR-100's mapping, reused unchanged) for `Evaluate`.
-#[derive(Debug)]
 pub enum ClauseDisposition {
     /// Exact source attribution or its original native owner refused.
     UseSource {
@@ -859,6 +860,145 @@ fn source_function_identity(key: &filament_exact::NodeKey) -> Option<String> {
 }
 
 impl ClauseDisposition {
+    /// Return the original allocation of a direct admission refusal, or
+    /// return the unchanged disposition when it is a different result.
+    #[implements("FR-356-AC-14")]
+    #[expect(
+        clippy::result_large_err,
+        reason = "the consuming API returns the original disposition without reallocating its payloads"
+    )]
+    pub fn into_admission_refusal(mut self) -> Result<Box<AdmissionRecord>, Self> {
+        if !matches!(&self, Self::Admit(AdmissionFailure::Refused(_))) {
+            return Err(self);
+        }
+        let Some(AdmissionFailure::Refused(record)) = self.take_admission() else {
+            unreachable!("the direct admission refusal was just checked");
+        };
+        Ok(record)
+    }
+
+    /// Consume a direct progress-contradiction disposition and return its
+    /// original refusal allocation. Other variants are released normally.
+    #[implements("FR-356-AC-14")]
+    pub fn into_progress_refusal(mut self) -> Option<Box<ProgressRefusal>> {
+        self.take_progress_refusal()
+    }
+
+    /// Consume a direct evaluation-fault disposition and return its original
+    /// fault. Other variants are released normally.
+    #[implements("FR-356-AC-14")]
+    pub fn into_evaluation_fault(mut self) -> Option<InternalFault> {
+        self.take_fault()
+    }
+
+    /// Move a call outcome out, leaving a hollow value for destruction only.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_evaluation(&mut self) -> Option<CallOutcome> {
+        match self {
+            Self::Evaluate(outcome) => Some(core::mem::replace(
+                outcome,
+                CallOutcome::Completed(CallValue::Boolean(false)),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Move an admission failure out before this disposition is discarded or
+    /// replaced. The hollow fault is never an emitted result.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_admission(&mut self) -> Option<AdmissionFailure> {
+        match self {
+            Self::Admit(failure) | Self::SnapshotAdmission { failure, .. } => {
+                Some(core::mem::replace(
+                    failure,
+                    AdmissionFailure::Fault(InternalFault::new("clause", "taken-disposition")),
+                ))
+            }
+            _ => None,
+        }
+    }
+
+    /// Move an evaluation fault out before discarding this disposition.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_fault(&mut self) -> Option<InternalFault> {
+        match self {
+            Self::EvaluateFault(fault) => Some(core::mem::replace(
+                fault,
+                InternalFault::new("clause", "taken-disposition"),
+            )),
+            _ => None,
+        }
+    }
+
+    /// Move the frame witness out without copying its fields or allocating.
+    /// Its hollow replacement is destroyed with this disposition.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_frame_witness(&mut self) -> Option<FrameWitness> {
+        match self {
+            Self::FrameViolation(witness) => {
+                let empty_document = || DocumentRef {
+                    authority: String::new(),
+                    identity: String::new(),
+                };
+                let empty = FrameWitness {
+                    code: witness.code,
+                    cause: witness.cause,
+                    invocation: empty_document(),
+                    pre: empty_document(),
+                    post: empty_document(),
+                    population: String::new(),
+                    change: fsl_semantics::model::observation::FrameChange::FieldWrite {
+                        object: String::new(),
+                        field: String::new(),
+                        modifies: Vec::new(),
+                    },
+                };
+                Some(core::mem::replace(witness.as_mut(), empty))
+            }
+            _ => None,
+        }
+    }
+
+    /// Move the original progress refusal allocation out before discarding
+    /// this disposition. No input-sized field is copied.
+    #[implements("FR-356-AC-14")]
+    pub(crate) fn take_progress_refusal(&mut self) -> Option<Box<ProgressRefusal>> {
+        match self {
+            Self::ProgressContradiction(refusal) => {
+                let empty = ProgressRefusal {
+                    contradiction: ProgressContradiction {
+                        dimension: refusal.contradiction.dimension,
+                        clock: String::new(),
+                        retained: ProgressValue::Watermark(0),
+                        asserted: ProgressValue::Watermark(0),
+                    },
+                    record: AdmissionRecord {
+                        catalog: refusal.record.catalog,
+                        fields: BTreeMap::new(),
+                        path: Vec::new(),
+                        kernel: None,
+                    },
+                };
+                Some(core::mem::replace(refusal, Box::new(empty)))
+            }
+            _ => None,
+        }
+    }
+
+    /// Consume this disposition and return its compile refusal, if present.
+    /// Other variants are released normally. Retained consuming-slot wrappers
+    /// remain distinct from a direct compile disposition.
+    #[implements("FR-356-AC-14")]
+    pub fn into_compile_refusal(mut self) -> Option<CompileRefusal> {
+        match &mut self {
+            Self::Compile(refusal) => Some(core::mem::replace(
+                refusal.as_mut(),
+                CompileRefusal::Omitted(Vec::new()),
+            )),
+            _ => None,
+        }
+    }
+
     /// Borrow the original disposition behind retained consuming-slot metadata.
     #[implements("FR-531-AC-69")]
     pub(crate) fn semantic(&self) -> &Self {
@@ -870,10 +1010,12 @@ impl ClauseDisposition {
     }
     /// The FR-109 stage this disposition reports at.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
+    #[implements("FR-356-AC-14")]
     pub fn stage(&self) -> ClauseRunStage {
-        match self {
+        match self.semantic() {
             Self::UseSource { .. } => ClauseRunStage::Evaluate,
-            Self::ConsumingSlot { original, .. } => original.stage(),
+            Self::ConsumingSlot { .. } => unreachable!("semantic removes consuming-slot wrappers"),
             Self::Compile(_)
             | Self::UnknownLanguage { .. }
             | Self::ExtractionClauseCount { .. } => ClauseRunStage::Compile,
@@ -907,14 +1049,16 @@ impl ClauseDisposition {
     /// finite-window `Temporal` verdict is `Pending` or `Indeterminate` where
     /// the catalog says so.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
+    #[implements("FR-356-AC-14")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
-        match self {
+        match self.semantic() {
             Self::UseSource { failure, .. } => {
                 fsl_foundation::Code::from_code(failure.catalog_code().code())
                     .map_or(Category::InternalFailure, |code| code.category())
             }
-            Self::ConsumingSlot { original, .. } => original.category(),
+            Self::ConsumingSlot { .. } => unreachable!("semantic removes consuming-slot wrappers"),
             Self::Compile(refusal) => refusal.code().category(),
             Self::ArgumentRefusal(refusal) => refusal.category(),
             Self::UnknownLanguage { .. }
@@ -975,9 +1119,10 @@ impl ClauseDisposition {
 
     /// FR-109 Outputs' `truth`: only for `success` and `violation`.
     #[implements("FR-531-AC-69")]
+    #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-5")]
+    #[implements("FR-356-AC-14")]
     pub fn truth(&self) -> Option<bool> {
-        match self {
-            Self::ConsumingSlot { original, .. } => original.truth(),
+        match self.semantic() {
             Self::Evaluate(CallOutcome::Completed(CallValue::Boolean(value))) => Some(*value),
             Self::Evaluate(CallOutcome::Undefined { .. }) => Some(false),
             Self::FrameViolation(_) | Self::OperationContractViolation(_) => Some(false),
@@ -1122,6 +1267,7 @@ impl TemporalVerdict {
     /// The catalog category of this verdict (FR-285): `pending` and
     /// `indeterminate` are the catalog's own. The label and exit are the
     /// category's, and FSL keeps no table of them.
+    #[implements("FR-356-AC-14")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         use filament_semantic_value::catalog::Category;
         match self {
@@ -1651,6 +1797,7 @@ fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<O
 impl ClauseRunReport {
     /// The run's catalog category (FR-109, FR-285), read from the
     /// disposition and from nowhere else.
+    #[implements("FR-356-AC-14")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         self.disposition.category()
     }
@@ -2007,6 +2154,8 @@ struct ClauseObservers<'capture> {
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
+#[implements("FR-255-AC-16")]
+#[implements("FR-096-AC-10")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2202,20 +2351,14 @@ fn run_compiling(
                 )));
             }
         };
-        match filament_contract_model::CheckedPackageV2::read(
+        match checked_admission::read(
             emitted.package().bytes(),
-            filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
+            request.limits.imports,
+            emitted.emission().artifact_identity(),
         ) {
-            filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => Some(package),
-            _ => {
-                return Ok(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "emitted-checked-package-strict-read-admits",
-                    ),
-                )));
-            }
+            Ok(package) => Some(package),
+            Err(disposition) => return Ok(report(*disposition)),
         }
     } else {
         None
@@ -2721,6 +2864,8 @@ fn run_compiled_value_invariants(
 
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-621-AC-31")]
+#[implements("FR-255-AC-16")]
+#[implements("FR-096-AC-10")]
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,
@@ -2836,20 +2981,14 @@ fn compile_program_parts(
                 ))));
             }
         };
-        match filament_contract_model::CheckedPackageV2::read(
+        match checked_admission::read(
             emitted.package().bytes(),
-            filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
+            limits.imports,
+            emitted.emission().artifact_identity(),
         ) {
-            filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => Some(package),
-            _ => {
-                return Err(Box::new(report(ClauseDisposition::EvaluateFault(
-                    filament_semantic_value::catalog::InternalFault::new(
-                        "FR-050",
-                        "emitted-checked-package-strict-read-admits",
-                    ),
-                ))));
-            }
+            Ok(package) => Some(package),
+            Err(disposition) => return Err(Box::new(report(*disposition))),
         }
     } else {
         None
@@ -3111,7 +3250,12 @@ fn check_clause_with_path(
     snapshot_path: Option<&str>,
 ) -> ClauseRunReport {
     let mut checked = check_clause_admitted(run, clause, selection);
-    if let ClauseDisposition::Admit(failure) = checked.report.disposition {
+    if matches!(&checked.report.disposition, ClauseDisposition::Admit(_)) {
+        let failure = checked
+            .report
+            .disposition
+            .take_admission()
+            .expect("matched admission disposition");
         if let ClauseSelectionInput::Current { snapshot, .. } = &selection.input {
             checked.report.disposition = ClauseDisposition::SnapshotAdmission {
                 failure,
@@ -3925,6 +4069,7 @@ fn run_canonical_function(
     call.snapshot = Some(super::CallSnapshot {
         observation: snapshot.clone(),
         limits: run.observation_limits,
+        admission_limits: fsl_semantics::model::population::PopulationAdmissionLimits::default(),
         relationship_selection: None,
         relationship_extents: None,
         relationship_navigation: None,

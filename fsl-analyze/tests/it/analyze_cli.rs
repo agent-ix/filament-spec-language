@@ -423,11 +423,11 @@ fn an_untimed_item_limit_does_not_state_a_zone_setting() {
     assert_eq!(run.exit, 0, "{}", run.document());
 }
 
-/// FR-634 "Inputs" and "Refusals": every simulation bound is a positive
+/// "Inputs" and "Refusals": every simulation bound is a positive
 /// count, so `max_steps` 0 refuses the whole request `invalid-request`;
 /// `seed` on an `enumerate` item refuses it naming the member; and a
 /// `simulation` member on a claim item refuses it.
-#[trace("TC-1594", "FR-634")]
+#[trace("TC-1594")]
 #[test]
 fn simulation_refuses_a_zero_bound_a_misplaced_seed_and_a_claim() {
     for (name, item, member) in [
@@ -461,10 +461,10 @@ fn simulation_refuses_a_zero_bound_a_misplaced_seed_and_a_claim() {
     }
 }
 
-/// FR-634 "Outputs": an enumeration stopped by `max_steps` is `incomplete`
+/// "Outputs": an enumeration stopped by `max_steps` is `incomplete`
 /// `LimitReached{max_steps}`, its frontier holds the horizon state, and its
 /// one trace runs from `value = 0` along the discovery edges to it.
-#[trace("TC-1594", "FR-634")]
+#[trace("TC-1594")]
 #[test]
 fn a_step_bound_leaves_the_horizon_state_in_the_frontier() {
     let ws = Workspace::new("cli-simulation-horizon");
@@ -503,12 +503,12 @@ fn metered_counter_request(ws: &Workspace, items: Value, result_units: u64) -> s
     crate::analyze_cli_support::counter_request_with(ws, "", request)
 }
 
-/// FR-634, FR-109: an enumeration's store and its written traces are
+/// FR-109: an enumeration's store and its written traces are
 /// charged to the request's accounting limits, so a walk whose states and
 /// traces outgrow a small `result_units` stops `incomplete` with
 /// `limit-reached` naming the counter, writing only the traces admitted
 /// before it, and the same walk under the default limits completes.
-#[trace("TC-1594", "FR-634")]
+#[trace("TC-1594")]
 #[test]
 fn an_enumeration_over_the_result_budget_stops_incomplete() {
     let item = json!([{"kind": "simulation", "simulation": {"mode": "enumerate"}}]);
@@ -536,11 +536,11 @@ fn an_enumeration_over_the_result_budget_stops_incomplete() {
     assert_eq!(run.item(0)["category"], "success", "{}", run.item(0));
 }
 
-/// FR-634, FR-109: sampled traces are charged per reached state and per
+/// FR-109: sampled traces are charged per reached state and per
 /// retained trace, so many requested samples under a small `result_units`
 /// stop `incomplete` naming the counter after the traces it admitted,
 /// never holding every requested trace.
-#[trace("TC-1594", "FR-634")]
+#[trace("TC-1594")]
 #[test]
 fn sampling_over_the_result_budget_stops_incomplete() {
     let ws = Workspace::new("cli-simulation-sample-metered");

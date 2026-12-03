@@ -61,7 +61,7 @@ fn check(text: &str) -> FslCheckedGraph {
 /// the first, and one `anchor` occurrence at the declaration. The same
 /// pair written in the other order stores the reciprocal and is the same
 /// node.
-#[trace("FR-322-AC-51", "FR-322-AC-268")]
+#[trace("FSpec-FR-322-AC-51", "FSpec-FR-322-AC-268")]
 #[test]
 fn dimension_equivalence_lowers_to_its_nominal_node() {
     let declaration = "dimension A ~ B by 1 ua = 1000 ub;";
@@ -165,7 +165,7 @@ fn dimension_equivalence_lowers_to_its_nominal_node() {
 /// FSpec FR-322: an enum, dimension and unit node the unit declares
 /// carries the unit's `SourceOwner`, the owner its other declared nodes
 /// carry.
-#[trace("FR-322-AC-51")]
+#[trace("FSpec-FR-322-AC-51")]
 #[test]
 fn declared_nominal_nodes_carry_the_source_owner() {
     let checked = check(&source(

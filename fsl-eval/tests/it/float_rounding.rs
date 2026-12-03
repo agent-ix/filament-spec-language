@@ -262,7 +262,7 @@ fn ieee_sqrt_rounds_and_refuses_inexact_results_in_exact_mode() {
 
 /// FR-397-AC-20: IEEE equality is numeric, so signed zero is equal and NaN
 /// is unequal even to the same NaN payload.
-#[trace("FR-397-AC-20", "FR-322-AC-112")]
+#[trace("FR-397-AC-20", "FSpec-FR-322-AC-112")]
 #[test]
 fn ieee_equality_uses_numeric_equal_and_not_bit_identity() {
     assert!(matches!(
@@ -281,7 +281,7 @@ fn ieee_equality_uses_numeric_equal_and_not_bit_identity() {
 
 /// FSpec FR-322:564 pins the rounding mode by operand type: operands of the
 /// same width under different modes are a type mismatch.
-#[trace("FR-091-AC-19", "FR-397", "TC-405")]
+#[trace("FR-091-AC-19", "TC-405")]
 #[test]
 fn operands_of_different_rounding_modes_are_a_type_mismatch() {
     assert_eq!(

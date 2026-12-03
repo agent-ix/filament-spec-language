@@ -23,10 +23,10 @@
   "$defs": {
     "settlement": {
       "type": "object", "required": ["step", "trigger"],
-      "properties": {"step": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "trigger": {"enum": ["decided", "limit", "finish", "cancelled"]}, "cause": {"enum": ["requested", "deadline"]}, "basis": {"type": "string"}, "horizon": {"type": "string"}, "position": {"type": ["string", "null"]}},
+      "properties": {"step": {"type": "string", "pattern": "^(0|[1-9][0-9]*)$"}, "trigger": {"enum": ["decided", "limit", "finish", "cancelled"]}, "cause": {"enum": ["requested", "deadline"]}, "basis": {"type": "string"}, "horizon": {"type": "string"}, "position": {"type": ["string", "null"]}, "through": {"type": "string"}},
       "allOf": [
         {"if": {"properties": {"trigger": {"const": "cancelled"}}, "required": ["trigger"]}, "then": {"required": ["cause"]}, "else": {"not": {"required": ["cause"]}}},
-        {"if": {"properties": {"trigger": {"const": "decided"}}, "required": ["trigger"]}, "then": {"required": ["basis", "horizon", "position"]}, "else": {"not": {"anyOf": [{"required": ["basis"]}, {"required": ["horizon"]}, {"required": ["position"]}]}}}
+        {"if": {"properties": {"trigger": {"const": "decided"}}, "required": ["trigger"]}, "then": {"required": ["basis", "horizon", "position"]}, "else": {"not": {"anyOf": [{"required": ["basis"]}, {"required": ["horizon"]}, {"required": ["position"]}, {"required": ["through"]}]}}}
       ],
       "unevaluatedProperties": false
     },

@@ -1159,7 +1159,7 @@ fn the_i2_read_refuses_each_fr_481_defect_at_its_locus() {
 /// FR-322-AC-344, FR-322-AC-346: a hybrid claim's node carries one name row at
 /// its `claim` occurrence's ordinal with the declared name, and the claim has
 /// no clock binding because its profile selects no clock.
-#[trace("TC-233", "FR-322-AC-344", "FR-322-AC-346")]
+#[trace("TC-233", "FSpec-FR-322-AC-344", "FSpec-FR-322-AC-346")]
 #[test]
 fn a_hybrid_claim_has_one_name_row_and_no_binding() {
     let (emission, wire, checked) =

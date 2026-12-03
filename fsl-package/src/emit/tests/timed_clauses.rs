@@ -1273,12 +1273,12 @@ fn a_postcondition_presence_requirement_is_a_presence_read_with_no_clause_node()
     assert_declared_order(&graph);
 }
 
-/// FSpec FR-062 "Packaging is all-or-nothing", FR-825 "Emission": a
+/// FSpec FR-062 "Packaging is all-or-nothing" "Emission": a
 /// presence requirement has no clause node, so the operation-contract record
 /// naming its claim goes with it, and every omission names a node that is
 /// itself omitted: the unwritten claim is an omitted node (once) and the record
 /// names it.
-#[trace("FR-062-AC-9", "FR-825")]
+#[trace("FR-062-AC-9")]
 #[test]
 fn an_unwritten_presence_claim_is_an_omitted_node_its_record_names() {
     let (unit, checked) = checked(

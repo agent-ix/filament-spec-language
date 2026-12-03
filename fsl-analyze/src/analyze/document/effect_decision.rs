@@ -827,7 +827,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-259", "FR-1046-AC-7")]
+    #[trace("FR-1046-AC-7")]
     fn canonical_allocation_errors_retain_the_requested_bytes() {
         // Typed boundary projection, not a claim to force host OOM. These are
         // the exact shared-library failures at reader/classifier and encoder
@@ -890,7 +890,6 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-259", "FR-277")]
     fn classifier_resource_denials_never_choose_an_ordinary_parser() {
         let bytes = br#"{"contract_version":"filament.effect-decision/v1"}"#;
         let error = quire_canonical::read_with_reservation(bytes, bytes.len() as u64, &mut Deny)
@@ -922,7 +921,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-259", "FR-1046-AC-7")]
+    #[trace("FR-1046-AC-7")]
     fn derived_encoder_caps_distinguish_noncanonical_input_from_invariants() {
         let document = quire_canonical::read(b"1e5", 3).unwrap();
         let error =

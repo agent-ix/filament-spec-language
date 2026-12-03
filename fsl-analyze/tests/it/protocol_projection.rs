@@ -299,7 +299,7 @@ fn distinct_first_receive_types_from_one_peer_distinguish_the_branches() {
 
 /// FR-570-AC-6 (step 3, third variant): an earlier message the role sent,
 /// whose payload the choice's decision fact reads, carries the outcome.
-#[trace("TC-1410", "FR-570-AC-6", "FR-570-AC-4", "FR-053-AC-1")]
+#[trace("TC-1410", "FR-570-AC-6", "FR-570-AC-4", "FSpec-FR-053-AC-1")]
 #[test]
 fn an_earlier_message_whose_payload_the_decision_reads_carries_the_outcome() {
     let package = flow(&format!(
@@ -908,7 +908,7 @@ fn two_senders(second: &str, guard_reads: &str) -> Box<CheckedPackageV2> {
 
 /// FR-570 (told the outcome): a role is told only when every message the
 /// decision reads is one it took part in.
-#[trace("TC-1410", "FR-570-AC-4", "FR-570-AC-6", "FR-053-AC-1")]
+#[trace("TC-1410", "FR-570-AC-4", "FR-570-AC-6", "FSpec-FR-053-AC-1")]
 #[test]
 fn a_decision_reading_a_message_the_role_took_no_part_in_does_not_inform_it() {
     // `got` came from Warehouse, `got2` from Buyer, and the guards test `got2`.
@@ -1584,9 +1584,9 @@ fn a_bounded_spawn_projects_to_one_local_role_class() {
     "FR-286-AC-37",
     "FR-573-AC-2",
     "FR-570-AC-6",
-    "FR-890-AC-5",
-    "FR-621"
+    "FR-890-AC-5"
 )]
+
 #[test]
 fn protocol_counterexample_outcomes_keep_both_projection_decisions() {
     use filament_exact::Cancel;

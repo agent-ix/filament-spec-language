@@ -391,18 +391,18 @@ fn binder<'a>(
         })
 }
 
-/// SR-766 FND-003: every binder position FR-113's no-shadowing rule reaches
+/// SR-766 FND-003: every binder position the requirement's no-shadowing rule reaches
 /// -- the protocol's own `over (p)` input parameter, its `activation on
 /// each (p) when (...)` parameter, a top-level `capture`, a `compensate`
 /// declaration's own record binder, trigger, capture and retry/recovery
 /// parameters, an event node's record binder and `finish`'s own record
-/// binder -- is collected, in source order, with the scope FR-113 gives it.
+/// binder -- is collected, in source order, with the scope gives it.
 /// Dropping any one binder position from the S2 walk (SR-766's mutations
 /// M3/M4: the `finish` binder, the protocol's own top-level captures, or
 /// `Scope::named_types`'s own type check downstream) leaves every other
 /// fsl-forms and fsl-semantics test green; this test would not be, since it
 /// names every position directly rather than only asserting "no refusal".
-#[trace("TC-510", "FR-113")]
+#[trace("TC-510")]
 #[test]
 fn s2_builds_every_binder_position_in_source_order() {
     let source = "protocol Recording using v over (input: Config::ConfigVersion) \
@@ -750,7 +750,7 @@ fn building_twice_gives_equal_forms_independent_of_a_named_targets_existence() {
 /// `then`/`timeout` branches are its own children -- unlike the await's
 /// own `after` reference, which sits in the scope enclosing the await
 /// (asserted by FR-112-AC-2 already; re-asserted here for contrast).
-#[trace("TC-510", "FR-112")]
+#[trace("TC-510")]
 #[test]
 fn an_awaits_matched_event_and_branches_are_scoped_inside_the_await() {
     let awaiting = "await Wait after Sent using v clock \"ticks\" within [0,1] \
@@ -789,7 +789,7 @@ fn an_awaits_matched_event_and_branches_are_scoped_inside_the_await() {
 /// missed scope push in either was untested. `choice`'s and `repeat`'s own
 /// names, and each `case`'s, enclose their bodies the same way `parallel`'s
 /// and `branch`'s do (FR-112-AC-2).
-#[trace("TC-510", "FR-112")]
+#[trace("TC-510")]
 #[test]
 fn choice_and_repeat_named_controls_enclose_their_bodies() {
     let choice = "choice Decision by R visible () {\n\
@@ -868,13 +868,13 @@ fn decl_scope<'a>(
         .collect()
 }
 
-/// SR-761 FND-003: the S2 declaration collection (FR-113 Inputs) had no
+/// SR-761 FND-003: the S2 declaration collection ( Inputs) had no
 /// direct test -- only the anchors built alongside it were asserted, so
 /// removing a `declare(...)` call for `choice`, `case`, `parallel`,
 /// `branch`, `repeat`, `check` or `finish` passed every existing test. This
 /// exercises every control kind and asserts each declaration's own name,
 /// kind and scope.
-#[trace("TC-510", "FR-113")]
+#[trace("TC-510")]
 #[test]
 fn s2_builds_a_declaration_for_every_control_kind() {
     let controls = "choice Decision by R visible () {\n\
@@ -892,7 +892,7 @@ fn s2_builds_a_declaration_for_every_control_kind() {
     let form = protocol_form(unit.forms()[0].form());
 
     // Top level: the `run` control itself, the `finish` node and the
-    // `compensate` template -- FR-113 Inputs: "the top level declares the
+ // `compensate` template -- Inputs: "the top level declares the
     // protocol's `run` control, its `finish` node and its `compensate`
     // templates".
     assert_eq!(
@@ -981,7 +981,7 @@ fn s2_builds_a_declaration_for_every_control_kind() {
 /// `receive` carry a channel; every other kind carries `None`, and a
 /// `receive-of` anchor carries its own owning `receive`'s channel while
 /// every other site carries none.
-#[trace("TC-510", "FR-113")]
+#[trace("TC-510")]
 #[test]
 fn s2_builds_the_channel_of_a_send_and_receive_only() {
     let source = "protocol Handoff using v over (input: Config::ConfigVersion) on origin {\n\

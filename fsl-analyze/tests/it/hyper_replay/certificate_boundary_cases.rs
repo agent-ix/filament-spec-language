@@ -3,7 +3,7 @@
 
 use super::*;
 
-#[trace("FR-183", "TC-608")]
+#[trace("TC-608")]
 #[test]
 fn genuine_refuting_traces_do_not_authorize_a_foreign_or_missing_instance() {
     let world = leaky();

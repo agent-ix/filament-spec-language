@@ -232,9 +232,10 @@ fn admitted_analyze_keeps_caller_faults_outside_results_and_refuses_duplicate_id
     );
 }
 
-/// FR-621, FR-286-AC-3: a proved item exits 0 with one `analyze` outcome.
+/// FR-286-AC-3: a proved item exits 0 with one `analyze` outcome.
+
 #[test]
-#[trace("FR-621", "FR-286-AC-3")]
+#[trace("FR-286-AC-3")]
 fn a_proved_item_exits_0() {
     let (_case, path) = counter(
         SOURCE.as_bytes(),
@@ -273,10 +274,9 @@ fn an_item_over_budget_is_incomplete_and_outranks_a_violation() {
     assert_eq!(results(&outcome.document), ["refuted", "incomplete"]);
 }
 
-/// FR-624 (SIGINT/SIGTERM): a handle cancelled before the call settles every
+/// (SIGINT/SIGTERM): a handle cancelled before the call settles every
 /// item `incomplete`, exit 22.
 #[test]
-#[trace("FR-624")]
 fn a_cancelled_run_settles_every_item_incomplete() {
     let items = json!([{"claim": "WithinCapacity"}, {"claim": "NeverFull"}]);
     let (_case, path) = counter(SOURCE.as_bytes(), &request(items));
@@ -321,10 +321,10 @@ fn an_unknown_claim_is_an_invalid_request_item() {
     );
 }
 
-/// FR-620-AC-9, FR-624: a run request handed to analyze and an unknown
+/// FR-620-AC-9: a run request handed to analyze and an unknown
 /// request member each refuse the whole request, exit 20, `invalid-request`.
 #[test]
-#[trace("FR-620-AC-9", "FR-624")]
+#[trace("FR-620-AC-9")]
 fn whole_request_defects_refuse() {
     let mut wrong_format = request(json!([{"claim": "WithinCapacity"}]));
     wrong_format["format"] = json!("native-run/1");
@@ -388,9 +388,8 @@ fn request_byte_ceiling_is_reached_and_raised() {
 }
 
 /// `--provider-limit` with no provider configured changes no FSL-settled
-/// item (FR-964: limits are carried by provider requests only).
+/// item (: limits are carried by provider requests only).
 #[test]
-#[trace("FR-964")]
 fn provider_limits_without_a_provider_change_nothing() {
     let (_case, path) = counter(SOURCE.as_bytes(), &request(json!([{"claim": "NeverFull"}])));
     let mut options = ProviderOptions::default();
@@ -402,10 +401,10 @@ fn provider_limits_without_a_provider_change_nothing() {
     assert_eq!(limited.bytes, plain.bytes);
 }
 
-/// FR-001: invalid UTF-8 in the program, and a missing, a directory and an
+/// invalid UTF-8 in the program, and a missing, a directory and an
 /// empty request operand, each refuse, exit 20.
 #[test]
-#[trace("FR-001-AC-3", "FR-001")]
+#[trace("FR-001-AC-3")]
 fn odd_input_refuses() {
     let (case, path) = counter(INVALID_UTF8, &request(json!([{"claim": "WithinCapacity"}])));
     analyze(&path).expect("analyze", "refusal", 20);

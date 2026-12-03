@@ -4366,6 +4366,19 @@ impl OutcomeDocument {
                     )],
                 )
             }
+            RunRefusal::PopulationIncomplete { incomplete, .. } => {
+                let mut document =
+                    Self::new(operation, Some(OutcomeStage::S6a), refusal.category());
+                document.result = Some(OutcomeResult::Execute(ExecuteResult::IncompleteLimit {
+                    limit: incomplete.limit_kind.setting().name(),
+                }));
+                document.with_diagnostics(vec![OutcomeDiagnostic::new(
+                    Some("insufficient-next-charge"),
+                    refusal.code().as_str(),
+                    None,
+                    refusal.to_string(),
+                )])
+            }
             RunRefusal::Unsupported(entry) => {
                 Self::new(operation, Some(OutcomeStage::S6a), refusal.category()).with_diagnostics(
                     vec![OutcomeDiagnostic::new(
@@ -4650,7 +4663,7 @@ mod tests {
 
     /// FR-331-AC-77 (TC-3245): spill storage failures settle as failed with
     /// the provider cause's complete, path-free payload.
-    #[trace("TC-3245", "FR-331-AC-77")]
+    #[trace("TC-3245", "FSpec-FR-331-AC-77")]
     #[test]
     fn spill_storage_failure_serializes_the_provider_cause() {
         let record = TerminalRecord::spill_storage_failed(

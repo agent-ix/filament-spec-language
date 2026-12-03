@@ -296,6 +296,7 @@ pub(super) fn request_from_package(
     documents: &[(DocumentRef, Vec<u8>)],
     target: ReplayTarget,
 ) -> ReplayRequestWire {
+    let function_target = target.member() == crate::TargetMember::Function;
     let byte_provision = vec![(
         AUTHORITY.to_owned(),
         IDENTITY.to_owned(),
@@ -305,7 +306,7 @@ pub(super) fn request_from_package(
     for (_, bytes) in documents {
         provided.push(bytes.clone());
     }
-    ReplayRequestWire {
+    let mut wire = ReplayRequestWire {
         certificate: None,
         package: crate::ReplayPackage::read(
             package_bytes,
@@ -328,7 +329,12 @@ pub(super) fn request_from_package(
         declared_domains: Vec::new(),
         byte_provision,
         documents: provided,
+    };
+    if function_target {
+        wire.invocation = Some(crate::test_invocation_ref());
+        wire.source_invocation = Some(crate::test_invocation_ref());
     }
+    wire
 }
 
 /// The envelope carrying `payload`, from `source_bytes`,

@@ -435,7 +435,7 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
 
 /// A real map declaration never authorizes a numerically forged template;
 /// this static-table control makes no RAW admission claim.
-#[trace("FR-230", "TC-3084")]
+#[trace("TC-3084")]
 #[test]
 fn numeric_selectors_do_not_authorize_a_map_template() {
     use fsl_semantics::model::clock_reference::{self, DeclaredClockPlaces};

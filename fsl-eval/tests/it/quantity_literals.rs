@@ -249,7 +249,7 @@ fn exact_scalar_division_keeps_the_quantity_unit_and_charges() {
 
 /// FR-091-AC-72: the checked package-unit conversion is evaluated with the
 /// specified argument, `2 tick`, and returns `true`.
-#[trace("FR-091-AC-72", "FSpec-FR-142-AC-18", "FSpec-FR-142-AC-19")]
+#[trace("FSpec-FR-142-AC-18", "FSpec-FR-142-AC-19")]
 #[test]
 fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
     let rate = filament_checked::key::DeclarationKey::fixture("dimension/Rate");

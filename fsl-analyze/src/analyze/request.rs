@@ -176,8 +176,10 @@ pub struct ProtocolAnalysisSelection {
     pub assessed_root_draft: fsl_replay::protocol_analysis::AssessedRootDraft,
     /// The protocol subject selected by `temporal.subject.protocol`.
     pub protocol: Option<ProtocolBinding>,
-    /// The explicit realizability premise groups (FR-571, PA-8).
-    pub premises: Option<serde_json::Value>,
+    /// The admitted role-knowledge premise, preserving unstated and empty.
+    pub role_knowledge: Option<Option<std::collections::BTreeSet<String>>>,
+    /// The admitted environment premise, preserving unstated and empty.
+    pub environment: Option<Option<std::collections::BTreeSet<String>>>,
 }
 
 /// One claim occurrence and its kind-specific, subject-free settings.
@@ -1144,6 +1146,7 @@ fn protocol_analysis_work<'a>(
 }
 
 /// Build either route's native protocol-analysis item from its admitted package.
+#[implements("FR-636-AC-8")]
 #[ix_trace_rs::string_edge]
 pub(super) fn protocol_analysis_item<'a>(
     v2: Box<filament_contract_model::CheckedPackageV2>,
@@ -1245,23 +1248,13 @@ pub(super) fn protocol_analysis_item<'a>(
             Some(fsl_semantics::check::DeclarationFamily::Protocol),
         );
     };
-    let premises = selection.premises.as_ref();
-    let parse_facts = |key: &str| -> Option<Option<std::collections::BTreeSet<String>>> {
-        let value = premises?.get(key)?;
-        let facts = value
-            .as_array()?
-            .iter()
-            .map(|fact| fact.as_str().map(str::to_owned))
-            .collect::<Option<std::collections::BTreeSet<_>>>()?;
-        Some(Some(facts))
-    };
     let request = crate::protocol_analysis::RealizabilityRequest {
         protocol: protocol_node,
         subject,
         definition_key,
         strategy_profile: Some(selection.profile.clone()),
-        role_knowledge: parse_facts("role_knowledge"),
-        environment: parse_facts("environment"),
+        role_knowledge: selection.role_knowledge.clone(),
+        environment: selection.environment.clone(),
         bounds: Some(fsl_replay::protocol_analysis::BoundsDraft {
             max_depth: Some(selection.max_depth),
             max_history: selection.max_history,

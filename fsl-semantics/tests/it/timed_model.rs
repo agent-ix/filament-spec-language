@@ -1643,10 +1643,9 @@ fn each_units_time_source_times_its_own_units_package() {
     assert_eq!(clocks, [vec!["x"], vec!["x", "y"]]);
 }
 
-/// FR-230: the common layout, both units binding `Config` to one package
+/// the common layout, both units binding `Config` to one package
 /// and each writing `time Config`, still gives that model two time sources,
 /// and the second refuses as its duplicate.
-#[trace("FR-230")]
 #[test]
 fn two_units_timing_one_package_under_one_alias_is_a_duplicate() {
     let a = format!("model Config = {PACKAGE:?};\n{UNITS}time Config dense unit ms;\n");
@@ -1662,10 +1661,9 @@ fn two_units_timing_one_package_under_one_alias_is_a_duplicate() {
     );
 }
 
-/// FR-230 (FND-003): two units bind two different aliases to one package and
+/// (FND-003): two units bind two different aliases to one package and
 /// each writes `time` over its alias. The package is one state model with at
 /// most one `time` member, so the second refuses as a duplicate.
-#[trace("FR-230")]
 #[test]
 fn two_aliases_of_one_package_timed_twice_are_a_duplicate() {
     let a = format!("model Config = {PACKAGE:?};\n{UNITS}time Config dense unit ms;\n");

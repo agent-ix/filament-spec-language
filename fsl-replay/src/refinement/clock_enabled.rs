@@ -420,10 +420,10 @@ mod tests {
         vec![PlaceConstraint::new(place, op, whole(bound))]
     }
 
-    /// FR-899 "Timed subjects": a clock the loop never resets is past every
+ /// "Timed subjects": a clock the loop never resets is past every
     /// constant, so a lower bound on it holds and an upper bound or an
     /// equality fails.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn an_unreset_clock_holds_each_lower_bound_and_fails_each_upper_bound() {
         let after = whole(5);
@@ -440,7 +440,7 @@ mod tests {
     }
 
     /// A finite clock compares by its value past the delay.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn a_finite_clock_compares_by_its_value_after_the_delay() {
         let value = Some(whole(1));
@@ -454,7 +454,7 @@ mod tests {
 
     /// An equality guard is enabled only at the point where the clock
     /// crosses its constant, and that point is an instant of the delay.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn an_equality_guard_is_enabled_only_at_its_crossing_point() {
         let parts = vec![part(0, ClockOp::Equal, 1)];
@@ -471,7 +471,7 @@ mod tests {
 
     /// A crossing exactly at the end of the delay is the delay's end, not a
     /// crossing inside it, and the end is enabled.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn a_crossing_at_the_end_of_the_delay_is_the_end_instant() {
         let parts = vec![part(0, ClockOp::GreaterOrEqual, 2)];
@@ -489,7 +489,7 @@ mod tests {
 
     /// A terminal stutter waits forever: one instant, read with every clock
     /// past every constant.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn a_terminal_stutter_reads_one_instant_past_every_constant() {
         let parts = vec![part(0, ClockOp::GreaterOrEqual, 7)];
@@ -503,7 +503,7 @@ mod tests {
 
     /// A carry from an unreset clock leaves the destination past every
     /// constant; a reset makes a finite value that grows with the delay.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn a_carry_from_an_unreset_clock_stays_past_every_constant() {
         let moved = ClockMove {
@@ -524,7 +524,7 @@ mod tests {
 
     /// A loop that resets its clock settles on the reset value; one that
     /// needs more passes than allowed settles on none.
-    #[trace("TC-2536", "FR-899")]
+    #[trace("TC-2536")]
     #[test]
     fn a_valuation_that_does_not_settle_in_the_passes_is_none() {
         let reset = ClockMove {

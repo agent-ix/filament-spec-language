@@ -633,9 +633,8 @@ state_identity_tests! {
     state_two_member_population_keeps_checked_identity: 17,
 }
 
-// FR-093 generated-placement support for original state-clause roots. The
+// generated-placement support for original state-clause roots. The
 // enum/record vectors of AC-18 and formatting identity have separate controls.
-#[trace("FR-093")]
 #[test]
 fn state_generated_occurrences_have_authored_regions() {
     use filament_semantic_value::location::ExpressionOwner as Origin;

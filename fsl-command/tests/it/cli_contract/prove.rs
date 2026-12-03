@@ -101,13 +101,67 @@ fn assert_prove_result(result: &command::ProveResult) {
 #[trace("FSpec-FR-833-AC-1", "FSpec-FR-833-AC-20", "FSpec-FR-520-AC-14")]
 fn prove_source_route_writes_the_shared_request_and_terminal_document() {
     let (_case, path) = prepare_source_case();
-    let result = command::prove(&path, &crate::negotiation::Fr290, &Cancel::new())
-        .expect("native prove reads the FR-520 members and settles the claim");
+    let result = command::prove_with_providers_and_limits_and_certification(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        Some(true),
+        &Cancel::new(),
+    )
+    .expect("native prove reads the FR-520 members and settles the claim");
     assert_prove_result(&result);
+
+    let mut explicit = prove_request(false);
+    explicit["request"]["require_certified"] = json!(true);
+    let explicit_path = _case.json("prove-source-require-certified.json", &explicit);
+    let explicit = command::prove(&explicit_path, &crate::negotiation::Fr290, &Cancel::new())
+        .expect("the explicit certification request is admitted");
+    assert_eq!(result.exit_code, explicit.exit_code);
+    assert_eq!(
+        result.outcome.to_bytes().unwrap(),
+        explicit.outcome.to_bytes().unwrap()
+    );
 }
 
 #[test]
-#[trace("FSpec-FR-833-AC-2", "FSpec-FR-833-AC-20", "FR-850-AC-12")]
+#[trace("FSpec-FR-833-AC-15")]
+fn caller_certification_does_not_hide_an_invalid_request_member() {
+    let (case, path) = prepare_source_case();
+    let bytes = std::fs::read(path).expect("prove request was written");
+    let mut request: Value = serde_json::from_slice(&bytes).expect("prove request is JSON");
+    request["request"]["require_certified"] = json!("yes");
+    let path = case.json("prove-invalid-certification.json", &request);
+
+    let error = command::prove_with_providers_and_limits_and_certification(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        Some(true),
+        &Cancel::new(),
+    )
+    .expect_err("a non-boolean request member remains a refusal");
+    let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Prove))
+        .expect("the refusal document is JSON");
+    assert_eq!(document["category"], "refusal");
+    assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    assert!(document["diagnostics"][0]["message"]
+        .as_str()
+        .is_some_and(|message| message.contains("require_certified")));
+}
+
+#[test]
+#[trace(
+    "FSpec-FR-833-AC-2",
+    "FSpec-FR-833-AC-14",
+    "FSpec-FR-833-AC-20",
+    "FR-850-AC-12"
+)]
 fn prove_package_route_settles_from_the_admitted_handoff() {
     let (case, source_request) = prepare_source_case();
     let compile = json!({"format":"native-compile/1","request":{
@@ -121,8 +175,27 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
     command::compile(&compile_path).expect("source emits a checked package handoff");
 
     let prove_path = case.json("prove-package.json", &prove_request(true));
-    let result = command::prove_with_providers_and_limits(
+    let result = command::prove_with_providers_and_limits_and_certification(
         &prove_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        Vec::new(),
+        &ProviderOptions::default(),
+        Some(true),
+        &Cancel::new(),
+    )
+    .expect("native prove reads and settles the admitted handoff with caller certification");
+    assert_prove_result(&result);
+    assert!(
+        result.sources.is_empty(),
+        "package route has no program source"
+    );
+    let mut explicit = prove_request(true);
+    explicit["request"]["require_certified"] = json!(true);
+    let explicit_path = case.json("prove-package-require-certified.json", &explicit);
+    let explicit = command::prove_with_providers_and_limits(
+        &explicit_path,
         RunLimits::default(),
         &CommandLimits::prove(),
         &crate::negotiation::Fr290,
@@ -130,11 +203,11 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         &ProviderOptions::default(),
         &Cancel::new(),
     )
-    .expect("native prove reads and settles the admitted handoff");
-    assert_prove_result(&result);
-    assert!(
-        result.sources.is_empty(),
-        "package route has no program source"
+    .expect("the explicit certification request is admitted");
+    assert_eq!(result.exit_code, explicit.exit_code);
+    assert_eq!(
+        result.outcome.to_bytes().unwrap(),
+        explicit.outcome.to_bytes().unwrap()
     );
     assert!(source_request.exists());
 }

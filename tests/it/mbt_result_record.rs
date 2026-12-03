@@ -951,10 +951,9 @@ fn a_terminal_stutter_loop_is_written_as_one_step() {
     );
 }
 
-/// FR-752: the direct request selects a value clause over `Integer`, `Int`
+/// the direct request selects a value clause over `Integer`, `Int`
 /// and `Text` parameters, and refuses one with a `Boolean` parameter.
 #[test]
-#[trace("FR-752")]
 fn a_value_clause_with_a_boolean_parameter_is_refused() {
     let unit = format!("{VALUE_HEADER}predicate Flag using v (b: Boolean): Boolean {{ b }}\n");
     let (code, refusal) = run(
