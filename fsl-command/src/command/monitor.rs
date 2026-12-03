@@ -93,6 +93,7 @@ pub enum MonitorSummaryContextError {
 
 impl MonitorSummaryContextError {
     /// The presence constraint applies to the summary's root object.
+    #[implements("FR-644-AC-12")]
     pub const fn pointer(self) -> &'static str {
         ""
     }
@@ -104,6 +105,7 @@ impl MonitorSummaryContextError {
 ///
 /// # Errors
 /// Returns the typed root mismatch for an object or ledger-presence violation.
+#[implements("FR-644-AC-12")]
 pub fn validate_summary_context(
     summary: &Value,
     kind: MonitorTraceKind,
@@ -1019,6 +1021,7 @@ fn drive(
 
 /// Run the records through `session` and write the summary.
 #[implements("FR-644-AC-6")]
+#[implements("FR-644-AC-7", "FR-644-AC-12")]
 fn stream(
     directory: &Path,
     mut session: MonitorSession<'_>,

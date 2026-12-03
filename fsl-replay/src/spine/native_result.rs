@@ -3640,6 +3640,7 @@ pub fn item_run_result_value(
 ///
 /// # Errors
 /// Returns the same report/selection and projection errors as the native clause writer.
+#[implements("FR-644-AC-7")]
 pub fn same_clause_run_disposition(
     before: &ClauseRunReport,
     after: &ClauseRunReport,
