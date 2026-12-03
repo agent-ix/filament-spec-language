@@ -494,9 +494,53 @@ envelope reads, and the driver can show them.
   limit SHALL carry `{"kind": K, "bound": B, "actual": A, "setting": S}`
   in `details`, using the catalog fields of `LimitExceeded`; it may also carry
   `path` when the reader supplies a package pointer.
-- Every other diagnostic, a source, profile or compile-stage diagnostic
-  included, SHALL carry `details` `null`: its `locus`, `cause` and payload
-  members already locate it.
+- A diagnostic on a `generate` item (FSpec FR-834) SHALL carry either `details`
+  `null` or a nonempty, closed generate-detail object. It retains the common
+  diagnostic-detail members above and may carry `request_index` (a
+  nonnegative integer), `backend` (a string or `null`), `claim` (the requested
+  claim name), `kind` (the requested FR-290 kind), `target` (one of
+  `proof-harness`, `aot-crate` or `runtime-monitor`), and `locus` (the
+  request-member JSON pointer). When the claim resolves, `claim_occurrence`
+  SHALL be exactly
+  `{"node": N, "role": R, "ordinal": O}`, where `N` is its nonempty checked
+  node id, `R` is one of `declaration`, `type`, `expression`, `anchor`,
+  `claim` or `generated`, and `O` is its nonnegative checked occurrence
+  ordinal. A row-context refusal may identify its `admitted_kind`, `row_index`,
+  `field`, `reason` or `cause`; a generation limit may identify its `setting`,
+  numeric `bound` and numeric `value`; and a profile-closure diagnostic may
+  identify its `alias`, `protocol` and optional `selected` profile. These
+  generate-only members do not widen the diagnostic details vocabulary for
+  other operations.
+- Every other diagnostic (including source, profile and compile-stage
+  diagnostics outside a `generate` item) SHALL carry `details` `null`: its
+  `locus`, `cause` and payload members already locate it.
+
+The generate-only detail members have these meanings and kinds:
+
+| Member | Kind | Meaning |
+| --- | --- | --- |
+| `request_index` | nonnegative integer | the zero-based generate request item |
+| `backend` | string or `null` | the requested or selected backend, when present |
+| `claim` | nonempty string | the requested claim spelling |
+| `kind` | string | the requested FR-290 capability kind |
+| `target` | string | `proof-harness`, `aot-crate` or `runtime-monitor` |
+| `locus` | string | the request-member JSON pointer associated with the diagnostic |
+| `claim_occurrence` | closed object | the authenticated checked claim occurrence, exactly `{node, role, ordinal}` |
+| `admitted_kind` | string | the kind admitted for a claim that does not admit the requested kind |
+| `row_index` | nonnegative integer | the checked-package requirement row that could not be projected |
+| `field` | string | the admitted route-context field that could not be read |
+| `reason` | string | the typed route-context refusal reason |
+| `cause` | string | the typed cause for a stopped generation item |
+| `value` | nonnegative integer | the attempted generation counter value |
+| `alias` | string | the selected profile alias in a profile-closure diagnostic |
+| `protocol` | string | the required protocol profile identity |
+| `selected` | string or `null` | the profile selected for that alias |
+
+`claim_occurrence` has exactly these members: `node` is a nonempty checked
+node id; `role` is one of `declaration`, `type`, `expression`, `anchor`,
+`claim` or `generated`; and `ordinal` is a nonnegative JSON safe integer.
+Generate limit diagnostics use the existing `setting` member with numeric
+`bound` and `value`; they do not use the legacy decimal-string `actual` member.
 
 The object's members come from one closed vocabulary, each with one
 meaning and one JSON kind, and no other member is written:
