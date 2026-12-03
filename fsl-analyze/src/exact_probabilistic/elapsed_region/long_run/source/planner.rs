@@ -301,6 +301,7 @@ where
         }
     }
 
+    #[implements("FR-196-AC-29", "FR-196-AC-31", "FR-204-AC-45")]
     fn complete_ties_with_laws<E>(
         &mut self,
         ready: usize,
@@ -454,6 +455,7 @@ where
     /// argument outcome and every feasible post. Reads of P belong to the
     /// later actual post, never this law-completion traversal.
     #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
+    #[implements("FR-204-AC-20", "FSpec-FR-725-AC-20")]
     fn complete_tied_law_in(
         &mut self,
         ready: usize,
@@ -532,6 +534,13 @@ where
         Ok(())
     }
 
+    #[implements(
+        "FR-196-AC-25",
+        "FR-196-AC-29",
+        "FR-204-AC-20",
+        "FR-204-AC-45",
+        "FSpec-FR-725-AC-20"
+    )]
     fn queue_tied_law_posts<E>(
         &mut self,
         position: &Position,

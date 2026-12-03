@@ -751,10 +751,12 @@ where
         }
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn enabled<E>(&mut self, at: usize, laws: &[Law<E>]) -> Result<(), Error> {
         self.enabled_with(at, laws, false)
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn enabled_with<E>(
         &mut self,
         at: usize,
@@ -780,6 +782,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn has_complete_draws<E>(&mut self, law: &Law<E>) -> Result<bool, Error> {
         for draw in &law.draws {
             self.work(1)?;
@@ -790,6 +793,7 @@ where
         Ok(true)
     }
 
+    #[implements("FR-196-AC-25", "FR-204-AC-43", "FR-204-AC-45")]
     fn first_complete_due<E>(
         &mut self,
         remaining: &[Schedule],
@@ -1023,6 +1027,14 @@ where
         }
     }
 
+    #[implements(
+        "FR-196-AC-25",
+        "FR-196-AC-28",
+        "FR-204-AC-20",
+        "FR-204-AC-43",
+        "FR-204-AC-45",
+        "FSpec-FR-725-AC-20"
+    )]
     fn emit_fire_laws<E>(
         &mut self,
         at: usize,
@@ -1204,6 +1216,13 @@ where
         }
     }
 
+    #[implements(
+        "FR-196-AC-25",
+        "FR-196-AC-28",
+        "FR-196-AC-30",
+        "FR-204-AC-43",
+        "FSpec-FR-725-AC-16"
+    )]
     fn emit_operation_laws<E>(
         &mut self,
         at: usize,

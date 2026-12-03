@@ -329,6 +329,7 @@ where
 
     /// Resolve current due shares against the caller's immutable original
     /// eligible windows. Borrowed effect metadata stays in its native query.
+    #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     pub(super) fn workload_weights_for<'window, E>(
         &mut self,
         workload: &Workload,
