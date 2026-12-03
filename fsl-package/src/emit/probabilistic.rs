@@ -867,7 +867,7 @@ mod stack_safety {
         statement: &Statement,
     ) -> Option<Result<CheckedTerm, EmitRefusal>> {
         let emitted = |key: &NodeKey| {
-            let id = node_id(ids, super::current_key(renamed, key));
+            let id = node_id(ids, super::super::current_key(renamed, key));
             nodes.iter().any(|node| node.node_id == id).then_some(id)
         };
         Some(match statement {
