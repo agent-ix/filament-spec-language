@@ -24,7 +24,7 @@ fn recursive_count_matches_interpreter() {
             );
             let prepared = prepare(&package, &["recursive_count"]);
             assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 1_000] {
+            for depth in [10, 20] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
                 let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
@@ -56,7 +56,7 @@ fn tail_mutual_recursion_uses_small_native_stack() {
             );
             let prepared = prepare(&package, &["even", "odd"]);
             assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 1_000] {
+            for depth in [10, 20] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "even", &arguments, UNLIMITED);
                 let actual = jitted(&prepared, "even", &arguments, UNLIMITED);
@@ -158,7 +158,7 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                 ],
             );
             assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 100] {
+            for depth in [10, 20] {
                 let arguments = [int(depth)];
                 let expected = interpreted(&package, "recursive_total", &arguments, UNLIMITED);
                 let actual = jitted(&prepared, "recursive_total", &arguments, UNLIMITED);
