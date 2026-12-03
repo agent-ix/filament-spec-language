@@ -813,7 +813,7 @@ pub(super) fn run(
     let mut accepted_ledger = None;
     let fresh = super::ProgressLedger::new();
     {
-        let ledger = ledger.unwrap_or(&fresh);
+        let current = ledger.unwrap_or(&fresh);
         let Some((assertion, positions)) = trace.progress() else {
             return Ok(*super::disposition_report(
                 super::refused("invalid-value", BTreeMap::new()),
@@ -828,14 +828,14 @@ pub(super) fn run(
             clock: context.clause.clock().to_owned(),
             profile: context.clause.profile().identity().to_owned(),
         };
-        match super::admit_progress(ledger, &binding, assertion, &positions, capacity) {
+        match super::admit_progress(current, &binding, assertion, &positions, capacity) {
             Ok(updated) => accepted_ledger = Some(updated),
             Err(disposition) => {
                 let mut report = super::disposition_report(
                     *disposition,
                     super::ClauseRunUsage::from_meter(meter, admitted),
                 );
-                report.ledger = Some(ledger.clone());
+                report.ledger = ledger.cloned();
                 return Ok(*report);
             }
         }
