@@ -4396,6 +4396,7 @@ impl<'wire> ReaderBuilder<'_, 'wire> {
         }
     }
 
+    #[implements("FR-531-AC-77")]
     fn project_inline_literal(
         &mut self,
         parent: &CheckedNodeId,
