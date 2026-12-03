@@ -1220,6 +1220,7 @@ fn declined(cause: &'static str, position: Option<usize>, path: Option<String>) 
 /// The `finite-replay` item at `index` that replays `trace` over the
 /// protocol `protocol` of `package` (FR-636). A trace document with a wire
 /// defect is declined before any step replays (FSpec FR-433-AC-8).
+#[implements("FSpec-FR-520-AC-11")]
 pub(crate) fn finite_replay_item<'a>(
     index: RequestIndex,
     analysis: &crate::analyze::RunInput<'a>,
@@ -1232,6 +1233,8 @@ pub(crate) fn finite_replay_item<'a>(
     let (package, input) = (analysis.package, &analysis.model);
     let invocation = analysis.invocation.clone();
     let input = input.clone();
+    let diagnostics =
+        trace.is_ok() && crate::analyze::diagnostics::requires_grant(&input, &protocol.name, &[]);
     AnalyzeItem::new(
         index,
         Capability::FiniteReplay,
@@ -1323,6 +1326,7 @@ pub(crate) fn finite_replay_item<'a>(
             }
         },
     )
+    .with_diagnostic_grant_requirement(diagnostics)
 }
 
 /// Admitted package facts and replay supply retained by a finite-replay item.

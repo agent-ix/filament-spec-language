@@ -32,6 +32,9 @@ use crate::model_operations::{
     supersedes_identity, supersedes_relationship, PACKAGE_IDENTITY,
 };
 
+#[path = "model_state/field_products.rs"]
+mod field_products;
+
 const POPULATION: &str = "ix://example/config-version/config_history";
 
 fn population_key() -> DeclarationKey {

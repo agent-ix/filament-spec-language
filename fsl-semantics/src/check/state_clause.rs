@@ -1343,6 +1343,13 @@ impl CheckedStateClause {
         !self.presence_only_postcondition
     }
 
+    /// Borrow the original admitted read table for native frame evaluation.
+    /// This projects no clause body and creates no observation map.
+    #[implements("FR-226-AC-13")]
+    pub fn read_observations(&self) -> &BTreeMap<Location, Observation> {
+        self.observations.as_map()
+    }
+
     /// The clause's node identity: its `state_clause` node's key. Two
     /// clauses of equal kind, anchor and body share it (FR-104-AC-6).
     pub fn identity(&self) -> NodeKey {

@@ -127,6 +127,57 @@ type MessageLabels = BTreeMap<MessageOccurrence, MessageOccurrence>;
 type DeliveryLabels = BTreeMap<(MessageOccurrence, u64), u64>;
 type NextOrdinals = BTreeMap<(String, ThreadPath), (u64, u64)>;
 
+/// Original visibility rule shared by message and delivery cycle labels.
+/// A pending interval send retains concrete labels independently of the
+/// checked item's identity-read set.
+#[implements("FR-205-AC-12", "FR-205-AC-15")]
+pub(super) fn identity_is_concrete(identity_read: bool, pending_group: bool) -> bool {
+    identity_read || pending_group
+}
+
+/// The original delivery-label projection. A pending interval send keeps its
+/// concrete labels even when the checked item does not read delivery identity.
+/// Consumers may refine these labels with provenance; this never edits a
+/// concrete message, queue entry or delivery counter.
+#[derive(Clone, Copy)]
+pub(super) struct DeliveryProjection {
+    concrete: bool,
+}
+
+impl DeliveryProjection {
+    #[implements("FR-205-AC-12")]
+    pub(super) fn new(delivery_read: bool, pending_group: bool) -> Self {
+        Self {
+            concrete: identity_is_concrete(delivery_read, pending_group),
+        }
+    }
+
+    #[implements("FR-205-AC-12")]
+    pub(super) fn is_concrete(self) -> bool {
+        self.concrete
+    }
+
+    #[implements("FR-205-AC-12")]
+    pub(super) fn entry(self, concrete: u64, queued_rank: u64) -> u64 {
+        if self.concrete {
+            concrete
+        } else {
+            queued_rank
+        }
+    }
+
+    /// An unread message with no remaining copy has no retained next bound.
+    /// A visible bound, including zero, remains present exactly as supplied.
+    #[implements("FR-205-AC-12")]
+    pub(super) fn next(self, concrete: u64, queued_count: u64) -> Option<u64> {
+        if self.concrete {
+            Some(concrete)
+        } else {
+            (queued_count > 0).then_some(queued_count)
+        }
+    }
+}
+
 struct CanonicalProtocol<M: MemoryModel> {
     state: ProtocolState<M>,
     message_labels: MessageLabels,
@@ -386,6 +437,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-205-AC-12")]
     fn canonical_protocol(
         &self,
         state: &ProtocolState<M>,
@@ -420,8 +472,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for (key, queue) in &instance.queues {
                 let channel = &self.program.channels[key.channel];
                 for entry in queue {
-                    if !message_reads.contains(&channel.name)
-                        && !pending_groups.contains(&(
+                    if !identity_is_concrete(
+                        message_reads.contains(&channel.name),
+                        pending_groups.contains(&(
                             entry.message.node().to_owned(),
                             entry.message.path().clone(),
                         ))
@@ -548,7 +601,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             "a message ordinal names no send channel".to_owned(),
                         )
                     })?;
-                if message_reads.contains(&channel.name) || pending_groups.contains(&group) {
+                if identity_is_concrete(
+                    message_reads.contains(&channel.name),
+                    pending_groups.contains(&group),
+                ) {
                     if concrete != 0 {
                         instance.message_ordinals.insert((node, path), concrete);
                     }
@@ -584,7 +640,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         entry.message.node().to_owned(),
                         entry.message.path().clone(),
                     ));
-                    if delivery_read || pending_group {
+                    let projection = DeliveryProjection::new(delivery_read, pending_group);
+                    if projection.is_concrete() {
                         let origin = entry_origins
                             .remove(&(entry.message.clone(), entry.delivery))
                             .ok_or_else(|| {
@@ -596,7 +653,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         continue;
                     }
                     let next = copies.entry(entry.message.clone()).or_default();
-                    let canonical_delivery = *next;
+                    let canonical_delivery = projection.entry(entry.delivery, *next);
                     delivery_labels.insert(
                         (
                             entry_origins
@@ -650,7 +707,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     })?;
                 let pending_group =
                     pending_groups.contains(&(message.node().to_owned(), message.path().clone()));
-                if delivery_reads.contains(&channel.name) || pending_group {
+                let projection =
+                    DeliveryProjection::new(delivery_reads.contains(&channel.name), pending_group);
+                if projection.is_concrete() {
                     instance.next_deliveries.insert(message, next);
                 } else {
                     let canonical_message = message_labels
@@ -658,7 +717,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .cloned()
                         .unwrap_or_else(|| message.clone());
                     let canonical_next = copies.get(&canonical_message).copied().unwrap_or(0);
-                    if canonical_next > 0 {
+                    if let Some(canonical_next) = projection.next(next, canonical_next) {
                         delivery_labels.insert((message, next), canonical_next);
                     }
                 }

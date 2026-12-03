@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
     analyze, below_three, bounded, clause, counter_request, counter_request_with, decoded_state,
-    label, litmus_request, request_members, Workspace,
+    label, litmus_request, request_members, zero_diagnostic_grant, Workspace,
 };
 
 /// FR-621-AC-4: every category and record result is a registered kind.
@@ -237,7 +237,8 @@ fn release_acquire_races_and_selections() {
     let run = analyze(&litmus_request(
         &ws,
         &body,
-        json!({"subject": subject, "items": [{"claim": "NoBothZero"},
+        json!({"subject": subject, "diagnostics": {"load_buffering": zero_diagnostic_grant()},
+            "items": [{"claim": "NoBothZero"},
             {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}]}),
     ));
     assert!(matches!(label(&run.item(0)), "proved" | "refuted"));

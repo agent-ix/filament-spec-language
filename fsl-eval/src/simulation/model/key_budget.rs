@@ -16,7 +16,9 @@ pub(super) use copy::{
 
 /// Cumulative caller admission shared by raw model-state keys in an operation.
 ///
-/// Storage uses [`IntegerDecimalBudget`]'s full requested capacities. Work is
+/// By default storage uses [`IntegerDecimalBudget`]'s full requested capacities.
+/// Diagnostic owners override the two key-storage hooks to distinguish actual
+/// initialized logical lengths from physical allocation permission. Work is
 /// admitted at the stages below. Denial causes stay with the caller. No reservation is
 /// refunded. Integer admission is representation policy, not probability range
 /// or the certificate's rational-value bit bound.
@@ -27,6 +29,42 @@ pub(super) use copy::{
 /// the kernel's documented work schedule. This scope does not budget model
 /// interpretation or the separate transition-identity encoder.
 pub trait ModelKeyBudget: IntegerDecimalBudget {
+    /// Permit the original native allocation request. The default retains the
+    /// caller's existing capacity policy and cancellation/denial behavior.
+    /// A diagnostic owner supplies physical permission without billing capacity
+    /// as initialized retained data.
+    ///
+    /// # Errors
+    /// The existing caller denial; its original cause remains with that owner.
+    #[implements("FR-226-AC-13")]
+    fn permit_key_allocation(&mut self, requested: usize) -> Result<(), ReservationDenied> {
+        self.reserve(requested)
+    }
+
+    /// Admit actual newly owned key bytes/slots before initialization. Existing
+    /// capacity-policy callers need no additional debit or cancellation poll.
+    /// Diagnostic owners charge these actual logical lengths to their SAME
+    /// original retained-byte grant, including use of existing spare capacity.
+    ///
+    /// # Errors
+    /// The original diagnostic owner retains its first exact denial cause.
+    #[implements("FR-226-AC-13")]
+    fn initialize_key_storage(
+        &mut self,
+        _initialized_bytes: usize,
+    ) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+
+    /// Preserve a detected native key failure before a later cancellation is
+    /// observed. Ordinary callers retain their original error/poll order.
+    /// Diagnostic owners move the first original into their existing stop slot
+    /// and return only the existing generic unwind marker.
+    #[implements("FR-226-AC-13")]
+    fn preserve_key_failure(&mut self, original: ModelKeyError) -> ModelKeyError {
+        original
+    }
+
     /// Admit the borrowed integer representation before inspecting/rendering it.
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied>;
 }
@@ -73,6 +111,15 @@ pub enum ModelKeyError {
     /// The value has no model identity encoding.
     #[error("no model key encoding: {0}")]
     Unsupported(&'static str),
+    /// Original native origin-copy conditions, preserving their typed data.
+    #[error(transparent)]
+    Origins(#[from] fsl_semantics::model::object_environment::ReferenceOriginProjectionError),
+    /// Original native transition validation, including the exact text site.
+    #[error(transparent)]
+    Transition(#[from] filament_semantic_value::model_transition::InvalidModelTransition),
+    /// Original transition identity encoding refusal, without relabelling it.
+    #[error(transparent)]
+    TransitionIdentity(#[from] filament_semantic_value::semantic_node::IdentityRefusal),
     /// A construction size cannot be represented by this platform.
     #[error("model key size overflow")]
     SizeOverflow,

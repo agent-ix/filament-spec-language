@@ -11,12 +11,13 @@
 use std::collections::BTreeMap;
 
 use filament_eval::{
-    CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome,
+    CallAdmissionFailure, CallAdmissionLocus, CallFailure, Evaluation, FamilyOutcome, SessionLimits,
 };
 use filament_exact::{Charge, ChargePoint, Meter, NodeKey, Outcome, Value};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::diagnostic::DiagnosticFrameError;
 use fsl_package::{
     BareClauseTerm, BarePackage, BareSelectionFailure, BareSlot, BareWorld, CheckedNodeId,
     ClauseBinder, ProtocolSlotDescriptor, SourceOperationClause,
@@ -25,8 +26,10 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::implements;
 
 use super::evaluate::reader_source::ReaderNode;
-use super::evaluate::{Machine, World};
-use super::protocol_slot::{resolve, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply};
+use super::evaluate::{DiagnosticRun, Machine, ReferenceOrigins, UnavailableRead, World};
+use super::protocol_slot::{
+    resolve, BinderCharges, ProtocolSlot, ProtocolSlotEvaluation, ProtocolSupply,
+};
 use super::slot_supply::{admit_slot_supply, AdmittedSupply, SlotHost, SourceView};
 use super::{
     unsupported_projection, ApplicationObservation, ApplicationObservationOptions,
@@ -769,6 +772,52 @@ pub(crate) fn evaluate_generated_package_protocol_slot(
     )
 }
 
+/// Retain the admitted generated slot's raw result and charge routing before
+/// ordinary or diagnostic adapters discard native data. The caller supplies
+/// its actual meter and explicit evaluation-session policy.
+#[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+pub(crate) fn evaluate_generated_package_protocol_slot_native_frame(
+    package: &BarePackage<'_>,
+    descriptor: &ProtocolSlot,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+    session: SessionLimits,
+) -> Result<ProtocolRun, CallFailure> {
+    let descriptor = ProtocolSlotDescriptor::new(
+        descriptor.node.clone(),
+        descriptor.member.clone(),
+        descriptor.index,
+    );
+    let selected = package
+        .select_protocol_slot(&descriptor)
+        .map_err(|failure| refusal(package, failure))?;
+    evaluate_selected_protocol_slot_with_mode::<true>(
+        package,
+        &selected,
+        supply,
+        meter,
+        Some(session),
+        super::slot_supply::admit_generated_slot_supply,
+    )
+}
+
+/// The same admitted generated-slot route, retaining its native result data.
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
+pub(crate) fn evaluate_generated_package_protocol_slot_diagnostic(
+    package: &BarePackage<'_>,
+    descriptor: &ProtocolSlot,
+    supply: &ProtocolSupply<'_>,
+    session: SessionLimits,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, CallFailure> {
+    owner.with_invocation_meter(|meter| {
+        let (result, _) = evaluate_generated_package_protocol_slot_native_frame(
+            package, descriptor, supply, meter, session,
+        )?;
+        Ok(super::diagnostic::evaluation(result, meter))
+    })
+}
+
 /// Evaluate an admitted refinement row using the selected model system's
 /// type environment and the package's enum metadata.
 #[implements("FR-940-AC-39")]
@@ -797,6 +846,7 @@ pub fn evaluate_bare_refinement_row_with_types(
 }
 
 #[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5")]
+#[implements("FR-533-AC-1")]
 fn evaluate_selected_protocol_slot_with(
     package: &BarePackage<'_>,
     slot: &BareSlot,
@@ -809,10 +859,738 @@ fn evaluate_selected_protocol_slot_with(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
+    let (result, charges) = evaluate_selected_protocol_slot_with_mode::<false>(
+        package, slot, supply, meter, None, admit,
+    )?;
+    Ok(match result {
+        Ok((evaluation, _, _)) => ProtocolSlotEvaluation::Evaluated(evaluation, charges),
+        Err((binder, cause, location, _)) => ProtocolSlotEvaluation::Unavailable {
+            binder,
+            cause,
+            location,
+            charges,
+        },
+    })
+}
+
+type ProtocolRun = (Result<DiagnosticRun, UnavailableRead>, BinderCharges);
+
+/// Move the request's global native roots into this prepared reader's local
+/// binder positions. Only admitted structural keys establish correspondence.
+/// ReferenceOrigins (including unavailable subtrees) and unavailable-slot
+/// catalog markers are moved unchanged; neither is inspected as a value.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn reindex_package_protocol_frame(
+    slot: &BareSlot,
+    projection: &fsl_package::ReaderProtocolProjection,
+    mut input: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>, DiagnosticFrameError> {
+    use fsl_foundation::diagnostic::ProtocolFrame;
+
+    let fail = |invariant| DiagnosticFrameError::Fault(InternalFault::new("FR-533", invariant));
+    let Some(root) = projection.node_key(projection.root()) else {
+        return Err(fail("native-frame-projection-has-admitted-root"));
+    };
+    if !native_frame_keys_equal(root, slot.root(), owner)? {
+        return Err(fail("native-frame-projection-is-selected-slot"));
+    }
+    let mut output = ProtocolFrame {
+        frame: Vec::new(),
+        reference_origins: Vec::new(),
+        unavailable: BTreeMap::new(),
+        binder_slots: BTreeMap::new(),
+    };
+    native_frame_reserve(&mut output.frame, projection.frame_slots(), owner)?;
+    output.frame.resize_with(projection.frame_slots(), || None);
+    native_frame_reserve(
+        &mut output.reference_origins,
+        projection.frame_slots(),
+        owner,
+    )?;
+    output
+        .reference_origins
+        .resize_with(projection.frame_slots(), ReferenceOrigins::default);
+    for source in slot.sources() {
+        // The prepared reader's local table has at most frame_slots entries.
+        // Prepay every possible tree comparison against this borrowed key;
+        // native comparison's indexed fallback is bounded by its own tokens.
+        let comparison = native_frame_key_work(source.binder(), owner)?;
+        native_frame_work(
+            owner,
+            comparison
+                .checked_mul(projection.frame_slots().max(1))
+                .ok_or(DiagnosticFrameError::SizeOverflow)?,
+        )?;
+        let Some(local) = projection.local_slot(source.binder()) else {
+            return Err(fail("native-frame-selected-binder-has-local-slot"));
+        };
+        if local != source.index() || local >= output.frame.len() {
+            return Err(fail("bare-slot-binder-is-the-selected-frame-slot"));
+        }
+        let mut selected = None;
+        for (global, binder) in &input.binder_slots {
+            native_frame_work(owner, 1)?;
+            if native_frame_keys_equal(source.binder(), binder, owner)?
+                && selected.replace(*global).is_some()
+            {
+                return Err(fail("native-frame-global-binder-is-unique"));
+            }
+        }
+        let Some(global) = selected else {
+            return Err(fail("native-frame-selected-binder-is-admitted"));
+        };
+        // Validate indices before moving any root; no numeric correspondence
+        // between the global Program and selected SourceView is assumed.
+        // Numeric tree operations inspect at most every remaining entry.
+        // Pay their bounded comparisons before lookup/removal/insertion.
+        let map_work = input
+            .binder_slots
+            .len()
+            .checked_mul(2)
+            .and_then(|n| n.checked_add(output.binder_slots.len()))
+            .and_then(|n| n.checked_add(input.unavailable.len().checked_mul(2)?))
+            .and_then(|n| n.checked_add(output.unavailable.len()))
+            .ok_or(DiagnosticFrameError::SizeOverflow)?;
+        native_frame_work(owner, map_work)?;
+        let Some(value) = input.frame.get_mut(global) else {
+            return Err(fail("native-frame-global-value-slot-exists"));
+        };
+        let Some(origins) = input.reference_origins.get_mut(global) else {
+            return Err(fail("native-frame-global-origin-slot-exists"));
+        };
+        // The original key handle and marker handle are transferred. Only the
+        // new tree entries are new storage; their payload is not cloned.
+        owner.retain(256).map_err(DiagnosticFrameError::Budget)?;
+        if input.unavailable.contains_key(&global) {
+            owner.retain(256).map_err(DiagnosticFrameError::Budget)?;
+        }
+        let Some((_, binder)) = input.binder_slots.remove_entry(&global) else {
+            return Err(fail("native-frame-selected-binder-remains-owned"));
+        };
+        output.frame[local] = value.take();
+        output.reference_origins[local] = std::mem::take(origins);
+        output.binder_slots.insert(local, binder);
+        if let Some((_, marker)) = input.unavailable.remove_entry(&global) {
+            output.unavailable.insert(local, marker);
+        }
+    }
+    Ok(output)
+}
+
+#[implements("FR-226-AC-13")]
+fn native_frame_reserve<T>(
+    values: &mut Vec<T>,
+    additional: usize,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<(), DiagnosticFrameError> {
+    native_frame_work(owner, additional)?;
+    let bytes = additional
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or(DiagnosticFrameError::SizeOverflow)?;
+    let requested = values
+        .len()
+        .checked_add(additional)
+        .and_then(|n| n.checked_mul(std::mem::size_of::<T>()))
+        .ok_or(DiagnosticFrameError::SizeOverflow)?;
+    owner
+        .retain(u64::try_from(bytes).map_err(|_| DiagnosticFrameError::SizeOverflow)?)
+        .map_err(DiagnosticFrameError::Budget)?;
+    values
+        .try_reserve_exact(additional)
+        .map_err(|_| DiagnosticFrameError::Allocation { requested })
+}
+
+#[implements("FR-226-AC-13")]
+fn native_frame_work(
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    amount: usize,
+) -> Result<(), DiagnosticFrameError> {
+    let amount = u64::try_from(amount).map_err(|_| DiagnosticFrameError::SizeOverflow)?;
+    owner
+        .charge(Charge::new(ChargePoint::GraphEdge).work(filament_exact::Integer::from(amount)))
+        .map_err(DiagnosticFrameError::Budget)
+}
+
+#[implements("FR-226-AC-13")]
+pub(crate) fn native_frame_keys_equal(
+    left: &NodeKey,
+    right: &NodeKey,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<bool, DiagnosticFrameError> {
+    admit_native_frame_key_comparison(left, right, owner)?;
+    Ok(left == right)
+}
+
+/// The SAME original comparison admission without executing an extra Eq.
+/// The original owner can admit every possible tree comparison before get.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(super) fn admit_native_frame_key_comparison(
+    left: &NodeKey,
+    right: &NodeKey,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<(), DiagnosticFrameError> {
+    let work = native_frame_key_work(left, owner)?
+        .checked_add(native_frame_key_work(right, owner)?)
+        .ok_or(DiagnosticFrameError::SizeOverflow)?;
+    native_frame_work(owner, work)
+}
+
+#[implements("FR-226-AC-13")]
+pub(crate) fn native_frame_key_work(
+    key: &NodeKey,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<usize, DiagnosticFrameError> {
+    let mut sink = NativeFrameKeyWork {
+        owner,
+        structure: 0,
+        text: 0,
+    };
+    fsl_foundation::node_wire::project_node_key(key, &mut sink)?;
+    sink.structure
+        .checked_mul(
+            sink.structure
+                .checked_add(sink.text)
+                .ok_or(DiagnosticFrameError::SizeOverflow)?,
+        )
+        .ok_or(DiagnosticFrameError::SizeOverflow)
+}
+
+struct NativeFrameKeyWork<'a> {
+    owner: &'a fsl_foundation::budget::DiagnosticBudget,
+    structure: usize,
+    text: usize,
+}
+
+impl fsl_foundation::node_wire::NodeIdentitySink for NativeFrameKeyWork<'_> {
+    type Error = DiagnosticFrameError;
+    #[implements("FR-226-AC-13")]
+    fn visit(&mut self) -> Result<(), Self::Error> {
+        native_frame_work(self.owner, 1)?;
+        self.structure = self
+            .structure
+            .checked_add(2)
+            .ok_or(Self::Error::SizeOverflow)?;
+        Ok(())
+    }
+    fn begin_object(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn name(&mut self, _: &'static str) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn ordinal(&mut self, _: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
+        self.text = self
+            .text
+            .checked_add(text.len())
+            .ok_or(Self::Error::SizeOverflow)?;
+        Ok(())
+    }
+    fn begin_array(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn end_array(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    fn end_object(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
+    #[implements("FR-226-AC-13")]
+    fn push_path<'a>(
+        &mut self,
+        stack: &mut Vec<filament_exact::NodePathIter<'a>>,
+        path: filament_exact::NodePathIter<'a>,
+    ) -> Result<(), Self::Error> {
+        native_frame_reserve(stack, 1, self.owner)?;
+        stack.push(path);
+        Ok(())
+    }
+}
+/// Run only already prepared native reader data. The caller owns the selected
+/// projection, original world, admitted observation and Clock declaration table
+/// for this same BarePackage. No descriptor, world or Clock table is rebuilt.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn run_prepared_package_protocol_frame(
+    world: &BareWorld,
+    projection: &fsl_package::ReaderProtocolProjection,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    declarations: fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    admission: (
+        &fsl_foundation::budget::DiagnosticBudget,
+        Option<(
+            &super::diagnostic::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        )>,
+    ),
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    let (meter, session, identity) = invocation;
+    let (owner, points) = admission;
+    let (points, copies) = match points {
+        Some((points, budget)) => (
+            Some(points),
+            Some(super::diagnostic::CopyAdmission::new(budget)),
+        ),
+        None => (None, None),
+    };
+
+    let stopped = std::cell::RefCell::new(None);
+    let mut allocation = super::diagnostic::Allocation {
+        owner,
+        stopped: &stopped,
+    };
+    let denied = || super::diagnostic::allocation_stop(&stopped);
+    let work = |units| super::diagnostic::work(owner, units);
+    let storage = |bytes| super::diagnostic::storage(owner, bytes);
+    let fsl_foundation::diagnostic::ProtocolFrame {
+        frame,
+        reference_origins,
+        unavailable,
+        binder_slots,
+    } = frame;
+    let no_reads = BTreeMap::new();
+    let caller_capture = meter.take_charge_accounting().is_some();
+    let machine = Machine::with_world(
+        World::Bytes(world),
+        environment,
+        None,
+        Some(&no_reads),
+        meter,
+        &[],
+    )
+    .with_clock_declarations(declarations)
+    .with_reference_origins(reference_origins)
+    .with_session_limits(session)
+    .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity);
+    let machine = match points {
+        Some(points) => machine.with_diagnostic_points(points),
+        None => machine,
+    };
+    let machine = match copies.as_ref() {
+        Some(copies) => machine.with_diagnostic_copies(copies),
+        None => machine,
+    };
+    let run = machine.run_protocol_frame_diagnostic(
+        ReaderNode::root(projection),
+        frame,
+        unavailable,
+        binder_slots,
+    );
+    if !caller_capture {
+        meter.disable_charge_accounting();
+    }
+    run
+}
+/// Run an original paid state-clause projection over the original borrowed
+/// observation and moved native frame. Its prepared pre-read index is borrowed;
+/// no cold world, projection, read map or declaration table is reconstructed.
+pub(crate) fn evaluate_prepared_package_state_clause_frame_diagnostic<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    world: &BareWorld,
+    declarations: &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    projected: &super::evaluate::reader_source::ProjectedClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    evaluate_prepared_package_state_clause_frame_diagnostic_using(
+        world,
+        declarations,
+        projected,
+        observations,
+        frame,
+        invocation,
+        (owner, None),
+    )
+}
+
+/// Same original state clause with mandatory prepared native points.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_prepared_package_state_clause_frame_with_points_diagnostic<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    world: &BareWorld,
+    declarations: &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    projected: &super::evaluate::reader_source::ProjectedClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    admission: (
+        &fsl_foundation::budget::DiagnosticBudget,
+        &super::diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ),
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
+{
+    let (owner, points, copy_budget) = admission;
+    points.clear_invocation();
+    if !points.authenticates_package(world) {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "diagnostic-points",
+            "package-points-belong-to-the-original-entry-world",
+        )));
+    }
+    points.covers_package(projected.clause.projection(), owner)?;
+    points.before_invocation(owner)?;
+    let result = evaluate_prepared_package_state_clause_frame_diagnostic_using(
+        world,
+        declarations,
+        projected,
+        observations,
+        frame,
+        invocation,
+        (owner, Some((points, copy_budget))),
+    )
+    .map_err(DiagnosticFrameError::Fault);
+    if matches!(
+        &result,
+        Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
+    ) {
+        points.clear_invocation();
+    }
+    result
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn evaluate_prepared_package_state_clause_frame_diagnostic_using<
+    O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
+>(
+    world: &BareWorld,
+    declarations: &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    projected: &super::evaluate::reader_source::ProjectedClause,
+    observations: &fsl_semantics::model::observation::AdmittedObservations<O>,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    invocation: (
+        &mut Meter,
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    admission: (
+        &fsl_foundation::budget::DiagnosticBudget,
+        Option<(
+            &super::diagnostic::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        )>,
+    ),
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, InternalFault> {
+    let (owner, points) = admission;
+    let (points, copies) = match points {
+        Some((points, budget)) => (
+            Some(points),
+            Some(super::diagnostic::CopyAdmission::new(budget)),
+        ),
+        None => (None, None),
+    };
+
+    use fsl_semantics::model::clause_observation::Observation;
+    let (meter, session, identity) = invocation;
+    let clause = &projected.clause;
+    let current = match clause.observation() {
+        Observation::Current => observations.current.as_ref(),
+        Observation::Pre => observations.pre.as_ref(),
+        Observation::Post => observations.post.as_ref(),
+    }
+    .ok_or_else(|| {
+        InternalFault::new("S6a", "clause-observations-missing-the-clause-observation")
+    })?;
+    let pre = observations
+        .pre
+        .as_ref()
+        .map(|original| &original.borrow().environment);
+    let slots = clause
+        .projection()
+        .frame_slots()
+        .max(clause.parameters().len());
+    if frame.frame.len() != slots || frame.reference_origins.len() != slots {
+        return Err(InternalFault::new(
+            "FR-940",
+            "native-state-frame-has-its-prepared-local-slots",
+        ));
+    }
+    // The same native declaration table has exactly three immutable Arc roots.
+    if let Err(original) = owner.retain(24) {
+        return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
+            cause: original.into(),
+            location: None,
+            locus: None,
+        });
+    }
+    let declarations = declarations.clone();
+    let fsl_foundation::diagnostic::ProtocolFrame {
+        frame,
+        reference_origins,
+        unavailable,
+        binder_slots,
+    } = frame;
+    let no_reads = BTreeMap::new();
+    let stopped = std::cell::RefCell::new(None);
+    let mut allocation = super::diagnostic::Allocation {
+        owner,
+        stopped: &stopped,
+    };
+    let denied = || super::diagnostic::allocation_stop(&stopped);
+    let work = |units| super::diagnostic::work(owner, units);
+    let storage = |bytes| super::diagnostic::storage(owner, bytes);
+    let caller_capture = meter.take_charge_accounting().is_some();
+    let machine = Machine::with_world(
+        World::Bytes(world),
+        &current.borrow().environment,
+        pre,
+        Some(&no_reads),
+        meter,
+        &[],
+    )
+    .with_clock_declarations(declarations)
+    .with_prepared_pre_reads(clause.projection());
+    let run = match machine {
+        Ok(machine) => {
+            let machine = machine
+                .with_reference_origins(reference_origins)
+                .with_session_limits(session)
+                .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity);
+            let machine = match points {
+                Some(points) => machine.with_diagnostic_points(points),
+                None => machine,
+            };
+            let machine = match copies.as_ref() {
+                Some(copies) => machine.with_diagnostic_copies(copies),
+                None => machine,
+            };
+            machine.run_protocol_frame_diagnostic(
+                ReaderNode::root(clause.projection()),
+                frame,
+                unavailable,
+                binder_slots,
+            )
+        }
+        Err(original) => Err(original),
+    };
+    if !caller_capture {
+        meter.disable_charge_accounting();
+    }
+    run
+}
+
+/// Evaluate trusted native roots against this package's actually prepared
+/// selected slot, world and Clock declarations. External FR-390 supplied-value
+/// admission remains a separate entry point. Values and origins are moved.
+///
+/// # Errors
+/// Returns the original diagnostic allowance denial, exact native storage
+/// refusal or invariant fault. No native preparation failure becomes false.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the native port borrows distinct admitted slot, world, clock and observation authorities"
+)]
+pub(crate) fn evaluate_generated_package_protocol_frame_diagnostic(
+    package: &BarePackage<'_>,
+    slot: &BareSlot,
+    projection: &fsl_package::ReaderProtocolProjection,
+    world: &BareWorld,
+    declarations: &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    observation: &fsl_package::AdmittedProtocolObservation<'_>,
+    session: SessionLimits,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
+{
+    // Each owner check borrows the original identity through one temporary
+    // shallow Arc handle. The admitted observation already validated its own
+    // exact model selection against this same BarePackage owner.
+    owner.retain(8).map_err(DiagnosticFrameError::Budget)?;
+    if !world.belongs_to(package) {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "FR-533",
+            "native-frame-world-is-owned-by-admitted-package",
+        )));
+    }
+    owner.retain(8).map_err(DiagnosticFrameError::Budget)?;
+    if !observation.is_for_bare_package(package) {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "FR-533",
+            "native-frame-observation-is-owned-by-admitted-package",
+        )));
+    }
+    evaluate_owned_package_protocol_frame_diagnostic(
+        (world, declarations),
+        (slot, projection),
+        frame,
+        observation.environment(),
+        (session, identity),
+        owner,
+    )
+}
+
+/// The model owner has authenticated the exact retained observation before
+/// lending its environment here. This shares the public entry's reindexing,
+/// native Machine and finalizer without admitting another observation.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_owned_package_protocol_frame_diagnostic(
+    prepared: (
+        &BareWorld,
+        &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    ),
+    selected: (&BareSlot, &fsl_package::ReaderProtocolProjection),
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    invocation: (
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
+{
+    evaluate_owned_package_protocol_frame_diagnostic_using(
+        prepared,
+        selected,
+        frame,
+        environment,
+        invocation,
+        (owner, None),
+    )
+}
+
+/// Same original owning frame with mandatory, authenticated prepared points.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+pub(crate) fn evaluate_owned_package_protocol_frame_with_points_diagnostic(
+    prepared: (
+        &BareWorld,
+        &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    ),
+    selected: (&BareSlot, &fsl_package::ReaderProtocolProjection),
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    invocation: (
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    owner: &fsl_foundation::budget::DiagnosticBudget,
+    points: (
+        &super::diagnostic::PreparedDiagnosticPoints<'_>,
+        &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+    ),
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
+{
+    let (points, copy_budget) = points;
+    points.clear_invocation();
+    if !points.authenticates_package(prepared.0) {
+        return Err(DiagnosticFrameError::Fault(InternalFault::new(
+            "diagnostic-points",
+            "package-points-belong-to-the-original-entry-world",
+        )));
+    }
+    points.covers_package(selected.1, owner)?;
+    points.before_invocation(owner)?;
+    let result = evaluate_owned_package_protocol_frame_diagnostic_using(
+        prepared,
+        selected,
+        frame,
+        environment,
+        invocation,
+        (owner, Some((points, copy_budget))),
+    );
+    if matches!(
+        &result,
+        Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Completed { .. })
+    ) {
+        points.clear_invocation();
+    }
+    result
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn evaluate_owned_package_protocol_frame_diagnostic_using(
+    prepared: (
+        &BareWorld,
+        &fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
+    ),
+    selected: (&BareSlot, &fsl_package::ReaderProtocolProjection),
+    frame: fsl_foundation::diagnostic::ProtocolFrame<ReferenceOrigins>,
+    environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+    invocation: (
+        SessionLimits,
+        filament_semantic_value::identity_limits::IdentityLimits,
+    ),
+    admission: (
+        &fsl_foundation::budget::DiagnosticBudget,
+        Option<(
+            &super::diagnostic::PreparedDiagnosticPoints<'_>,
+            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
+        )>,
+    ),
+) -> Result<fsl_foundation::diagnostic::DiagnosticEvaluation<ReferenceOrigins>, DiagnosticFrameError>
+{
+    let (owner, points) = admission;
+    let (world, declarations) = prepared;
+    let (slot, projection) = selected;
+    let (session, identity) = invocation;
+    let frame = reindex_package_protocol_frame(slot, projection, frame, owner)?;
+    // The table is original prepared authority: its Clone shares exactly the
+    // three immutable Arc roots, without rebuilding declarations or origins.
+    owner.retain(24).map_err(DiagnosticFrameError::Budget)?;
+    let declarations = declarations.clone();
+    owner.with_invocation_meter(|meter| {
+        let result = run_prepared_package_protocol_frame(
+            world,
+            projection,
+            frame,
+            environment,
+            declarations,
+            (meter, session, identity),
+            (owner, points),
+        )
+        .map_err(DiagnosticFrameError::Fault)?;
+        Ok(result)
+    })
+}
+
+#[implements("FR-533-AC-1", "FR-226-AC-16")]
+fn evaluate_selected_protocol_slot_with_mode<const PRESERVE: bool>(
+    package: &BarePackage<'_>,
+    slot: &BareSlot,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+    session: Option<SessionLimits>,
+    admit: impl FnOnce(
+        &dyn SlotHost,
+        &[SourceView<'_>],
+        usize,
+        &ProtocolSupply<'_>,
+    ) -> Result<AdmittedSupply, CallFailure>,
+) -> Result<ProtocolRun, CallFailure> {
     let projection = package
         .project_protocol_slot(slot)
         .map_err(|failure| refusal(package, failure))?;
-    evaluate_protocol_projection_with(package, slot.sources(), &projection, supply, meter, admit)
+    evaluate_protocol_projection_with_mode::<PRESERVE>(
+        package,
+        slot.sources(),
+        &projection,
+        supply,
+        meter,
+        session,
+        admit,
+    )
 }
 
 /// Evaluate a checker-selected premise through the same machine and generated
@@ -851,6 +1629,35 @@ fn evaluate_protocol_projection_with(
         &ProtocolSupply<'_>,
     ) -> Result<AdmittedSupply, CallFailure>,
 ) -> Result<ProtocolSlotEvaluation, CallFailure> {
+    let (result, charges) = evaluate_protocol_projection_with_mode::<false>(
+        package, binders, projection, supply, meter, None, admit,
+    )?;
+    Ok(match result {
+        Ok((evaluation, _, _)) => ProtocolSlotEvaluation::Evaluated(evaluation, charges),
+        Err((binder, cause, location, _)) => ProtocolSlotEvaluation::Unavailable {
+            binder,
+            cause,
+            location,
+            charges,
+        },
+    })
+}
+
+#[implements("FR-1048-AC-3", "FR-1048-AC-4", "FR-1048-AC-5", "FR-533-AC-1")]
+fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
+    package: &BarePackage<'_>,
+    binders: &[fsl_package::BareSource],
+    projection: &fsl_package::ReaderProtocolProjection,
+    supply: &ProtocolSupply<'_>,
+    meter: &mut Meter,
+    session: Option<SessionLimits>,
+    admit: impl FnOnce(
+        &dyn SlotHost,
+        &[SourceView<'_>],
+        usize,
+        &ProtocolSupply<'_>,
+    ) -> Result<AdmittedSupply, CallFailure>,
+) -> Result<ProtocolRun, CallFailure> {
     let world = package
         .world()
         .map_err(|failure| refusal(package, failure))?;
@@ -896,7 +1703,7 @@ fn evaluate_protocol_projection_with(
     let caller_capture = meter.take_charge_accounting().is_some();
     meter.enable_charge_accounting();
     frame.resize(projection.frame_slots().max(frame.len()), None);
-    let run = Machine::with_world(
+    let machine = Machine::with_world(
         World::Bytes(&world),
         objects,
         None,
@@ -905,27 +1712,23 @@ fn evaluate_protocol_projection_with(
         &[],
     )
     .with_clock_declarations(clock_declarations(package)?)
-    .with_reference_origins(reference_origins)
-    .run_protocol_frame(
-        ReaderNode::root(projection),
-        frame,
-        unavailable,
-        binder_slots,
-    )
-    .map_err(CallFailure::Fault);
+    .with_reference_origins(reference_origins);
+    let machine = match session {
+        Some(session) => machine.with_session_limits(session),
+        None => machine,
+    };
+    let run = machine
+        .run_protocol_frame_preserving::<PRESERVE>(
+            ReaderNode::root(projection),
+            frame,
+            unavailable,
+            binder_slots,
+        )
+        .map_err(CallFailure::Fault);
     if !caller_capture {
         meter.disable_charge_accounting();
     }
-    let (result, charges) = run?;
-    Ok(match result {
-        Ok(evaluation) => ProtocolSlotEvaluation::Evaluated(evaluation, charges),
-        Err((binder, cause, location)) => ProtocolSlotEvaluation::Unavailable {
-            binder,
-            cause,
-            location,
-            charges,
-        },
-    })
+    run
 }
 
 /// A capability of the source route the bytes do not carry (FR-531
@@ -1452,6 +2255,15 @@ impl ProjectedReward {
 }
 
 impl super::clause_set::ClauseHost for BarePackage<'_> {
+    type Evaluation = ClauseEvaluation;
+    fn verdict(&self, evaluation: &Self::Evaluation) -> super::clause_set::Verdict {
+        super::clause_set::verdict(evaluation)
+    }
+
+    fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
+        super::clause_set::allocation_failed(evaluation)
+    }
+
     fn clause_observation(
         &self,
         name: &QualifiedName,
@@ -2515,8 +3327,15 @@ mod tests {
     /// Public FR-390 supply admission remains strict. The internal engine
     /// can forward its typed owner value, but absent P never authorizes ref.
     #[trace("FR-390-AC-23", "FR-230-AC-71", "TC-3084")]
+    #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
     #[test]
     fn generated_owner_without_population_keeps_public_admission_strict_and_clock_closed() {
+        for clock_field in [false, true] {
+            generated_owner_admission_and_native_frame(clock_field);
+        }
+    }
+
+    fn generated_owner_admission_and_native_frame(clock_field: bool) {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         use super::super::protocol_slot::{ProtocolSuppliedValue, SuppliedValue};
         use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -2534,7 +3353,9 @@ mod tests {
         clock["multiplicity"] =
             serde_json::json!({"lower":1,"upper":1,"ordered":false,"unique":false});
         clock["origin"]["generated"]["generatorIdentity"] = clock["identity"].clone();
-        fields.push(clock);
+        if clock_field {
+            fields.push(clock);
+        }
         let document = serde_json::to_vec(&document).expect("JSON");
         let models = fsl_model_intake::package_input([document.as_slice()]).expect("Model");
         let source = "language \"ix:native\" edition \"1-draft\";\n\
@@ -2544,13 +3365,22 @@ mod tests {
             profile p = \"filament.protocol.finite-global/v1\";\n\
             model M = \"example/config-version\";\n\
             dimension Time; unit ms : Time = rational(1, 1); time M dense unit ms;\n\
+            function echo using v(item: Reference<M::ConfigVersion>): Reference<M::ConfigVersion> pure { item }\n\
             protocol Owners using p over (c: M::ConfigVersion) on each (opened: Boolean) when (opened) {\n\
-              capture plain: Reference<M::ConfigVersion> = c;\n\
+              capture plain: Reference<M::ConfigVersion> = echo(c);\n\
               capture place: Reference<Clock> = ref(c.x);\n\
               role Observer on M::ConfigVersion;\n\
               run sequence Main { check Ready using v { true }; }\n\
               finish End as (outcome: Boolean) { true };\n\
             }";
+        let source = if clock_field {
+            source.to_owned()
+        } else {
+            source.replace(
+                "capture place: Reference<Clock> = ref(c.x);",
+                "capture place: Integer = 1;",
+            )
+        };
         let parsed = fsl_cst::parse(
             &qsl3309_parser_context,
             fsl_foundation::SourceIdentity::new("test", "generated-origins"),
@@ -2631,11 +3461,18 @@ mod tests {
                 &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
             )
             .expect("rows");
+        let equality = read
+            .emission()
+            .equality_witness(
+                read.admitted(),
+                &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+            )
+            .expect("the actual emitted source-unit equality witness");
         let bare = BarePackage::new(read.admitted())
             .with_supply(
                 fsl_package::BareSupply {
                     identities: &rows,
-                    equality: None,
+                    equality: Some(&equality),
                 },
                 &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
             )
@@ -2678,37 +3515,399 @@ mod tests {
             panic!("ordinary reference returns unchanged");
         };
         assert_eq!(actual, owner);
-        let ProtocolSlotEvaluation::Evaluated(evaluation, _) =
-            evaluate_generated_package_protocol_slot(
+        let clock_refusal = if clock_field {
+            let ProtocolSlotEvaluation::Evaluated(evaluation, _) =
+                evaluate_generated_package_protocol_slot(
+                    &bare,
+                    &slot(1),
+                    &supply,
+                    &mut Meter::new(UNLIMITED),
+                )
+                .expect("typed Clock boundary")
+            else {
+                panic!("available");
+            };
+            let FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) =
+                evaluation.outcome
+            else {
+                panic!("missing P must refuse Clock consumption");
+            };
+            assert_eq!(
+                cause.catalog_code(),
+                filament_semantic_value::catalog::CatalogCode::new(
+                    "unknown_required_feature",
+                    "unsupported-feature"
+                )
+            );
+            assert_eq!(
+                cause
+                    .catalog_fields()
+                    .expect("fields")
+                    .get("reason")
+                    .map(String::as_str),
+                Some("clock-owner-population-authority")
+            );
+
+            Some(cause)
+        } else {
+            None
+        };
+
+        use fsl_foundation::budget::DiagnosticStop;
+        use fsl_foundation::diagnostic::{DiagnosticEvaluation, ProtocolFrame};
+        use fsl_semantics::model::object_environment::{ReferenceOccurrence, ReferenceOrigins};
+
+        let protocol = source.graph().protocol("Owners").expect("protocol");
+        let frame_for = |names: &[String], origins: &ReferenceOrigins, plain: Option<&Value>| {
+            let mut frame = Vec::new();
+            let mut roots = Vec::new();
+            let mut binder_slots = BTreeMap::new();
+            for (index, name) in names.iter().enumerate() {
+                let (value, root) = match name.as_str() {
+                    "c" => (Value::Reference(owner.clone()), origins.clone()),
+                    "opened" => (Value::Boolean(true), ReferenceOrigins::default()),
+                    "plain" => (
+                        plain.expect("the earlier native capture completed").clone(),
+                        origins.clone(),
+                    ),
+                    other => panic!("unexpected caller binder {other}"),
+                };
+                frame.push(Some(value));
+                roots.push(root);
+                let binder = keys
+                    .binders
+                    .iter()
+                    .find(|binder| binder.name == *name)
+                    .expect("actual protocol binder");
+                binder_slots.insert(index, binder.node.clone());
+            }
+            ProtocolFrame {
+                frame,
+                reference_origins: roots,
+                unavailable: BTreeMap::new(),
+                binder_slots,
+            }
+        };
+        let population = state
+            .populations()
+            .into_iter()
+            .find(|population| population.key.node == "ix://example/config-version/config_history")
+            .expect("the explicitly selected fixture population");
+        let population = fsl_semantics::model::key::population_node_key(&population.key)
+            .expect("the original population declaration key");
+        let snapshot_identity = fsl_semantics::model::observation::DocumentRef {
+            authority: "test".to_owned(),
+            identity: "generated-origins".to_owned(),
+        };
+        let snapshot = serde_json::json!({
+            "format": "filament.state.snapshot/v1",
+            "identity": {"authority": "test", "identity": "generated-origins"},
+            "observation": "current",
+            "model": {"identity": "example/config-version"},
+            "anchor": {"kind": "initialization", "name": "start"},
+            "populations": [{
+                "population": "ix://example/config-version/config_history",
+                "complete": true,
+                "objects": [{
+                    "key": "c1",
+                    "type": "ix://example/config-version/ConfigVersion",
+                    "fields": {"versionNumber": {"integer": "1"}, "parent": {"absent": {}}}
+                }]
+            }]
+        });
+        let snapshots = BTreeMap::from([(
+            snapshot_identity.clone(),
+            serde_json::to_vec(&snapshot).expect("snapshot JSON"),
+        )]);
+        let observation = if clock_field {
+            let failure = read
+                .admitted()
+                .project_selected_type_declarations(
+                    bare.identities()
+                        .expect("the exact joined native identities"),
+                    &[],
+                    equality.source_units(),
+                    &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                )
+                .expect_err(
+                    "the original Clock field has no selected exact object-field representation",
+                );
+            assert_eq!(
+                failure.code,
+                fsl_package::ExactTypeProjectionErrorCode::UnsupportedExactType,
+            );
+            assert_eq!(failure.form.as_deref(), Some("object_field_type"));
+            None
+        } else {
+            read.admitted()
+                .project_selected_type_declarations(
+                    bare.identities()
+                        .expect("the exact joined native identities"),
+                    &[],
+                    equality.source_units(),
+                    &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+                )
+                .expect(
+                    "the seeded observation requires the actual selected declaration projection",
+                );
+            let observation = bare.admit_protocol_observation(
+                &filament_checked::model::domain_package::DomainPackageRef {
+                    identity: "example/config-version".to_owned(),
+                },
+                &models,
+                ModelNormalizationLimits::default(),
+                &snapshots,
+                &snapshot_identity,
+                fsl_semantics::model::observation::ObservationLimits::default(),
+            );
+            assert!(
+                matches!(
+                    observation,
+                    filament_semantic_value::admission::ObservationAdmission::Admitted(_)
+                ),
+                "the actual BarePackage authenticates the seeded reference: {observation:?}"
+            );
+            Some(observation)
+        };
+        for seeded in [false, true]
+            .into_iter()
+            .filter(|seeded| !clock_field || !seeded)
+        {
+            let references = if seeded {
+                vec![ReferenceOccurrence {
+                    path: Vec::new(),
+                    population: population.clone(),
+                }]
+            } else {
+                Vec::new()
+            };
+            let roots = ReferenceOrigins::from_occurrences(references.clone());
+            let mut supplied = supply.clone();
+            supplied.binders[0].1.references = references;
+            if seeded {
+                let CallFailure::Admission(failure) =
+                    evaluate_generated_package_protocol_slot_diagnostic(
+                        &bare,
+                        &slot(0),
+                        &supplied,
+                        SessionLimits::default(),
+                        &fsl_foundation::budget::DiagnosticBudget::new(
+                            0,
+                            UNLIMITED,
+                            &filament_exact::Cancel::new(),
+                        ),
+                    )
+                    .expect_err("provenance alone is not observation authority")
+                else {
+                    panic!("the missing observation remains an admission failure");
+                };
+                let CallAdmissionFailure::Incomplete(record) = *failure else {
+                    panic!("the missing observation remains incomplete");
+                };
+                assert_eq!(
+                    record.record.catalog,
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "unavailable_observation",
+                        "missing-required-artifact"
+                    )
+                );
+                assert!(record.record.path.is_empty());
+                assert!(matches!(
+                    record.locus,
+                    CallAdmissionLocus::Binder(ref actual) if actual == &binder.node
+                ));
+            }
+            supplied.observation = if seeded { observation.as_ref() } else { None };
+            let capture = &protocol.obligations.captures[0];
+            let frame = frame_for(&capture.slot_names, &roots, None);
+            let mut ordinary_meter = Meter::new(UNLIMITED);
+            let ordinary = super::super::evaluate_protocol_slot(
+                &source,
+                &capture.initializer,
+                frame.frame.clone(),
+                &ObjectEnvironment::default(),
+                &mut ordinary_meter,
+            )
+            .expect("ordinary source evaluator");
+            let source_owner = fsl_foundation::budget::DiagnosticBudget::new(
+                0,
+                UNLIMITED,
+                &filament_exact::Cancel::new(),
+            );
+            let source_result = super::super::evaluate_protocol_slot_diagnostic(
+                &source,
+                &capture.initializer,
+                frame,
+                &ObjectEnvironment::default(),
+                SessionLimits::default(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &source_owner,
+            )
+            .expect("source native data");
+            let package_owner = fsl_foundation::budget::DiagnosticBudget::new(
+                0,
+                UNLIMITED,
+                &filament_exact::Cancel::new(),
+            );
+            let package_result = evaluate_generated_package_protocol_slot_diagnostic(
                 &bare,
-                &slot(1),
-                &supply,
-                &mut Meter::new(UNLIMITED),
+                &slot(0),
+                &supplied,
+                SessionLimits::default(),
+                &package_owner,
             )
-            .expect("typed Clock boundary")
-        else {
-            panic!("available");
+            .expect("package native data");
+            let DiagnosticEvaluation::Completed { value, origins } = source_result else {
+                panic!("source capture completes");
+            };
+            let DiagnosticEvaluation::Completed {
+                value: package_value,
+                origins: package_origins,
+            } = package_result
+            else {
+                panic!("package capture completes");
+            };
+            assert!(matches!(&value, Value::Reference(actual) if *actual == owner));
+            assert!(matches!(
+                ordinary.outcome,
+                FamilyOutcome::Evaluated(Outcome::Completed(Value::Reference(actual))) if actual == owner
+            ));
+            assert!(matches!(&package_value, Value::Reference(actual) if *actual == owner));
+            assert_eq!(origins.population(), seeded.then_some(&population));
+            assert_eq!(package_origins.population(), origins.population());
+            assert_eq!(
+                source_owner.usage().work_units,
+                package_owner.usage().work_units
+            );
+            assert_eq!(
+                source_owner.usage().work_units,
+                ordinary_meter.consumed(filament_exact::LimitKind::WorkUnits),
+                "preserving native origins changes no ordinary work"
+            );
+            if let Some(cause) = &clock_refusal {
+                let capture = &protocol.obligations.captures[1];
+                let source_stop = super::super::evaluate_protocol_slot_diagnostic(
+                    &source,
+                    &capture.initializer,
+                    frame_for(&capture.slot_names, &origins, Some(&value)),
+                    &ObjectEnvironment::default(),
+                    SessionLimits::default(),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &fsl_foundation::budget::DiagnosticBudget::new(
+                        0,
+                        UNLIMITED,
+                        &filament_exact::Cancel::new(),
+                    ),
+                )
+                .expect("source native refusal");
+                let package_stop = evaluate_generated_package_protocol_slot_diagnostic(
+                    &bare,
+                    &slot(1),
+                    &supplied,
+                    SessionLimits::default(),
+                    &fsl_foundation::budget::DiagnosticBudget::new(
+                        0,
+                        UNLIMITED,
+                        &filament_exact::Cancel::new(),
+                    ),
+                )
+                .expect("package native refusal");
+                let mut sites = Vec::new();
+                for stop in [source_stop, package_stop] {
+                    let DiagnosticEvaluation::Stopped {
+                        cause: DiagnosticStop::FamilyRefused { code, fields },
+                        location,
+                        locus,
+                    } = stop
+                    else {
+                        panic!("the original family refusal remains distinct");
+                    };
+                    assert_eq!(code, cause.catalog_code());
+                    assert_eq!(fields, cause.catalog_fields());
+                    assert!(location.is_some() && locus.is_some());
+                    sites.push((location, locus));
+                }
+                assert_eq!(sites[0].0, sites[1].0, "the same authored slot location");
+                let source_locus = sites[0].1.as_ref().expect("source occurrence");
+                assert_eq!(
+                    source
+                        .graph()
+                        .occurrence(source_locus.node().clone(), source_locus.origin()),
+                    sites[0].0.as_ref(),
+                    "the source evaluator retains its original checked occurrence"
+                );
+                let descriptor = ProtocolSlotDescriptor::new(
+                    keys.clause.clone().expect("root"),
+                    "captures".to_owned(),
+                    Some(1),
+                );
+                let selected = bare
+                    .select_protocol_slot(&descriptor)
+                    .expect("admitted slot");
+                let projection = bare
+                    .project_protocol_slot(&selected)
+                    .expect("admitted nodes");
+                assert_eq!(
+                    projection.occurrence(projection.root()),
+                    sites[1].1.as_ref(),
+                    "the package evaluator retains its original admitted occurrence"
+                );
+            }
+        }
+        let capture = &protocol.obligations.captures[0];
+        let session = SessionLimits {
+            live_occurrences: 0,
+            held: 0,
         };
-        let FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause)) =
-            evaluation.outcome
-        else {
-            panic!("missing P must refuse Clock consumption");
-        };
-        assert_eq!(
-            cause.catalog_code(),
-            filament_semantic_value::catalog::CatalogCode::new(
-                "unknown_required_feature",
-                "unsupported-feature"
-            )
-        );
-        assert_eq!(
-            cause
-                .catalog_fields()
-                .expect("fields")
-                .get("reason")
-                .map(String::as_str),
-            Some("clock-owner-population-authority")
-        );
+        let source_stop = super::super::evaluate_protocol_slot_diagnostic(
+            &source,
+            &capture.initializer,
+            frame_for(&capture.slot_names, &ReferenceOrigins::default(), None),
+            &ObjectEnvironment::default(),
+            session,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &fsl_foundation::budget::DiagnosticBudget::new(
+                0,
+                UNLIMITED,
+                &filament_exact::Cancel::new(),
+            ),
+        )
+        .expect("source session stop");
+        let package_stop = evaluate_generated_package_protocol_slot_diagnostic(
+            &bare,
+            &slot(0),
+            &supply,
+            session,
+            &fsl_foundation::budget::DiagnosticBudget::new(
+                0,
+                UNLIMITED,
+                &filament_exact::Cancel::new(),
+            ),
+        )
+        .expect("package session stop");
+        let mut records = Vec::new();
+        for stop in [source_stop, package_stop] {
+            let DiagnosticEvaluation::Stopped {
+                cause:
+                    DiagnosticStop::KernelAccounting {
+                        record,
+                        configured_limit,
+                    },
+                ..
+            } = stop
+            else {
+                panic!("session denial keeps its native accounting record");
+            };
+            assert_eq!(
+                record.limit_kind,
+                filament_exact::LimitKind::LiveOccurrences
+            );
+            assert_eq!(record.limit, 0);
+            assert_eq!(configured_limit, 0);
+            assert!(record.next_charge > filament_exact::Integer::zero());
+            records.push(record);
+        }
+        assert_eq!(records[0], records[1]);
     }
 
     fn completed_integer(evaluation: Evaluation) -> Integer {
@@ -3034,6 +4233,317 @@ mod tests {
         assert_eq!(
             failure.record.fields.get(detail).map(String::as_str),
             Some(value)
+        );
+    }
+}
+
+#[cfg(test)]
+mod prepared_native_frame_tests {
+    use super::super::native_frame_tests::with_fixture;
+    use super::*;
+    use filament_exact::{Cancel, CollectionKind, ScalarLimits};
+    use filament_semantic_value::{admission::PathStep, catalog::CatalogCode};
+    use fsl_foundation::{
+        budget::DiagnosticBudget,
+        diagnostic::{DiagnosticEvaluation, ProtocolFrame},
+    };
+    use fsl_semantics::model::object_environment::{
+        ReferenceOccurrence, UnavailableReferenceOrigin,
+    };
+    use ix_trace_rs::trace;
+
+    const LIMITS: ScalarLimits = ScalarLimits {
+        integer_bits: 1_000_000,
+        decimal_digits: 1_000_000,
+        scale_expansion: 1_000_000,
+        text_input_bytes: 1_000_000,
+        text_scalars: 1_000_000,
+        normalized_scalars: 1_000_000,
+        unit_edges: 1_000_000,
+        value_occurrences: 1_000_000,
+        work_units: 1_000_000,
+        result_units: 1_000_000,
+    };
+    const SESSION: SessionLimits = SessionLimits {
+        live_occurrences: 4096,
+        held: 0,
+    };
+
+    // These native roots/metadata exist before diagnostic projection. Global
+    // slot7 deliberately differs from selected SourceView slot0.
+    fn displaced_frame(
+        value: Option<Value>,
+        origins: ReferenceOrigins,
+        binder: NodeKey,
+        unavailable: Option<CatalogCode>,
+    ) -> ProtocolFrame<ReferenceOrigins> {
+        let mut frame = Vec::new();
+        frame.resize_with(8, || None);
+        frame[7] = value;
+        let mut reference_origins = Vec::new();
+        reference_origins.resize_with(8, ReferenceOrigins::default);
+        reference_origins[7] = origins;
+        ProtocolFrame {
+            frame,
+            reference_origins,
+            unavailable: unavailable
+                .map(|cause| BTreeMap::from([(7, (binder.clone(), cause))]))
+                .unwrap_or_default(),
+            binder_slots: BTreeMap::from([(7, binder)]),
+        }
+    }
+
+    #[trace("FR-226-AC-13", "FR-226-AC-16")]
+    #[test]
+    fn prepared_native_package_frame_moves_displaced_values_and_explicit_origins() {
+        with_fixture(
+            |_, bare, reference, binder, population, descriptor, observation| {
+                // Actual strict-reader preparation is fixture setup here. This
+                // control does not certify the production paid-preparation sibling.
+                let selected = bare
+                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                        descriptor.node.clone(),
+                        descriptor.member.clone(),
+                        descriptor.index,
+                    ))
+                    .expect("actual admitted selected slot");
+                let projection = bare
+                    .project_protocol_slot(&selected)
+                    .expect("actual reader projection");
+                let world = bare.world().expect("same Bare owner's original world");
+                let declarations =
+                    clock_declarations(bare).expect("actual package Clock authority");
+                let observation = observation.authority().expect("actual admitted snapshot");
+                let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
+                    path: Vec::new(),
+                    population: population.clone(),
+                }]);
+                let original_population =
+                    origins.population().expect("explicit population") as *const NodeKey;
+                let frame = displaced_frame(
+                    Some(Value::Reference(reference.clone())),
+                    origins,
+                    binder.clone(),
+                    None,
+                );
+                let cancel = Cancel::new();
+                let owner = DiagnosticBudget::new(100_000, LIMITS, &cancel);
+                let result = evaluate_generated_package_protocol_frame_diagnostic(
+                    bare,
+                    &selected,
+                    &projection,
+                    &world,
+                    &declarations,
+                    frame,
+                    observation,
+                    SESSION,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &owner,
+                )
+                .expect("same generated raw evaluator");
+                let DiagnosticEvaluation::Completed { value, origins } = result else {
+                    panic!("native reference and original origins must survive projection");
+                };
+                assert!(matches!(value, Value::Reference(ref value) if value == reference));
+                assert_eq!(origins.population(), Some(population));
+                assert_eq!(
+                    origins.population().expect("same population") as *const NodeKey,
+                    original_population,
+                    "the original immutable origin backing remains shared"
+                );
+                assert!(owner.usage().retained_bytes > 0);
+                assert!(owner.usage().work_units > 0);
+                assert_eq!(cancel.tripped(), None);
+            },
+        );
+    }
+
+    #[trace("FR-226-AC-16")]
+    #[test]
+    fn prepared_native_package_frame_preserves_selected_set_bag_unavailability_lazily() {
+        with_fixture(|_, bare, reference, binder, _, descriptor, observation| {
+            let selected = bare
+                .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                    descriptor.node.clone(),
+                    descriptor.member.clone(),
+                    descriptor.index,
+                ))
+                .expect("selected strict-package slot");
+            let projection = bare
+                .project_protocol_slot(&selected)
+                .expect("reader projection");
+            let world = bare.world().expect("same owner's world");
+            let declarations = clock_declarations(bare).expect("actual Clock declaration context");
+            let observation = observation.authority().expect("actual admitted snapshot");
+            for collection in [CollectionKind::Set, CollectionKind::Bag] {
+                // Supplied original native metadata represents selecting a
+                // scalar from a canonicalized Set/Bag. This is native-frame
+                // transport/lazy-reader evidence, not H-producer authority.
+                let origins = ReferenceOrigins::from_parts(
+                    Vec::new(),
+                    vec![UnavailableReferenceOrigin {
+                        path: Vec::new(),
+                        collection,
+                    }],
+                )
+                .select(&PathStep::Index(0));
+                assert_eq!(origins.unavailable_selection(), Some(collection));
+                let frame = displaced_frame(
+                    Some(Value::Reference(reference.clone())),
+                    origins,
+                    binder.clone(),
+                    None,
+                );
+                let cancel = Cancel::new();
+                let owner = DiagnosticBudget::new(100_000, LIMITS, &cancel);
+                let result = evaluate_generated_package_protocol_frame_diagnostic(
+                    bare,
+                    &selected,
+                    &projection,
+                    &world,
+                    &declarations,
+                    frame,
+                    observation,
+                    SESSION,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &owner,
+                )
+                .expect("echo does not require population-origin evidence");
+                let DiagnosticEvaluation::Completed { value, origins } = result else {
+                    panic!("an unread metadata marker cannot refuse the whole binder");
+                };
+                assert!(matches!(value, Value::Reference(_)));
+                assert_eq!(
+                    origins.unavailable_selection(),
+                    Some(collection),
+                    "the original selected marker remains for a later required read"
+                );
+                assert_eq!(origins.population(), None);
+            }
+        });
+    }
+
+    #[trace("FR-226-AC-13", "FR-226-AC-16", "FR-390-AC-64")]
+    #[test]
+    fn prepared_native_package_frame_reports_original_marker_only_when_binder_is_read() {
+        with_fixture(|_, bare, _, binder, _, descriptor, observation| {
+            let selected = bare
+                .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                    descriptor.node.clone(),
+                    descriptor.member.clone(),
+                    descriptor.index,
+                ))
+                .expect("actual selected slot");
+            let projection = bare
+                .project_protocol_slot(&selected)
+                .expect("actual reader projection");
+            let world = bare.world().expect("actual world");
+            let declarations = clock_declarations(bare).expect("actual Clock declarations");
+            let cause = CatalogCode::new("unavailable_observation", "missing-required-artifact");
+            let frame = displaced_frame(
+                None,
+                ReferenceOrigins::default(),
+                binder.clone(),
+                Some(cause),
+            );
+            let cancel = Cancel::new();
+            let owner = DiagnosticBudget::new(100_000, LIMITS, &cancel);
+            let result = evaluate_generated_package_protocol_frame_diagnostic(
+                bare,
+                &selected,
+                &projection,
+                &world,
+                &declarations,
+                frame,
+                observation.authority().expect("actual snapshot"),
+                SESSION,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &owner,
+            )
+            .expect("original native read path");
+            let DiagnosticEvaluation::Unavailable {
+                slot: actual_slot,
+                binder: actual_binder,
+                cause: actual_cause,
+                location,
+            } = result
+            else {
+                panic!("echo actually reads the original unavailable root");
+            };
+            assert_eq!(&actual_binder, binder);
+            assert_eq!(actual_slot, 0);
+            assert_eq!(actual_cause, cause);
+            assert!(
+                location.is_none(),
+                "the bytes route does not invent a source leaf location"
+            );
+        });
+    }
+
+    #[trace("FR-226-AC-13", "FR-226-AC-16")]
+    #[test]
+    fn prepared_native_package_frame_has_zero_and_exact_projection_storage_bounds() {
+        with_fixture(
+            |_, bare, reference, binder, population, descriptor, observation| {
+                let selected = bare
+                    .select_protocol_slot(&ProtocolSlotDescriptor::new(
+                        descriptor.node.clone(),
+                        descriptor.member.clone(),
+                        descriptor.index,
+                    ))
+                    .expect("actual selected slot");
+                let projection = bare
+                    .project_protocol_slot(&selected)
+                    .expect("actual reader projection");
+                let world = bare.world().expect("actual world");
+                let declarations = clock_declarations(bare).expect("actual Clock declarations");
+                let observation = observation.authority().expect("actual snapshot");
+                let run = |bound| {
+                    let origins = ReferenceOrigins::from_occurrences(vec![ReferenceOccurrence {
+                        path: Vec::new(),
+                        population: population.clone(),
+                    }]);
+                    let frame = displaced_frame(
+                        Some(Value::Reference(reference.clone())),
+                        origins,
+                        binder.clone(),
+                        None,
+                    );
+                    let cancel = Cancel::new();
+                    let owner = DiagnosticBudget::new(bound, LIMITS, &cancel);
+                    let result = evaluate_generated_package_protocol_frame_diagnostic(
+                        bare,
+                        &selected,
+                        &projection,
+                        &world,
+                        &declarations,
+                        frame,
+                        observation,
+                        SESSION,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &owner,
+                    );
+                    (result, owner.usage(), cancel.tripped())
+                };
+                let (result, measured, _) = run(100_000);
+                assert!(matches!(result, Ok(DiagnosticEvaluation::Completed { .. })));
+                let exact = measured.retained_bytes;
+                for bound in [0, exact - 1] {
+                    let (result, used, cancellation) = run(bound);
+                    assert!(
+                        matches!(result, Err(DiagnosticFrameError::Budget(_))),
+                        "projection storage denial is typed, never a false evaluation"
+                    );
+                    assert!(used.retained_bytes <= bound);
+                    assert_eq!(cancellation, None);
+                }
+                for bound in [exact, exact + 1] {
+                    let (result, used, cancellation) = run(bound);
+                    assert!(matches!(result, Ok(DiagnosticEvaluation::Completed { .. })));
+                    assert_eq!(used.retained_bytes, exact);
+                    assert_eq!(cancellation, None);
+                }
+            },
         );
     }
 }

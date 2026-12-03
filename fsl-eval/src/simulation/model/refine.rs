@@ -87,6 +87,194 @@ impl ModelSystem<'_> {
         self.limits.max_candidates
     }
 
+    /// Borrow the first state actually generated for the protocol precheck.
+    /// Ownership remains in this admitted ModelSystem until it is dropped or
+    /// moved into the separate diagnostic phase. No native state, observation
+    /// or reference provenance is reconstructed by subsequent consumers.
+    #[implements("FR-226-AC-13")]
+    pub(crate) fn precheck_observation(&self) -> Result<Option<&ModelSimState>, ExpansionStop> {
+        if let Some(first) = self.precheck_observation.get() {
+            return Ok(first.as_ref());
+        }
+        let _generation = self
+            .precheck_generation
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(first) = self.precheck_observation.get() {
+            return Ok(first.as_ref());
+        }
+        let first = self.generated_initial().next().transpose()?;
+        Ok(self.precheck_observation.get_or_init(|| first).as_ref())
+    }
+
+    /// Complete this ORIGINAL first-state cache through its same native
+    /// first-pull producer. A refusal returns its typed stop without publishing
+    /// exhaustion; a successful None is genuine producer exhaustion only.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepare_precheck_state_with_constructor(
+        &mut self,
+        construct: &super::walk::DiagnosticValueConstructor<'_>,
+    ) -> Result<(), ExpansionStop> {
+        if self.precheck_observation.get().is_some() {
+            return Ok(());
+        }
+        let first = self.first_initial_with_constructor(construct)?;
+        self.precheck_observation = std::sync::OnceLock::from(first);
+        Ok(())
+    }
+
+    /// Observe this actual original state with only its admitted producer
+    /// custody. A raw/restored/mutably exposed state has no such custody and
+    /// follows the original observer unchanged; equal state keys confer none.
+    #[implements("FR-226-AC-9", "FR-226-AC-13", "FR-226-AC-16")]
+    pub(super) fn observation_of_state(
+        &self,
+        state: &ModelSimState,
+    ) -> Result<fsl_semantics::model::observation::Observation, AdmissionFailure> {
+        match state.origin_custody() {
+            Some((indices, writes)) => self.model.observation_with_origins(
+                state.state(),
+                state_document(),
+                indices,
+                writes.map(AsRef::as_ref),
+            ),
+            None => self.model.observation(state.state(), state_document()),
+        }
+    }
+
+    /// Only the exact retained precheck-state object may lend this prepared
+    /// O. Equal keys do not transfer its authority. The first ordinary walker
+    /// moves the original native result here; later consumers neither rebuild
+    /// its model nor clone its environment. Failed synthesis stays typed.
+    #[implements("FR-226-AC-13")]
+    pub(super) fn native_precheck_observation(
+        &self,
+        state: &ModelSimState,
+    ) -> Option<&Result<fsl_semantics::model::observation::Observation, AdmissionFailure>> {
+        let original = self.precheck_observation.get()?.as_ref()?;
+        if !std::ptr::eq(original, state) {
+            return None;
+        }
+        Some(
+            self.precheck_native_observation
+                .get_or_init(|| self.observation_of_state(original)),
+        )
+    }
+
+    /// Complete only the original retained first-state observation during
+    /// the by-move diagnostic continuation of this successfully built system.
+    /// Existing O is reused; a failed ordinary initialization moves its exact
+    /// native failure into the caller instead of cloning or resynthesizing it.
+    /// An exhausted original state iterator needs no observation.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepare_native_precheck_observation_with_budget(
+        &mut self,
+        budget: &mut dyn super::DiagnosticValueAdmission,
+    ) -> Result<(), fsl_semantics::model::observation::ObservationPreparationError> {
+        use fsl_semantics::model::observation::ObservationPreparationError;
+        if self
+            .precheck_native_observation
+            .get()
+            .is_some_and(Result::is_err)
+        {
+            let Some(Err(original)) = self.precheck_native_observation.take() else {
+                return Err(ObservationPreparationError::Native(
+                    AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "diagnostic-observation",
+                        "the-exclusive-native-failure-remains-in-its-original-cache",
+                    )),
+                ));
+            };
+            return Err(ObservationPreparationError::Native(original));
+        }
+        if self.precheck_native_observation.get().is_some() {
+            return Ok(());
+        }
+        let Some(first) = self.precheck_observation.get() else {
+            return Err(ObservationPreparationError::Native(
+                AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
+                    "diagnostic-observation",
+                    "the-original-protocol-first-state-was-prepared",
+                )),
+            ));
+        };
+        let Some(first) = first.as_ref() else {
+            return Ok(());
+        };
+        // The same original text owner admits this native document label.
+        // Its actual field/index payloads were registered by setup before
+        // this missing-O continuation can share their outgoing handles.
+        let identity = super::state_document_using(|text| {
+            fsl_semantics::model::observation::copy_preparation_text(text, budget)
+        })?;
+        let (mut observation, facts) =
+            self.model
+                .prepared_observation_with_budget(first.state(), identity, budget)?;
+        if let Some((indices, writes)) = first.origin_custody() {
+            let rows = self.model.origin_shadow_rows_with_budget(
+                first.state(),
+                indices,
+                writes.map(AsRef::as_ref),
+                budget,
+            )?;
+            observation.environment = budget
+                .construct_origin_delta(indices, rows)
+                .map_err(|_| ObservationPreparationError::Denied)?
+                .install(observation.environment);
+        }
+        // Exclusive access plus the checked empty slot prevents a competing
+        // initializer. Move the original product; no environment/value clone.
+        self.precheck_native_facts = std::sync::OnceLock::from(facts);
+        self.precheck_native_observation = std::sync::OnceLock::from(Ok(observation));
+        Ok(())
+    }
+
+    /// Borrow the original first-state cache without initializing any native
+    /// generator. Outer None is genuinely unprepared, not an exhausted state
+    /// producer or an empty diagnostic relation. No observation is created.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepared_precheck_state(&self) -> Option<Option<&ModelSimState>> {
+        self.precheck_observation.get().map(Option::as_ref)
+    }
+
+    /// Borrow only the original products already prepared by this system.
+    /// Outer None means preparation has not produced the required context;
+    /// Ok(None) means its original first-state generation exhausted empty.
+    /// A failed native O retains its original admission record by borrow.
+    /// This getter performs no initialization, generation, synthesis or copy.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
+    pub(crate) fn prepared_precheck_context(
+        &self,
+    ) -> Option<
+        Result<
+            Option<(
+                &ModelSimState,
+                &fsl_semantics::model::observation::Observation,
+            )>,
+            &AdmissionFailure,
+        >,
+    > {
+        let Some(state) = self.precheck_observation.get()?.as_ref() else {
+            return Some(Ok(None));
+        };
+        Some(match self.precheck_native_observation.get()? {
+            Ok(observation) => Ok(Some((state, observation))),
+            Err(original) => Err(original),
+        })
+    }
+
+    /// Borrow the exact facts owner paired with the retained native O.
+    /// Paid construction moves this product before publishing O; ordinary O
+    /// retains its original lower facts. Absence and native error stay typed.
+    pub(crate) fn prepared_precheck_observation_facts(
+        &self,
+    ) -> Option<Result<&fsl_semantics::model::observation::ModelFacts, &AdmissionFailure>> {
+        match self.precheck_native_facts.get() {
+            Some(facts) => Some(Ok(facts)),
+            None => self.model.prepared_observation_facts(),
+        }
+    }
+
     /// The initial states, in the order the system was given them.
     pub fn initial_states(&self) -> Result<&[ModelSimState], ExpansionStop> {
         if let Some(initial) = self.initial_all.get() {
@@ -170,6 +358,8 @@ impl ModelSystem<'_> {
     /// Admit model initial-state recipes without materializing a generated
     /// `ModelSimState` delivered past the distinct-root budget.
     #[implements("FR-126-AC-26", "FR-120-AC-37", "FR-259-AC-6", "FR-259-AC-7")]
+    #[implements("FR-126-AC-26", "FR-120-AC-37")]
+    #[implements("FR-226-AC-9")]
     pub(crate) fn generated_initial_for_check<'s>(
         &'s self,
         max_states: usize,
@@ -375,15 +565,15 @@ impl ModelSystem<'_> {
                 }
                 admitted.insert(key.clone());
             }
-            let mut state = base.state().clone();
+            let mut generated = base.clone_without_effect();
             for (factor, value) in plan.factors.iter().zip(values) {
-                if let Some(object) = state.object_mut(&factor.population, &factor.object) {
-                    object
-                        .fields
-                        .insert(self.initial_stages[factor.stage].field.clone(), value);
-                }
+                generated.write_field(
+                    &factor.population,
+                    &factor.object,
+                    &self.initial_stages[factor.stage].field,
+                    Some(value),
+                );
             }
-            let generated = base.without_effect(state);
             if cfg!(debug_assertions) {
                 let comparison = match symmetry.filter(|group| !group.is_trivial()) {
                     Some(group) => self
@@ -809,6 +999,7 @@ impl<'a> ModelSystem<'a> {
     ///
     /// As [`Self::new`] for an initial record with no reference.
     #[implements("FR-125-AC-9", "FR-125-AC-23")]
+    #[implements("FR-226-AC-13")]
     pub fn with_initial_states(
         mut self,
         states: impl IntoIterator<
@@ -831,6 +1022,9 @@ impl<'a> ModelSystem<'a> {
         }
         self.initial_stages.clear();
         self.initial_all = std::sync::OnceLock::new();
+        self.precheck_observation = std::sync::OnceLock::new();
+        self.precheck_native_observation = std::sync::OnceLock::new();
+        self.precheck_native_facts = std::sync::OnceLock::new();
         Ok(self)
     }
 }

@@ -615,7 +615,9 @@ impl<'a> ModelSystem<'a> {
                 else {
                     return None;
                 };
-                let case = *entry.case;
+                let case = *entry
+                    .case
+                    .expect("ordinary contract counterexamples retain their actual native case");
                 Some(UndecidedContract {
                     transition,
                     receiver: case.receiver,

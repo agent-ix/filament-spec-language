@@ -177,14 +177,14 @@ mod wire_form;
 #[cfg(feature = "std")]
 pub use bare::{
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
-    IdentityMember, IdentityWitnessRefusal, ReadIdentityRows, IDENTITIES_FORMAT,
+    IdentityMember, IdentityWitnessRefusal, PreparedProtocolModel, ReadIdentityRows,
+    IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use bare_slot::{
-    BareProtocolProof, BareSelectionFailure, BareSlot, BareSource, BareSourceOperationFailure,
-    ProtocolProofKind,
+    BareProtocolPreparationError, BareProtocolProof, BareSelectionFailure, BareSlot, BareSource,
+    BareSourceOperationFailure, ProtocolProofKind,
 };
-#[cfg(feature = "std")]
 #[cfg(feature = "std")]
 pub use bare_state_graph::BareStatePredicate;
 #[cfg(feature = "std")]
@@ -275,9 +275,12 @@ pub use protocol_occurrence_key::{
 };
 pub use protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
 #[cfg(feature = "std")]
+pub use reader_protocol_projection::admit_exact_type_copy;
+#[cfg(feature = "std")]
 pub use reader_protocol_projection::{
     MissingLocation, ReaderFunctionBody, ReaderProtocolFunction, ReaderProtocolParameter,
-    ReaderProtocolProjection, ReaderSlot, UnsupportedReason, UnsupportedView, ViewLocus,
+    ReaderProtocolProjection, ReaderSlot, ReaderStorageSink, UnsupportedReason, UnsupportedView,
+    ViewLocus,
 };
 #[cfg(feature = "std")]
 pub use verification_plan::{

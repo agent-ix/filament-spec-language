@@ -88,6 +88,33 @@ impl ReferenceBindings {
         merged
     }
 
+    /// Borrow original created-literal rows without allocating a copied map.
+    /// The caller admits traversal and any retained copy before it happens.
+    #[implements("FR-155-AC-7", "FR-226-AC-13")]
+    pub(crate) fn try_for_each_created_for_footprints<'bindings, E>(
+        &'bindings self,
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+        visit: &mut impl FnMut(
+            &'bindings EffectiveId,
+            &'bindings [u8],
+            &'bindings [filament_checked::key::DeclarationKey],
+        ) -> Result<(), E>,
+    ) -> Result<(), E> {
+        // Same base-then-additional order as the original collected map. The
+        // caller keeps its last-wins insertion and admits copies before growth.
+        for (literal, binding) in self
+            .base
+            .iter()
+            .chain(self.additional.iter().map(|(key, binding)| (key, binding)))
+        {
+            work(1)?;
+            if let ReferenceBinding::CreatedObject { populations, .. } = binding {
+                visit(&literal.object_type, &literal.identity, populations)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn created_for_footprints(
         &self,
     ) -> BTreeMap<(EffectiveId, Vec<u8>), Vec<filament_checked::key::DeclarationKey>> {
@@ -117,6 +144,51 @@ impl ReferenceBindings {
                     identity: identity.to_vec(),
                 })
             })
+    }
+
+    /// The same original last-wins lookup, borrowing native data and
+    /// admitting every native identity/text comparison before it executes.
+    /// No temporary EffectiveId or literal byte key is cloned for a lookup.
+    pub(crate) fn get_with_work<E>(
+        &self,
+        object_type: &EffectiveId,
+        identity: &[u8],
+        work: &mut impl FnMut(u64) -> Result<(), E>,
+    ) -> Result<Option<&ReferenceBinding>, E> {
+        for (candidate, binding) in self
+            .additional
+            .iter()
+            .rev()
+            .map(|(key, binding)| (key, binding))
+            .chain(self.base.iter())
+        {
+            work(1)?;
+            for effective in [&candidate.object_type, object_type] {
+                work(1)?;
+                for part in effective.owner_chain() {
+                    work(1)?;
+                    for _ in 0..part.package().len() {
+                        work(1)?;
+                    }
+                    for _ in 0..part.node().len() {
+                        work(1)?;
+                    }
+                }
+            }
+            if candidate.object_type != *object_type {
+                continue;
+            }
+            for _ in 0..candidate.identity.len() {
+                work(1)?;
+            }
+            for _ in 0..identity.len() {
+                work(1)?;
+            }
+            if candidate.identity == identity {
+                return Ok(Some(binding));
+            }
+        }
+        Ok(None)
     }
 
     /// Extend the model's decisions with the admitted literals of one package clause.

@@ -10,7 +10,10 @@
 
 use std::collections::BTreeMap;
 
+use ix_trace_rs::implements;
+
 use filament_exact::ObjectReference;
+use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{
     render_identity, CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
     STATE_MODEL_CATALOG_PREFIX,
@@ -147,6 +150,16 @@ impl CatalogCoded for NativeAllocation {
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("requested", self.0.to_string())]))
     }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.field("requested", &mut |out| out.unsigned(self.0 as u128))?;
+        Ok(Some(()))
+    }
 }
 
 /// An exact rational cannot be placed in unbounded `Integer`. Unlike a
@@ -161,6 +174,15 @@ impl CatalogCoded for NonintegralNarrowing {
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::new())
+    }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        _output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        Ok(Some(()))
     }
 }
 
@@ -179,6 +201,16 @@ impl CatalogCoded for UnsupportedConstruct {
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("what", self.what.to_owned())]))
+    }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("what", self.what)?;
+        Ok(Some(()))
     }
 }
 
@@ -256,6 +288,22 @@ impl CatalogCoded for ProtocolClauseSnapshot {
             Self::ForbiddenPreRead { read } => BTreeMap::from([("read", read.clone())]),
         })
     }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        match self {
+            Self::WrongAnchor { required, supplied } => {
+                output.text("required", required)?;
+                output.text("supplied", supplied)?;
+            }
+            Self::ForbiddenPreRead { read } => output.text("read", read)?,
+        }
+        Ok(Some(()))
+    }
 }
 
 /// FR-364 "Runtime navigation reads only the extent of its relationship":
@@ -323,6 +371,33 @@ impl CatalogCoded for NavigationRefusal {
             (name, render_identity(object.object().as_str().as_bytes())),
         ]))
     }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        let (relationship, name, object) = match self {
+            Self::ExtentIncomplete {
+                relationship,
+                receiver,
+            } => (relationship, "receiver", receiver),
+            Self::TargetUndecidable {
+                relationship,
+                reference,
+            }
+            | Self::TargetDangling {
+                relationship,
+                reference,
+            } => (relationship, "reference", reference),
+        };
+        output.text("relationship", &relationship.node)?;
+        output.field(name, &mut |out| {
+            out.identity(object.object().as_str().as_bytes())
+        })?;
+        Ok(Some(()))
+    }
 }
 
 /// FR-049-AC-2/AC-3: a caller-supplied object environment holds, for an
@@ -345,6 +420,16 @@ impl CatalogCoded for ObjectFieldIllTyped {
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("field", self.field.clone())]))
+    }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("field", &self.field)?;
+        Ok(Some(()))
     }
 }
 
@@ -375,6 +460,16 @@ impl CatalogCoded for NamedPopulationIncomplete {
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("population", self.population.clone())]))
     }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("population", &self.population)?;
+        Ok(Some(()))
+    }
 }
 
 /// A read of a history field (FR-138) that holds no value at the instant the
@@ -395,6 +490,16 @@ impl CatalogCoded for HistoryUnresolved {
 
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([("history", self.field.clone())]))
+    }
+
+    /// The original cause writes its own fields through the native owner.
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        output.text("history", &self.field)?;
+        Ok(Some(()))
     }
 }
 
@@ -456,6 +561,14 @@ impl CatalogCoded for ModelQueryRefusal {
     /// `foreign-universe`); `None` for every cause with no row.
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         self.cause.catalog_fields()
+    }
+
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
+    fn project_catalog_fields(
+        &self,
+        output: &mut FieldFormatter<'_>,
+    ) -> Result<Option<()>, ProjectionFailure> {
+        self.cause.project_catalog_fields(output)
     }
 }
 
@@ -710,3 +823,6 @@ mod tests {
         let _: String = detail;
     }
 }
+
+#[cfg(test)]
+mod native_projection_tests;

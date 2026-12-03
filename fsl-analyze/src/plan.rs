@@ -1163,6 +1163,7 @@ fn types_consume_value_bits(
 }
 
 /// The catalog cause of an analyze refusal of a step's item.
+#[implements("FSpec-FR-520-AC-11")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static str {
     match refusal {
         crate::analyze::AnalyzeRefusal::EffectDecision(refusal) => refusal.cause().as_str(),
@@ -1175,7 +1176,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> &'static s
                 "established-invariant-broken"
             }
         },
-        crate::analyze::AnalyzeRefusal::Provision(_) => "missing-member",
+        crate::analyze::AnalyzeRefusal::DiagnosticGrantRequired { .. }
+        | crate::analyze::AnalyzeRefusal::Provision(_) => "missing-member",
         crate::analyze::AnalyzeRefusal::Binding(_) | crate::analyze::AnalyzeRefusal::Package(_) => {
             "invalid-value"
         }

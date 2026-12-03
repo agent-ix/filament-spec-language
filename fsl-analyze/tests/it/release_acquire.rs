@@ -1596,3 +1596,185 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
         .iter()
         .any(|(transition, _)| transition.node().is_some_and(|node| node.ends_with("/S0"))));
 }
+
+/// Both native constructors keep the original admitted model even when the
+/// first candidate charge stops construction; a sufficient bound owns it in
+/// the successfully constructed system instead. Both routes retain the SAME
+/// generated first precheck state and reuse it for repeated classification.
+#[trace("FR-226-AC-13", "FR-940-AC-6", "FR-220-AC-11")]
+#[test]
+fn native_protocol_construction_retains_its_model_on_both_routes() {
+    use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+    use fsl_eval::simulation::protocol::{ProtocolRefusal, ResolvedMemory};
+    use fsl_eval::simulation::{ExpansionLimit, SubjectSystem};
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
+    let selected = ra_both();
+    let source = case.subject(&selected);
+    let emission = fsl_package::emit_checked(case.checked(), EmitLimits::fixture())
+        .expect("the actual checked package emits");
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &case.documents.packages,
+        V2ReadLimits::fixture(),
+    )
+    .expect("strict byte admission");
+    let mut admission = V2ReadLimits::fixture().native_join_budget();
+    let identities = emission
+        .identity_rows(&admitted, &mut admission)
+        .expect("native identity rows");
+    let equality = emission
+        .equality_witness(&admitted, &mut admission)
+        .expect("native equality witness");
+    let bare = BarePackage::new(&admitted)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut admission,
+        )
+        .expect("the same admitted package owns the supply");
+    let input = PackageModelInput::of(
+        &bare,
+        &case.documents.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .expect("the native package input");
+    let mut package = case.subject(&selected);
+    package.model.simulation.input = input.input();
+    assert!(package.model.simulation.source_package().is_none());
+    package.memory = ResolvedMemory::resolve_package(
+        &bare
+            .protocol_execution_named("SB")
+            .expect("admitted selection")
+            .expect("SB"),
+        &selected,
+    )
+    .expect("the actual selected package memory");
+
+    for (subject, package_route) in [(&source, false), (&package, true)] {
+        for cap in [0, 1_000_000] {
+            let mut simulation = subject.model.simulation.clone();
+            simulation.expansion.max_candidates = cap;
+            let model = ModelSystem::new(simulation)
+                .expect("the original model admits before protocol classification");
+            let root = model
+                .generated_initial()
+                .next()
+                .expect("the actual supplied native observation");
+            let (_, before) =
+                SubjectSystem::state_key(&model, &root).expect("the original native key");
+            let types = model.input().types;
+            let meter = model.meter_limits();
+            let inspect = |retained: &ModelSystem<'_>| {
+                assert!(std::ptr::eq(retained.input().types, types));
+                assert_eq!(retained.meter_limits(), meter);
+                assert_eq!(retained.generated_initial_count(), 2,
+                    "one explicit fixture root and the one original precheck root; source/package consumers do not regenerate it");
+                assert_eq!(
+                    SubjectSystem::state_key(retained, &root)
+                        .expect("the retained model reads its own original state")
+                        .1,
+                    before
+                );
+            };
+            let finish = |result: Result<ProtocolSystem<'_, Ra>, ProtocolRefusal>,
+                          recovered: Option<ModelSystem<'_>>| {
+                match result {
+                    Ok(system) => {
+                        assert_ne!(
+                            cap, 0,
+                            "a zero candidate bound cannot classify the first attempt"
+                        );
+                        assert!(
+                            recovered.is_none(),
+                            "the successful system owns the one model"
+                        );
+                        inspect(system.model());
+                        let retained = system.model();
+                        let generated = retained.generated_initial_count();
+                        let repeated = if package_route {
+                            let package_input = input.input();
+                            let program =
+                                fsl_eval::simulation::protocol::PackageProtocolProgram::new(
+                                    &package_input,
+                                    "SB",
+                                    &selected,
+                                )
+                                .expect("the same admitted package protocol");
+                            let filament_exact::ValueType::Reference(object_type) =
+                                &program.over_type
+                            else {
+                                panic!("the native fixture has reference over input");
+                            };
+                            let over = Value::Reference(
+                                retained
+                                    .written_reference(object_type.clone(), &subject.over)
+                                    .expect("the original admitted over reference"),
+                            );
+                            let capacities =
+                                fsl_eval::simulation::protocol::Capacities::admit_input(
+                                    &package_input,
+                                    "SB",
+                                    &subject.capacities,
+                                )
+                                .expect("the original package capacities");
+                            fsl_eval::simulation::protocol::classify_package_accesses(
+                                retained,
+                                &program,
+                                &over,
+                                false,
+                                &capacities,
+                            )
+                            .expect("repeat the same native package classification")
+                        } else {
+                            fsl_eval::simulation::protocol::classify_accesses(
+                                retained,
+                                case.checked().graph().protocol("SB").expect("SB"),
+                                &subject.memory,
+                                &subject.over,
+                                &subject.capacities,
+                            )
+                            .expect("repeat the same native source classification")
+                        };
+                        assert_eq!(repeated.shared(), system.weak_accesses().shared());
+                        assert_eq!(retained.generated_initial_count(), generated,
+                                "classification borrows the retained first state rather than running its generator again");
+                    }
+                    Err(ProtocolRefusal::InitialStop(stop)) => {
+                        assert_eq!(cap, 0);
+                        assert_eq!(stop.limit, Some(ExpansionLimit::MaxCandidates));
+                        inspect(
+                            &recovered.expect(
+                                "the original admitted model survives its construction stop",
+                            ),
+                        );
+                    }
+                    Err(other) => {
+                        panic!("expected the actual first candidate denial, got {other:?}")
+                    }
+                }
+            };
+            if package_route {
+                ProtocolSystem::new_package_with_model_recovery(
+                    model,
+                    subject,
+                    Ra::default(),
+                    None,
+                    finish,
+                );
+            } else {
+                ProtocolSystem::new_with_model_recovery(
+                    model,
+                    subject,
+                    Ra::default(),
+                    None,
+                    finish,
+                );
+            }
+        }
+    }
+}

@@ -2,7 +2,7 @@
 //! FR-120 / FSpec FR-181's borrowed typed-value projection, independent of
 //! retained-tree storage.
 
-use core::convert::Infallible;
+use crate::simulation::expansion::ExpansionStop;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Error, Limits, Sink, Writer};
@@ -53,14 +53,30 @@ pub(super) enum Scalar<'a> {
 }
 
 /// The canonical lowercase hexadecimal payload of FR-106's Bytes form.
-fn hex_bytes(bytes: &[u8]) -> String {
+fn write_hex(output: &mut impl std::fmt::Write, bytes: &[u8]) -> std::fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
     for byte in bytes {
-        text.push(char::from(HEX[usize::from(*byte >> 4)]));
-        text.push(char::from(HEX[usize::from(*byte & 0x0f)]));
+        output.write_char(char::from(HEX[usize::from(*byte >> 4)]))?;
+        output.write_char(char::from(HEX[usize::from(*byte & 0x0f)]))?;
     }
+    Ok(())
+}
+fn hex_bytes(bytes: &[u8]) -> String {
+    let mut text = String::with_capacity(bytes.len().saturating_mul(2));
+    write_hex(&mut text, bytes).expect("writing hexadecimal to String succeeds");
     text
+}
+struct HexBytes<'a>(&'a [u8]);
+impl std::fmt::Display for HexBytes<'_> {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write_hex(output, self.0)
+    }
+}
+struct HexBits(u64, usize);
+impl std::fmt::Display for HexBits {
+    fn fmt(&self, output: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(output, "{:0width$x}", self.0, width = self.1)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -90,6 +106,12 @@ pub(super) trait ValueSink: StructuralSink {
     fn pending<T>(&mut self, stack: &mut Vec<T>, task: T) -> Result<(), Self::Error>;
     fn visit(&mut self) -> Result<(), Self::Error>;
     fn reference(&mut self, value: &ObjectReference) -> Result<(), Self::Error>;
+    fn wants_sort_keys(&self) -> bool {
+        false
+    }
+    fn sort_key(&mut self, _source: &Value, _normalize_decimal: bool) -> Result<(), Self::Error> {
+        Ok(())
+    }
     fn scalar(&mut self, source: Scalar<'_>) -> Result<(), Self::Error>;
     fn begin_array(&mut self, order: ArrayOrder) -> Result<(), Self::Error>;
     fn end_array(&mut self) -> Result<(), Self::Error>;
@@ -113,7 +135,7 @@ pub(super) trait ValueSink: StructuralSink {
     ) -> Result<Option<Vec<StateField>>, Self::Error>;
     fn cached_fields<'t>(
         &mut self,
-        fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
+        fields: &'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         object_type: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error>;
     fn select_object(&mut self, _population: &DeclarationKey, _key: &str) {}
@@ -148,19 +170,89 @@ enum Frame {
         items: Vec<Enc>,
         order: ArrayOrder,
         keyed: Vec<(Vec<u8>, Enc)>,
+        next_key: Option<Vec<u8>>,
     },
 }
 
-/// The existing API's retained-tree sink, preserving its allocation policy.
-/// Admission-aware implementations consume the projection directly.
+/// The original retained-tree sink. Its diagnostic consumer borrows the
+/// actual native walk and admits each buffer before growth. Cleanup slots
+/// and their traversal work are admitted when their corresponding node is
+/// created, so even a denied construction can dismantle its partial tree.
 #[derive(Default)]
-struct Retained {
+struct Retained<'w, 's, 'a> {
     stack: Vec<Frame>,
     root: Option<Enc>,
+    walk: Option<&'w super::super::walk::Walk<'s, 'a>>,
+    cleanup: Vec<Enc>,
+    cleanup_slots: usize,
 }
 
-impl Retained {
-    fn push(&mut self, value: Enc) {
+impl<'w, 's, 'a> Retained<'w, 's, 'a> {
+    fn funded(walk: &'w super::super::walk::Walk<'s, 'a>) -> Self {
+        Self {
+            walk: Some(walk),
+            ..Self::default()
+        }
+    }
+
+    fn reserve_node(&mut self) -> Result<(), ExpansionStop> {
+        if let Some(walk) = self.walk {
+            let slots = walk.prepare_native_values(&mut |admission| {
+                let slots = self
+                    .cleanup_slots
+                    .checked_add(1)
+                    .ok_or(super::super::ModelKeyError::SizeOverflow)?;
+                // Cleanup visits this known node and its original Drop
+                // checks its now-shallow children, without another buffer.
+                // Both visits are admitted before construction.
+                let ready = admission.work(2);
+                admission.required(ready)?;
+                if self.cleanup.capacity() < slots {
+                    let requested = slots
+                        .checked_mul(std::mem::size_of::<Enc>())
+                        .ok_or(super::super::ModelKeyError::SizeOverflow)?;
+                    let ready = admission.storage(requested);
+                    admission.required(ready)?;
+                    self.cleanup.try_reserve_exact(slots).map_err(|_| {
+                        super::super::ModelKeyError::Encoding(
+                            crate::simulation::EncodingRefusal::Allocation { requested },
+                        )
+                    })?;
+                }
+                Ok(slots)
+            })?;
+            self.cleanup_slots = slots;
+        }
+        Ok(())
+    }
+
+    fn ready_push(&mut self, parent: Option<usize>) -> Result<(), ExpansionStop> {
+        let Some(parent) = parent else { return Ok(()) };
+        let walk = self.walk;
+        match self
+            .stack
+            .get_mut(parent)
+            .expect("the original parent frame exists")
+        {
+            Frame::Object { members, .. } => super::equality_pairs_room(walk, members, 1),
+            Frame::Array {
+                items,
+                order,
+                keyed,
+                next_key,
+            } => {
+                if matches!(order, ArrayOrder::MapKeys) || next_key.is_some() {
+                    super::equality_pairs_room(walk, keyed, 1)
+                } else {
+                    super::equality_pairs_room(walk, items, 1)
+                }
+            }
+        }
+    }
+
+    /// Every fallible growth was admitted while the value remained owned by
+    /// this sink. Moving a completed container into its parent cannot fail.
+    fn push_ready(&mut self, value: Enc) {
         match self.stack.last_mut() {
             Some(Frame::Object { members, name, .. }) => {
                 let name = name
@@ -172,8 +264,11 @@ impl Retained {
                 items,
                 order,
                 keyed,
+                next_key,
             }) => {
-                if matches!(order, ArrayOrder::MapKeys) {
+                if let Some(bytes) = next_key.take() {
+                    keyed.push((bytes, value));
+                } else if matches!(order, ArrayOrder::MapKeys) {
                     keyed.push((map_key_bytes(&value), value));
                 } else {
                     items.push(value);
@@ -186,7 +281,13 @@ impl Retained {
         }
     }
 
-    fn push_named(&mut self, (bytes, value): (Vec<u8>, Enc)) {
+    fn push(&mut self, value: Enc) -> Result<(), ExpansionStop> {
+        self.ready_push(self.stack.len().checked_sub(1))?;
+        self.push_ready(value);
+        Ok(())
+    }
+
+    fn push_named(&mut self, (bytes, value): (Vec<u8>, Enc)) -> Result<(), ExpansionStop> {
         let Some(Frame::Object {
             name: Some("key"),
             key_bytes,
@@ -196,15 +297,115 @@ impl Retained {
             panic!("the private projection emits cached names only as map keys");
         };
         *key_bytes = Some(bytes);
-        self.push(value);
+        self.push(value)
     }
 
-    fn finish(self) -> Enc {
+    fn finish(mut self) -> Enc {
+        assert!(
+            self.walk.is_none(),
+            "the funded output remains borrowed until cleanup"
+        );
         assert!(
             self.stack.is_empty(),
             "the private projection closes every container"
         );
-        self.root.expect("the private projection emits a root")
+        self.root
+            .take()
+            .expect("the private projection emits a root")
+    }
+
+    fn text_copy(&self, value: &str) -> Result<String, ExpansionStop> {
+        match self.walk {
+            Some(walk) => walk.prepare_native_values(&mut |admission| {
+                let copied = admission.text(value);
+                admission.required(copied)
+            }),
+            None => Ok(value.to_owned()),
+        }
+    }
+
+    fn display(&self, value: impl std::fmt::Display) -> Result<String, ExpansionStop> {
+        match self.walk {
+            Some(walk) => walk.prepare_native_values(&mut |admission| {
+                let text = admission.display(&value);
+                admission.required(text)
+            }),
+            None => Ok(value.to_string()),
+        }
+    }
+
+    fn identity_text(
+        &self,
+        what: &'static str,
+        mut project: impl FnMut(
+            filament_semantic_value::identity_limits::IdentityLimits,
+            &mut dyn super::RunValueBudget,
+            &filament_exact::Cancel,
+        ) -> Result<String, super::super::ModelKeyError>,
+    ) -> Result<Enc, ExpansionStop> {
+        let walk = self
+            .walk
+            .expect("only the funded scalar requests this projection");
+        let identity = walk
+            .diagnostic_identity
+            .ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
+        walk.prepare_native_values(&mut |admission| {
+            let cancel = admission.meter.cancel().cloned().ok_or_else(|| {
+                super::super::ModelKeyExpansionError::Expansion(super::super::walk::stop(
+                    super::super::BROKEN,
+                ))
+            })?;
+            let result = project(
+                identity,
+                &mut super::SingleOwnerRunBudget::new(admission),
+                &cancel,
+            );
+            if let Some(error) = admission.stopped.take() {
+                return Err(error);
+            }
+            match result {
+                Ok(text) => Ok(Enc::Str(text)),
+                Err(
+                    super::super::ModelKeyError::Unsupported(_)
+                    | super::super::ModelKeyError::Encoding(
+                        crate::simulation::EncodingRefusal::Limit(_)
+                        | crate::simulation::EncodingRefusal::NoEncoding(_),
+                    ),
+                ) => Ok(Enc::Unencodable(what)),
+                Err(error) => Err(error.into()),
+            }
+        })
+    }
+}
+
+impl Drop for Retained<'_, '_, '_> {
+    fn drop(&mut self) {
+        if self.walk.is_none() {
+            return;
+        }
+        // Every slot and visit was admitted before its actual node existed.
+        // The empty worklist retains that exact allocated cleanup capacity.
+        if let Some(root) = self.root.take() {
+            self.cleanup.push(root)
+        }
+        for frame in self.stack.drain(..) {
+            match frame {
+                Frame::Object { members, .. } => {
+                    for (_, value) in members {
+                        self.cleanup.push(value)
+                    }
+                }
+                Frame::Array { items, keyed, .. } => {
+                    self.cleanup.extend(items);
+                    for (_, value) in keyed {
+                        self.cleanup.push(value)
+                    }
+                }
+            }
+        }
+        while let Some(mut value) = self.cleanup.pop() {
+            super::take_children(&mut value, &mut self.cleanup);
+        }
     }
 }
 
@@ -222,92 +423,238 @@ fn map_key_bytes(value: &Enc) -> Vec<u8> {
         .unwrap_or_default()
 }
 
-impl ValueSink for Retained {
+impl ValueSink for Retained<'_, '_, '_> {
     fn reference(&mut self, value: &ObjectReference) -> Result<(), Self::Error> {
         project_reference(self, value)
     }
     fn pending<T>(&mut self, stack: &mut Vec<T>, task: T) -> Result<(), Self::Error> {
+        super::equality_pairs_room(self.walk, stack, 1)?;
         stack.push(task);
         Ok(())
     }
     fn visit(&mut self) -> Result<(), Self::Error> {
+        super::equality_work(self.walk, 1)
+    }
+    fn wants_sort_keys(&self) -> bool {
+        self.walk.is_some()
+    }
+    fn sort_key(&mut self, source: &Value, normalize_decimal: bool) -> Result<(), Self::Error> {
+        let walk = self
+            .walk
+            .expect("only funded retained projection requests sort keys");
+        let identity = walk
+            .diagnostic_identity
+            .ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
+        let bytes = walk.prepare_native_values(&mut |admission| {
+            let cancel = admission.meter.cancel().cloned().ok_or_else(|| {
+                super::super::ModelKeyExpansionError::Expansion(super::super::walk::stop(
+                    super::super::BROKEN,
+                ))
+            })?;
+            let result = super::bounded::value_bytes_normalized(
+                source,
+                Typing::none(),
+                identity,
+                &mut super::SingleOwnerRunBudget::new(admission),
+                &cancel,
+                normalize_decimal,
+            );
+            if let Some(error) = admission.stopped.take() {
+                return Err(error);
+            }
+            match result {
+                Ok(bytes) => Ok(bytes),
+                // The original key writer's unencodable result sorts first.
+                Err(
+                    super::super::ModelKeyError::Unsupported(_)
+                    | super::super::ModelKeyError::Encoding(
+                        crate::simulation::EncodingRefusal::NoEncoding(_),
+                    ),
+                ) => Ok(Vec::new()),
+                Err(error) => Err(error.into()),
+            }
+        })?;
+        match self
+            .stack
+            .last_mut()
+            .expect("the original sorted container exists")
+        {
+            Frame::Object { key_bytes, .. } => *key_bytes = Some(bytes),
+            Frame::Array { next_key, .. } => *next_key = Some(bytes),
+        }
         Ok(())
     }
 
     fn scalar(&mut self, source: Scalar<'_>) -> Result<(), Self::Error> {
+        self.reserve_node()?;
         let value = match source {
             Scalar::Null => Enc::Null,
             Scalar::Boolean(value) => Enc::Bool(value),
-            Scalar::Text(value) => Enc::text(value),
-            Scalar::Bytes(value) => Enc::text(hex_bytes(value)),
-            Scalar::Integer(value) => Enc::text(value.to_string()),
-            Scalar::Hex { bits, digits } => Enc::text(format!("{bits:0digits$x}")),
-            Scalar::Scale(value) => Enc::text(value.to_string()),
-            Scalar::Uuid(value) => Enc::text(value.to_string()),
-            Scalar::Timestamp(value) => Enc::text(value.to_string()),
-            Scalar::Node(value) => Enc::Node(value.clone()),
-            Scalar::Effective(value) => Enc::Effective(value.clone()),
-            Scalar::Declaration(value) => value
-                .text(Limits::new(super::super::identity_limits().input_bytes))
-                .map_or(Enc::Unencodable("a declaration identity"), Enc::Str),
-            Scalar::DeclarationKey(value) => Enc::Declaration(value.clone()),
-            Scalar::DeclarationNode(value) => DeclarationRecord::of_node(value)
-                .and_then(|key| {
-                    key.text(Limits::new(super::super::identity_limits().input_bytes))
-                        .ok()
-                })
-                .map_or(Enc::Unencodable("a declaration identity"), Enc::Str),
+            Scalar::Text(value) => Enc::Str(self.text_copy(value)?),
+            Scalar::Bytes(value) => Enc::Str(match self.walk {
+                Some(_) => self.display(HexBytes(value))?,
+                None => hex_bytes(value),
+            }),
+            Scalar::Integer(value) => Enc::Str(match self.walk {
+                Some(walk) => walk.prepare_native_values(&mut |admission| {
+                    let text = admission.integer_text(value);
+                    admission.required(text)
+                })?,
+                None => value.to_string(),
+            }),
+            Scalar::Hex { bits, digits } => Enc::Str(self.display(HexBits(bits, digits))?),
+            Scalar::Scale(value) => Enc::Str(self.display(value)?),
+            Scalar::Uuid(value) => Enc::Str(self.display(value)?),
+            Scalar::Timestamp(value) => Enc::Str(self.display(value)?),
+            Scalar::Node(value) => Enc::Node(match self.walk {
+                Some(walk) => walk.prepare_native_values(&mut |admission| {
+                    let ready = admission.node_copy_room(value);
+                    admission.required(ready)?;
+                    Ok(value.clone())
+                })?,
+                None => value.clone(),
+            }),
+            Scalar::Effective(value) => Enc::Effective(match self.walk {
+                Some(walk) => walk.prepare_native_values(&mut |admission| {
+                    let copied = admission.effective_copy(value);
+                    admission.required(copied)
+                })?,
+                None => value.clone(),
+            }),
+            Scalar::Declaration(value) => {
+                if self.walk.is_some() {
+                    self.identity_text("a declaration identity", |identity, budget, cancel| {
+                        super::bounded::declaration_text(value, identity, budget, cancel)
+                    })?
+                } else {
+                    value
+                        .text(Limits::new(super::super::identity_limits().input_bytes))
+                        .map_or(Enc::Unencodable("a declaration identity"), Enc::Str)
+                }
+            }
+            Scalar::DeclarationKey(value) => Enc::Declaration(match self.walk {
+                Some(walk) => walk.prepare_native_values(&mut |admission| {
+                    let package = admission.text(&value.package);
+                    let package = admission.required(package)?;
+                    let node = admission.text(&value.node);
+                    let node = admission.required(node)?;
+                    Ok(DeclarationKey { package, node })
+                })?,
+                None => value.clone(),
+            }),
+            Scalar::DeclarationNode(value) => {
+                let record = match self.walk {
+                    Some(walk) => walk.prepare_native_values(&mut |admission| {
+                        DeclarationRecord::of_node_with_work(value, &mut || {
+                            let ready = admission.work(1);
+                            admission.required(ready)
+                        })
+                    })?,
+                    None => DeclarationRecord::of_node(value),
+                };
+                match record {
+                    Some(record) if self.walk.is_some() => {
+                        self.identity_text("a declaration identity", |identity, budget, cancel| {
+                            super::bounded::declaration_text(record, identity, budget, cancel)
+                        })?
+                    }
+                    Some(record) => record
+                        .text(Limits::new(super::super::identity_limits().input_bytes))
+                        .map_or(Enc::Unencodable("a declaration identity"), Enc::Str),
+                    None => Enc::Unencodable("a declaration identity"),
+                }
+            }
             Scalar::ModelReference {
                 model,
                 object_type,
                 object,
                 names,
             } => match names.reference(model, object_type, object) {
-                Some(named) => {
-                    self.push_named(named);
-                    return Ok(());
-                }
+                Some(named) => return self.push_named(named),
                 None => Enc::Unencodable("an object whose reference does not resolve"),
             },
             Scalar::PopulationName { population, names } => {
-                self.push_named(names.population(population));
-                return Ok(());
+                return self.push_named(names.population(population))
             }
-            Scalar::UnitText(value) => super::unit_enc(value),
+            Scalar::UnitText(value) => {
+                if self.walk.is_some() {
+                    self.identity_text("a unit identity", |identity, budget, cancel| {
+                        super::bounded::unit_text(value, identity, budget, cancel)
+                    })?
+                } else {
+                    super::unit_enc(value)
+                }
+            }
             Scalar::Replacement(value) => value,
             Scalar::Unencodable(what) => Enc::Unencodable(what),
         };
-        self.push(value);
-        Ok(())
+        self.push(value)
     }
 
     fn begin_array(&mut self, order: ArrayOrder) -> Result<(), Self::Error> {
+        self.reserve_node()?;
+        super::equality_pairs_room(self.walk, &mut self.stack, 1)?;
         self.stack.push(Frame::Array {
             items: Vec::new(),
             order,
             keyed: Vec::new(),
+            next_key: None,
         });
         Ok(())
     }
-
     fn end_array(&mut self) -> Result<(), Self::Error> {
+        // Sort while the sink still owns every nested Enc, so any denied
+        // comparison/growth uses the already admitted cleanup capacity.
+        let walk = self.walk;
         let Some(Frame::Array {
-            mut items,
+            items,
             order,
-            mut keyed,
-        }) = self.stack.pop()
+            keyed,
+            ..
+        }) = self.stack.last_mut()
         else {
             panic!("the private projection closes an array");
         };
-        if matches!(order, ArrayOrder::CanonicalBytes) {
+        if let Some(walk) = walk {
+            if matches!(order, ArrayOrder::CanonicalBytes | ArrayOrder::MapKeys) {
+                for index in 1..keyed.len() {
+                    let mut position = index;
+                    while position > 0 {
+                        let order = super::compare_bytes(
+                            Some(walk),
+                            &keyed[position - 1].0,
+                            &keyed[position].0,
+                        )?;
+                        if !order.is_gt() {
+                            break;
+                        }
+                        super::equality_work(Some(walk), 1)?;
+                        keyed.swap(position - 1, position);
+                        position -= 1;
+                    }
+                }
+                super::equality_pairs_room(Some(walk), items, keyed.len())?;
+                super::equality_size_work(Some(walk), keyed.len())?;
+                for (_, value) in keyed.drain(..) {
+                    items.push(value)
+                }
+            }
+        } else if matches!(order, ArrayOrder::CanonicalBytes) {
             items.sort_by_cached_key(|value| {
                 filament_canonical::to_vec(value, Limits::new(u64::MAX)).unwrap_or_default()
             });
         } else if matches!(order, ArrayOrder::MapKeys) {
             keyed.sort_by(|left, right| left.0.cmp(&right.0));
-            items = keyed.into_iter().map(|(_, value)| value).collect();
+            *items = std::mem::take(keyed)
+                .into_iter()
+                .map(|(_, value)| value)
+                .collect();
         }
-        self.push(Enc::Array(items));
+        self.ready_push(self.stack.len().checked_sub(2))?;
+        let Some(Frame::Array { items, .. }) = self.stack.pop() else {
+            unreachable!("the original array frame was checked")
+        };
+        self.push_ready(Enc::Array(items));
         Ok(())
     }
 
@@ -338,10 +685,10 @@ impl ValueSink for Retained {
 
     fn cached_fields<'t>(
         &mut self,
-        fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
+        fields: &'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         object_type: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
-        Ok(fields.get(object_type).map(Vec::as_slice))
+        Ok(fields.get(object_type).map(|fields| fields.as_slice()))
     }
 
     fn field<'v>(
@@ -365,13 +712,15 @@ impl ValueSink for Retained {
     }
 }
 
-impl StructuralSink for Retained {
-    type Error = Infallible;
+impl StructuralSink for Retained<'_, '_, '_> {
+    type Error = ExpansionStop;
     fn null(&mut self) -> Result<(), Self::Error> {
         self.scalar(Scalar::Null)
     }
 
     fn begin_object(&mut self) -> Result<(), Self::Error> {
+        self.reserve_node()?;
+        super::equality_pairs_room(self.walk, &mut self.stack, 1)?;
         self.stack.push(Frame::Object {
             members: Vec::new(),
             name: None,
@@ -393,6 +742,7 @@ impl StructuralSink for Retained {
     }
 
     fn end_object(&mut self) -> Result<(), Self::Error> {
+        self.ready_push(self.stack.len().checked_sub(2))?;
         let Some(Frame::Object {
             members,
             name: None,
@@ -410,10 +760,8 @@ impl StructuralSink for Retained {
                     keyed,
                     ..
                 }),
-            ) => {
-                keyed.push((bytes, value));
-            }
-            (None, _) => self.push(value),
+            ) => keyed.push((bytes, value)),
+            (None, _) => self.push_ready(value),
             (Some(_), _) => panic!("the private projection caches only map-entry keys"),
         }
         Ok(())
@@ -433,7 +781,7 @@ impl StructuralSink for Retained {
 }
 
 struct InitialProjectionSink<'a> {
-    retained: Retained,
+    retained: Retained<'static, 'static, 'static>,
     overrides: &'a InitialOverrides,
     selected: Option<&'a BTreeMap<DeclarationKey, Value>>,
     renaming: &'a InitialRenaming,
@@ -461,7 +809,7 @@ impl InitialProjectionSink<'_> {
 }
 
 impl StructuralSink for InitialProjectionSink<'_> {
-    type Error = Infallible;
+    type Error = ExpansionStop;
 
     fn begin_object(&mut self) -> Result<(), Self::Error> {
         self.retained.begin_object()
@@ -555,7 +903,7 @@ impl ValueSink for InitialProjectionSink<'_> {
     }
     fn cached_fields<'t>(
         &mut self,
-        fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
+        fields: &'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
         object_type: &DeclarationKey,
     ) -> Result<Option<&'t [StateField]>, Self::Error> {
         self.retained.cached_fields(fields, object_type)
@@ -625,12 +973,30 @@ impl<S: Sink + ?Sized> StructuralSink for ReferenceWriter<'_, '_, S> {
     }
 }
 
-fn retained(project: impl FnOnce(&mut Retained) -> Result<(), Infallible>) -> Enc {
+fn retained(project: impl FnOnce(&mut Retained<'_, '_, '_>) -> Result<(), ExpansionStop>) -> Enc {
     let mut sink = Retained::default();
-    match project(&mut sink) {
-        Ok(()) => sink.finish(),
-        Err(never) => match never {},
-    }
+    project(&mut sink).expect("ordinary retained projection has no diagnostic admission");
+    sink.finish()
+}
+
+/// Execute the same original untyped projection while its temporary tree
+/// stays owned by its pre-funded cleanup scope.
+pub(super) fn with_untyped_value<T>(
+    source: &Value,
+    walk: &super::super::walk::Walk<'_, '_>,
+    inspect: impl FnOnce(&Enc) -> Result<T, ExpansionStop>,
+) -> Result<T, ExpansionStop> {
+    let mut sink = Retained::funded(walk);
+    project_value(&mut sink, source, Typing::none(), None, false)?;
+    assert!(
+        sink.stack.is_empty(),
+        "the private projection closes every container"
+    );
+    inspect(
+        sink.root
+            .as_ref()
+            .expect("the private projection emits one root"),
+    )
 }
 
 pub(super) fn value(
@@ -1282,6 +1648,7 @@ pub(super) fn project_unit<S: ValueSink>(sink: &mut S, source: &UnitId) -> Resul
 
 enum ValueTask<'a> {
     Value(&'a Value, bool),
+    SortKey(&'a Value, bool),
     Scalar(Scalar<'a>),
     Name(&'static str),
     BeginObject,
@@ -1320,6 +1687,10 @@ pub(super) fn project_value<'a, S: ValueSink>(
         sink.visit()?;
         let (value, normalize_decimal) = match task {
             ValueTask::Value(value, normalize) => (value, normalize),
+            ValueTask::SortKey(value, normalize) => {
+                sink.sort_key(value, normalize)?;
+                continue;
+            }
             ValueTask::Scalar(value) => {
                 sink.scalar(value)?;
                 continue;
@@ -1426,6 +1797,9 @@ pub(super) fn project_value<'a, S: ValueSink>(
                     // entries by the RFC 8785 bytes of the key's run form.
                     sink.pending(&mut pending, ValueTask::Value(key, true))?;
                     sink.pending(&mut pending, ValueTask::Name("key"))?;
+                    if sink.wants_sort_keys() {
+                        sink.pending(&mut pending, ValueTask::SortKey(key, true))?;
+                    }
                     sink.pending(&mut pending, ValueTask::BeginObject)?;
                 }
                 sink.pending(&mut pending, ValueTask::BeginArray(ArrayOrder::MapKeys))?;
@@ -1448,6 +1822,9 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 sink.pending(&mut pending, ValueTask::EndArray)?;
                 for value in value.elements().iter().rev() {
                     sink.pending(&mut pending, ValueTask::Value(value, normalize_elements))?;
+                    if sink.wants_sort_keys() && matches!(order, ArrayOrder::CanonicalBytes) {
+                        sink.pending(&mut pending, ValueTask::SortKey(value, normalize_elements))?;
+                    }
                 }
                 sink.pending(&mut pending, ValueTask::BeginArray(order))?;
                 sink.pending(&mut pending, ValueTask::Name("elements"))?;

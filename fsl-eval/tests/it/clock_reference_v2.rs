@@ -2975,3 +2975,5 @@ fn a_removed_clock_place_is_dangling_at_the_nested_locus_on_source() {
         );
     }
 }
+
+mod funded_producer;

@@ -74,6 +74,7 @@ impl ProviderResults {
     clippy::too_many_arguments,
     reason = "the public boundary takes the checked subject, its items, the engines and the caller's limits, cancellation and certification policy"
 )]
+#[implements("FSpec-FR-520-AC-11")]
 pub fn run(
     package: &CheckedPackage,
     binding: &SubjectBinding<'_>,
@@ -112,6 +113,10 @@ pub fn run(
                 StageFailure::Refused(AnalyzeRefusal::EffectDecision(refusal)) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", refusal.cause().as_str()),
+                ),
+                StageFailure::Refused(AnalyzeRefusal::DiagnosticGrantRequired { .. }) => (
+                    Some(ProofRefusalCause::InvalidInput),
+                    CatalogCode::new("invalid_runtime_input", "missing-member"),
                 ),
                 StageFailure::Refused(AnalyzeRefusal::Provision(refusal)) => (
                     Some(ProofRefusalCause::IncompleteInput),

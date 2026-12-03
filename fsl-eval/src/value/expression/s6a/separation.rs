@@ -444,6 +444,7 @@ impl Trail {
     /// Where `value` is stored: its latest recorded location, since one
     /// shared value can be read through more than one path and the claim
     /// uses the one it read last.
+    #[implements("FR-107-AC-23")]
     pub(crate) fn provenance(&self, value: &Value) -> Option<&Provenance> {
         self.located
             .iter()

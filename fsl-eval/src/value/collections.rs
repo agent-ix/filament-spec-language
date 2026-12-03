@@ -11,6 +11,9 @@
 //! calls [`Iteration::absorb`] with the previous body result and
 //! [`Iteration::next`] for the next element, and binds the element itself.
 
+use ix_trace_rs::implements;
+use std::cmp::Ordering;
+
 use filament_checked::node::Visit;
 use filament_exact::{
     compare_keys, evaluate_decimal, evaluate_integer_arithmetic, evaluate_rational_arithmetic,
@@ -398,6 +401,7 @@ impl Iteration {
     /// # Errors
     /// [`Halt::OnlyNotOne`], the undefined empty reduction, or the meter's
     /// denial.
+    #[implements("FR-139-AC-4")]
     pub fn start(
         spec: &Spec<'_>,
         source: ValueArc<CollectionValue>,

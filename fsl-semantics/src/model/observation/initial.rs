@@ -3,24 +3,24 @@
 //! implementation behind [`crate::model::state::StateModel`].
 
 use super::{admission_record, AdmissionRecordExt};
+
+pub(super) mod origins;
+pub(super) mod provision;
+use provision::Provision;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_exact::{FieldValue, ObjectReference, Presence};
 use filament_semantic_value::declaration::{EffectiveAttribute, TypeEnvironment};
-use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
-use super::document::{
-    admit_initial_populations, map_environment_refusal, read_document, DocumentKind,
-};
-use super::helpers::{object_reference, object_reference_with_universe};
+use super::document::{admit_initial_populations, read_document, DocumentKind};
+use super::helpers::object_reference;
 use super::relationships::{admit_supplied_extents, model_facts};
 use super::{
     check_model_any, fault, refuse, view_of, AdmissionFailure, AnchorKind, DocumentRef, ModelView,
     Observation, ObservationLimits, SelectedAnchor,
 };
-use crate::model::object_environment::ObjectEnvironment;
 use crate::model::state::{ModelState, StateField, StateObject};
 use filament_checked::key::DeclarationKey;
 
@@ -50,6 +50,7 @@ pub(super) fn field_key_of(
 /// FR-120 "Initial states": FR-106 check 1, check 3 (`current`, anchored by
 /// an `initialization`), check 4, and checks 6 to 8 with every listed
 /// population required.
+#[implements("FR-226-AC-9")]
 pub(crate) fn admit_initial_state(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -58,7 +59,27 @@ pub(crate) fn admit_initial_state(
     limits: ObservationLimits,
     ancestor_steps: u64,
 ) -> Result<(ModelState, SelectedAnchor), AdmissionFailure> {
-    admit_initial_state_scoped(
+    admit_initial_state_with_origins(views, types, provision, selected, limits, ancestor_steps)
+        .map(|(state, anchor, _)| (state, anchor))
+}
+
+#[implements("FR-226-AC-9")]
+pub(crate) fn admit_initial_state_with_origins(
+    views: &[ModelView],
+    types: &TypeEnvironment,
+    provision: &BTreeMap<DocumentRef, Vec<u8>>,
+    selected: &DocumentRef,
+    limits: ObservationLimits,
+    ancestor_steps: u64,
+) -> Result<
+    (
+        ModelState,
+        SelectedAnchor,
+        crate::model::object_environment::ObjectEnvironment,
+    ),
+    AdmissionFailure,
+> {
+    admit_initial_state_scoped_with_origins(
         views,
         None,
         types,
@@ -69,6 +90,7 @@ pub(crate) fn admit_initial_state(
     )
 }
 
+#[implements("FR-226-AC-9")]
 pub(crate) fn admit_initial_state_scoped(
     views: &[ModelView],
     all_views: Option<&[ModelView]>,
@@ -78,6 +100,35 @@ pub(crate) fn admit_initial_state_scoped(
     limits: ObservationLimits,
     ancestor_steps: u64,
 ) -> Result<(ModelState, SelectedAnchor), AdmissionFailure> {
+    admit_initial_state_scoped_with_origins(
+        views,
+        all_views,
+        types,
+        provision,
+        selected,
+        limits,
+        ancestor_steps,
+    )
+    .map(|(state, anchor, _)| (state, anchor))
+}
+
+#[implements("FR-226-AC-9")]
+pub(crate) fn admit_initial_state_scoped_with_origins(
+    views: &[ModelView],
+    all_views: Option<&[ModelView]>,
+    types: &TypeEnvironment,
+    provision: &BTreeMap<DocumentRef, Vec<u8>>,
+    selected: &DocumentRef,
+    limits: ObservationLimits,
+    ancestor_steps: u64,
+) -> Result<
+    (
+        ModelState,
+        SelectedAnchor,
+        crate::model::object_environment::ObjectEnvironment,
+    ),
+    AdmissionFailure,
+> {
     // Read and bound the original document before projecting any population.
     // Duplicate members and all original shape/byte charges remain visible.
     let mut read = read_document(DocumentKind::Snapshot, provision, selected, limits, views)?;
@@ -176,6 +227,7 @@ pub(crate) fn admit_initial_state_scoped(
             extents: admitted_initial.extents,
         },
         selected_anchor,
+        admitted_initial.environment,
     ))
 }
 
@@ -190,6 +242,48 @@ pub(crate) fn observe_state(
     identity: DocumentRef,
     facts: Option<&super::ModelFacts>,
 ) -> Result<Observation, AdmissionFailure> {
+    observe_state_using(views, types, state, identity, facts, &mut provision::Legacy)
+}
+
+/// Local caller-funded ownership operations of the SAME original observer.
+/// `facts` must be the original prepared facts; this seam never runs a cold
+/// facts initializer under an unrelated budget or invents an empty model.
+#[implements("FR-120-AC-29")]
+#[implements("FR-226-AC-13")]
+pub(crate) fn observe_state_with_budget<B>(
+    views: &[ModelView],
+    types: &TypeEnvironment,
+    state: &ModelState,
+    identity: DocumentRef,
+    facts: &super::ModelFacts,
+    budget: &mut B,
+) -> Result<Observation, super::ObservationPreparationError>
+where
+    B: fsl_foundation::budget::DiagnosticPreparationBudget
+        + crate::source::footprint::FootprintBudget
+        + ?Sized,
+{
+    observe_state_using(
+        views,
+        types,
+        state,
+        identity,
+        Some(facts),
+        &mut provision::Caller { budget },
+    )
+}
+
+#[implements("FR-120-AC-29")]
+#[implements("FR-226-AC-13")]
+#[implements("FR-226-AC-16")]
+fn observe_state_using<P: Provision>(
+    views: &[ModelView],
+    types: &TypeEnvironment,
+    state: &ModelState,
+    identity: DocumentRef,
+    facts: Option<&super::ModelFacts>,
+    provision: &mut P,
+) -> Result<Observation, P::Error> {
     let mut objects = Vec::new();
     let mut completeness = BTreeMap::new();
     let mut sizes = BTreeMap::new();
@@ -200,95 +294,145 @@ pub(crate) fn observe_state(
     let facts = match facts {
         Some(facts) => facts,
         None => {
-            generated_facts = model_facts(views, types)?;
+            generated_facts = model_facts(views, types).map_err(P::Error::from)?;
             &generated_facts
         }
     };
+    provision.step()?;
     for (population, members) in &state.populations {
-        completeness.insert(population.node.clone(), true);
+        provision.step()?;
+        provision.string_entry(&completeness, &population.node)?;
+        let population_key = provision.text(&population.node)?;
+        completeness.insert(population_key, true);
+        provision.string_entry(&sizes, &population.node)?;
         sizes.insert(
-            population.node.clone(),
+            provision.text(&population.node)?,
             u64::try_from(members.len()).unwrap_or(u64::MAX),
         );
-        let mut references = Vec::with_capacity(members.len());
+        let mut references = provision.list(members.len())?;
+        provision.step()?;
         for (key, object) in members.iter() {
+            provision.step()?;
+            facts.admit_object_type_lookup(&object.type_identity, provision)?;
             let object_type = facts
                 .object_type(&object.type_identity)
-                .ok_or_else(|| fault("state-object-type-unresolved"))?;
-            let mut slots: Vec<(&str, FieldValue)> = Vec::with_capacity(object_type.fields.len());
-            for field in &object_type.fields {
+                .ok_or_else(|| P::Error::from(fault("state-object-type-unresolved")))?;
+            let mut slots: Vec<(&str, FieldValue)> = provision.list(object_type.fields.len())?;
+            provision.step()?;
+            for field in object_type.fields.iter() {
+                provision.step()?;
+                provision.slot(&mut slots)?;
+                provision.key_map(&object.fields, &field.key)?;
                 let slot = match object.fields.get(&field.key) {
-                    Some(value) => FieldValue::Present(value.clone()),
+                    Some(value) => FieldValue::Present(provision.value(value)?),
                     None if field.optional => FieldValue::Absent,
-                    None => return Err(fault("state-required-field-missing")),
+                    None => return Err(P::Error::from(fault("state-required-field-missing"))),
                 };
                 slots.push((field.name.as_str(), slot));
             }
+            provision.effective_map(&universes, &object_type.effective)?;
             let reference = match universes.get(&object_type.effective) {
-                Some(universe) => object_reference_with_universe(
-                    object_type.effective.clone(),
-                    key,
-                    universe.clone(),
-                )?,
+                Some(universe) => {
+                    let effective = provision.effective(&object_type.effective)?;
+                    let universe = provision.universe(universe)?;
+                    provision.object_reference(effective, key, universe)?
+                }
                 None => {
-                    let reference = object_reference_with_universe(
-                        object_type.effective.clone(),
-                        key,
-                        object_type.universe.clone(),
-                    )?;
-                    universes.insert(object_type.effective.clone(), object_type.universe.clone());
+                    let effective = provision.effective(&object_type.effective)?;
+                    let universe = provision.universe(&object_type.universe)?;
+                    let reference = provision.object_reference(effective, key, universe)?;
+                    provision.effective_map(&universes, &object_type.effective)?;
+                    provision.entry()?;
+                    let effective = provision.effective(&object_type.effective)?;
+                    let universe = provision.universe(&object_type.universe)?;
+                    universes.insert(effective, universe);
                     reference
                 }
             };
-            references.push(reference.clone());
+            provision.slot(&mut references)?;
+            references.push(provision.reference(&reference)?);
+            provision.slot(&mut objects)?;
             objects.push((reference, slots));
         }
-        listed.insert(population.node.clone(), references);
+        provision.string_entry(&listed, &population.node)?;
+        listed.insert(provision.text(&population.node)?, references);
     }
-    let references =
-        crate::model::clock_reference::references_in(objects.iter().flat_map(|(_, slots)| {
-            slots.iter().filter_map(|(_, slot)| match slot {
-                FieldValue::Present(value) => Some(value),
-                _ => None,
-            })
-        }));
-    let tolerated: Vec<_> = references
-        .into_iter()
-        .filter(|reference| {
-            objects.iter().any(|(owner, _)| {
-                views
-                    .iter()
-                    .any(|view| view.clock_places.contains(reference, owner, types))
-            })
+    let references = provision.clock_references(objects.iter().flat_map(|(_, slots)| {
+        slots.iter().filter_map(|(_, slot)| match slot {
+            FieldValue::Present(value) => Some(value),
+            _ => None,
         })
-        .cloned()
-        .collect();
+    }))?;
+    let mut tolerated = Vec::new();
+    provision.step()?;
+    for reference in references {
+        provision.step()?;
+        let mut declared = false;
+        provision.step()?;
+        for (owner, _) in &objects {
+            provision.step()?;
+            provision.step()?;
+            for view in views {
+                provision.step()?;
+                if provision.clock_contains(&view.clock_places, reference, owner, types)? {
+                    declared = true;
+                    break;
+                }
+            }
+            if declared {
+                break;
+            }
+        }
+        if declared {
+            provision.slot(&mut tolerated)?;
+            tolerated.push(provision.reference(reference)?);
+        }
+    }
     let mut closure_objects = Vec::new();
     let mut closure_references = BTreeSet::new();
+    provision.step()?;
     for (reference, attributes) in objects {
-        if closure_references.insert(reference.clone()) {
+        provision.step()?;
+        provision.reference_set(&closure_references, &reference)?;
+        if !closure_references.contains(&reference) {
+            provision.entry()?;
+        }
+        provision.reference_set(&closure_references, &reference)?;
+        if closure_references.insert(provision.reference(&reference)?) {
+            provision.slot(&mut closure_objects)?;
             closure_objects.push((reference, attributes));
         }
     }
-    let closure =
-        ObjectClosure::new(types, closure_objects, &tolerated).map_err(map_environment_refusal)?;
-    let complete_populations = state.populations.keys().cloned().collect();
-    let extents =
-        admit_supplied_extents(types, facts, state.extents.clone(), complete_populations)?;
+    let closure = provision.closure(types, closure_objects, &tolerated)?;
+    let mut complete_populations = Vec::new();
+    provision.step()?;
+    for population in state.populations.keys() {
+        provision.step()?;
+        provision.slot(&mut complete_populations)?;
+        complete_populations.push(provision.key(population)?);
+    }
+    let supplied_extents = provision.extents(&state.extents)?;
+    let extents = admit_supplied_extents(types, facts, supplied_extents, complete_populations)
+        .map_err(P::Error::from)?;
+    let mut environment_completeness = BTreeMap::new();
+    provision.step()?;
+    for (key, complete) in &completeness {
+        provision.step()?;
+        provision.string_entry(&environment_completeness, key)?;
+        environment_completeness.insert(provision.text(key)?, *complete);
+    }
     Ok(Observation {
         identity,
-        environment: ObjectEnvironment::new(closure)
-            .with_extents(extents)
-            .with_population_sizes(sizes)
-            .with_population_members(listed)
-            .with_population_completeness(completeness.clone())
-            .with_population_provenance(facts.population_provenance()?),
+        environment: provision
+            .environment(closure, extents, sizes, listed, environment_completeness)?
+            .with_population_provenance(facts.population_provenance().map_err(P::Error::from)?),
         populations: completeness,
         out_of_range: Vec::new(),
     })
 }
 
 /// [`crate::model::state::StateModel::fields`].
+#[implements("FR-120-AC-29")]
 pub(crate) fn state_fields(
     views: &[ModelView],
     types: &TypeEnvironment,

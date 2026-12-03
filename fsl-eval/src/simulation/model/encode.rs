@@ -357,70 +357,120 @@ impl Enc {
 
     /// How two values of one variant compare, or `Equal` when that is up to
     /// the pairs and orderings pushed onto `steps` (in comparison order).
-    fn compare_pair<'a>(&'a self, other: &'a Self, steps: &mut Vec<CompareStep<'a>>) -> Ordering {
-        // The steps in comparison order, pushed reversed.
+    fn compare_pair_selected<'a>(
+        &'a self,
+        other: &'a Self,
+        steps: &mut Vec<CompareStep<'a>>,
+        walk: Option<&super::walk::Walk<'_, '_>>,
+    ) -> Result<Ordering, crate::simulation::ExpansionStop> {
+        equality_work(walk, 1)?;
+        // The original steps in comparison order, pushed reversed.
         let mut ordered: Vec<CompareStep<'a>> = Vec::new();
         match (self, other) {
-            (Self::Null, Self::Null) => return Ordering::Equal,
-            (Self::Bool(left), Self::Bool(right)) => return left.cmp(right),
-            (Self::Str(left), Self::Str(right)) => return left.cmp(right),
-            (Self::Node(left), Self::Node(right)) => return left.cmp(right),
-            (Self::Effective(left), Self::Effective(right)) => return left.cmp(right),
-            (Self::Declaration(left), Self::Declaration(right)) => return left.cmp(right),
-            (Self::Json(left), Self::Json(right)) => {
-                return left.to_string().cmp(&right.to_string());
+            (Self::Null, Self::Null) => return Ok(Ordering::Equal),
+            (Self::Bool(left), Self::Bool(right)) => return Ok(left.cmp(right)),
+            (Self::Str(left), Self::Str(right)) => {
+                return compare_bytes(walk, left.as_bytes(), right.as_bytes())
             }
-            (Self::Unencodable(left), Self::Unencodable(right)) => return left.cmp(right),
+            (Self::Node(left), Self::Node(right)) => return compare_nodes(walk, left, right),
+            (Self::Effective(left), Self::Effective(right)) => {
+                if left.owner_chain().len() != right.owner_chain().len() {
+                    return Ok(left.cmp(right));
+                }
+                if let Some(walk) = walk {
+                    for original in left.owner_chain().iter().chain(right.owner_chain()) {
+                        equality_work(Some(walk), 1)?;
+                        equality_size_work(Some(walk), original.package().len())?;
+                        equality_size_work(Some(walk), original.node().len())?;
+                    }
+                }
+                return Ok(left.cmp(right));
+            }
+            (Self::Declaration(left), Self::Declaration(right)) => {
+                let package =
+                    compare_bytes(walk, left.package.as_bytes(), right.package.as_bytes())?;
+                return if package.is_eq() {
+                    compare_bytes(walk, left.node.as_bytes(), right.node.as_bytes())
+                } else {
+                    Ok(package)
+                };
+            }
+            (Self::Unencodable(left), Self::Unencodable(right)) => {
+                return compare_bytes(walk, left.as_bytes(), right.as_bytes())
+            }
             (Self::Array(left), Self::Array(right)) => {
+                equality_pairs_room(walk, &mut ordered, left.len().min(right.len()))?;
                 ordered.extend(left.iter().zip(right).map(|(l, r)| CompareStep::Pair(l, r)));
+                equality_pairs_room(walk, &mut ordered, 1)?;
                 ordered.push(CompareStep::Settled(left.len().cmp(&right.len())));
             }
             (Self::Object(left), Self::Object(right)) => {
                 for ((left_name, left), (right_name, right)) in left.iter().zip(right) {
-                    ordered.push(CompareStep::Settled(left_name.cmp(right_name)));
+                    let order = compare_bytes(walk, left_name.as_bytes(), right_name.as_bytes())?;
+                    equality_pairs_room(walk, &mut ordered, 2)?;
+                    ordered.push(CompareStep::Settled(order));
                     ordered.push(CompareStep::Pair(left, right));
                 }
+                equality_pairs_room(walk, &mut ordered, 1)?;
                 ordered.push(CompareStep::Settled(left.len().cmp(&right.len())));
             }
             (Self::Map(left), Self::Map(right)) => {
                 for ((left_key, left), (right_key, right)) in left.iter().zip(right) {
+                    equality_pairs_room(walk, &mut ordered, 2)?;
                     ordered.push(CompareStep::Pair(left_key, right_key));
                     ordered.push(CompareStep::Pair(left, right));
                 }
+                equality_pairs_room(walk, &mut ordered, 1)?;
                 ordered.push(CompareStep::Settled(left.len().cmp(&right.len())));
             }
             (Self::Shared(left), Self::Shared(right)) => {
+                equality_pairs_room(walk, &mut ordered, 2)?;
                 ordered.push(CompareStep::Pair(&left.value, &right.value));
                 ordered.push(CompareStep::Bytes(&left.bytes, &right.bytes));
             }
-            (left, right) => return left.rank().cmp(&right.rank()),
+            (left, right) => return Ok(left.rank().cmp(&right.rank())),
         }
+        equality_pairs_room(walk, steps, ordered.len())?;
         steps.extend(ordered.into_iter().rev());
-        Ordering::Equal
+        Ok(Ordering::Equal)
+    }
+
+    fn cmp_selected(
+        &self,
+        other: &Self,
+        walk: Option<&super::walk::Walk<'_, '_>>,
+    ) -> Result<Ordering, crate::simulation::ExpansionStop> {
+        let mut steps = Vec::new();
+        let first = self.compare_pair_selected(other, &mut steps, walk)?;
+        if first.is_ne() {
+            return Ok(first);
+        }
+        while let Some(step) = steps.pop() {
+            equality_work(walk, 1)?;
+            let ordering = match step {
+                CompareStep::Pair(left, right) => {
+                    left.compare_pair_selected(right, &mut steps, walk)?
+                }
+                CompareStep::Settled(ordering) => ordering,
+                CompareStep::Bytes(left, right) => match (left, right) {
+                    (Some(left), Some(right)) => compare_bytes(walk, left, right)?,
+                    _ => left.cmp(right),
+                },
+            };
+            if ordering.is_ne() {
+                return Ok(ordering);
+            }
+        }
+        Ok(Ordering::Equal)
     }
 }
 
 impl Ord for Enc {
-    /// Orders by variant, then component by component in order, as a derived
-    /// order does, with a work list: a derived order recurses once per
-    /// nesting level and overflows the stack on a recursive record.
+    /// Preserve the original variant/component order through the shared
+    /// comparison recipe; ordinary callers have no diagnostic owner.
     fn cmp(&self, other: &Self) -> Ordering {
-        let mut steps = Vec::new();
-        let first = self.compare_pair(other, &mut steps);
-        if first.is_ne() {
-            return first;
-        }
-        while let Some(step) = steps.pop() {
-            let ordering = match step {
-                CompareStep::Pair(left, right) => left.compare_pair(right, &mut steps),
-                CompareStep::Settled(ordering) => ordering,
-                CompareStep::Bytes(left, right) => left.cmp(right),
-            };
-            if ordering.is_ne() {
-                return ordering;
-            }
-        }
-        Ordering::Equal
+        self.cmp_selected(other, None)
+            .expect("ordinary Enc comparison has no diagnostic admission")
     }
 }
 
@@ -1066,14 +1116,33 @@ impl<'a> DeclarationRecord<'a> {
     }
 
     fn of_node(key: &'a NodeKey) -> Option<Self> {
+        match Self::of_node_with_work(key, &mut || Ok::<_, core::convert::Infallible>(())) {
+            Ok(record) => record,
+            Err(never) => match never {},
+        }
+    }
+
+    fn of_node_with_work<E>(
+        key: &'a NodeKey,
+        work: &mut impl FnMut() -> Result<(), E>,
+    ) -> Result<Option<Self>, E> {
         let view = key.view();
-        match view.path().last()? {
-            PathSegmentView::Text(node) => Some(Self {
+        let mut path = view.path();
+        let mut last = None;
+        loop {
+            work()?;
+            match path.next() {
+                Some(segment) => last = Some(segment),
+                None => break,
+            }
+        }
+        Ok(match last {
+            Some(PathSegmentView::Text(node)) => Some(Self {
                 package: view.package(),
                 node,
             }),
-            PathSegmentView::Node(_) => None,
-        }
+            Some(PathSegmentView::Node(_)) | None => None,
+        })
     }
 
     fn text(self, limits: Limits) -> Result<String, Error> {
@@ -1113,6 +1182,22 @@ pub(crate) fn declaration_enc(key: &DeclarationKey) -> Enc {
 /// The declaration identity text of `key`.
 pub(super) fn declaration_text(key: &DeclarationKey, limits: Limits) -> Result<String, Error> {
     DeclarationRecord::of_key(key).text(limits)
+}
+
+/// The same original declaration ordering projection, using the actual
+/// native caller's admission and explicit identity/cancellation authority.
+pub(super) fn declaration_text_with_budget(
+    key: &DeclarationKey,
+    identity: IdentityLimits,
+    budget: &mut dyn super::ModelKeyBudget,
+    cancel: &filament_exact::Cancel,
+) -> Result<String, super::ModelKeyError> {
+    bounded::declaration_text(
+        DeclarationRecord::of_key(key),
+        identity,
+        &mut SingleOwnerRunBudget::new(budget),
+        cancel,
+    )
 }
 
 pub(super) fn node_declaration_text(key: &NodeKey) -> Option<String> {
@@ -1335,7 +1420,7 @@ pub(crate) struct Typing<'t> {
     /// The run's map-key names, when the caller keeps them.
     names: Option<&'t KeyNames>,
     /// Effective fields retained by the model system, including synthetic clock entries.
-    state_fields: Option<&'t BTreeMap<DeclarationKey, Vec<StateField>>>,
+    state_fields: Option<&'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>>,
     tuple_positions: Option<&'t BTreeMap<NodeKey, Vec<Option<usize>>>>,
 }
 
@@ -1495,7 +1580,7 @@ impl<'t> Typing<'t> {
     /// them again for each object's key.
     pub(crate) fn with_state_fields(
         self,
-        fields: &'t BTreeMap<DeclarationKey, Vec<StateField>>,
+        fields: &'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
     ) -> Self {
         Self {
             state_fields: Some(fields),
@@ -1597,61 +1682,113 @@ fn value_enc_with_decimal_mode(
 /// names; options and collections, which may hold any of these, element by
 /// element.
 pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
+    values_equal_selected(left, right, None).expect("ordinary equality has no diagnostic admission")
+}
+
+pub(super) fn values_equal_selected(
+    left: &Value,
+    right: &Value,
+    walk: Option<&super::walk::Walk<'_, '_>>,
+) -> Result<bool, crate::simulation::ExpansionStop> {
     // The pairs still to compare: a mismatch anywhere decides, so the order
     // does not matter and the work list replaces one native frame per
     // nesting level.
-    let mut pairs = vec![(left, right)];
+    let mut pairs = Vec::new();
+    equality_pairs_room(walk, &mut pairs, 1)?;
+    pairs.push((left, right));
     while let Some((left, right)) = pairs.pop() {
+        if let Some(walk) = walk {
+            walk.prepare_native_values(&mut |admission| {
+                let result = admission.work(1);
+                result.ok_or_else(|| {
+                    admission.stopped.take().unwrap_or_else(|| {
+                        super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+                    })
+                })
+            })?;
+        }
         match (left, right) {
             (Value::Composite(left), Value::Composite(right)) => {
-                if left.declaration() != right.declaration()
+                if !equality_nodes(walk, left.declaration(), right.declaration())?
                     || left.slots().len() != right.slots().len()
                 {
-                    return false;
+                    return Ok(false);
                 }
                 for (left, right) in left.slots().iter().zip(right.slots()) {
                     match (left, right) {
                         (FieldValue::Present(left), FieldValue::Present(right)) => {
+                            equality_pairs_room(walk, &mut pairs, 1)?;
                             pairs.push((left, right));
                         }
                         (
                             FieldValue::Absent | FieldValue::Null,
                             FieldValue::Absent | FieldValue::Null,
                         ) => {}
-                        _ => return false,
+                        _ => return Ok(false),
                     }
                 }
             }
             (Value::Union(left), Value::Union(right)) => {
-                if left.declaration() != right.declaration()
-                    || left.member().identifier() != right.member().identifier()
+                if !equality_nodes(walk, left.declaration(), right.declaration())?
+                    || !equality_text(
+                        walk,
+                        left.member().identifier(),
+                        right.member().identifier(),
+                    )?
                     || left.payload().len() != right.payload().len()
                 {
-                    return false;
+                    return Ok(false);
                 }
+                equality_pairs_room(walk, &mut pairs, left.payload().len())?;
                 pairs.extend(left.payload().iter().zip(right.payload()));
             }
             (Value::Enum(left), Value::Enum(right)) => {
+                if let Some(walk) = walk {
+                    walk.prepare_native_values(&mut |admission| {
+                        let ready = admission.enum_member_comparison_work(left, right);
+                        admission.required(ready)
+                    })?;
+                }
                 if left != right {
-                    return false;
+                    return Ok(false);
                 }
             }
             (Value::Option(left), Value::Option(right)) => {
+                if let Some(walk) = walk {
+                    walk.prepare_native_values(&mut |admission| {
+                        let ready = admission
+                            .type_comparison_work(left.payload_type(), right.payload_type());
+                        admission.required(ready)
+                    })?;
+                }
                 if left.payload_type() != right.payload_type() {
-                    return false;
+                    return Ok(false);
                 }
                 match (left.payload(), right.payload()) {
-                    (Some(left), Some(right)) => pairs.push((left, right)),
+                    (Some(left), Some(right)) => {
+                        equality_pairs_room(walk, &mut pairs, 1)?;
+                        pairs.push((left, right));
+                    }
                     (None, None) => {}
-                    _ => return false,
+                    _ => return Ok(false),
                 }
             }
             (Value::Collection(left), Value::Collection(right)) => {
+                if let Some(walk) = walk {
+                    walk.prepare_native_values(&mut |admission| {
+                        let ready = admission.collection_type_comparison_work(
+                            left.collection_type(),
+                            right.collection_type(),
+                        );
+                        admission.required(ready)
+                    })?;
+                }
                 if left.collection_type() != right.collection_type()
                     || left.elements().len() != right.elements().len()
                 {
-                    return false;
+                    return Ok(false);
                 }
+                equality_pairs_room(walk, &mut pairs, left.elements().len())?;
                 pairs.extend(left.elements().iter().zip(right.elements()));
             }
             (
@@ -1669,20 +1806,165 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
                 | Value::Enum(_)
                 | Value::Option(_)
                 | Value::Collection(_),
-            ) => return false,
+            ) => return Ok(false),
             _ => {
-                let (left, right) = (untyped_value_enc(left), untyped_value_enc(right));
-                if matches!(
-                    (&left, &right),
-                    (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
-                ) || left != right
-                {
-                    return false;
+                let equal = match walk {
+                    Some(walk) => projection::with_untyped_value(left, walk, |left| {
+                        projection::with_untyped_value(right, walk, |right| {
+                            if matches!(
+                                (left, right),
+                                (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
+                            ) {
+                                Ok(false)
+                            } else {
+                                Ok(left.cmp_selected(right, Some(walk))?.is_eq())
+                            }
+                        })
+                    })?,
+                    None => {
+                        let (left, right) = (untyped_value_enc(left), untyped_value_enc(right));
+                        !matches!(
+                            (&left, &right),
+                            (Enc::Unencodable(_), _) | (_, Enc::Unencodable(_))
+                        ) && left == right
+                    }
+                };
+                if !equal {
+                    return Ok(false);
                 }
             }
         }
     }
-    true
+    Ok(true)
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn equality_work(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    units: u64,
+) -> Result<(), crate::simulation::ExpansionStop> {
+    if let Some(walk) = walk {
+        walk.prepare_native_values(&mut |admission| {
+            let result = admission.work(units);
+            result.ok_or_else(|| {
+                admission.stopped.take().unwrap_or_else(|| {
+                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+                })
+            })
+        })?;
+    }
+    Ok(())
+}
+
+fn equality_size_work(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    units: usize,
+) -> Result<(), crate::simulation::ExpansionStop> {
+    if let Some(walk) = walk {
+        walk.prepare_native_values(&mut |admission| {
+            let units = u64::try_from(units).map_err(|_| super::ModelKeyError::SizeOverflow)?;
+            let ready = admission.work(units);
+            admission.required(ready)
+        })?;
+    }
+    Ok(())
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn compare_bytes(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    left: &[u8],
+    right: &[u8],
+) -> Result<Ordering, crate::simulation::ExpansionStop> {
+    let Some(walk) = walk else {
+        return Ok(left.cmp(right));
+    };
+    walk.prepare_native_values(&mut |admission| {
+        let (mut left, mut right) = (left.iter(), right.iter());
+        loop {
+            let result = admission.work(1);
+            result.ok_or_else(|| {
+                admission.stopped.take().unwrap_or_else(|| {
+                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+                })
+            })?;
+            match (left.next(), right.next()) {
+                (Some(left), Some(right)) => {
+                    let order = left.cmp(right);
+                    if !order.is_eq() {
+                        return Ok(order);
+                    }
+                }
+                (None, None) => return Ok(Ordering::Equal),
+                (Some(_), None) => return Ok(Ordering::Greater),
+                (None, Some(_)) => return Ok(Ordering::Less),
+            }
+        }
+    })
+}
+
+fn compare_nodes(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    left: &NodeKey,
+    right: &NodeKey,
+) -> Result<Ordering, crate::simulation::ExpansionStop> {
+    let Some(walk) = walk else {
+        return Ok(left.cmp(right));
+    };
+    walk.prepare_native_values(&mut |admission| {
+        let order = admission.node_order(left, right);
+        admission.required(order)
+    })
+}
+
+fn equality_nodes(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    left: &NodeKey,
+    right: &NodeKey,
+) -> Result<bool, crate::simulation::ExpansionStop> {
+    match walk {
+        Some(walk) => walk.prepare_native_values(&mut |admission| {
+            let result = admission.nodes_equal(left, right);
+            result.ok_or_else(|| {
+                admission.stopped.take().unwrap_or_else(|| {
+                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+                })
+            })
+        }),
+        None => Ok(left == right),
+    }
+}
+
+fn equality_text(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    left: &str,
+    right: &str,
+) -> Result<bool, crate::simulation::ExpansionStop> {
+    if let Some(walk) = walk {
+        walk.prepare_native_values(&mut |admission| {
+            let ready = admission.text_comparison_work(left, right);
+            admission.required(ready)
+        })?;
+    }
+    Ok(left == right)
+}
+
+fn equality_pairs_room<T>(
+    walk: Option<&super::walk::Walk<'_, '_>>,
+    pairs: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), crate::simulation::ExpansionStop> {
+    if let Some(walk) = walk {
+        walk.prepare_native_values(&mut |admission| {
+            let result = admission.room(pairs, additional);
+            result.ok_or_else(|| {
+                admission.stopped.take().unwrap_or_else(|| {
+                    super::ModelKeyExpansionError::Expansion(super::walk::stop(super::BROKEN))
+                })
+            })
+        })?;
+    }
+    Ok(())
 }
 
 /// A value's typed canonical form where no package declarations are at
@@ -1834,6 +2116,27 @@ impl filament_exact::IntegerDecimalBudget for SingleOwnerRunBudget<'_> {
     }
 }
 impl super::ModelKeyBudget for SingleOwnerRunBudget<'_> {
+    #[implements("FR-226-AC-13")]
+    fn preserve_key_failure(&mut self, original: super::ModelKeyError) -> super::ModelKeyError {
+        self.0.preserve_key_failure(original)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn permit_key_allocation(
+        &mut self,
+        requested: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.permit_key_allocation(requested)
+    }
+
+    #[implements("FR-226-AC-13")]
+    fn initialize_key_storage(
+        &mut self,
+        initialized_bytes: usize,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.initialize_key_storage(initialized_bytes)
+    }
+
     fn integer(
         &mut self,
         value: &filament_exact::Integer,

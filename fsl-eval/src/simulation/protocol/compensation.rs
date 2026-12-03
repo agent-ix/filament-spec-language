@@ -41,6 +41,56 @@ use crate::simulation::model::{
     verdict, FirstApplication, ModelFinding, ModelSimState, OperationRef, Verdict,
 };
 
+/// The record-dependent phases of the original FO-1 fold, AFTER commit
+/// closure. Both ordinary execution and fixed-O histories consume this same
+/// authored template order and native trigger-type comparison.
+#[derive(Clone, Copy)]
+pub(super) enum RecordFold<'template, 'body> {
+    Activate(usize, &'template Template<'body>),
+    Register(usize, &'template Template<'body>),
+}
+
+#[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+pub(super) fn record_folds<'template, 'body, E>(
+    templates: &'template [Template<'body>],
+    node: ProtocolNodeId,
+    record_type: Option<&filament_exact::ValueType>,
+    mut same_type: impl FnMut(&filament_exact::ValueType, &filament_exact::ValueType) -> Result<bool, E>,
+    mut visit: impl FnMut(RecordFold<'template, 'body>) -> Result<bool, E>,
+) -> Result<bool, E> {
+    if let Some(record_type) = record_type {
+        for (index, template) in templates.iter().enumerate() {
+            if same_type(&template.trigger, record_type)?
+                && !visit(RecordFold::Activate(index, template))?
+            {
+                return Ok(false);
+            }
+        }
+    }
+    for (index, template) in templates.iter().enumerate() {
+        if template.effect == node && !visit(RecordFold::Register(index, template))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The original PS-2 least-free compensation path allocator. The owner
+/// supplies the actual path construction and native runtime occupancy query;
+/// diagnostic execution can admit each of those operations before it runs.
+#[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
+pub(super) fn free_compensation_using<E: From<ProtocolRefusal>>(
+    mut candidate: impl FnMut(u64) -> Result<(ThreadPath, bool), E>,
+) -> Result<ThreadPath, E> {
+    for ordinal in 0u64.. {
+        let (path, occupied) = candidate(ordinal)?;
+        if !occupied {
+            return Ok(path);
+        }
+    }
+    Err(ProtocolRefusal::fault("a-compensation-ordinal-is-free").into())
+}
+
 /// The instance, compensation thread and registration an attempt step is
 /// enumerated for.
 #[derive(Clone, Copy)]
@@ -169,6 +219,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// record does not activate, activation being by a later step. `false`,
     /// with the finding pushed, when an activation guard or a capture is
     /// undecided: the step is not taken.
+    #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn fold(
         &self,
         next: &mut ProtocolState<M>,
@@ -180,54 +231,35 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         if self.program.templates.is_empty() {
             return Ok(true);
         }
-        let closes: Vec<usize> = self
-            .program
-            .templates
-            .iter()
-            .enumerate()
-            .filter(|(_, template)| template.commit == Some(node))
-            .map(|(index, _)| index)
-            .collect();
-        if !closes.is_empty() {
-            let instance = Self::instance_mut(next, ordinal)?;
-            instance.committed.insert(node);
-            for (key, registration) in &mut instance.registrations {
-                if closes.contains(&key.template) && registration.status == Status::Registered {
-                    registration.status = Status::Closed;
-                }
-            }
-            // PS-8: from the commit step on, no thread holds an attempt
-            // record.
-            for compensating in instance.compensating.values_mut() {
-                if closes.contains(&compensating.registration.template) {
-                    compensating.attempt = None;
-                }
-            }
-        }
+        Self::instance_mut(next, ordinal)?
+            .lifecycle
+            .close_at(node, &self.program.templates);
         let record = Self::instance(next, ordinal)?
             .entry(node, path)
             .and_then(|bound| bound.value.clone());
-        if let (Some(record), Some(record_type)) = (&record, self.program.binder_type(node)) {
-            for (index, template) in self.program.templates.iter().enumerate() {
-                if template.trigger == *record_type
-                    && !self.activate(next, ordinal, index, template, record, findings)?
-                {
-                    return Ok(false);
+        record_folds(
+            &self.program.templates,
+            node,
+            record.as_ref().and_then(|_| self.program.binder_type(node)),
+            |left, right| Ok(left == right),
+            |step| match step {
+                RecordFold::Activate(index, template) => {
+                    let record = record.as_ref().ok_or_else(|| {
+                        ProtocolRefusal::fault("an-activation-step-binds-its-record")
+                    })?;
+                    self.activate(next, ordinal, index, template, record, findings)
                 }
-            }
-        }
-        for (index, template) in self.program.templates.iter().enumerate() {
-            if template.effect != node || Self::closed(Self::instance(next, ordinal)?, template) {
-                continue;
-            }
-            let forward = record
-                .clone()
-                .ok_or_else(|| ProtocolRefusal::fault("an-effect-binds-its-record"))?;
-            if !self.register(next, ordinal, path, index, forward, findings)? {
-                return Ok(false);
-            }
-        }
-        Ok(true)
+                RecordFold::Register(index, template) => {
+                    if Self::closed(Self::instance(next, ordinal)?, template) {
+                        return Ok(true);
+                    }
+                    let forward = record
+                        .clone()
+                        .ok_or_else(|| ProtocolRefusal::fault("an-effect-binds-its-record"))?;
+                    self.register(next, ordinal, path, index, forward, findings)
+                }
+            },
+        )
     }
 
     /// CP-1: register `template` for the effect of the thread `path`, with
@@ -268,19 +300,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             }
         }
         let instance = Self::instance_mut(next, ordinal)?;
-        let free = (0u64..)
-            .find(|candidate| {
-                instance
-                    .registrations
-                    .get(&Registered {
-                        template: index,
-                        thread: path.clone(),
-                        ordinal: *candidate,
-                    })
-                    .is_none_or(|registration| !registration.status.live())
-            })
+        let free = instance
+            .lifecycle
+            .free_registration_ordinal_with(index, path, |_| Ok::<_, core::convert::Infallible>(()))
+            .unwrap_or_else(|never| match never {})
             .ok_or_else(|| ProtocolRefusal::fault("a-registration-ordinal-is-free"))?;
-        instance.registrations.insert(
+        instance.lifecycle.registrations.insert(
             Registered {
                 template: index,
                 thread: path.clone(),
@@ -312,6 +337,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         findings: &mut Vec<ModelFinding>,
     ) -> Result<bool, ExpansionStop> {
         let waiting: Vec<(Registered, Registration)> = Self::instance(next, ordinal)?
+            .lifecycle
             .registrations
             .iter()
             .filter(|(key, registration)| {
@@ -358,7 +384,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             registration.status = Status::Activated;
             let instance = Self::instance_mut(next, ordinal)?;
             let thread = Self::free_compensation(instance, ordinal, &template.name)?;
-            instance.registrations.insert(key.clone(), registration);
+            instance
+                .lifecycle
+                .registrations
+                .insert(key.clone(), registration);
             instance.threads.insert(
                 thread.clone(),
                 Thread {
@@ -368,7 +397,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     pending_access: None,
                 },
             );
-            instance.compensating.insert(
+            instance.lifecycle.compensating.insert(
                 thread,
                 Compensating {
                     registration: key,
@@ -383,15 +412,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The path of the compensation thread of the template `name` that an
     /// activation creates in `instance` (PS-2): the smallest ordinal no live
     /// compensation thread of the template holds.
+    #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn free_compensation(
         instance: &Instance,
         ordinal: u64,
         name: &str,
     ) -> Result<ThreadPath, ProtocolRefusal> {
-        (0u64..)
-            .map(|candidate| ThreadPath::compensation(ordinal, name, candidate))
-            .find(|thread| !instance.threads.contains_key(thread))
-            .ok_or_else(|| ProtocolRefusal::fault("a-compensation-ordinal-is-free"))
+        free_compensation_using(|candidate| {
+            let path = ThreadPath::compensation(ordinal, name, candidate);
+            let occupied = instance.threads.contains_key(&path);
+            Ok::<_, ProtocolRefusal>((path, occupied))
+        })
     }
 
     /// The template operation's application, as FR-120's application
@@ -407,9 +438,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Whether a step of `template`'s commit node has occurred in
     /// `instance` (CP-4).
     fn closed(instance: &Instance, template: &Template<'_>) -> bool {
-        template
-            .commit
-            .is_some_and(|commit| instance.committed.contains(&commit))
+        instance.lifecycle.template_closed(template)
     }
 
     /// ST-11 and ST-12: the steps of the compensation thread `path` of
@@ -439,11 +468,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         let template = self.program.template(index)?;
         let instance = Self::instance(state, ordinal)?;
-        let compensating = instance
-            .compensating
-            .get(path)
-            .ok_or_else(|| ProtocolRefusal::fault("a-compensation-thread-has-its-registration"))?;
+        let compensating =
+            instance.lifecycle.compensating.get(path).ok_or_else(|| {
+                ProtocolRefusal::fault("a-compensation-thread-has-its-registration")
+            })?;
         let registration = instance
+            .lifecycle
             .registrations
             .get(&compensating.registration)
             .ok_or_else(|| ProtocolRefusal::fault("a-compensation-thread-has-its-registration"))?;
@@ -451,10 +481,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut expired = state.clone();
         let target = Self::instance_mut(&mut expired, ordinal)?;
         target.threads.remove(path);
-        target.compensating.remove(path);
-        if let Some(entry) = target.registrations.get_mut(&compensating.registration) {
-            entry.status = Status::TimedOut;
-        }
+        target.lifecycle.end_compensation(path, Status::TimedOut);
         self.normalize(&mut expired, ordinal)?;
         gathered.successors.push((
             ProtocolTransition::c_expire(path.clone(), key.clone()),
@@ -519,18 +546,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if let Some(thread) = target.threads.get_mut(path) {
                         thread.rest = Rest::Retry(index);
                     }
-                    if let Some(entry) = target.compensating.get_mut(path) {
-                        entry.count = entry.count.saturating_add(1);
-                        entry.attempt = (template.keeps_attempt && entry.count < template.attempts)
-                            .then(|| record.clone());
-                    }
-                    if let Some(entry) = target.registrations.get_mut(&compensating.registration) {
-                        entry.attempts.push(super::AttemptFact {
-                            record: record.enc.clone(),
-                            outcome,
-                            retry_of: (compensating.count > 0).then_some(compensating.count),
-                        });
-                    }
+                    target.lifecycle.record_compensation_attempt(
+                        path,
+                        template,
+                        || record.clone(),
+                        || record.enc.clone(),
+                        outcome,
+                    );
                     self.normalize(&mut next, ordinal)?;
                     gathered.successors.push((identity, next));
                 }
@@ -574,19 +596,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if let Some(thread) = target.threads.get_mut(path) {
                         thread.rest = Rest::Retry(index);
                     }
-                    if let Some(entry) = target.compensating.get_mut(path) {
-                        entry.count = entry.count.saturating_add(1);
-                        // PS-8: the record stays only while a retry can read it.
-                        entry.attempt = (template.keeps_attempt && entry.count < template.attempts)
-                            .then(|| record.clone());
-                    }
-                    if let Some(entry) = target.registrations.get_mut(&compensating.registration) {
-                        entry.attempts.push(super::AttemptFact {
-                            record: record.enc.clone(),
-                            outcome: "successful",
-                            retry_of: (compensating.count > 0).then_some(compensating.count),
-                        });
-                    }
+                    target.lifecycle.record_compensation_attempt(
+                        path,
+                        template,
+                        || record.clone(),
+                        || record.enc.clone(),
+                        "successful",
+                    );
                     self.normalize(&mut next, ordinal)?;
                     gathered.successors.push((identity.clone(), next));
                 }
@@ -695,17 +711,20 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             let mut next = state.clone();
             let target = Self::instance_mut(&mut next, ordinal)?;
             target.threads.remove(path);
-            let compensating = target.compensating.remove(path).ok_or_else(|| {
-                ProtocolRefusal::fault("a-compensation-thread-has-its-registration")
-            })?;
-            let key = self.registration_key(&compensating.registration)?;
-            if let Some(entry) = target.registrations.get_mut(&compensating.registration) {
-                entry.status = if recovered {
-                    Status::Recovered
-                } else {
-                    Status::Unrecovered
-                };
-            }
+            let registered = target
+                .lifecycle
+                .end_compensation(
+                    path,
+                    if recovered {
+                        Status::Recovered
+                    } else {
+                        Status::Unrecovered
+                    },
+                )
+                .ok_or_else(|| {
+                    ProtocolRefusal::fault("a-compensation-thread-has-its-registration")
+                })?;
+            let key = self.registration_key(&registered)?;
             self.normalize(&mut next, ordinal)?;
             let identity_record = record.map(|value| {
                 let encoded = value_enc(&value, self.model.typing());

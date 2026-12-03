@@ -239,6 +239,7 @@ fn settle_liveness(
 }
 
 /// The record of `row` for a run under `limits`.
+#[implements("FSpec-FR-331-AC-81")]
 fn record_of(
     row: Row,
     limits: &ModelCheckLimits,
@@ -259,6 +260,7 @@ fn record_of(
         counterexample,
         hints: Vec::new(),
         warnings: Vec::new(),
+        load_buffering_diagnostics: None,
         verdict_cancellation: None,
         memory_bound: None,
         instance_bound: None,
