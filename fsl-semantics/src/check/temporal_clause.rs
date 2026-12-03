@@ -2937,6 +2937,14 @@ pub enum PackageFormulaNode {
         /// The span of the whole `holds(e)`.
         span: Span,
     },
+    /// A window aggregate atom. Its checked arguments and consuming uses
+    /// remain on the admitted package owner read by the window evaluator.
+    Aggregate {
+        /// The span of the whole aggregate atom.
+        span: Span,
+        /// The admitted aggregate's checked window and comparison facts.
+        aggregate: Box<CheckedAggregate>,
+    },
     /// `not`.
     Not(usize),
     /// `and`.
@@ -3223,6 +3231,7 @@ impl CheckedFormula {
         Self::of_package_nodes_with_provision(formula, &mut UnmeteredProperty)
     }
 
+    #[implements("FR-531-AC-76")]
     fn of_package_nodes_with_provision<P: PropertyProvision>(
         formula: &[PackageFormulaNode],
         provision: &mut P,
@@ -3238,6 +3247,9 @@ impl CheckedFormula {
             let (checked, operator) = match node {
                 PackageFormulaNode::Constant(value) => (FormulaNode::Constant(*value), None),
                 PackageFormulaNode::Holds { span } => (FormulaNode::Holds { span: *span }, None),
+                PackageFormulaNode::Aggregate { span, .. } => {
+                    (FormulaNode::Aggregate { span: *span }, None)
+                }
                 PackageFormulaNode::Not(only) => {
                     (FormulaNode::Not(id(only)), Some(TemporalOperator::Not))
                 }
@@ -3381,9 +3393,9 @@ impl CheckedTemporalClause {
     /// model checker reads an equal clause on both routes. `types` is the
     /// package's type environment and `position_limit` S3's domain limit.
     ///
-    /// Only an untimed clause with no fairness or aggregate is read yet,
-    /// its step intervals and bounded horizon included; the package form of
-    /// any other clause is refused, never built without the fact it lacks.
+    /// Untimed formulas retain their step intervals and bounded horizon.
+    /// Record-trace aggregate atoms retain their formula uses; their admitted
+    /// arguments are read by the existing package window evaluator.
     ///
     /// # Errors
     ///
@@ -3405,6 +3417,7 @@ impl CheckedTemporalClause {
     /// # Errors
     ///
     /// Returns the same malformed-arena and domain refusals as [`Self::of_package_form`].
+    #[implements("FR-531-AC-76")]
     pub fn of_package_run_form(
         form: PackageClauseForm,
         types: &filament_semantic_value::declaration::TypeEnvironment,
@@ -3413,6 +3426,15 @@ impl CheckedTemporalClause {
         let bounded = form.profile.is_bounded();
         check_package_fairness(form.profile, &form.fairness)?;
         let (formula, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
+        let aggregates = form
+            .formula
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, node)| match node {
+                PackageFormulaNode::Aggregate { aggregate, .. } => Some((position, *aggregate)),
+                _ => None,
+            })
+            .collect();
         let horizon = bounded
             .then(|| package_horizon(&formula.nodes))
             .transpose()?;
@@ -3422,6 +3444,14 @@ impl CheckedTemporalClause {
         let parameter_domains = classify_domains(&roots, types, position_limit)
             .map_err(PackageClauseRefusal::Domains)?;
         let model_subject = matches!(form.over.1, ValueType::Reference(_));
+        if model_subject
+            && formula
+                .nodes()
+                .iter()
+                .any(|node| matches!(node, FormulaNode::Aggregate { .. }))
+        {
+            return Err(PackageClauseRefusal::Shape);
+        }
         let property_form = property_form(form.profile, model_subject, &formula);
         let clock_binding = clock_binding(&form.package_name, &form.clock, MODEL_STEPS, None)
             .map_err(|_| PackageClauseRefusal::ClockBinding)?;
@@ -3464,7 +3494,7 @@ impl CheckedTemporalClause {
             fairness: form.fairness,
             fairness_sources: Vec::new(),
             protocol_fairness: Vec::new(),
-            aggregates: BTreeMap::new(),
+            aggregates,
             property_form,
             time_binding: None,
             role_unit: None,

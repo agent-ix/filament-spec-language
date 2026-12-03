@@ -495,7 +495,7 @@ impl<'a, 'p> Context<'a, 'p> {
         }
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-69", "FR-531-AC-70")]
+    #[implements("FR-531-AC-65", "FR-531-AC-69", "FR-531-AC-70", "FR-531-AC-78")]
     pub(super) fn evaluate(
         &self,
         positions: PackagePositions<'_>,
@@ -505,7 +505,26 @@ impl<'a, 'p> Context<'a, 'p> {
         classes: &[usize],
         meter: &mut Meter,
     ) -> Result<WindowRun, PackageSelectionNotRead> {
-        let observed = if let Some(budget) = self.native_join_budget.as_ref() {
+        let observed = if !self.clause.aggregates().is_empty() {
+            fsl_eval::temporal::evaluate_package_window_with_aggregates(
+                self.evaluator,
+                &self.evaluator_clause,
+                self.key,
+                positions,
+                trace,
+                fsl_eval::temporal::WindowValuations {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+                    absent,
+                    classes,
+                    silent_from,
+                },
+                meter,
+                self.clause.aggregates(),
+                self.native_join_budget
+                    .as_ref()
+                    .map(|budget| (&self.claim, budget.as_ref())),
+            )
+        } else if let Some(budget) = self.native_join_budget.as_ref() {
             fsl_eval::temporal::evaluate_package_finite_window_for_use(
                 self.evaluator,
                 &self.evaluator_clause,
@@ -777,7 +796,7 @@ pub(super) fn progressed(
 
 /// Settle the existing window evaluator's report and shared progress ledger.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-531-AC-70")]
+#[implements("FR-531-AC-70", "FR-531-AC-78")]
 pub(super) fn run(
     context: &Context<'_, '_>,
     positions: PackagePositions<'_>,
@@ -793,7 +812,8 @@ pub(super) fn run(
     let mut ledger_positions = 0;
     let mut accepted_ledger = None;
     let fresh = super::ProgressLedger::new();
-    if let Some(ledger) = ledger.or_else(|| (!context.sources.is_empty()).then_some(&fresh)) {
+    {
+        let current = ledger.unwrap_or(&fresh);
         let Some((assertion, positions)) = trace.progress() else {
             return Ok(*super::disposition_report(
                 super::refused("invalid-value", BTreeMap::new()),
@@ -808,14 +828,14 @@ pub(super) fn run(
             clock: context.clause.clock().to_owned(),
             profile: context.clause.profile().identity().to_owned(),
         };
-        match super::admit_progress(ledger, &binding, assertion, &positions, capacity) {
+        match super::admit_progress(current, &binding, assertion, &positions, capacity) {
             Ok(updated) => accepted_ledger = Some(updated),
             Err(disposition) => {
                 let mut report = super::disposition_report(
                     *disposition,
                     super::ClauseRunUsage::from_meter(meter, admitted),
                 );
-                report.ledger = Some(ledger.clone());
+                report.ledger = ledger.cloned();
                 return Ok(*report);
             }
         }

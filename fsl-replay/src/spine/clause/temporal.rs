@@ -1818,6 +1818,7 @@ fn run_sampled(
     Ok(report)
 }
 
+#[implements("FR-531-AC-76")]
 fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
@@ -1923,7 +1924,22 @@ fn evaluate_sampled(
         return Ok(Box::new(finished));
     }
     let evaluator_clause = clause.evaluator_view();
-    let observed = if let Some(shared) = context.native_join_budget.as_ref() {
+    let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
+        fsl_eval::temporal::evaluate_package_positions_with_aggregates(
+            request.evaluator.as_inner(),
+            &evaluator_clause,
+            key,
+            &samples,
+            shape,
+            &mut meter,
+            clause.aggregates(),
+            fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            context
+                .native_join_budget
+                .as_ref()
+                .map(|shared| (&context.claim, shared.as_ref())),
+        )
+    } else if let Some(shared) = context.native_join_budget.as_ref() {
         if let TraceInput::Timed {
             prefix,
             repeat,

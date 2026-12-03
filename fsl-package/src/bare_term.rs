@@ -37,6 +37,9 @@ use crate::reader_protocol_projection::{
     BareWalker, ReaderProtocolProjection, UnsupportedView, WalkFailure,
 };
 
+#[path = "bare_term_aggregate.rs"]
+mod aggregate;
+
 /// Which binder of its temporal clause a clause term reads (FR-337 "Captures
 /// at S3": `over` first, then the trigger binder, then the captures).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -119,6 +122,7 @@ pub(crate) fn walk_failure(failure: WalkFailure) -> BareSelectionFailure {
 /// Which term of the clause to project.
 enum ClauseTerm {
     Holds(usize),
+    Aggregate(filament_contract_model::CheckedUseLocationSlot),
     Guard,
     Capture(usize),
 }
@@ -662,6 +666,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-76")]
     fn project_clause_term_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -685,6 +690,7 @@ impl<'p> BarePackage<'p> {
                     )
                 })?,
             },
+            ClauseTerm::Aggregate(slot) => slot,
         };
         let root = self.temporal_use_root(claim, slot, budget)?;
         let Some(mut projected) =
@@ -710,6 +716,7 @@ impl<'p> BarePackage<'p> {
 
     #[ix_trace_rs::string_edge]
     #[implements("FR-531-AC-65")]
+    #[implements("FR-531-AC-76")]
     fn project_clause_term_inner(
         &self,
         clause: &NodeKey,
@@ -801,6 +808,41 @@ impl<'p> BarePackage<'p> {
                     initializer,
                     clause_index.map(|clause| format!("temporal {clause} capture {index}")),
                 )
+            }
+            ClauseTerm::Aggregate(ref slot) => {
+                let (position, component) = aggregate::component(slot).ok_or_else(malformed)?;
+                let used = subject
+                    .formula_graph()
+                    .get(position)
+                    .ok_or_else(malformed)?;
+                let argument = used.aggregate.ok_or_else(malformed)?;
+                let value = match group_member(argument, component) {
+                    Some(value) => value,
+                    None if component == "filter" => return Ok(None),
+                    None => return Err(malformed()),
+                };
+                if matches!(value, CheckedTerm::Literal { .. }) {
+                    let walker = BareWalker::new(
+                        package,
+                        identities,
+                        self.equality_decisions(),
+                        self.exact_type_projections(),
+                        self.dependency_views(),
+                    )
+                    .map_err(SlotSelectionFailure::Fault)?
+                    .with_populations(self);
+                    return Ok(Some(BareClauseTerm {
+                        projection: walker
+                            .project_inline_literal(used.node, value)
+                            .map_err(walk_failure)?,
+                        binders: Vec::new(),
+                        names: Vec::new(),
+                    }));
+                }
+                let CheckedTerm::Reference { target } = value else {
+                    return Err(malformed());
+                };
+                (target, None)
             }
         };
         // The term's free binders: the `value`/`parameter` nodes its
@@ -1525,12 +1567,13 @@ impl<'p> BarePackage<'p> {
     ///
     /// [`BareClauseRefusal::Selection`] for a clause the package does not
     /// select; [`BareClauseRefusal::Pending`] for a fact the form does not
-    /// read yet: a non-operation fairness target, an interval or an aggregate atom.
+    /// read yet: a non-operation fairness target, an unconvertible interval or a duration-window aggregate.
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseRefusal> {
-        self.read_temporal_clause_form(claim, false)
+        self.read_temporal_clause_form(claim, true)
     }
 
     /// Project several authentic naming rows of this owner through one paid
@@ -1627,16 +1670,18 @@ impl<'p> BarePackage<'p> {
 
     /// Read a clause form using the original caller allowance and exact claim.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         budget: &mut NativeJoinBudget,
     ) -> Result<fsl_semantics::check::PackageClauseForm, BareClauseFormRefusal> {
-        self.temporal_form_for_use(claim, budget, false)
+        self.temporal_form_for_use(claim, budget, true)
     }
 
     /// Read intervals and exact atom spans of one actual claim.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_run_form_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1669,13 +1714,13 @@ impl<'p> BarePackage<'p> {
             .ok_or_else(|| crate::checked_views::ViewRefusal::UnresolvedClause.into())
     }
 
-    /// [`Self::temporal_clause_form`] with each operator's step interval read
-    /// into the form, for a run that evaluates the clause over a trace. A
-    /// timed interval is still a pending fact.
+    /// The temporal clause form for a run over a supplied trace. Intervals
+    /// use the same admitted conversion as [`Self::temporal_clause_form`].
     ///
     /// # Errors
     ///
-    /// As [`Self::temporal_clause_form`], less the step interval.
+    /// As [`Self::temporal_clause_form`].
+    #[implements("FR-531-AC-72")]
     pub fn temporal_clause_run_form(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -1836,6 +1881,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-531-AC-76")]
     fn finish_temporal_clause_form<'n, W: FormWork>(
         &self,
         row: &filament_contract_model::TemporalClauseName,
@@ -1962,8 +2008,13 @@ impl<'p> BarePackage<'p> {
                     PackageFormulaNode::Holds { span: atom_span }
                 }
                 FormulaOperation::Aggregate => {
-                    work.node(entry.node)?;
-                    return Err(pending("aggregate").into());
+                    let atom_span = atom_span(position, entry, work)?;
+                    let aggregate = aggregate::read(entry, work)?;
+                    work.items(1)?;
+                    PackageFormulaNode::Aggregate {
+                        span: atom_span,
+                        aggregate: Box::new(aggregate),
+                    }
                 }
                 FormulaOperation::Not => PackageFormulaNode::Not(operand(0)?),
                 FormulaOperation::And => PackageFormulaNode::And(operand(0)?, operand(1)?),
