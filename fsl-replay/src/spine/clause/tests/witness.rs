@@ -1168,6 +1168,15 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         "sourceIdentity": "ix://agent-ix/spec", "path": "spec.md",
         "startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 2
     });
+    let target = SourceLocus {
+        source_identity: "ix://agent-ix/target".to_owned(),
+        path: "target.md".to_owned(),
+        ..span.clone()
+    };
+    let target_json = json!({
+        "sourceIdentity": "ix://agent-ix/target", "path": "target.md",
+        "startLine": 3, "startColumn": 1, "endLine": 4, "endColumn": 2
+    });
     let expected = json!({
         "original": {"authority": "agent-ix", "identity": "ix://agent-ix/spec", "path": "spec.md", "bytes": []},
         "body": {"authority": "agent-ix", "identity": "body", "document": "Body", "bytes": []},
@@ -1178,7 +1187,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
             "diagnostics": [{
                 "code": "unchecked-language", "severity": "advisory", "message": "unchecked",
                 "line": 3, "column": 1, "reason": "unknown-token",
-                "sourceSpan": span_json.clone(), "section": "Invariants"
+                "sourceSpan": span_json.clone(), "targetSpan": target_json.clone(), "section": "Invariants"
             }],
             "clauses": [{"language": "ix:native", "clauseId": "check", "sourceSpan": span_json}]
         },
@@ -1198,6 +1207,7 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         column: Some(1),
         reason: Some("unknown-token".to_owned()),
         source_span: Some(span.clone()),
+        target_span: Some(target),
         section: Some("Invariants".to_owned()),
     }];
     record.outcome.clauses = Some(vec![ClauseRef {
@@ -1219,6 +1229,34 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         panic!("expected a clause record");
     };
     assert_eq!(serde_json::to_value(read.extraction()).unwrap(), expected);
+
+    let mut absent = written.clone();
+    absent["extraction"]["outcome"]["diagnostics"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("targetSpan");
+    let crate::spine::NativeRunResult::Clause(read) =
+        crate::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap()).unwrap()
+    else {
+        panic!("expected the record without optional targetSpan");
+    };
+    let retained = serde_json::to_value(read.extraction()).unwrap();
+    assert!(retained["outcome"]["diagnostics"][0]
+        .get("targetSpan")
+        .is_none());
+
+    let mut unknown = target_json.clone();
+    unknown["unexpected"] = json!(true);
+    for target in [json!(null), json!(0), json!([]), unknown] {
+        let mut invalid = written.clone();
+        invalid["extraction"]["outcome"]["diagnostics"][0]["targetSpan"] = target;
+        let Err(error) =
+            crate::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
+        else {
+            panic!("invalid optional targetSpan must refuse");
+        };
+        assert!(error.to_string().contains("targetSpan"), "{error}");
+    }
 }
 
 /// FR-267-AC-17: an extraction map with no segments is refused at

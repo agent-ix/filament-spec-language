@@ -270,7 +270,12 @@ fn canonicalise_is_idempotent_on_each_fairness_quotient() {
                 .0,
         );
     }
-    let state = system.initial().into_iter().next().expect("initial state");
+    let state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
     let once = system
         .canonicalise(&state, &group)
         .expect("canonicalises")

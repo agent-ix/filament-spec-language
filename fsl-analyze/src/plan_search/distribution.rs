@@ -21,6 +21,7 @@ pub(crate) enum DistributionKeyError {
 #[derive(Debug)]
 pub(crate) enum AdvanceError {
     Expansion(ExpansionStop),
+    NativeEvaluation(ClauseOutcome),
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     Undecided {
         state: Vec<u8>,
@@ -108,6 +109,7 @@ pub(crate) fn group_action(actions: &mut Vec<Action>, mut action: Action) {
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14")]
 pub(crate) fn actions_at(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -125,6 +127,7 @@ pub(crate) fn actions_at(
     let mut undecided = None;
     let mut denied = None;
     let mut family_incomplete = None;
+    let mut native_failure = None;
     system
         .visit_plan_candidates(state, &operations, Some(cancel), &mut |event| match event {
             Event::Begin(_) | Event::Disabled(_) => Control::Continue,
@@ -146,6 +149,7 @@ pub(crate) fn actions_at(
                             "established-invariant-broken",
                         ),
                         limit: None,
+                        allocation_requested: None,
                     });
                     Control::Stop
                 }
@@ -154,7 +158,7 @@ pub(crate) fn actions_at(
                 transition,
                 clause,
                 outcome,
-            } => match &outcome {
+            } => match outcome {
                 ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                     let state_key = system.state_key(
                         state,
@@ -171,11 +175,16 @@ pub(crate) fn actions_at(
                     denied = Some(ExpansionStop {
                         cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                         limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
+                        allocation_requested: None,
                     });
                     Control::Stop
                 }
+                original @ ClauseOutcome::Allocation { .. } => {
+                    native_failure = Some(original);
+                    Control::Stop
+                }
                 ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = family_incomplete_error(outcome);
+                    family_incomplete = family_incomplete_error(&outcome);
                     Control::Stop
                 }
                 ClauseOutcome::KernelRefused(_)
@@ -188,12 +197,16 @@ pub(crate) fn actions_at(
                             "established-invariant-broken",
                         ),
                         limit: None,
+                        allocation_requested: None,
                     });
                     Control::Stop
                 }
             },
         })
         .map_err(AdvanceError::Expansion)?;
+    if let Some(original) = native_failure {
+        return Err(AdvanceError::NativeEvaluation(original));
+    }
     if let Some(error) = family_incomplete {
         return Err(error);
     }

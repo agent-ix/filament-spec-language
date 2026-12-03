@@ -388,7 +388,10 @@ pub(crate) fn request_over(
 
 /// [`request_over`] for the litmus domain (cells `x`, `y` and `core`) and
 /// the unit with `body`.
-pub(crate) fn litmus_request(ws: &Workspace, body: &str, extra: Value) -> PathBuf {
+pub(crate) fn litmus_request(ws: &Workspace, body: &str, mut extra: Value) -> PathBuf {
+    if extra.get("invocation").is_none() {
+        extra["invocation"] = json!({"authority": "test", "identity": "analyze", "revision_namespace": "test", "revision": "1"});
+    }
     let snapshots: Vec<Vec<u8>> = crate::litmus::Documents::new()
         .snapshots
         .into_values()

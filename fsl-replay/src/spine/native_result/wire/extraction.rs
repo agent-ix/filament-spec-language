@@ -364,6 +364,7 @@ quire_record! {
         "column" column: usize => "present",
         "reason" reason: String => "present",
         "sourceSpan" source_span: SourceLocus => "present_closed_object",
+        "targetSpan" target_span: SourceLocus => "present_closed_object",
         "section" section: String => "present"
     }
 }

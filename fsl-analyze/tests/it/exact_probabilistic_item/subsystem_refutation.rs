@@ -131,7 +131,9 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
             .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
     };
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let start = key(initial);
     let other = system
         .actions(initial)
@@ -149,7 +151,9 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
 /// The scheduled identity of `call(ok)` at the initial state.
 fn call(world: &World, ok: bool) -> ProductAction {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let action = system
         .actions(initial)
         .unwrap()
@@ -182,7 +186,10 @@ fn call(world: &World, ok: bool) -> ProductAction {
 /// Resolve a named operation in the reachable, one-step `Avail2` chain.
 fn call_named(world: &World, name: &str) -> ProductAction {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let mut states = system.initial().to_vec();
+    let mut states = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .to_vec();
     for state in states.clone() {
         if let Ok(actions) = system.actions(&state).unwrap() {
             for action in actions {
@@ -285,7 +292,10 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         &Cancel::new(),
     )
     .unwrap();
-    let initial = system.initial()[0].clone();
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let mut scheduler = vec![
         (
             up.clone(),
@@ -497,7 +507,9 @@ fn subsystem_certificate_production_uses_the_shared_work_scope() {
     let binding = claim_binding(&system, world.claim("Fails")).unwrap();
     let raw = system
         .state_key(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
@@ -722,7 +734,10 @@ fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
     let owner_binding = claim_binding(&package_system, owner_claim)
         .unwrap()
         .unwrap();
-    let owner_initial = package_system.initial()[0].clone();
+    let owner_initial = package_system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let owner_raw = package_system
         .state_key(
             &owner_initial,
@@ -1254,7 +1269,11 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
         .unwrap()
         .unwrap();
     let successors = system
-        .actions(&system.initial()[0])
+        .actions(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1737,7 +1756,10 @@ fn scheduled_long_run(
         item,
         binding: Some(binding.reference),
         instance: None,
-        initial: system.initial()[0].clone(),
+        initial: system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone(),
         initial_key: down,
         scheduler,
         paths: Vec::new(),
@@ -1748,7 +1770,9 @@ fn scheduled_long_run(
 /// The scheduled identity of the call that keeps the up state up.
 fn call_staying_up(world: &World) -> ProductAction {
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let start = system
         .state_key(
             initial,
@@ -1966,7 +1990,10 @@ fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
             .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
     };
-    let start = system.initial()[0].clone();
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (fail_at_start, down) = take(world, &start, "fail");
     let (fail_at_down, _) = take(world, &down, "fail");
     let (up_key, down_key) = (key(&start), key(&down));
@@ -2053,7 +2080,9 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             .unwrap();
         let raw = system
             .state_key(
-                &system.initial()[0],
+                &system
+                    .try_initial()
+                    .expect("the fixture native initial domain constructs")[0],
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .unwrap()
@@ -2088,7 +2117,10 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
             .0;
         ProbabilityProductKey::for_model_state(Some(&binding.reference), &raw).unwrap()
     };
-    let start = system.initial()[0].clone();
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let (fail_at_start, down) = take(&world, &start, "fail");
     let (repair_at_start, _) = take(&world, &start, "repair");
     let (fail_at_down, _) = take(&world, &down, "fail");

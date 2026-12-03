@@ -230,6 +230,7 @@ fn a_finite_replay_item_over_a_temporal_clause_is_inapplicable() {
         {"claim": "Strong", "kind": "finite-replay",
          "trace": {"authority": "test", "identity": "recorded"}}
     ])));
+    request["invocation"] = json!({"authority": "test", "identity": "inapplicable-finite-replay", "revision_namespace": "test", "revision": "1"});
     request["documents"]
         .as_array_mut()
         .expect("documents")

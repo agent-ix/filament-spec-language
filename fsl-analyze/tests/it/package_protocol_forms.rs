@@ -678,7 +678,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                     "test",
                     "compensation-replay-port",
                 )))
-            });
+            })
+            .expect("the fixture native construction succeeds");
             assert_eq!(failed.label, ResultLabel::Failed);
 
             let mut sibling = copied_subject(route);
@@ -695,7 +696,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             let normal =
                 settle_protocol_check(&safe, &limits, &sibling_certificate, &cancel, |_| {
                     panic!("the proved sibling does not replay a counterexample")
-                });
+                })
+                .expect("the fixture native construction succeeds");
             assert_eq!(normal.label, ResultLabel::Proved);
             let backend = BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID);
             let records = [

@@ -6,23 +6,22 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, label, package_selection, request_over, Workspace};
 
-/// Preserving safety/liveness and deadlock requests name the unoffered
-/// reduction; intervals are refused by the preservation table first.
+/// Protocol POR now settles preserving safety/liveness; intervals are still
+/// refused by the preservation table before expansion.
 #[trace(
     "FR-159-AC-2",
-    "FR-159-AC-3",
     "FR-159-AC-4",
-    "FR-162-AC-1",
+    "FR-337-AC-5",
     "FR-940-AC-6"
 )]
 #[test]
 fn public_protocol_reduction_prechecks_match_on_source_and_package() {
     for (name, formula, expected_label, expected_form) in [
-        ("safety", "always holds(c.value <= 3)", "unsupported", None),
+        ("safety", "always holds(c.value <= 3)", "proved", None),
         (
             "liveness",
             "eventually holds(c.value = 0)",
-            "unsupported",
+            "proved",
             None,
         ),
         (
@@ -94,21 +93,18 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
                     "{item}"
                 );
                 assert_eq!(run.exit, 22, "{item}");
+                assert!(
+                    item["exploration"].is_null(),
+                    "the non-preserving precheck expands no state: {item}"
+                );
             } else {
-                assert_eq!(
-                    item["record"]["cause"]["kind"], "unsupported-requested-capability",
-                    "{item}"
+                assert_eq!(item["record"]["result"], "proved", "{item}");
+                assert_eq!(run.exit, 0, "{item}");
+                assert!(
+                    !item["exploration"].is_null(),
+                    "the verified result came from an explored run: {item}"
                 );
-                assert_eq!(
-                    item["record"]["cause"]["reduction"], "partial-order",
-                    "{item}"
-                );
-                assert_eq!(run.exit, 21, "{item}");
             }
-            assert!(
-                item["exploration"].is_null(),
-                "the precheck expands no state: {item}"
-            );
             assert!(item["counterexample"].is_null(), "{item}");
         }
         assert_eq!(package.item(0), source.item(0), "{name}");

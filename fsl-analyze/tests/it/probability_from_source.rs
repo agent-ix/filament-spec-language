@@ -219,7 +219,12 @@ fn native_not_markov_preserves_actual_zero_two_and_four_post_payloads() {
             .push_str("\npre Fixed using v on M::Node::tick { left and not right }\n");
         let world = World::new(&model);
         let system = ModelSystem::new(world.subject().simulation).expect("the source model admits");
-        let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+        let [initial] = <[_; 1]>::try_from(
+            system
+                .try_initial()
+                .expect("the fixture native initial domain constructs"),
+        )
+        .expect("one initial state");
         let workload = world
             .package
             .graph()
@@ -1093,7 +1098,8 @@ fn probabilistic_on_each_product_preserves_multi_initial_keys() {
     let conditional = &proof["conditional"];
     assert_eq!(conditional["mode"], "ratio", "{proof}");
 
-    let initial = fsl_eval::simulation::TransitionSystem::initial(&system)
+    let initial = fsl_eval::simulation::TransitionSystem::try_initial(&system)
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
@@ -1916,7 +1922,10 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
     let system =
         ModelSystem::new_with_work_scope(subject.simulation, scope.clone(), &Cancel::new())
             .unwrap();
-    let start = system.initial().remove(0);
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload = world
         .package
         .graph()
@@ -1958,6 +1967,7 @@ fn native_probability_items_share_work_across_expansions_and_start_fresh_per_ite
                 result,
                 Err(ProductRefusal::Expansion(
                     fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
                         limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                             filament_exact::LimitKind::WorkUnits
                         )),
@@ -2092,6 +2102,7 @@ fn native_probability_reward_admission_preserves_accounting_stop() {
                 raw,
                 Err(fsl_analyze::exact_probabilistic::ProductRefusal::Expansion(
                     fsl_eval::simulation::ExpansionStop {
+                        allocation_requested: None,
                         limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
                             filament_exact::LimitKind::WorkUnits
                         )),
@@ -2788,7 +2799,8 @@ fn an_item_notes_each_witness_its_verdict_omits() {
                 expansion: subject.simulation.expansion,
                 meter: &subject.simulation.meter,
             },
-        );
+        )
+        .expect("the sampled outcome settles without a native construction failure");
         let category = settled.category();
         let terminal =
             settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));

@@ -131,6 +131,7 @@ impl BarePackage<'_> {
 
     #[implements("FR-940-AC-39", "FR-940-AC-58")]
     #[string_edge]
+    #[implements("FR-531-AC-74")]
     fn bounded_probability_profile(
         &self,
         node: &CheckedNodeId,
@@ -144,15 +145,16 @@ impl BarePackage<'_> {
             .lock()
             .profile_selections
             .iter()
-            .filter(|row| row.role == CheckedSelectionRole::TemporalProfile);
+            .filter(|row| {
+                row.role == CheckedSelectionRole::TemporalProfile
+                    && row.definition.authority.as_ref() == "agent-ix"
+                    && row.definition.identity.as_ref()
+                        == TemporalProfile::EventPositionFalseExtension.identity()
+            });
         let Some(profile) = profiles.next() else {
             return Err(pending());
         };
-        if profiles.next().is_some()
-            || profile.definition.authority.as_ref() != "agent-ix"
-            || profile.definition.identity.as_ref()
-                != TemporalProfile::EventPositionFalseExtension.identity()
-        {
+        if profiles.next().is_some() {
             return Err(pending());
         }
         DefinitionRef::new(

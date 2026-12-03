@@ -304,7 +304,10 @@ fn timed_always_undefined_replays_at_any_threshold_and_rejects_decided_control()
         .expect("Every has a checked undefined path");
     let system = fsl_eval::simulation::model::ModelSystem::new(world.request()).unwrap();
     let subject = world.checker();
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let keep = system
         .actions_with_cancel(&initial, &Cancel::new())
         .unwrap()
@@ -624,7 +627,10 @@ fn timed_undefined_tied_chain_stops_at_its_first_undefined_hop() {
         ),
         "the timed formula dispatch is selected: {claim:#?}"
     );
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let initially_enabled = system
         .actions_with_cancel(&initial, &Cancel::new())
         .unwrap()
@@ -951,7 +957,10 @@ fn timed_bounded_undefined_replay_checks_repeated_product_keys() {
     );
     assert!(pre_read[6].is_null(), "infinite accumulator is null");
     let system = world.system();
-    let initial = system.initial().remove(0);
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let workload_decl = system.input().probabilistic.workload("Even").unwrap();
     let returning = system
         .weighted_steps_with_cancel(&initial, workload_decl, &Cancel::new())

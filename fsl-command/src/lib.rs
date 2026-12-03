@@ -49,7 +49,7 @@ pub fn diagnostic_pairs() -> Vec<fsl_foundation::diagnostic::CatalogCode> {
     include(&mut pairs, fsl_analyze::CATALOG_PAIRS);
     include(&mut pairs, fsl_inspect::CATALOG_PAIRS);
     include(&mut pairs, CATALOG_PAIRS);
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     include(&mut pairs, fsl_source::CATALOG_PAIRS);
     pairs
 }

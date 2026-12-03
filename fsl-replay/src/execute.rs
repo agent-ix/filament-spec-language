@@ -705,6 +705,24 @@ pub enum ReplayRefusal {
 }
 
 impl ReplayRefusal {
+    /// Borrow the original native construction's physical allocator request.
+    /// Transport admission records retain their separate typed payloads.
+    pub fn native_allocation_requested(&self) -> Option<usize> {
+        match self {
+            Self::Admission(failure) => failure.allocation_requested(),
+            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(outcome)) => outcome
+                .allocation_stop()
+                .and_then(|stop| stop.allocation_requested),
+            Self::ModelTrace(refusal) => match refusal.as_ref() {
+                crate::model_check::replay::ModelTraceRefusal::NotSimulated(refusal) => {
+                    refusal.allocation_requested()
+                }
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
     /// The catalog code of this refusal: the request's, the recompile
     /// stage's or S6a admission's own where one refused, and the executor's
     /// otherwise.
@@ -749,6 +767,9 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput { .. } => Code::InvalidRuntimeInput,
+            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
+                Code::ResourceExhausted
+            }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => match error {
                 fsl_eval::simulation::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
                 fsl_eval::simulation::EncodingRefusal::Allocation { .. } => Code::ResourceExhausted,
@@ -864,6 +885,9 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput { .. } => Some("invalid-value"),
+            Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
+                Some("allocation-failed")
+            }
             Self::ObservedTemporalRefusal(TemporalRefusal::Encoding(error)) => Some(match error {
                 fsl_eval::simulation::EncodingRefusal::Limit(_) => "input-bytes-exceeded",
                 fsl_eval::simulation::EncodingRefusal::Allocation { .. } => "allocation-failed",
@@ -1585,9 +1609,14 @@ fn replay_with_cancel_temporal_selections_and_counter<C: ParseCallCounter>(
     if matches!(request.source(), ReplaySource::ModelGraph(_)) {
         return Err(ReplayRefusal::WrongModelGraphEntry);
     }
+    if matches!(request.source(), ReplaySource::ModelTrace) {
+        return Err(ReplayRefusal::WrongModelGraphEntry);
+    }
     let function = match request.source() {
         ReplaySource::ObservedTemporal(_) => None,
-        ReplaySource::ModelGraph(_) | ReplaySource::ProtocolAnalysis(_) => None,
+        ReplaySource::ModelGraph(_)
+        | ReplaySource::ProtocolAnalysis(_)
+        | ReplaySource::ModelTrace => None,
         ReplaySource::Witness(_) | ReplaySource::Input(_) | ReplaySource::ClaimFree => {
             Some(declared_function_target(&request, ReplayEntry::Replay)?)
         }
@@ -2081,6 +2110,9 @@ fn settle(
         }
         ReplaySource::ProtocolAnalysis(_) => {
             unreachable!("protocol analysis requests dispatch before function replay settlement")
+        }
+        ReplaySource::ModelTrace => {
+            unreachable!("model-trace requests dispatch through the typed model entry")
         }
         ReplaySource::Hybrid(_) => {
             unreachable!("hybrid requests dispatch before function replay settlement")
@@ -3486,6 +3518,7 @@ fn arguments(
                 "protocol-analysis-source-dispatched-by-protocol-replay",
             )));
         }
+        ReplaySource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
         ReplaySource::Hybrid(_) => {
             return Err(ReplayRefusal::Fault(InternalFault::new(
                 "replay",

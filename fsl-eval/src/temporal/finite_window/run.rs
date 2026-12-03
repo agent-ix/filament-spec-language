@@ -109,6 +109,9 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::NativeConstruction(outcome) => {
+                Self::Refused(TemporalRefusal::NativeConstruction(outcome))
+            }
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),

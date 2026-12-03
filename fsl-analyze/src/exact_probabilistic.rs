@@ -195,13 +195,19 @@ pub(crate) fn observe_path_search() {
 /// admission table: the one reading the route choice uses, exposed so a test
 /// can tie a decline reason to its own claim. A visibility change only; no
 /// behaviour differs from the route choice's own call.
+///
+/// # Errors
+///
+/// The original model expansion stop while reading the route conditions.
 #[cfg(feature = "test-support")]
+#[implements("FR-877-AC-7", "FR-877-AC-10", "FR-877-AC-15")]
 pub fn route_conditions(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
     cancel: &filament_exact::Cancel,
-) -> Option<fsl_eval::simulation::model::RouteConditions> {
+) -> Result<Option<fsl_eval::simulation::model::RouteConditions>, fsl_eval::simulation::ExpansionStop>
+{
     route::conditions(system, timed, claim, cancel)
 }
 
@@ -886,6 +892,8 @@ pub enum ProbBuild {
 /// The budget or cancellation that ended a build.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ProductStop {
+    /// The original native construction failed physically.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// An EN-5 product budget (FR-203): `max_states`, `max_transitions` or
     /// `max_automaton_states`, named by its `ExactProb*` limit, with the
     /// value that was reached.

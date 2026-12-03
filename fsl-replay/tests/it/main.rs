@@ -46,6 +46,7 @@ mod intake_refusal_outcome;
 mod integer_division_check;
 mod item_evidence_read;
 mod large_check_node_limit;
+mod native_allocation;
 mod native_fence_failure;
 mod native_result_v2_contract;
 mod native_run_result_reader;

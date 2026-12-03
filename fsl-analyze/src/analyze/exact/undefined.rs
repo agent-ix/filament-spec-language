@@ -279,7 +279,7 @@ fn materialize_inner(
             None => keys::model_state_key(reference, &state.model, limits.document, cancel).map_err(ProbabilityWitnessError::from),
         }
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(ProbabilityWitnessError::Refused);
     };
@@ -419,7 +419,11 @@ fn materialize_inner(
     } else {
         None
     };
-    let mut timed_state = timed_system.as_ref().and_then(|timed| {
+    let timed_initials = timed_system
+        .as_ref()
+        .map(|timed| timed.initial())
+        .transpose()?;
+    let mut timed_state = timed_initials.and_then(|initials| {
         let initial_key = system
             .state_key(
                 initial,
@@ -427,7 +431,7 @@ fn materialize_inner(
             )
             .ok()?
             .0;
-        timed.initial().into_iter().find(|candidate| {
+        initials.into_iter().find(|candidate| {
             system
                 .state_key(
                     candidate.discrete(),

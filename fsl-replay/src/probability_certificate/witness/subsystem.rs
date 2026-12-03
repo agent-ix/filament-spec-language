@@ -140,7 +140,7 @@ pub(super) fn replay(
         None if bindings.is_empty() => None,
         None => return Err(ProbabilityWitnessError::Refused),
     };
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }

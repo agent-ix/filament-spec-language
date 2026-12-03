@@ -182,6 +182,7 @@ pub(crate) fn admit_initial_state_scoped(
 /// FR-120 "Frame and observation seam": `state`'s [`Observation`] named
 /// `identity`, every listed population complete.
 #[implements("FR-120-AC-29")]
+#[implements("FR-1040-AC-13")]
 pub(crate) fn observe_state(
     views: &[ModelView],
     types: &TypeEnvironment,
@@ -280,7 +281,8 @@ pub(crate) fn observe_state(
             .with_extents(extents)
             .with_population_sizes(sizes)
             .with_population_members(listed)
-            .with_population_completeness(completeness.clone()),
+            .with_population_completeness(completeness.clone())
+            .with_population_provenance(facts.population_provenance()?),
         populations: completeness,
         out_of_range: Vec::new(),
     })

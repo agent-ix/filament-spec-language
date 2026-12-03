@@ -145,11 +145,15 @@ impl ExactProbBuildRecord {
 }
 
 /// FR-203's exhaustive map for FR-196's build stops and predicate refusals.
+/// # Errors
+///
+/// Returns the original physical native construction failure before publishing
+/// a terminal record; a configured limit keeps its existing settlement rule.
 #[implements("FSpec-FR-331-AC-74", "FR-203-AC-2")]
 pub fn settle_exact_prob_build_issue(
     issue: &ExactProbBuildIssue,
     subject: SubjectLimits<'_>,
-) -> ExactProbBuildRecord {
+) -> Result<ExactProbBuildRecord, ClauseOutcome> {
     let incomplete = |limit, value| ExactProbBuildRecord {
         value: TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit,
@@ -166,7 +170,16 @@ pub fn settle_exact_prob_build_issue(
         region: None,
         backend_transition: None,
     };
-    match issue {
+    Ok(match issue {
+        ExactProbBuildIssue::Expansion(fsl_eval::simulation::ExpansionStop {
+            allocation_requested: Some(requested),
+            ..
+        }) => {
+            return Err(ClauseOutcome::Allocation {
+                requested: *requested,
+                location: None,
+            })
+        }
         ExactProbBuildIssue::Limit { limit, value } => incomplete(*limit, *value),
         ExactProbBuildIssue::ResourceExhausted => ExactProbBuildRecord {
             value: TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
@@ -213,7 +226,7 @@ pub fn settle_exact_prob_build_issue(
             None if stop.is_internal_failure() => failed(BROKEN),
             None => failed(stop.cause),
         },
-        ExactProbBuildIssue::Predicate(outcome) => predicate(outcome, incomplete, failed),
+        ExactProbBuildIssue::Predicate(outcome) => predicate(outcome, incomplete, failed)?,
         ExactProbBuildIssue::BrokenInvariant => failed(BROKEN),
         ExactProbBuildIssue::Failed(diagnostic) => failed(*diagnostic),
         // The missing required region MDP is incomplete, not a digital value
@@ -230,7 +243,7 @@ pub fn settle_exact_prob_build_issue(
             region: None,
             backend_transition: None,
         },
-    }
+    })
 }
 
 const BROKEN: CatalogCode = CatalogCode::new("runtime_invariant", "established-invariant-broken");
@@ -239,8 +252,9 @@ fn predicate(
     outcome: &ClauseOutcome,
     incomplete: impl Fn(ModelCheckLimit, u64) -> ExactProbBuildRecord,
     failed: impl Fn(CatalogCode) -> ExactProbBuildRecord,
-) -> ExactProbBuildRecord {
-    match outcome {
+) -> Result<ExactProbBuildRecord, ClauseOutcome> {
+    Ok(match outcome {
+        outcome @ ClauseOutcome::Allocation { .. } => return Err(outcome.clone()),
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
             (Some(code), Some(cause)) => failed(CatalogCode::new(code, cause)),
             _ => failed(BROKEN),
@@ -263,7 +277,7 @@ fn predicate(
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => failed(BROKEN),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -337,6 +351,7 @@ mod tests {
                     meter: &meter,
                 },
             )
+            .expect("the fixture native construction succeeds")
             .into_terminal(RequestIndex::new(0), BackendId::new("en-5"));
             let direct = TerminalRecord::unsupported(
                 RequestIndex::new(0),
@@ -402,6 +417,7 @@ mod tests {
             ),
             (
                 ExactProbBuildIssue::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: Some(ExpansionLimit::MaxCandidates),
                 }),
@@ -414,6 +430,7 @@ mod tests {
             ),
             (
                 ExactProbBuildIssue::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: None,
                 }),
@@ -456,6 +473,7 @@ mod tests {
             ),
             (
                 ExactProbBuildIssue::Expansion(ExpansionStop {
+                    allocation_requested: None,
                     cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                     limit: Some(ExpansionLimit::EvaluationMeter(
                         filament_exact::LimitKind::WorkUnits,
@@ -526,7 +544,8 @@ mod tests {
         ];
 
         for (issue, expected, diagnostic) in cases {
-            let record = settle_exact_prob_build_issue(&issue, subject);
+            let record = settle_exact_prob_build_issue(&issue, subject)
+                .expect("the fixture native construction succeeds");
             assert_eq!(record.value(), &expected);
             assert_eq!(record.diagnostic(), diagnostic);
             assert_ne!(
@@ -588,7 +607,8 @@ mod tests {
             let record = settle_exact_prob_build_issue(
                 &ExactProbBuildIssue::Unsupported(cause.clone()),
                 subject,
-            );
+            )
+            .expect("the fixture native construction succeeds");
             assert_eq!(record.value(), &TerminalValue::Unsupported(cause.clone()));
             let TerminalValue::Unsupported(settled) = record.value() else {
                 unreachable!("an unsupported build issue stays unsupported")

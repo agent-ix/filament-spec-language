@@ -35,35 +35,30 @@ fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCa
 
 /// Decode and natively replay a TLC trace before projecting it to a result.
 #[implements("FR-1022-AC-18", "FR-1022-AC-22")]
+#[implements("FR-262-AC-14")]
 fn settle_trace(
     member: &Value,
     assembled: &Assembled,
     trace: &[u8],
     versions: &Value,
-) -> RunResult {
+) -> Result<RunResult> {
     let text = assembled.export["target_text"].as_str().unwrap_or_default();
     let name_map = assembled.export["name_map"]
         .as_array()
         .map_or(&[][..], Vec::as_slice);
     match tlc::decode_trace(trace, text, name_map) {
-        Ok(decoded) => match replay::reproduces(
+        Ok(decoded) => settle_reproduction(
+            member,
             assembled,
-            &decoded,
-            member["obligation"].as_str().unwrap_or_default(),
-        ) {
-            Ok(()) => result::refuted(member, assembled, versions),
-            Err(reason) => result::inconclusive(
-                member,
+            replay::reproduces(
                 assembled,
-                &format!(
-                    "TLC trace with {} states and {} actions did not replay natively: {reason}",
-                    decoded.states.len(),
-                    decoded.actions.len()
-                ),
-                versions,
+                &decoded,
+                member["obligation"].as_str().unwrap_or_default(),
             ),
-        },
-        Err(error) => result::inconclusive(
+            &decoded,
+            versions,
+        ),
+        Err(error) => Ok(result::inconclusive(
             member,
             assembled,
             &format!(
@@ -71,8 +66,45 @@ fn settle_trace(
                 error.0
             ),
             versions,
-        ),
+        )),
     }
+}
+
+/// Settle the original native replay result before rendering semantic evidence.
+#[implements("FR-1022-AC-18", "FR-1022-AC-22", "FR-262-AC-14")]
+fn settle_reproduction(
+    member: &Value,
+    assembled: &Assembled,
+    reproduction: std::result::Result<
+        std::result::Result<(), &'static str>,
+        fsl_eval::simulation::ExpansionStop,
+    >,
+    decoded: &tlc::Trace,
+    versions: &Value,
+) -> Result<RunResult> {
+    let reason = match reproduction {
+        Ok(Ok(())) => return Ok(result::refuted(member, assembled, versions)),
+        Ok(Err(reason)) => reason,
+        Err(stop) => {
+            if let Some(requested) = stop.allocation_requested {
+                return Err(RunCause::NativeConstruction {
+                    requested,
+                    location: None,
+                });
+            }
+            "native state expansion was refused"
+        }
+    };
+    Ok(result::inconclusive(
+        member,
+        assembled,
+        &format!(
+            "TLC trace with {} states and {} actions did not replay natively: {reason}",
+            decoded.states.len(),
+            decoded.actions.len()
+        ),
+        versions,
+    ))
 }
 
 /// Validate and bind the evidence input, then admit its files and settle the
@@ -553,7 +585,7 @@ fn settle_tlc(
                     },
                 };
                 match trace {
-                    Some(trace) => Ok(settle_trace(member, assembled, &trace, versions)),
+                    Some(trace) => settle_trace(member, assembled, &trace, versions),
                     None => Ok(result::inconclusive(
                         member,
                         assembled,
@@ -1190,7 +1222,7 @@ mod tests {
         let versions = json!({"tlc": "test-runtime"});
 
         let valid = trace_with_initial_counter_value(&assembled, 0);
-        let settled = settle_trace(&member, &assembled, &valid, &versions);
+        let settled = settle_trace(&member, &assembled, &valid, &versions).unwrap();
         assert_eq!(settled.exit_code, 10, "{}", settled.value);
         assert_eq!(
             settled.value.as_value()["export_evidence"]["value"],
@@ -1202,7 +1234,7 @@ mod tests {
         );
 
         let mutated = trace_with_initial_counter_value(&assembled, 1);
-        let observed = settle_trace(&member, &assembled, &mutated, &versions);
+        let observed = settle_trace(&member, &assembled, &mutated, &versions).unwrap();
         assert_eq!(observed.exit_code, 22);
         assert_eq!(
             observed.value.as_value()["export_evidence"]["value"],
@@ -1210,12 +1242,59 @@ mod tests {
         );
 
         assembled.replay.initial = None;
-        let no_initial = settle_trace(&member, &assembled, &valid, &versions);
+        let no_initial = settle_trace(&member, &assembled, &valid, &versions).unwrap();
         assert_eq!(no_initial.exit_code, 22);
         assert_eq!(
             no_initial.value.as_value()["export_evidence"]["value"],
             "inconclusive"
         );
+    }
+
+    /// Supplied native records qualify transport, not allocator exhaustion.
+    #[test]
+    #[trace("FR-262-AC-14", "FR-286-AC-43")]
+    fn native_export_replay_allocation_precedes_inconclusive_evidence() {
+        let case = Case::violating();
+        let member = bound(&case);
+        let assembled = assembled(&case, &member);
+        let bytes = trace_with_initial_counter_value(&assembled, 0);
+        let text = assembled.export["target_text"].as_str().unwrap();
+        let names = assembled.export["name_map"].as_array().unwrap();
+        let decoded = tlc::decode_trace(&bytes, text, names).unwrap();
+        let error = settle_reproduction(
+            &member,
+            &assembled,
+            Err(fsl_eval::simulation::ExpansionStop::allocation(9191)),
+            &decoded,
+            &json!({"tlc": "test-runtime"}),
+        )
+        .unwrap_err();
+        assert!(matches!(
+            &error,
+            RunCause::NativeConstruction {
+                requested: 9191,
+                location: None,
+            }
+        ));
+        let failure = crate::command::RunError {
+            cause: error,
+            sources: crate::Sources::default(),
+        };
+        let document: Value = serde_json::from_slice(
+            &failure
+                .outcome_document(fsl_replay::Operation::Export)
+                .to_bytes()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(document["category"], "incomplete");
+        let diagnostic = &document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "resource_exhausted");
+        assert_eq!(diagnostic["cause"], "allocation-failed");
+        assert_eq!(diagnostic["details"]["requested"], "9191");
+        for absent in ["location", "setting", "bound", "limit"] {
+            assert!(diagnostic["details"].get(absent).is_none());
+        }
     }
 
     /// Shape defects are refused at their own evidence member.

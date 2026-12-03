@@ -28,16 +28,16 @@ define.
   `command::extraction` adapter, or extraction output type.
 - FSL SHALL delete the corresponding source files and mapped integration
   test listed in FR-490-AC-1.
-- The root package SHALL have no `quire-extraction` Cargo feature or direct
+- The root package SHALL have no `filament-extraction` Cargo feature or direct
   optional `fsl-source` dependency.
 - The workspace SHALL retain the `fsl-source` crate and
-  `fsl-replay/quire-extraction` feature.
+  `fsl-replay/filament-extraction` feature.
 - The root package SHALL contain no compatibility alias, re-export, fallback,
   feature-gated duplicate, or replacement adapter for the retired API.
-- When a caller builds `fsl-replay` with `quire-extraction`, FSL SHALL retain
+- When a caller builds `fsl-replay` with `filament-extraction`, FSL SHALL retain
   FR-030's verified Quire extraction and FR-031's spine clause-run behavior
   through `fsl-source` and `fsl-replay`'s
-  `quire-extraction` feature. Their existing results, refusals, identities,
+  `filament-extraction` feature. Their existing results, refusals, identities,
   source maps, and limits remain governed by those requirements.
 
 ## Acceptance Criteria
@@ -45,7 +45,7 @@ define.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-490-AC-1 | A downstream Rust crate cannot import the root package's `mapped` module or `command::extraction` module or its output types. The implementation removes `src/mapped.rs`, `src/command/extraction.rs`, `src/command/output/extraction.rs`, and `tests/it/mapped.rs`. | Test |
-| FR-490-AC-2 | Root `Cargo.toml` declares neither a `quire-extraction` feature nor a direct optional `fsl-source` dependency; it has no compatibility feature, alias, or fallback for either. The `fsl-source` workspace crate and `fsl-replay/quire-extraction` feature remain declared. | Test |
+| FR-490-AC-2 | Root `Cargo.toml` declares neither a `filament-extraction` feature nor a direct optional `fsl-source` dependency; it has no compatibility feature, alias, or fallback for either. The `fsl-source` workspace crate and `fsl-replay/filament-extraction` feature remain declared. | Test |
 | FR-490-AC-3 | After the root surfaces are removed, FR-030-AC-1, FR-030-AC-2 and FR-031-AC-2 each remain backed by a passing test owned by `fsl-replay` or `fsl-source`, with that acceptance-criterion ID on the test's trace tags. The tests now at `tests/it/config_version_spine.rs` and `tests/it/spine_run.rs` move to that owning crate as needed; the existing `fsl-source` tests tagged for FR-030-AC-3/4/5 remain. The replay feature and the root integration cases build and pass with the owning feature enabled. | Test (TC-484) |
 
 ## Dependencies

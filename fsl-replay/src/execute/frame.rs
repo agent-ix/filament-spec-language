@@ -394,6 +394,7 @@ pub fn replay_frame(
             Vec::new(),
             charges,
         )),
+        EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };
     Ok(FrameReplayResult {
         result,

@@ -120,7 +120,12 @@ fn system_and_root(world: &World) -> (ProbabilityCheckSubject<'_>, ProbabilityPr
         &Cancel::new(),
     )
     .expect("model admits");
-    let initial = system.initial().into_iter().next().expect("one initial");
+    let initial = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("one initial");
     let model_key = system
         .state_key(
             &initial,

@@ -211,6 +211,7 @@ fn quantity_value_form(
 )]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[ix_trace_rs::string_edge]
+#[implements("FR-262-AC-14")]
 pub(super) fn run(
     plan: PlanRun<'_, '_>,
     overrides: &super::RequestOverrides<'_>,
@@ -365,7 +366,10 @@ pub(super) fn run(
             .ok_or_else(|| {
                 method_failure("the checked population bound has no admitted plan population")
             })?;
-        for state in system.initial() {
+        for state in system
+            .try_initial()
+            .map_err(|stop| plan_failure(PlanSearchError::Expansion(stop)))?
+        {
             let count = state
                 .state()
                 .populations
@@ -502,11 +506,13 @@ pub(super) fn run(
         objective: &objective,
         limits: &request.limits,
     };
-    let document = plan_request::plan_outcome(header, &result, rendered.as_ref());
+    let document =
+        plan_request::plan_outcome(header, &result, rendered.as_ref()).map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
 }
 
 #[implements("FR-1021-AC-3")]
+#[implements("FR-262-AC-14")]
 fn run_hybrid_plan(
     context: HybridPlanContext<'_>,
     request: &PlanRequest,
@@ -584,7 +590,8 @@ fn run_hybrid_plan(
                 }),
                 negative_step: None,
             };
-            let outcome = plan_request::plan_outcome(header, &result, None);
+            let outcome =
+                plan_request::plan_outcome(header, &result, None).map_err(plan_failure)?;
             return Ok((plan_request::exit_code(result.status), outcome));
         }
         Err(ScheduleFailure::Unsupported) => {
@@ -602,7 +609,8 @@ fn run_hybrid_plan(
                     negative_step: None,
                 },
                 None,
-            );
+            )
+            .map_err(plan_failure)?;
             return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
         }
     };
@@ -647,7 +655,7 @@ fn run_hybrid_plan(
             cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
             negative_step: None,
         };
-        let outcome = plan_request::plan_outcome(header, &result, None);
+        let outcome = plan_request::plan_outcome(header, &result, None).map_err(plan_failure)?;
         return Ok((plan_request::exit_code(result.status), outcome));
     }
     let elapsed = schedule
@@ -676,7 +684,8 @@ fn run_hybrid_plan(
                 negative_step: None,
             },
             None,
-        );
+        )
+        .map_err(plan_failure)?;
         return Ok((plan_request::exit_code(PlanStatus::Inconclusive), outcome));
     }
     let initial_mode = model.initial[0].mode;
@@ -727,7 +736,8 @@ fn run_hybrid_plan(
         negative_step: None,
     };
     let _ = elapsed;
-    let outcome = plan_request::plan_outcome(header, &result, Some(&rendered));
+    let outcome =
+        plan_request::plan_outcome(header, &result, Some(&rendered)).map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), outcome))
 }
 
@@ -870,6 +880,7 @@ fn scalar_limits(
 
 /// Preserve a capability refusal at the checked objective's authored source
 /// location; every other source-plan error retains its request refusal.
+#[implements("FR-262-AC-14", "FSpec-FR-806-AC-9")]
 fn source_failure(
     error: PlanSourceError,
     initial: &str,
@@ -877,6 +888,15 @@ fn source_failure(
     intake: &Intake<'_>,
 ) -> RunCause {
     let location = match &error {
+        PlanSourceError::Native(stop) => {
+            return match stop.allocation_requested {
+                Some(requested) => RunCause::NativeConstruction {
+                    requested,
+                    location: None,
+                },
+                None => method_failure("ordinary native reservation unexpectedly denied"),
+            };
+        }
         PlanSourceError::UnsupportedForm { location, .. } => location,
         PlanSourceError::UnsupportedResultDomain { location, .. } => location,
         PlanSourceError::NotAPlan(_) | PlanSourceError::UnknownOperation(_) => {
@@ -945,7 +965,39 @@ fn source_failure(
 
 /// A plan search that could not produce a result: a replay that fails is a
 /// method failure (FSpec FR-650), everything else an invariant fault.
+#[implements("FR-262-AC-14")]
 fn plan_failure(error: PlanSearchError) -> RunCause {
+    if let PlanSearchError::NativeEvaluation(
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        },
+    ) = &error
+    {
+        return RunCause::NativeConstruction {
+            requested: *requested,
+            location: location.clone(),
+        };
+    }
+    if let PlanSearchError::RuleStopped(fsl_analyze::plan_search::RuleStop::NativeConstruction(
+        stop,
+    )) = &error
+    {
+        if let Some(requested) = stop.allocation_requested {
+            return RunCause::NativeConstruction {
+                requested,
+                location: None,
+            };
+        }
+    }
+    if let PlanSearchError::Expansion(stop) = &error {
+        if let Some(requested) = stop.allocation_requested {
+            return RunCause::NativeConstruction {
+                requested,
+                location: None,
+            };
+        }
+    }
     RunCause::SynthesisRequest {
         path: "/request/synthesis".to_owned(),
         code: Code::RuntimeInvariant,
@@ -1117,6 +1169,43 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    /// Supplied native records exercise the transport boundary, not an allocator fixture.
+    #[test]
+    #[trace("FR-262-AC-14")]
+    fn native_plan_failure_retains_request_and_original_point() {
+        use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
+        use fsl_analyze::plan_search::RuleStop;
+        let point = ExpressionLocation::at(ExpressionOwner::Expression, &[1, 2]);
+        let original = fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested: usize::MAX,
+            location: Some(point.clone()),
+        };
+        match plan_failure(PlanSearchError::NativeEvaluation(original)) {
+            RunCause::NativeConstruction {
+                requested,
+                location: Some(location),
+            } => {
+                assert_eq!(requested, usize::MAX);
+                assert_eq!(location, point);
+                assert!(location.shares_chain_with(&point));
+            }
+            other => panic!("original clause allocation was relabelled: {other:?}"),
+        }
+        let stop = fsl_eval::simulation::ExpansionStop::allocation(17);
+        for original in [
+            PlanSearchError::Expansion(stop),
+            PlanSearchError::RuleStopped(RuleStop::NativeConstruction(stop)),
+        ] {
+            assert!(matches!(
+                plan_failure(original),
+                RunCause::NativeConstruction {
+                    requested: 17,
+                    location: None
+                },
+            ));
+        }
+    }
 
     #[test]
     fn reported_argument_corruption_is_a_method_failure() {

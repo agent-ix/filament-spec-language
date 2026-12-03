@@ -353,6 +353,7 @@ fn conditional_workload_has_literal_three_fifths_value() {
 
     let initial = system
         .initial_states()
+        .expect("the fixture native initial domain constructs")
         .first()
         .expect("the model has its literal initial state");
     let (initial_model, _) = system
@@ -617,7 +618,11 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
             "each SCC phase has the literal conditioned minimum 1/2"
         );
     }
-    let initial = system.initial_states().first().expect("initial state");
+    let initial = system
+        .initial_states()
+        .expect("the initial states construct")
+        .first()
+        .expect("initial state");
     let (model_bytes, _) = system
         .state_key(
             initial,
@@ -761,6 +766,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     let reset = &conditional["reset"];
     let declared_initial_keys = system
         .initial_states()
+        .expect("the initial states construct")
         .iter()
         .map(|state| {
             system
@@ -1007,6 +1013,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
     };
     let expected = system
         .initial_states()
+        .expect("the initial states construct")
         .iter()
         .map(|initial| {
             let (model, _) = system

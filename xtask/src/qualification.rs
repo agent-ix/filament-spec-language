@@ -65,30 +65,61 @@ enum InputKind {
     Bytes,
 }
 
+/// The corpus's declared consumer scope, shared with its operation-owner host.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, Eq, PartialEq)]
 #[serde(rename_all = "snake_case")]
-enum ConsumerType {
+pub enum ConsumerType {
+    /// Language conformance.
     Language,
+    /// Runtime conformance.
     Runtime,
+    /// Tool conformance.
     Tool,
+    /// Monitor conformance.
     Monitor,
+    /// Analyzer or backend conformance.
     #[serde(rename = "analyzer/backend")]
     AnalyzerBackend,
+    /// Consuming-system conformance.
     #[serde(rename = "consuming-system")]
     ConsumingSystem,
 }
 
+/// The corpus's existing operation selection, including unrecognized names.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum Operation {
+pub enum Operation {
+    /// Compile a source unit.
     Compile,
+    /// Execute a runtime request.
     Run,
+    /// Analyze a native request.
+    Analyze,
+    /// Replay retained evidence.
     Replay,
+    /// Format a source unit.
     Format,
+    /// An operation outside the runner's recognized dispatch set.
     Other(String),
+}
+
+impl Operation {
+    /// The original corpus spelling used by serialization and owner lookup.
+    #[implements("FR-350-AC-27")]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Compile => "compile",
+            Self::Run => "run",
+            Self::Analyze => "analyze",
+            Self::Replay => "replay",
+            Self::Format => "format",
+            Self::Other(operation) => operation,
+        }
+    }
 }
 
 impl<'de> Deserialize<'de> for Operation {
     /// Decode the corpus's open operation name once; dispatch uses Operation.
+    #[implements("FR-350-AC-27")]
     #[ix_trace_rs::string_edge]
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -96,6 +127,7 @@ impl<'de> Deserialize<'de> for Operation {
         Ok(match String::deserialize(deserializer)?.as_str() {
             "compile" => Self::Compile,
             "run" => Self::Run,
+            "analyze" => Self::Analyze,
             "replay" => Self::Replay,
             "format" => Self::Format,
             operation => Self::Other(operation.to_owned()),
@@ -104,17 +136,12 @@ impl<'de> Deserialize<'de> for Operation {
 }
 
 impl Serialize for Operation {
+    #[implements("FR-350-AC-27")]
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        serializer.serialize_str(match self {
-            Self::Compile => "compile",
-            Self::Run => "run",
-            Self::Replay => "replay",
-            Self::Format => "format",
-            Self::Other(operation) => operation,
-        })
+        serializer.serialize_str(self.as_str())
     }
 }
 
@@ -190,11 +217,26 @@ struct Vector {
     expected: Expected,
 }
 
+/// The admitted corpus subject borrowed by its operation-owner classifier.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
-struct Subject {
+pub struct Subject {
     consumer_type: ConsumerType,
     operation: Operation,
+}
+
+impl Subject {
+    /// The consumer scope retained from the corpus subject.
+    #[implements("FR-350-AC-27")]
+    pub fn consumer_type(&self) -> ConsumerType {
+        self.consumer_type
+    }
+
+    /// The operation retained from the corpus subject.
+    #[implements("FR-350-AC-27")]
+    pub fn operation(&self) -> &Operation {
+        &self.operation
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -216,15 +258,23 @@ struct InputFile {
     path: String,
 }
 
+/// The corpus's existing independently authored value or refusal disposition.
+/// Classification borrows this representation without a host-specific wire.
 #[derive(Clone, Debug, Serialize)]
 #[serde(tag = "disposition", rename_all = "snake_case")]
-enum Expected {
+pub enum Expected {
+    /// The complete value returned by the selected operation.
     Value {
+        /// The authored JSON value retained without projection.
         value: Deep,
     },
+    /// A catalog refusal and its operation-defined comparison details.
     Refusal {
+        /// The exact operation-owner catalog code.
         code: String,
+        /// The exact operation-owner cause.
         cause: String,
+        /// The authored operation-defined detail selectors.
         details: Deep,
     },
 }
@@ -631,12 +681,30 @@ pub(crate) type ParityRunner<'a> = &'a dyn Fn(&Path) -> Result<crate::qualify::P
 
 /// Execute with an optional test-only parity runner. Production callers pass
 /// `None`; test-support substitution does not enter the command-line parser.
-#[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
+#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
 pub(crate) fn execute_with_parts_and_parity(
     fspec: &Path,
     operands: &[OsString],
     matrix: Option<&[fsl_conformance::MatrixCell]>,
     parity_runner: Option<ParityRunner<'_>>,
+) -> Result<Execution> {
+    execute_with_host(fspec, operands, matrix, parity_runner, None)
+}
+
+#[implements(
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-353-AC-6",
+    "FR-352-AC-4",
+    "FR-352-AC-5",
+    "FR-352-AC-6"
+)]
+pub(crate) fn execute_with_host(
+    fspec: &Path,
+    operands: &[OsString],
+    matrix: Option<&[fsl_conformance::MatrixCell]>,
+    parity_runner: Option<ParityRunner<'_>>,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> Result<Execution> {
     let PreparedCorpus {
         args,
@@ -647,6 +715,22 @@ pub(crate) fn execute_with_parts_and_parity(
         scope_ids,
         default_scope,
     } = prepare(fspec, operands)?;
+    if analysis.is_none()
+        && corpus.vectors.iter().any(|vector| {
+            scope_ids.contains(&vector.capability_id)
+                && vector
+                    .applicability
+                    .consumer_types
+                    .contains(&vector.subject.consumer_type)
+                && vector.subject.consumer_type == ConsumerType::Runtime
+                && vector.subject.operation == Operation::Analyze
+        })
+    {
+        return Err(Error::QualificationHostRefusal {
+            cause: crate::error::QualificationCause::MissingAnalysisHost,
+            locus: crate::error::QualificationLocus::AnalysisHost,
+        });
+    }
     let scope = corpus
         .coverage
         .primary
@@ -667,8 +751,14 @@ pub(crate) fn execute_with_parts_and_parity(
         {
             continue;
         }
-        let (report, bytes) =
-            execute_vector(vector, &corpus_root, &limits, &args.limits, &adapters);
+        let (report, bytes) = execute_vector_with_analysis(
+            vector,
+            &corpus_root,
+            &limits,
+            &args.limits,
+            &adapters,
+            analysis,
+        );
         vector_counts
             .entry(vector.capability_id.clone())
             .or_insert_with(empty_vector_counts)
@@ -954,25 +1044,39 @@ fn fsl_consumer(value: ConsumerType) -> bool {
         ConsumerType::Language | ConsumerType::Runtime | ConsumerType::Tool
     )
 }
+#[implements("FR-350-AC-27")]
 fn is_fsl_subject(subject: &Subject) -> bool {
     matches!(
         (subject.consumer_type, &subject.operation),
         (ConsumerType::Language, Operation::Compile)
-            | (ConsumerType::Runtime, Operation::Run | Operation::Replay)
+            | (
+                ConsumerType::Runtime,
+                Operation::Run | Operation::Replay | Operation::Analyze
+            )
             | (ConsumerType::Tool, Operation::Format)
     )
 }
 
-fn execute_vector(
+#[implements("FR-350-AC-27", "FR-567-AC-12")]
+fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,
     limits: &fsl_replay::CallerLimits,
     overrides: &[String],
     schemas: &adapters::Schemas,
+    analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> (VectorReport, Option<Vec<u8>>) {
     let parser_context = fsl_cst::ParserContext::new();
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapters::execute(vector, root, limits, overrides, schemas, &parser_context)
+        adapters::execute(
+            vector,
+            root,
+            limits,
+            overrides,
+            schemas,
+            &parser_context,
+            analysis,
+        )
     }))
     .unwrap_or_else(|payload| Err(adapters::Failure::panic(payload)));
     match result {
@@ -1207,6 +1311,10 @@ fn json_equal(left: &Value, right: &Value) -> bool {
     }
     true
 }
+
+/// Test-harness assertions using the normal production analysis port.
+#[cfg(feature = "test-support")]
+pub mod native_analysis_controls;
 
 #[cfg(test)]
 mod tests {

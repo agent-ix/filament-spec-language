@@ -36,6 +36,11 @@ pub(crate) fn clock_reference_of(field: &str) -> Value {
         NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 1).expect("a key"),
     );
     Value::ClockReference(
-        ClockPlaceReference::new(universe, &place_text(field)).expect("a canonical place id"),
+        ClockPlaceReference::new(
+            universe,
+            &place_text(field),
+            &mut fsl_foundation::native_allocation::NoQuotaReservation,
+        )
+        .expect("a canonical place id"),
     )
 }

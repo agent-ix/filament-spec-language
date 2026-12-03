@@ -155,6 +155,7 @@ impl TransitionSystem for EdgeGraph {
     ) -> Result<Expansion<Transition, String, String>, ExpansionStop> {
         if let Some((_, cause)) = self.stops.iter().find(|(at, _)| at == state) {
             return Err(ExpansionStop {
+                allocation_requested: None,
                 cause: *cause,
                 limit: None,
             });

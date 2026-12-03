@@ -1582,6 +1582,7 @@ mod tests {
             ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits),
         ] {
             let stop = ExpansionStop {
+                allocation_requested: None,
                 cause: EXHAUSTED,
                 limit: Some(limit),
             };
@@ -1596,6 +1597,7 @@ mod tests {
             );
         }
         let refusal = classification_stop(ExpansionStop {
+            allocation_requested: None,
             cause: BROKEN,
             limit: None,
         });

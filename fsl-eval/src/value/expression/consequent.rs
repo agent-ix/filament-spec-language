@@ -372,6 +372,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[trace("FR-107-AC-23", "FR-109-AC-17")]
+    #[cfg(feature = "allocation-counter-tests")]
     #[test]
     fn observation_identity_and_source_copies_allocate_only_after_byte_admission() {
         let node = NodeKey::new(

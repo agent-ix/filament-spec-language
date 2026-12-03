@@ -16,10 +16,16 @@ use fsl_semantics::model::state::{ModelState, StateField, StateModel, StateObjec
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Error, Limits, NodeRef, Sink, Writer};
 
-use super::super::{ModelKeyBudget, ModelKeyError};
+use super::super::{ModelKeyBudget, ModelKeyError, ModelKeyPurpose, ModelKeyResultBudget};
 use super::projection::{self, ArrayOrder, Scalar, StructuralSink, ValueSink};
 use super::Typing;
 use crate::simulation::EncodingRefusal;
+
+#[derive(Clone, Copy)]
+enum OutputPurpose {
+    Temporary,
+    Final,
+}
 
 struct Scope<'a> {
     admission: Option<Admission<'a>>,
@@ -35,29 +41,36 @@ struct Admission<'a> {
 enum AdmittedBudget<'a> {
     Existing(&'a mut dyn ModelKeyBudget),
     Run(&'a mut dyn super::RunValueBudget),
+    Emitted(&'a mut dyn ModelKeyResultBudget),
 }
 
 impl filament_exact::Reservation for AdmittedBudget<'_> {
+    #[implements("FR-120-AC-42")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         match self {
             Self::Existing(budget) => budget.reserve(bytes),
             Self::Run(budget) => budget.reserve(bytes),
+            Self::Emitted(budget) => budget.reserve(bytes),
         }
     }
 }
 impl IntegerDecimalBudget for AdmittedBudget<'_> {
+    #[implements("FR-120-AC-42")]
     fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
         match self {
             Self::Existing(budget) => budget.work(units),
             Self::Run(budget) => budget.work(units),
+            Self::Emitted(budget) => budget.work(units),
         }
     }
 }
 impl ModelKeyBudget for AdmittedBudget<'_> {
+    #[implements("FR-120-AC-42")]
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         match self {
             Self::Existing(budget) => budget.integer(value),
             Self::Run(budget) => budget.integer(value),
+            Self::Emitted(budget) => budget.integer(value),
         }
     }
 }
@@ -157,7 +170,18 @@ impl<'a> Scope<'a> {
         Ok(())
     }
 
+    #[implements("FR-120-AC-42")]
     fn append(&self, output: &mut Vec<u8>, bytes: &[u8]) -> Result<(), ModelKeyError> {
+        self.append_using(output, bytes, OutputPurpose::Temporary)
+    }
+
+    #[implements("FR-120-AC-42")]
+    fn append_using(
+        &self,
+        output: &mut Vec<u8>,
+        bytes: &[u8],
+        purpose: OutputPurpose,
+    ) -> Result<(), ModelKeyError> {
         self.bytes(
             output
                 .len()
@@ -165,18 +189,39 @@ impl<'a> Scope<'a> {
                 .ok_or(ModelKeyError::SizeOverflow)?,
         )?;
         self.work(bytes.len() as u64)?;
+        if matches!(purpose, OutputPurpose::Final) && !bytes.is_empty() {
+            if let Some(admission) = &self.admission {
+                let mut budget = admission.budget.borrow_mut();
+                if let AdmittedBudget::Emitted(budget) = &mut *budget {
+                    budget
+                        .emitted_key_bytes(bytes.len())
+                        .map_err(|_| ModelKeyError::Denied)?;
+                }
+            }
+        }
         self.reserve(output, bytes.len())?;
         output.extend_from_slice(bytes);
         Ok(())
     }
 
+    #[implements("FR-120-AC-42")]
     fn canonical(
         &self,
+        encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        self.canonical_using(OutputPurpose::Temporary, encode)
+    }
+
+    #[implements("FR-120-AC-42")]
+    fn canonical_using(
+        &self,
+        purpose: OutputPurpose,
         encode: impl FnOnce(&mut Writer<'_, Output<'_, '_>>) -> Result<(), Error>,
     ) -> Result<Vec<u8>, ModelKeyError> {
         let mut output = Output {
             scope: self,
             bytes: Vec::new(),
+            purpose,
         };
         let mut reservation = Provision(self);
         let mut writer = Writer::with_reservation(
@@ -185,7 +230,14 @@ impl<'a> Scope<'a> {
             &mut reservation,
         );
         let result = encode(&mut writer).and_then(|()| writer.finish().map(|_| ()));
-        self.poll()?;
+        // Admission denial/cancellation and actual physical failure are
+        // retained. Semantic refusals, including a latched Unsupported,
+        // keep the original post-action cancellation precedence.
+        let native_allocation =
+            self.refused.borrow().is_none() && matches!(&result, Err(Error::Allocation { .. }));
+        if !self.has_admission_or_allocation_refusal() && !native_allocation {
+            self.poll()?;
+        }
         if let Some(error) = self.refused.borrow_mut().take() {
             return Err(error);
         }
@@ -352,8 +404,21 @@ impl<'a> Scope<'a> {
             && self.text_equal(&left.node, &right.node)?)
     }
 
+    #[implements("FR-120-AC-42")]
+    fn has_admission_or_allocation_refusal(&self) -> bool {
+        matches!(
+            self.refused.borrow().as_ref(),
+            Some(
+                ModelKeyError::Denied
+                    | ModelKeyError::Cancelled(_)
+                    | ModelKeyError::Encoding(EncodingRefusal::Allocation { .. })
+            )
+        )
+    }
+
+    #[implements("FR-120-AC-42")]
     fn refuse(&self, error: ModelKeyError) -> Error {
-        *self.refused.borrow_mut() = Some(error);
+        self.refused.borrow_mut().get_or_insert(error);
         Error::ReservationDenied { requested: 0 }
     }
 }
@@ -387,11 +452,13 @@ impl IntegerDecimalBudget for DecimalProvision<'_, '_> {
 struct Output<'s, 'a> {
     scope: &'s Scope<'a>,
     bytes: Vec<u8>,
+    purpose: OutputPurpose,
 }
 impl Sink for Output<'_, '_> {
+    #[implements("FR-120-AC-42")]
     fn write_bytes(&mut self, bytes: &[u8]) -> Result<(), Error> {
         self.scope
-            .append(&mut self.bytes, bytes)
+            .append_using(&mut self.bytes, bytes, self.purpose)
             .map_err(|error| self.scope.refuse(error))
     }
 }
@@ -546,11 +613,18 @@ impl<'s, 'a> Bounded<'s, 'a> {
         self.scope
             .canonical(|writer| write_arena(self.scope, &self.nodes, node, writer))
     }
+    #[implements("FR-120-AC-42")]
     fn finish_bytes(&self) -> Result<Vec<u8>, ModelKeyError> {
-        self.encode_node(
-            self.root
-                .ok_or(ModelKeyError::Unsupported("identity root"))?,
-        )
+        self.finish_bytes_using(OutputPurpose::Temporary)
+    }
+    #[implements("FR-120-AC-42")]
+    fn finish_bytes_using(&self, purpose: OutputPurpose) -> Result<Vec<u8>, ModelKeyError> {
+        let root = self
+            .root
+            .ok_or(ModelKeyError::Unsupported("identity root"))?;
+        self.scope.canonical_using(purpose, |writer| {
+            write_arena(self.scope, &self.nodes, root, writer)
+        })
     }
     fn store(&mut self, node: ArenaNode) -> Result<(), ModelKeyError> {
         self.scope.reserve(&mut self.nodes, 1)?;
@@ -849,13 +923,14 @@ impl fsl_foundation::node_wire::NodeIdentitySink for Bounded<'_, '_> {
 }
 
 impl ValueSink for Bounded<'_, '_> {
+    #[implements("FR-120-AC-42")]
     fn reference(&mut self, value: &filament_exact::ObjectReference) -> Result<(), Self::Error> {
         let Some(admission) = &self.scope.admission else {
             return projection::project_reference(self, value);
         };
         let entered = match &mut *admission.budget.borrow_mut() {
             AdmittedBudget::Run(budget) => budget.begin_reference(value),
-            AdmittedBudget::Existing(_) => Ok(()),
+            AdmittedBudget::Existing(_) | AdmittedBudget::Emitted(_) => Ok(()),
         };
         if let Err(error) = entered {
             if let AdmittedBudget::Run(budget) = &mut *admission.budget.borrow_mut() {
@@ -1081,16 +1156,21 @@ impl ValueSink for Bounded<'_, '_> {
 }
 
 /// Run canonical admission through the same reservation/cancellation bridge as encoding.
+#[implements("FR-120-AC-42")]
 pub(crate) fn with_reservation<T>(
     identity: IdentityLimits,
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
-    action: impl FnOnce(&mut dyn quire_canonical::Reservation) -> T,
-) -> Result<T, ModelKeyError> {
+    action: impl FnOnce(&mut dyn quire_canonical::Reservation) -> Result<T, quire_canonical::ReadError>,
+) -> Result<Result<T, quire_canonical::ReadError>, ModelKeyError> {
     let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
     scope.poll()?;
     let result = action(&mut Provision(&scope));
-    scope.poll()?;
+    let native_allocation = scope.refused.borrow().is_none()
+        && matches!(&result, Err(quire_canonical::ReadError::Allocation { .. }));
+    if !scope.has_admission_or_allocation_refusal() && !native_allocation {
+        scope.poll()?;
+    }
     if let Some(error) = scope.refused.borrow_mut().take() {
         return Err(error);
     }
@@ -1144,6 +1224,7 @@ pub(crate) fn value_bytes(
 }
 
 #[implements("FR-120-AC-4")]
+#[implements("FR-120-AC-42")]
 pub(crate) fn model_bytes(
     model: &StateModel,
     state: &ModelState,
@@ -1152,7 +1233,30 @@ pub(crate) fn model_bytes(
     budget: &mut dyn ModelKeyBudget,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
-    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    model_bytes_with_purpose(
+        model,
+        state,
+        typing,
+        identity,
+        ModelKeyPurpose::Temporary(budget),
+        cancel,
+    )
+}
+
+#[implements("FR-120-AC-42")]
+pub(crate) fn model_bytes_with_purpose(
+    model: &StateModel,
+    state: &ModelState,
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    purpose: ModelKeyPurpose<'_>,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let budget = match purpose {
+        ModelKeyPurpose::Temporary(budget) => AdmittedBudget::Existing(budget),
+        ModelKeyPurpose::Emitted(budget) => AdmittedBudget::Emitted(budget),
+    };
+    let scope = Scope::admitted(identity, budget, cancel);
     project_model_bytes(&scope, model, state, typing)
 }
 
@@ -1173,6 +1277,7 @@ pub(crate) fn unmetered_model_bytes(
 }
 
 #[implements("FR-120-AC-4")]
+#[implements("FR-120-AC-42")]
 fn project_model_bytes(
     scope: &Scope<'_>,
     model: &StateModel,
@@ -1183,7 +1288,7 @@ fn project_model_bytes(
     scope.work(1)?;
     projection::project_model_state(&mut sink, model, state, typing)?;
     scope.poll()?;
-    sink.finish_bytes()
+    sink.finish_bytes_using(OutputPurpose::Final)
 }
 
 #[implements("FR-196-AC-25")]
@@ -2045,5 +2150,338 @@ mod tests {
             &cancel,
         );
         assert_eq!(scope.canonical(events).unwrap(), br#"{"items":[null]}"#);
+    }
+    /// Component control of the original native read/restore bridge, not full B6 activation.
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn native_malformed_read_keeps_original_post_read_cancellation_precedence() {
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let result = with_reservation(
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+            |reservation| {
+                let original = quire_canonical::read_with_reservation(b"{", 100, reservation);
+                assert!(matches!(
+                    &original,
+                    Err(quire_canonical::ReadError::Malformed { .. })
+                ));
+                cancel.cancel(filament_exact::CancelCause::Requested);
+                original
+            },
+        );
+        assert!(
+            matches!(
+                result,
+                Err(ModelKeyError::Cancelled(
+                    filament_exact::CancelCause::Requested
+                ))
+            ),
+            "ordinary malformed-versus-cancellation precedence is unchanged"
+        );
+    }
+
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn native_reservation_denial_precedes_later_cancellation_at_restore_bridge() {
+        let cancel = Cancel::new();
+        let mut budget = Admission {
+            storage_limit: 0,
+            ..admitted()
+        };
+        let result = with_reservation(
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+            |reservation| {
+                let original = quire_canonical::read_with_reservation(b"[]", 100, reservation);
+                assert!(matches!(
+                    &original,
+                    Err(quire_canonical::ReadError::ReservationDenied { .. })
+                ));
+                cancel.cancel(filament_exact::CancelCause::Deadline);
+                original
+            },
+        );
+        assert!(matches!(result, Err(ModelKeyError::Denied)));
+        assert_eq!(budget.storage, 0);
+    }
+
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn successful_native_read_keeps_original_post_success_cancellation_poll() {
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let result = with_reservation(
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+            |reservation| {
+                let original = quire_canonical::read_with_reservation(b"true", 100, reservation);
+                assert!(original.is_ok());
+                cancel.cancel(filament_exact::CancelCause::Requested);
+                original
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ));
+    }
+    /// Records calls at the real writer boundary; no replacement encoder.
+    struct ResultAdmission {
+        physical: Admission,
+        emitted: usize,
+        limit: usize,
+        events: Vec<(&'static str, usize)>,
+        cancel_on_denial: Option<Cancel>,
+    }
+    impl ResultAdmission {
+        fn new(limit: usize) -> Self {
+            Self {
+                physical: admitted(),
+                emitted: 0,
+                limit,
+                events: Vec::new(),
+                cancel_on_denial: None,
+            }
+        }
+    }
+    impl Reservation for ResultAdmission {
+        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            self.events.push(("physical", bytes));
+            self.physical.reserve(bytes)
+        }
+    }
+    impl IntegerDecimalBudget for ResultAdmission {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            self.physical.work(units)
+        }
+    }
+    impl ModelKeyBudget for ResultAdmission {
+        fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+            self.physical.integer(value)
+        }
+    }
+    impl ModelKeyResultBudget for ResultAdmission {
+        fn emitted_key_bytes(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+            self.events.push(("emitted", bytes));
+            let next = self.emitted.checked_add(bytes).ok_or(ReservationDenied)?;
+            if next > self.limit {
+                if let Some(cancel) = &self.cancel_on_denial {
+                    cancel.cancel(filament_exact::CancelCause::Requested);
+                }
+                return Err(ReservationDenied);
+            }
+            self.emitted = next;
+            Ok(())
+        }
+    }
+
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn emitted_ready_chunks_are_admitted_before_growth_and_spare_capacity_copy() {
+        for spare in [false, true] {
+            for limit in [0, 1, 2, 3] {
+                let cancel = Cancel::new();
+                let mut budget = ResultAdmission::new(limit);
+                let mut bytes = if spare {
+                    Vec::with_capacity(8)
+                } else {
+                    Vec::new()
+                };
+                let scope = Scope::admitted(
+                    IdentityLimits::default(),
+                    AdmittedBudget::Emitted(&mut budget),
+                    &cancel,
+                );
+                let result = scope.append_using(&mut bytes, b"ok", OutputPurpose::Final);
+                drop(scope);
+                if limit < 2 {
+                    assert_eq!(result, Err(ModelKeyError::Denied));
+                    assert!(
+                        bytes.is_empty(),
+                        "denial leaves the actual output unwritten"
+                    );
+                    assert_eq!(budget.emitted, 0);
+                    assert_eq!(budget.events, [("emitted", 2)]);
+                } else {
+                    assert_eq!(result, Ok(()));
+                    assert_eq!(bytes, b"ok");
+                    assert_eq!(budget.emitted, 2);
+                    if spare {
+                        assert_eq!(budget.events, [("emitted", 2)]);
+                        assert_eq!(budget.physical.storage, 0);
+                    } else {
+                        assert_eq!(budget.events, [("emitted", 2), ("physical", 2)]);
+                        assert_eq!(budget.physical.storage, 2);
+                    }
+                }
+                assert_eq!(budget.physical.work, 2, "original copy work stays separate");
+            }
+        }
+    }
+
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn temporary_sort_and_nested_keys_never_invoke_final_result_admission() {
+        fn project<'s, 'a>(scope: &'s Scope<'a>) -> Bounded<'s, 'a> {
+            let mut sink = Bounded::new(scope);
+            ValueSink::begin_array(&mut sink, ArrayOrder::CanonicalBytes).unwrap();
+            sink.scalar(Scalar::Boolean(true)).unwrap();
+            sink.scalar(Scalar::Boolean(false)).unwrap();
+            sink.scalar(Scalar::Declaration(super::super::DeclarationRecord {
+                package: "fixture",
+                node: "Thing",
+            }))
+            .unwrap();
+            ValueSink::end_array(&mut sink).unwrap();
+            sink
+        }
+        let cancel = Cancel::new();
+        let mut ordinary = admitted();
+        let ordinary_scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut ordinary),
+            &cancel,
+        );
+        let expected = project(&ordinary_scope).finish_bytes().unwrap();
+        drop(ordinary_scope);
+        let mut emitted = ResultAdmission::new(expected.len());
+        let emitted_scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Emitted(&mut emitted),
+            &cancel,
+        );
+        let sink = project(&emitted_scope);
+        assert_eq!(sink.finish_bytes().unwrap(), expected);
+        let actual = sink.finish_bytes_using(OutputPurpose::Final).unwrap();
+        drop(sink);
+        drop(emitted_scope);
+        assert_eq!(actual, expected);
+        assert_eq!(
+            emitted.emitted,
+            actual.len(),
+            "only final chunks were admitted"
+        );
+        assert!(
+            emitted.physical.storage > actual.len(),
+            "scratch retains its physical policy"
+        );
+    }
+
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn temporary_output_preserves_working_capacity_quota_and_emitted_first_denial() {
+        let cancel = Cancel::new();
+        let mut physical = ResultAdmission::new(usize::MAX);
+        physical.physical.storage_limit = 0;
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Emitted(&mut physical),
+            &cancel,
+        );
+        let mut temporary = Vec::new();
+        assert_eq!(
+            scope.append(&mut temporary, b"true"),
+            Err(ModelKeyError::Denied)
+        );
+        drop(scope);
+        assert!(temporary.is_empty());
+        assert_eq!(physical.emitted, 0);
+        assert_eq!(physical.events, [("physical", 4)]);
+        let mut emitted = ResultAdmission::new(0);
+        emitted.physical.work = 7;
+        emitted.cancel_on_denial = Some(cancel.clone());
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Emitted(&mut emitted),
+            &cancel,
+        );
+        assert_eq!(
+            scope.canonical_using(OutputPurpose::Final, |writer| writer.bool(true)),
+            Err(ModelKeyError::Denied),
+            "original callback refusal precedes its later cancellation"
+        );
+        drop(scope);
+        assert_eq!(cancel.cause(), Some(filament_exact::CancelCause::Requested));
+        assert_eq!(
+            cancel.tripped(),
+            None,
+            "the first denial returns without a later cancellation poll"
+        );
+        assert_eq!(emitted.emitted, 0);
+        assert!(
+            emitted.physical.work > 7,
+            "the actual preconsumed prefix survives"
+        );
+        let refused = emitted
+            .events
+            .iter()
+            .position(|(kind, _)| *kind == "emitted")
+            .unwrap();
+        assert_eq!(
+            refused + 1,
+            emitted.events.len(),
+            "no physical action follows denial"
+        );
+    }
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn native_writer_semantic_failure_keeps_original_cancellation_precedence() {
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
+        let result = scope.canonical(|writer| {
+            writer.begin_array()?;
+            let original = writer.end_object();
+            assert!(
+                original.is_err(),
+                "the real writer rejects a mismatched close"
+            );
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            original
+        });
+        assert_eq!(
+            result,
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+    }
+    /// Adverse component input reaches the SAME write_arena Unsupported arm;
+    /// no native error record or model state is manufactured.
+    #[trace("FR-120-AC-42")]
+    #[test]
+    fn latched_writer_unsupported_keeps_original_cancellation_precedence() {
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let scope = Scope::admitted(
+            IdentityLimits::default(),
+            AdmittedBudget::Existing(&mut budget),
+            &cancel,
+        );
+        let result = scope.canonical(|writer| {
+            let original = write_arena(&scope, &[], 0, writer);
+            assert!(matches!(
+                scope.refused.borrow().as_ref(),
+                Some(ModelKeyError::Unsupported("arena node"))
+            ));
+            cancel.cancel(filament_exact::CancelCause::Requested);
+            original
+        });
+        assert_eq!(
+            result,
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        );
     }
 }

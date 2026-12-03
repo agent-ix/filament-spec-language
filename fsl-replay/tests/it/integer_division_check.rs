@@ -2,9 +2,9 @@
 //! FR-767: explicit laws reach lifecycle checking and Markdown bodies.
 
 use filament_exact::Cancel;
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 use filament_semantic_value::catalog::Category;
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
@@ -188,7 +188,7 @@ fn multi_unit_checker_takes_one_caller_selection() {
         .all(|refusal| refusal.cause.cause() == Some("missing-selection")));
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("TC-2197", "FR-767-AC-11")]
 fn every_fence_takes_the_supplied_law() {
@@ -261,7 +261,7 @@ fn every_fence_takes_the_supplied_law() {
     }
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("TC-1743", "FR-662-AC-1")]
 fn refused_fence_keeps_body_span_and_original_coordinates() {
@@ -325,7 +325,7 @@ fn refused_fence_keeps_body_span_and_original_coordinates() {
     assert_eq!(wire["category"], "refusal");
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("TC-1743", "FR-662-AC-1", "FR-662-AC-2")]
 fn native_fence_headings_accept_at_most_three_leading_spaces() {
@@ -378,7 +378,7 @@ fn native_fence_headings_accept_at_most_three_leading_spaces() {
     }
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("TC-1743", "FR-662-AC-2")]
 fn duplicate_and_headless_fences_refuse_independently_and_cancel_returns_no_report() {

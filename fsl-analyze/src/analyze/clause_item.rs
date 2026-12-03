@@ -30,10 +30,11 @@ use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
 use fsl_replay::{
     replay_model_trace_with_temporal_selections, replay_protocol_trace_from_package,
-    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelTraceReplayResult,
-    ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage,
-    ReplayRefusal, ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire,
-    StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
+    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
+    ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
+    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
+    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
+    WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::{Capability, TemporalClauseNode};
@@ -604,7 +605,7 @@ fn envelope_refusal(error: fsl_replay::WitnessRefusal, fallback: ReplayRefusal) 
 /// settles the item `inconclusive` `replay_refused`. A read that fails otherwise is the
 /// replay refusal of that item alone: `resource_exhausted` for an allocation
 /// it cannot make, `invalid_package` for bytes that are no package document.
-pub(super) fn read_package(
+pub(crate) fn read_package(
     bytes: &[u8],
     limits: &AnalyzeLimits,
 ) -> Result<ReplayPackage, ReplayRefusal> {
@@ -696,14 +697,14 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
 /// What a replay request is written over besides its item: the package, its
 /// dependency entries, the subject, the shared limits, the byte provision
 /// and the backend.
-pub(super) struct WireParts<'r, 'a> {
-    pub(super) package: ReplayPackage,
-    pub(super) dependencies: Vec<fsl_replay::DependencyEntryWire>,
-    pub(super) binding: &'r SubjectBinding<'a>,
-    pub(super) limits: &'r AnalyzeLimits,
-    pub(super) byte_provision: Vec<(String, String, Vec<u8>)>,
-    pub(super) backend: &'static str,
-    pub(super) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+pub(crate) struct WireParts<'r, 'a> {
+    pub(crate) package: ReplayPackage,
+    pub(crate) dependencies: Vec<fsl_replay::DependencyEntryWire>,
+    pub(crate) binding: &'r SubjectBinding<'a>,
+    pub(crate) limits: &'r AnalyzeLimits,
+    pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
+    pub(crate) backend: &'static str,
+    pub(crate) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -717,7 +718,7 @@ pub(super) struct WireParts<'r, 'a> {
     "FSpec-FR-323-AC-50",
     "FSpec-FR-207-AC-13"
 )]
-pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
+pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
     parts: WireParts<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample<T>,
@@ -771,6 +772,81 @@ pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
     };
     let envelope = replay_envelope(&shape, payload, limits, backend)?;
     Ok((wire, envelope))
+}
+
+/// FR-071-AC-34: construct the in-process request and envelope for a
+/// model-derived item, preserving its model-owned obligation identity and
+/// occurrence without creating an FR-323 target or invocation.
+#[implements("FR-071-AC-34", "FR-128-AC-19")]
+pub(super) fn request_and_envelope_model_subject<
+    T: Clone + fsl_eval::simulation::SubjectTransition,
+>(
+    parts: WireParts<'_, '_>,
+    occurrence: &OccurrenceKey,
+    payload: &TemporalCounterexample<T>,
+) -> Result<
+    (
+        ReplayRequestWire,
+        ModelSubjectTarget,
+        WitnessEnvelope<TemporalCounterexample<T>>,
+    ),
+    ReplayRefusal,
+> {
+    let WireParts {
+        package,
+        dependencies,
+        binding,
+        limits,
+        byte_provision,
+        backend,
+        invocation: _,
+    } = parts;
+    let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
+    let target = ModelSubjectTarget::from_occurrence(occurrence)
+        .ok_or_else(|| fault("model-subject-occurrence"))?;
+    let model = fsl_package::ModelIdentity::new(occurrence.node().package().to_owned());
+    let ordinal = u32::try_from(occurrence.origin().ordinal())
+        .map_err(|_| fault("model-subject-obligation-ordinal"))?;
+    let identity = ObligationIdentity::new(occurrence.node().clone(), Some(model), ordinal);
+    let wire = ReplayRequestWire {
+        certificate: None,
+        package,
+        profile_selections: Vec::new(),
+        dependencies,
+        replay_target: RequestTargetWire::default(),
+        source: ReplaySource::ModelTrace,
+        invocation: None,
+        source_invocation: None,
+        obligation_identity: identity.clone(),
+        backend: backend.to_owned(),
+        state_environment: StateEnvironment::new(Vec::new()),
+        accounting_limits: limits.accounting,
+        stage_limits: limits.replay_stage_limits(),
+        supplied_limits: None,
+        object_environment: None,
+        declared_domains: Vec::new(),
+        byte_provision,
+        documents: super::replay_documents(binding)?,
+    };
+    let envelope = WitnessEnvelope::reconstruct_model_subject(
+        WitnessPacket {
+            obligation_identity: Some(identity),
+            occurrence_key: Some(occurrence.clone()),
+            clause_node: Some(occurrence.node().clone()),
+            replay_target: ReplayTargetMembers::default(),
+            profile_selections: Some(Vec::new()),
+            run_limits: Some(limits.accounting),
+            declared_domains: Some(Vec::new()),
+            backend: Some(backend.to_owned()),
+            trace_position: Some(None),
+            source: Some(EnvelopeSource::ModelTrace),
+            family_payload: Some(payload.clone()),
+        },
+        limits.replay,
+        target.clone(),
+    )
+    .map_err(|error| envelope_refusal(error, fault("model-subject-envelope")))?;
+    Ok((wire, target, envelope))
 }
 
 /// The same bounded envelope for byte-request and retained source replay.
@@ -1788,7 +1864,12 @@ mod tests {
         let defaults = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let baseline = owned_model(subject.simulation.clone(), None, &defaults)
             .expect("the counter model admits");
-        let state = baseline.initial().into_iter().next().expect("one root");
+        let state = baseline
+            .try_initial()
+            .expect("the initial states construct")
+            .into_iter()
+            .next()
+            .expect("one root");
         let expected = baseline
             .encoded_state_key(&state, baseline.identity_limits())
             .expect("the complete canonical root");

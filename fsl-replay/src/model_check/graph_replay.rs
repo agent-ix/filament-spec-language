@@ -748,7 +748,10 @@ fn replay_claim_evidence<S>(
     let mut evaluated = Vec::new();
     let (settlement, closure_nodes, first_target) = match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            let initial_count = system.initial().len();
+            let initial_count = system
+                .try_initial()
+                .map_err(crate::model_check::replay::native_construction)?
+                .len();
             if paths.len() != initial_count {
                 return Err(refused(ModelTraceRefusal::InitialState {
                     index: paths.len(),
@@ -1320,7 +1323,9 @@ pub(super) fn replay_path(
     system: &ModelSystem<'_>,
     path: &ModelPath,
 ) -> Result<Vec<Position>, ReplayRefusal> {
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let state = initial.get(path.initial as usize).cloned().ok_or_else(|| {
         refused(ModelTraceRefusal::InitialState {
             index: path.initial as usize,
@@ -1341,7 +1346,9 @@ fn replay_graph_path(
             final_timed: None,
         });
     };
-    let initials = timed.initial();
+    let initials = timed
+        .initial()
+        .map_err(crate::model_check::replay::native_construction)?;
     let state = initials
         .get(path.initial as usize)
         .cloned()

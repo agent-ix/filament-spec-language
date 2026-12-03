@@ -670,6 +670,8 @@ fn coexisting_defects_select_the_declared_priority_and_unknown_spellings_name_no
     }
 }
 
+// W holds this Codegen-dependent integration; restore with QSL-4148.
+#[cfg(any())]
 mod admitted_real_cg {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};

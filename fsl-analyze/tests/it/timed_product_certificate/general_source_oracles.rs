@@ -119,7 +119,10 @@ fn fair_limit() -> World {
 }
 
 fn initial(timed: &TimedSystem<'_, '_>) -> TimedState {
-    let [initial] = &timed.initial()[..] else {
+    let [initial] = &timed
+        .initial()
+        .expect("the fixture native initial domain constructs")[..]
+    else {
         panic!("one original initial state");
     };
     assert!(initial.clocks().values().iter().all(Rational::is_zero));

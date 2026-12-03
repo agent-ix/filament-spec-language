@@ -15,6 +15,7 @@ use fsl_foundation::{
     },
 };
 use fsl_replay::{Certification, OutcomeDocument, RenderLimits};
+use ix_trace_rs::implements;
 use serde::Serialize;
 
 use crate::{
@@ -59,10 +60,11 @@ pub enum RenderCause {
 }
 
 impl CatalogCoded for RenderCause {
+    #[implements("FR-298-AC-5")]
     fn catalog_code(&self) -> CatalogCode {
         match self {
             Self::UnsupportedForm { .. } => {
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             }
         }
     }
@@ -499,7 +501,7 @@ fn outcome_text(
             writer.unit(|| format!("  hint: {hint}\n"))?;
         }
     }
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     if let Some(report) = document.native_fences() {
         for (index, fence) in report.fences.iter().enumerate() {
             writer.unit(|| {
@@ -649,7 +651,7 @@ fn outcome_text(
     Ok(())
 }
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn native_fence_locus_prefix(locus: Option<&fsl_replay::OutcomeLocus>) -> String {
     match locus {
         Some(fsl_replay::OutcomeLocus::Located { file, span }) => {
@@ -1796,7 +1798,7 @@ mod tests {
         .to_owned()
     }
 
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     fn native_fence(
         document: &fsl_foundation::source::SourceIdentity,
         path: &str,
@@ -1818,12 +1820,12 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     fn native_fence_document(fences: Vec<fsl_replay::spine::NativeFenceResult>) -> OutcomeDocument {
         OutcomeDocument::from_native_fences(&fsl_replay::spine::NativeFenceReport { fences })
     }
 
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     fn broken_fence() -> fsl_replay::spine::NativeFenceResult {
         use fsl_foundation::source::{SourceIdentity, SourceLabel};
         use fsl_replay::spine::{NativeFenceDiagnostic, NativeFenceUnit};
@@ -2348,7 +2350,7 @@ mod tests {
             let code = cause.catalog_code();
             assert_eq!(
                 code,
-                CatalogCode::new("invalid_quire_context", "unsupported-render-form")
+                CatalogCode::new("invalid_render_context", "unsupported-render-form")
             );
             let fields = cause.catalog_fields().expect("the cause carries payload");
             assert_eq!(fields["view"], kind);
@@ -2902,7 +2904,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[test]
     #[trace("TC-2455", "FR-865-AC-25")]
     fn text_outcome_renders_native_fence_items_and_diagnostics_in_report_order() {
@@ -2967,7 +2969,7 @@ mod tests {
         );
     }
 
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[test]
     #[trace("TC-783", "FR-298-AC-12")]
     fn native_fence_text_output_limit_fails_on_the_final_hint_line() {

@@ -691,30 +691,49 @@ mod host_allocation_tests {
     #[trace("FR-096-AC-24")]
     #[test]
     fn a_host_allocation_failure_is_internal_and_unattributed_to_the_package() {
-        let refusal = ReplayPackageAdmissionRefusal::HostAllocationFailed(
-            filament_contract_model::CheckedPackageHostAllocationFailed {
-                stage: filament_contract_model::PackageReadStage::Envelope,
-                locus: filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::PackageRead(
-                        filament_contract_model::PackageReadStage::Envelope,
-                        0,
-                    ),
-                    form: "package_bytes",
+        // Supplied native payloads: transport controls, not allocator injection.
+        for (stage, ordinal, form, requested, consumed, stage_name) in [
+            (
+                filament_contract_model::PackageReadStage::Envelope,
+                0,
+                "package_bytes",
+                32,
+                64,
+                "Envelope",
+            ),
+            (
+                filament_contract_model::PackageReadStage::Graph,
+                7,
+                "model_correspondence_node_ref_order",
+                128,
+                512,
+                "Graph",
+            ),
+        ] {
+            let refusal = ReplayPackageAdmissionRefusal::HostAllocationFailed(
+                filament_contract_model::CheckedPackageHostAllocationFailed {
+                    stage,
+                    locus: filament_contract_model::NativeJoinLocus {
+                        source: filament_contract_model::NativeJoinLocusSource::PackageRead(
+                            stage, ordinal,
+                        ),
+                        form,
+                    },
+                    requested,
+                    consumed,
                 },
-                requested: 32,
-                consumed: 64,
-            },
-        );
-        assert_eq!(refusal.code(), fsl_foundation::Code::RuntimeInvariant);
-        assert_eq!(refusal.cause(), None);
-        assert_eq!(refusal.pointer(), "/package");
-        let message = refusal.to_string();
-        assert!(message.contains("Envelope"));
-        assert!(message.contains("32 bytes"));
-        assert_eq!(
-            crate::ReplayRefusal::Package(refusal).pointer(),
-            None,
-            "host faults do not claim an artifact locus"
-        );
+            );
+            assert_eq!(refusal.code(), fsl_foundation::Code::RuntimeInvariant);
+            assert_eq!(refusal.cause(), None);
+            assert_eq!(refusal.pointer(), "/package");
+            let message = refusal.to_string();
+            assert!(message.contains(stage_name));
+            assert!(message.contains(&format!("{requested} bytes")));
+            assert_eq!(
+                crate::ReplayRefusal::Package(refusal).pointer(),
+                None,
+                "host faults do not claim an artifact locus"
+            );
+        }
     }
 }

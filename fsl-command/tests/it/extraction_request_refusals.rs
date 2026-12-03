@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-#![cfg(feature = "quire-extraction")]
+#![cfg(feature = "filament-extraction")]
 
 use fsl_command::command::{read_clause_run_request, RunCause};
 use ix_trace_rs::trace;

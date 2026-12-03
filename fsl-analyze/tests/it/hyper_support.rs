@@ -64,7 +64,10 @@ pub(crate) fn positions(
 ) -> Vec<(i64, i64)> {
     let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
     let trace = &counterexample.traces[trace];
-    let mut state = system.initial()[trace.initial as usize].clone();
+    let mut state = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[trace.initial as usize]
+        .clone();
     let mut seen = vec![(high(&state), low(&state))];
     for step in &trace.steps {
         let HyperStep::Model(step) = step else {

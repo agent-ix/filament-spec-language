@@ -123,8 +123,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
             return Ok(Decided::Value(value.clone()));
         }
-        match verdict(&evaluation.outcome) {
+        match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
             Verdict::Undecided(outcome) => {
+                if let Some(stop) = outcome.allocation_stop() {
+                    return Err(stop);
+                }
                 Ok(Decided::Undecided(Box::new(undetermined(owner, outcome))))
             }
             Verdict::True | Verdict::False => Err(super::broken()),

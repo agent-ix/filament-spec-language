@@ -364,7 +364,7 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
         with(call.clone(), "libraries", law),
         with(program_request(), "check_mode", json!("kernel")),
     ];
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     let carried = {
         let mut clauses = program_request();
         clauses["request"]["program"]["clauses"] = json!([{"clause": "c", "package": "p"}]);
@@ -1101,7 +1101,7 @@ fn program_request_checks_precede_the_no_run_member_refusal() {
 
 /// AC-10's `program` request with an extraction holding `bindings` clause
 /// bindings.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 fn extraction_request(bindings: usize) -> Value {
     let mut document = program_request();
     document["request"]["program"]["extraction"] =
@@ -1112,7 +1112,7 @@ fn extraction_request(bindings: usize) -> Value {
 }
 
 /// FR-1047-AC-15: the extraction clause count is refused first.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[test]
 #[trace("TC-3170", "FR-1047-AC-15")]
 fn extraction_clause_count_precedes_the_no_run_member_refusal() {
@@ -1153,7 +1153,7 @@ fn later_checks_give_way_to_the_no_run_member_refusal() {
         Entry::RunReader,
         &with(package_request(), "export_evidence", json!({})),
     );
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     {
         assert_no_run_member(Entry::RunReader, &extraction_request(0));
         assert_no_run_member(

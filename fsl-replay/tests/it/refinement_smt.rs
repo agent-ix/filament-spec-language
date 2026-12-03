@@ -367,9 +367,11 @@ fn polynomial_normalization_stops_at_the_certificate_edge_budget() {
             Ok(SmtProofCheck::Stopped(stopped.clone()))
         );
         let checked =
-            StepCertification::of_check(Some(Ok(SmtProofCheck::Stopped(stopped.clone()))), 7);
+            StepCertification::of_check(Some(Ok(SmtProofCheck::Stopped(stopped.clone()))), 7)
+                .expect("the fixture native construction succeeds");
         let holds = vec![StepRecordVerdict::Holds; 8];
-        let settled = settle_step_records(&holds, &checked, &[], no_replay);
+        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+            .expect("the fixture native construction succeeds");
         assert_eq!(
             values(&settled),
             vec![TerminalValue::Incomplete(stopped.clone()); 8]
@@ -647,8 +649,10 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
             (None, Certification::Uncertified),
         ] {
             let checked =
-                certify_step_records(&smt_request(request), certificate, 7, &limits, &cancel);
-            let settled = settle_step_records(&holds, &checked, &[], no_replay);
+                certify_step_records(&smt_request(request), certificate, 7, &limits, &cancel)
+                    .expect("the fixture native construction succeeds");
+            let settled = settle_step_records(&holds, &checked, &[], no_replay)
+                .expect("the fixture native construction succeeds");
             assert_eq!(values(&settled), vec![proved(certification); 8]);
             assert!(settled
                 .records
@@ -670,9 +674,11 @@ fn step_records_are_certified_only_by_a_verified_certificate() {
             8,
             &CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled =
-            settle_step_records(&vec![StepRecordVerdict::Holds; 9], &checked, &[], no_replay);
+            settle_step_records(&vec![StepRecordVerdict::Holds; 9], &checked, &[], no_replay)
+                .expect("the fixture native construction succeeds");
         assert_eq!(
             values(&settled),
             vec![proved(Certification::Uncertified); 9]
@@ -697,8 +703,10 @@ fn a_rejected_part_rejects_only_its_record() {
             rule: CertificateRule::ProofStepInvalid,
             at: at.clone(),
         };
-        let checked = StepCertification::of_check(Some(Err(rejection)), 7);
-        let settled = settle_step_records(&holds, &checked, &[], no_replay);
+        let checked = StepCertification::of_check(Some(Err(rejection)), 7)
+            .expect("the fixture native construction succeeds");
+        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+            .expect("the fixture native construction succeeds");
         let wrong = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::ProofStepInvalid,
             at,
@@ -719,8 +727,10 @@ fn a_rejected_part_rejects_only_its_record() {
             at: at.clone(),
         })),
         7,
-    );
-    let settled = settle_step_records(&holds, &checked, &[], no_replay);
+    )
+    .expect("the fixture native construction succeeds");
+    let settled = settle_step_records(&holds, &checked, &[], no_replay)
+        .expect("the fixture native construction succeeds");
     assert_eq!(values(&settled), vec![uncertified.clone(); 8]);
     assert_eq!(
         settled.safety.value,
@@ -737,8 +747,10 @@ fn a_rejected_part_rejects_only_its_record() {
         },
         SmtProofCheck::Unencodable { part: step_part(1) },
     ] {
-        let checked = StepCertification::of_check(Some(Ok(check)), 7);
-        let settled = settle_step_records(&holds, &checked, &[], no_replay);
+        let checked = StepCertification::of_check(Some(Ok(check)), 7)
+            .expect("the fixture native construction succeeds");
+        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+            .expect("the fixture native construction succeeds");
         assert_eq!(values(&settled), vec![uncertified.clone(); 8]);
     }
 }
@@ -759,14 +771,16 @@ fn the_safety_half_settles_by_the_first_rule_that_applies() {
     .expect("a fixture node");
     let certified = proved(Certification::Certified);
     let uncertified = proved(Certification::Uncertified);
-    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7);
+    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7)
+        .expect("the fixture native construction succeeds");
     let rejected = StepCertification::of_check(
         Some(Err(CertificateRejection {
             rule: CertificateRule::QueryMismatch,
             at: CertificateLocus::Query { part: step_part(4) },
         })),
         7,
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let holds = vec![StepRecordVerdict::Holds; 8];
     let mut step_failed = holds.clone();
     step_failed[5] = StepRecordVerdict::Counterexample;
@@ -790,6 +804,7 @@ fn the_safety_half_settles_by_the_first_rule_that_applies() {
             &[(hypothesis.clone(), item.clone())],
             no_replay,
         )
+        .expect("the fixture native construction succeeds")
         .safety
         .value
     };
@@ -821,7 +836,8 @@ fn the_safety_half_settles_by_the_first_rule_that_applies() {
                 mapped: Vec::new(),
             })
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(reproduced.safety.value, TerminalValue::Refuted);
     assert_eq!(
         reproduced.safety.basis,
@@ -847,8 +863,10 @@ fn other_backend_results_settle_the_record_and_the_half() {
     verdicts[2] = StepRecordVerdict::of_backend(&timeout).expect("an other result");
     verdicts[5] = StepRecordVerdict::of_backend(&solver).expect("an other result");
     verdicts[6] = StepRecordVerdict::NoCandidate;
-    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7);
-    let settled = settle_step_records(&verdicts, &verified, &[], no_replay);
+    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7)
+        .expect("the fixture native construction succeeds");
+    let settled = settle_step_records(&verdicts, &verified, &[], no_replay)
+        .expect("the fixture native construction succeeds");
     assert_eq!(settled.records[2].value, timeout);
     assert_eq!(settled.records[2].basis, SettlementBasis::Unavailable);
     assert_eq!(settled.records[5].value, solver);
@@ -863,6 +881,7 @@ fn other_backend_results_settle_the_record_and_the_half() {
     verdicts[7] = StepRecordVerdict::Counterexample;
     assert_eq!(
         settle_step_records(&verdicts, &verified, &[], no_replay)
+            .expect("the fixture native construction succeeds")
             .safety
             .value,
         TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
@@ -949,8 +968,10 @@ fn a_stopped_or_faulted_check_settles_incomplete_or_failed() {
         ),
         (SmtProofCheck::Fault(fault), TerminalValue::Failed),
     ] {
-        let checked = StepCertification::of_check(Some(Ok(check)), 7);
-        let settled = settle_step_records(&holds, &checked, &[], no_replay);
+        let checked = StepCertification::of_check(Some(Ok(check)), 7)
+            .expect("the fixture native construction succeeds");
+        let settled = settle_step_records(&holds, &checked, &[], no_replay)
+            .expect("the fixture native construction succeeds");
         assert_eq!(values(&settled), vec![value.clone(); 8]);
         assert!(settled
             .records
@@ -992,9 +1013,11 @@ fn a_refused_initial_query_rejects_the_initial_record() {
             7,
             &CertificateCheckLimits::default(),
             &Cancel::new(),
-        );
+        )
+        .expect("the fixture native construction succeeds");
         let settled =
-            settle_step_records(&vec![StepRecordVerdict::Holds; 8], &checked, &[], no_replay);
+            settle_step_records(&vec![StepRecordVerdict::Holds; 8], &checked, &[], no_replay)
+                .expect("the fixture native construction succeeds");
         let wrong = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::QueryMismatch,
             at: CertificateLocus::Query {
@@ -1035,12 +1058,14 @@ fn the_rule_order_outranks_the_query_order() {
     });
     let induction = TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 });
     let certified = proved(Certification::Certified);
-    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7);
+    let verified = StepCertification::of_check(Some(Ok(SmtProofCheck::Verified)), 7)
+        .expect("the fixture native construction succeeds");
     let rejection = CertificateRejection {
         rule: CertificateRule::QueryMismatch,
         at: CertificateLocus::Query { part: step_part(4) },
     };
-    let rejected = StepCertification::of_check(Some(Err(rejection.clone())), 7);
+    let rejected = StepCertification::of_check(Some(Err(rejection.clone())), 7)
+        .expect("the fixture native construction succeeds");
     let wrong = TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule: rejection.rule,
         at: rejection.at.clone(),
@@ -1049,6 +1074,7 @@ fn the_rule_order_outranks_the_query_order() {
                 certification: &StepCertification,
                 hypotheses: &[(filament_exact::NodeKey, TerminalValue)]| {
         settle_step_records(verdicts, certification, hypotheses, no_replay)
+            .expect("the fixture native construction succeeds")
             .safety
             .value
     };
@@ -1114,7 +1140,8 @@ fn the_rule_order_outranks_the_query_order() {
         value: 1,
         required: None,
     };
-    let stopped = StepCertification::of_check(Some(Ok(SmtProofCheck::Stopped(limit.clone()))), 7);
+    let stopped = StepCertification::of_check(Some(Ok(SmtProofCheck::Stopped(limit.clone()))), 7)
+        .expect("the fixture native construction succeeds");
     assert_eq!(
         half(&with(&[]), &stopped, &[]),
         TerminalValue::Incomplete(limit)

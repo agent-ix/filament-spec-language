@@ -3245,6 +3245,7 @@ fn read_member_target(tokens: &[Token], index: &mut usize) -> Option<Option<Memb
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-710-AC-3")]
 fn read_clause_declaration(
     tokens: &[Token],
     mut index: usize,

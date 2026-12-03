@@ -81,9 +81,10 @@ pub use letters::{AtomReading, CaptureReading, LetterStop, TemporalLetters, Unde
 pub use observed::{
     descend_positions, evaluate_observed, evaluate_observed_at, evaluate_observed_decisive,
     evaluate_observed_finite_window, evaluate_observed_timed, evaluate_package_finite_window,
-    evaluate_package_positions, evaluate_package_positions_decisive, evaluate_package_timed,
-    evaluate_positions, evaluate_positions_finite_window, evaluate_sampled,
-    evaluate_sampled_finite_window, letters_valuation, observed_valuation,
+    evaluate_package_positions, evaluate_package_positions_decisive,
+    evaluate_package_positions_with_aggregates, evaluate_package_timed,
+    evaluate_package_window_with_aggregates, evaluate_positions, evaluate_positions_finite_window,
+    evaluate_sampled, evaluate_sampled_finite_window, letters_valuation, observed_valuation,
     package_observed_valuation, push_object, push_sample, read_anchor_letter, read_object_stop,
     read_sample_stop, CarriedWindow, DescentSlice, FirstUndefined, HoldsStop, ObservedLocus,
     ObservedPositions, ObservedRun, ObservedValuation, ObservedWindowRun, PackagePositions,

@@ -161,8 +161,13 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             .joint
             .systems
             .iter()
-            .map(|system| system.initial())
-            .collect();
+            .enumerate()
+            .map(|(component, system)| {
+                system
+                    .try_initial()
+                    .map_err(|stop| self.joint.record(Halt::Expansion { component, stop }))
+            })
+            .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         for components in cartesian(&lists) {
             let reading = self.joint.reading(&components)?;

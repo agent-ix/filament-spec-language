@@ -273,7 +273,14 @@ pub fn closure(
     closure_of(
         system,
         group,
-        system.generated_initial().enumerate().map(Ok),
+        system
+            .generated_initial()
+            .enumerate()
+            .map(|(index, state)| {
+                state
+                    .map(|state| (index, state))
+                    .map_err(ClosureRefusal::Stopped)
+            }),
     )
 }
 
