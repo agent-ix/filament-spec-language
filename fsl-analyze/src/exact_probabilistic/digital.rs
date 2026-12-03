@@ -7957,7 +7957,7 @@ impl<'c> Builder<'_, '_, 'c> {
             return self
                 .with_key_budget(|budget| {
                     for (weighted, weight) in workload.operations() {
-                        ModelKeyBudget::work(budget, 1).map_err(|_| ModelKeyError::Denied)?;
+                        budget.work(1).map_err(|_| ModelKeyError::Denied)?;
                         if self.system.operation_text_with_budget(
                             weighted.declaring(),
                             weighted.name(),
