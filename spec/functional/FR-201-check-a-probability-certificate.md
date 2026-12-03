@@ -1102,22 +1102,28 @@ change the bytes or interpretation of either existing probability profile.
 
 For checked `expected accumulate R until holds(B) op c` claims under a
 fully resolved workload, the codec SHALL additionally admit
-`"filament.probability-objective/dtmc-expected-reward/v1"`. This finite-only
+`"filament.probability-objective/dtmc-expected-reward/v1"`. This
 proof profile SHALL retain exactly the acyclic reward objective's
 `profile`, `targets`, `reward`, `unit`, `optimization` and `fairness`
-members; `optimization` SHALL be `"workload"` and `fairness` empty. The
+members; `fairness` SHALL be empty. A single workload uses `"workload"`;
+the independently rederived minimum or maximum over multiple admitted roots
+SHALL retain its existing objective, including the mixed finite and
+positive-infinite form required by FSpec FR-412-AC-45. The
 document SHALL retain the existing exact `identity`, `objective`, `kind`,
 `values` and `ranking` members, with kind `"exact"`. No policy, component,
 action transport, second reward expression or new unit algebra is added.
 
-- Admission SHALL require an untimed finite DTMC subject, one initial
-  state, at most one actual S3 binding, fully resolved workload and the
+- Admission SHALL require an untimed finite DTMC subject, the complete
+  admitted initial-state and S3-binding coverage, fully resolved workload and the
   existing one-post-state-per-draw Markov restrictions. General MDP or
-  every-scheduler, authored fairness, timed, multi-post, interval and
+  nondeterministic every-scheduler, authored fairness, timed, multi-post, interval and
   refutation documents remain outside this proof profile. Expected-reward
   refutations, including an infinite true expectation against a finite upper
   claim bound, use FR-202's separate subsystem counterexample role and do not
-  serialize an infinite numeric result. Preserve full
+  serialize an infinite numeric result. An exact minimum or maximum over
+  several admitted roots MAY carry the existing positive-infinity value
+  markers required by FSpec FR-412-AC-45; these are not finite rationals or
+  an acceptance of a finite upper bound on an infinite maximum. Preserve full
   original-subject validity, identity and Markov/workload admission; this
   profile SHALL NOT inherit the acyclic reward profile's original-DAG or
   all-original-terminals-are-B restrictions. Original graph admission and
@@ -1146,17 +1152,21 @@ action transport, second reward expression or new unit algebra is added.
   once, and no cost on a step leaving B. Values SHALL be nonnegative exact
   rationals without an upper bound of 1; they are expressed in the checked
   comparison unit, not probabilities.
-- Values and natural-number ranks SHALL cover exactly the stopped graph
-  in existing canonical complete-key order. Every non-B state SHALL have
+- Finite value rows and independently checked positive-infinity markers
+  SHALL together cover exactly the stopped graph, without overlap. Natural-number
+  ranks SHALL retain the existing graph-wide coverage in canonical complete-key
+  order. Every finite-valued non-B state SHALL have
   positive rank and SOME independently rederived positive-probability edge
-  to a strictly smaller rank. This applies EVEN when its value and every
+  to a finite-valued successor of strictly smaller rank. This applies EVEN when its value and every
   step reward are zero. It does not require a positive successor VALUE,
   and it does not require every edge to decrease: retry self-loops and
   other cyclic edges may retain or increase rank. These are properness
   ranks, not exact acyclic heights. The checker SHALL verify this condition
   rather than trust producer `Prob1` labels or reuse the generic rank
-  exemptions for reward or zero-value states.
-- On a finite DTMC, the rank condition excludes every closed non-B class:
+  exemptions for reward or zero-value states. Independently established
+  positive-infinite states do not need a finite properness witness; their
+  markers do not exempt any finite-valued state from progress checking.
+- On the finite-valued region of a finite DTMC, the rank condition excludes every closed non-B class:
   a minimum-rank member of such a class would have a positive edge leaving
   it to a lower rank. Thus B is reached almost surely, expected hitting
   time and finite admitted reward are finite, and reward Bellman equality
@@ -1167,14 +1177,18 @@ action transport, second reward expression or new unit algebra is added.
   nontermination. An offered V=0/rank=0 finite document for a closed
   non-B zero-cost class SHALL reject `RankBroken` at its first complete key,
   not accept through its otherwise true Bellman equations. A producer
-  encountering infinity SHALL NOT emit a document of this finite-only proof
-  profile. Infinity SHALL NOT become a finite rational or `broken()` result.
+  encountering infinity SHALL NOT replace it with a finite value in this proof
+  profile. The FSpec FR-412-AC-45 mixed-root form retains the actual infinity
+  markers and checks every finite row exactly. Infinity SHALL NOT become a finite rational or `broken()` result.
   When it makes an expected-reward `<= θ` claim false, EN-5 SHALL instead
   use FR-202's separate lower-certificate counterexample role; it does not
-  serialize infinity as an exact result value or settle the false claim as
+  serialize infinity as a finite exact result value or settle the false claim as
   unsupported.
 - Either workload bound side SHALL be checked inclusively at the initial
-  complete key under existing S3 expected-reward admission. In particular,
+  complete key under existing S3 expected-reward admission. For a minimum
+  or maximum over admitted initial roots, the checker SHALL retain every
+  root and select that actual extremum, with positive infinity greater than
+  every finite value. In particular,
   zero is a valid expected-reward threshold; the probability-threshold
   endpoint policy SHALL NOT be imposed on reward bounds. Wrong values
   SHALL reject `InequalityFails`, wrong ranks `RankBroken`, and an otherwise
@@ -1189,6 +1203,9 @@ action transport, second reward expression or new unit algebra is added.
   evaluation, graph/rank passes, retained rows and exact sums SHALL retain
   the real caller's byte/state/edge, representation/arithmetic,
   cumulative work/storage and cancellation controls with typed causes.
+  The actual `Progress` phase SHALL run on the finite-valued region before
+  accepting its properness ranks, using that same caller meter and cancellation
+  handle; mixed-infinity support SHALL NOT bypass this phase or an observed stop.
   Existing profiles retain their canonical bytes, admission and
   verdicts; the producer SHALL prefer the existing acyclic reward
   profile when it already applies. No completed
@@ -1783,7 +1800,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-35 | A DTMC retry state s has self and B-entering draws each of probability 1/2 and R=1 on both. The cyclic reward profile accepts V(s)=2, V(B)=0 and ranks (s,B)=(1,0), at both workload equality bounds. AtMost 3/2 and AtLeast 5/2 reject ThresholdMissed. Changing only entry-B R to 3 accepts V(s)=4; offering 2 rejects InequalityFails. Swapping equally probable draw costs preserves 4, while changing their mean falsifies it. Costs 2 ms on self and 6 ms on entry give 8 ms and accept an equivalent 0.008 s bound through actual checked conversion; declared/compound descriptors retain their actual identity rather than a fixed step cost or display alias. | Test |
 | FR-201-AC-36 | A zero-cost retry with positive exit probability accepts V(s)=V(B)=0 and ranks (1,0), including either bound at 0. Giving s rank 0 rejects RankBroken despite zero values. A closed non-B zero-cost self-loop or cycle rejects otherwise Bellman-valid finite V=0 evidence as RankBroken; the producer preserves FR-198 infinity without a finite document. Initial B accepts only its zero value/rank even when its original outgoing operation has positive cost. An admitted A-to-B subject with a positive-cost cycle reachable solely after B accepts first-hit evidence with rows only for A and B; adding after-B value/rank/target keys rejects the specified coverage/objective rule. | Test |
 | FR-201-AC-37 | AC-35/36 documents round-trip canonically through a fresh checker without analyzer/provider linkage. Changed actual reward name/model/unit, target set, optimization/profile or binding prevents acceptance; dimension-equivalent foreign UnitIds are not aliases. Noncanonical rational/JSON/key data, malformed or duplicate/missing/out-of-order rows, model-only keys, false Bellman values, and absent/wrong progress ranks retain precise rule/locus diagnostics. The old acyclic reward and probability/long-run profile bytes/verdicts remain unchanged; an eligible acyclic producer keeps its existing profile. | Test |
-| FR-201-AC-38 | Pre-cancellation and phase-observed Requested/Deadline or byte/state/edge/work/storage/representation/arithmetic exhaustion during original/stopped admission, raw/internal/full keys, draw/B/reward/unit evaluation, progress checking and exact sums preserve the actual typed cause with no accepted truth. Earlier model refusals and deferred undefined/negative evaluation are not coerced to zero. Unsupported kind/shape/fairness/every-scheduler, multi-post or refutation/infinity requests emit no finite cyclic reward proof. With an initial state and no admitted `over` instance, the outcome is `NoInstance` as "Instancing outcomes" states. | Test |
+| FR-201-AC-38 | Pre-cancellation and phase-observed Requested/Deadline or byte/state/edge/work/storage/representation/arithmetic exhaustion during original/stopped admission, raw/internal/full keys, draw/B/reward/unit evaluation, progress checking and exact sums preserve the actual typed cause with no accepted truth. Earlier model refusals and deferred undefined/negative evaluation are not coerced to zero. Unsupported kind/shape/fairness/nondeterministic every-scheduler, multi-post or refutation requests emit no finite cyclic reward proof; FSpec FR-412-AC-45's exact mixed-root markers retain their declared admission. With an initial state and no admitted `over` instance, the outcome is `NoInstance` as "Instancing outcomes" states. | Test |
 | FR-201-AC-39 | A live state s has actions a with probabilities (self,target,fail)=(1/2,1/5,3/10) and b with (1/2,2/5,1/10). With target value 1 and false-terminal fail value 0, the new profile accepts minimum 2/5 under AtLeast 2/5 and maximum 4/5 under AtMost 4/5, with rank(s)=1 and boundary ranks 0. Minimum AtLeast 1/2 and maximum AtMost 3/4 reject ThresholdMissed. Changing an otherwise matching actual action probability, omitting a source action from the extremum or replacing separate actions by their averaged distribution cannot verify the old vector. Separately let S choose A=(1/2 fail,1/2 T) or B=(1/4 fail,3/4 T), and let T step to target with probability 2/3 and S with 1/3. Minimum (vS,vT)=(2/5,4/5) and maximum (2/3,8/9) accept with rank(S)=rank(T)=1 and boundary ranks 0: S progresses only to value-zero fail, while its positive successor T has equal rank. | Test |
 | FR-201-AC-40 | For wait-to-self versus go-to-target, the actual minimum is 0. A bogus minimum v(s)=1/2 satisfies Bellman equality but rejects RankBroken because wait supplies no lower-rank successor, even though go does. For wait-to-self versus attempt to target/fail with probabilities 4/5 and 1/5, the maximum is 4/5: bogus v(s)=9/10 is a Bellman fixed point through wait but rejects RankBroken because only the nontight attempt progresses; at v(s)=4/5 the tight attempt and rank 1 accept under AtMost 19/20. Zero-valued live minimum states require a closed zero-support action; maximum zeros require all action supports to remain zero. Lower-rank value-zero successors count, but probability-zero successors do not. | Test |
 | FR-201-AC-41 | AC-39/40 valid documents round-trip canonical bytes through a fresh checker without analyzer/provider linkage. Target/non-target-terminal boundaries, stopped targets/coverage and complete full-key bindings are independently checked. Wrong objective/identity, malformed rational/JSON/key data, duplicate/missing/out-of-order values or ranks, extra after-target rows, model-only keys, false Bellman values, zero support and rank progress prevent acceptance with the specified rule/locus. A valid post-target cycle alone does not add certificate rows. Earlier profile bytes/verdicts and eligible producer preferences remain unchanged. | Test |
@@ -1835,6 +1852,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-88 | A clock-reading expected-elapsed lower uses an observation-edge boundary of value and rank zero whenever the checked goal holds after that observation, including a no-op discrete step returning to a physical key first reached by an unobserved delay. The no-operation prefix of AC-81 retains initial lower 1. Adding an enabled no-op observation at x=1 gives remaining lower 0 at that running key; changing that row to 1 is rejected `InequalityFails` there by a fresh checker. A goal already true initially gives lower 0 and a positive initial lower is rejected `InequalityFails` at the initial key. The original policy continuation is still checked without absorption. | Test |
 | FR-201-AC-89 | The clock-reading expected-elapsed observation-aware profile admits only digital `lower` documents. A structurally valid `exact` or `upper` document for that clock-reading item returns unsupported, never an accepted value. Existing complete non-clock expected-elapsed profiles retain their admission and checking rules. | Test |
 | FR-201-AC-90 | When the source-backed checker returns an original-subject admission failure, `fsl-probability-check` reports `refused` for native `Refused`, and `stopped` for native `Incomplete` or `Fault`, preserving the original diagnostic in `reason`. It emits no accepted evidence, invented numeric limit or certificate locus for that failure. | Test |
+| FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original Requested/Deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserving the same meter and cancellation cause. | Test |
 
 ## Dependencies
 
