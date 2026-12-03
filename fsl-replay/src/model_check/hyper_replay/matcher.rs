@@ -361,15 +361,22 @@ mod tests {
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
         )
         .expect("the original package metadata admits");
-        let rebuilt = input
-            .hyper_clause(
-                clause.occurrence().expect("the claim has an occurrence"),
-                10_000,
-            )
-            .expect("the admitted package rebuilds its actual clause");
+        let Err(refusal) = input.hyper_clause(
+            clause.occurrence().expect("the claim has an occurrence"),
+            10_000,
+        ) else {
+            panic!("the package reader must retain its unsupported match fact");
+        };
+        assert_eq!(
+            refusal.pending_fact().map(|(fact, _)| fact),
+            Some("hyper-match")
+        );
         let cancel = Cancel::new();
         let package = SubjectPackage::Package(&input);
-        let reader = MatchReader::new(&package, &rebuilt, &cancel);
+        // Exercise the private body boundary with the original checked clause
+        // of this emission. The public package route stops at the pending
+        // fact above, before constructing a match reader.
+        let reader = MatchReader::new(&package, &clause, &cancel);
         for labels in [&[][..], &[StepLabel::Stutter, StepLabel::Stutter][..]] {
             let mut meter =
                 Meter::new(crate::AccountingLimits::default().0).with_cancel(cancel.clone());
