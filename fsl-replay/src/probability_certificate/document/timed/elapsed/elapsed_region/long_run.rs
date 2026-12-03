@@ -1328,26 +1328,25 @@ impl SourceGraph {
         for key in &keys {
             budget.work(1)?;
             let node = self.nodes.get(*key).ok_or_else(unavailable)?;
-            let choices = physical_choices(&node.frame, timed, scale, budget)?;
+            let choices = enabled_physical_identities(&node.frame, timed, scale, budget)?;
             let mut enabled = Vec::new();
-            for choice in choices {
-                if let Some(operation) = operations.get(&choice.schedule) {
-                    if operation != &choice.identity.operation {
+            for (schedule, operation) in choices {
+                if let Some(known) = operations.get(&schedule) {
+                    if known != &operation {
                         return Err(unavailable());
                     }
                 } else {
                     budget.retain(
-                        choice
-                            .schedule
+                        schedule
                             .as_bytes()
                             .len()
-                            .saturating_add(choice.identity.operation.len())
+                            .saturating_add(operation.len())
                             .saturating_add(128),
                     )?;
-                    operations.insert(choice.schedule.clone(), choice.identity.operation);
+                    operations.insert(schedule.clone(), operation);
                 }
-                if !enabled.contains(&choice.schedule) {
-                    enabled.push(choice.schedule);
+                if !enabled.contains(&schedule) {
+                    enabled.push(schedule);
                 }
             }
             let mut actions = Vec::new();
@@ -2254,6 +2253,70 @@ fn physical_choices(
     physical_choices_from_templates(frame, &templates, timed, scale, budget)
 }
 
+/// Fairness consumes only the original enabled identities. Qualify every
+/// positive draw at this actual point, then move the already owned identities.
+/// Physical payloads are discarded without a second copy.
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn enabled_physical_identities(
+    frame: &Frame,
+    timed: &TimedSystem<'_, '_>,
+    scale: u64,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<(Schedule, String)>, Error> {
+    let templates = physical_templates(frame, timed, budget)?;
+    let point = frame.physical(timed, scale, budget)?;
+    let mut result = budget.vector(templates.len())?;
+    for template in templates {
+        let mut complete = true;
+        for draw in &template.draws {
+            // Do not short-circuit later draws after an empty physical image.
+            complete &= qualify_physical_draw(&point, draw, timed, budget, |_, _| Ok(()))?;
+        }
+        if complete {
+            result.push((template.schedule, template.identity.operation));
+        }
+    }
+    Ok(result)
+}
+
+/// Qualify a complete original draw at the actual clock point. The visitor
+/// retains enabled posts only for consumers that need their physical image.
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+fn qualify_physical_draw(
+    point: &TimedState,
+    draw: &PhysicalDraw,
+    timed: &TimedSystem<'_, '_>,
+    budget: &mut Budget<'_>,
+    mut retain: impl FnMut(&GuardedStep, &mut Budget<'_>) -> Result<(), Error>,
+) -> Result<bool, Error> {
+    let mut enabled_post = false;
+    for step in &draw.posts {
+        let enabled = {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            timed
+                .guarded_step_enabled_with_budget(
+                    point,
+                    step,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    budget.cancel,
+                )
+                .map_err(|error| admission.refusal(error))?
+                .map_err(reset_long_run::timed_stop)?
+        };
+        if enabled {
+            enabled_post = true;
+            retain(step, budget)?;
+        }
+    }
+    Ok(enabled_post)
+}
+
 /// The discrete state and original draw law do not change during a race's
 /// physical wait. Reuse that complete law while independently qualifying each
 /// actual clock point through the existing timed step owner.
@@ -2272,33 +2335,13 @@ fn physical_choices_from_templates(
         let mut draws = budget.vector(template.draws.len())?;
         for draw in &template.draws {
             let mut posts = Vec::new();
-            for step in &draw.posts {
-                let enabled = {
-                    let mut admission = ProbabilityKeyAdmission::new(
-                        budget.meter,
-                        budget.storage,
-                        budget.limits.storage_bytes,
-                        budget.cancel,
-                    );
-                    timed
-                        .guarded_step_enabled_with_budget(
-                            &point,
-                            step,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &mut admission,
-                            budget.cancel,
-                        )
-                        .map_err(|error| admission.refusal(error))?
-                        .map_err(reset_long_run::timed_stop)?
-                };
-                if enabled {
-                    // Keep every original qualified physical effect, including
-                    // reset/carry alternatives with the same post data key.
-                    budget.retain(step.transition().retained_bytes().saturating_add(384))?;
-                    posts.push(step.clone());
-                }
-            }
-            complete &= !posts.is_empty();
+            complete &= qualify_physical_draw(&point, draw, timed, budget, |step, budget| {
+                // Keep every original qualified physical effect, including
+                // reset/carry alternatives with the same post data key.
+                budget.retain(step.transition().retained_bytes().saturating_add(384))?;
+                posts.push(step.clone());
+                Ok(())
+            })?;
             draws.push(PhysicalDraw {
                 probability: budget.rational_copy(timed, &draw.probability)?,
                 pending: budget.copy_slice(&draw.pending)?,
@@ -2537,6 +2580,78 @@ mod tests {
     use super::*;
     use ix_trace_rs::trace;
 
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn general_fairness_enabledness_requires_every_original_positive_draw() {
+        let world = crate::timed_world::general_workload_waiting_lock_with_branch_delay_world(
+            1,
+            ">= rational(1,4)",
+            "<= rational(3,4)",
+        );
+        let base = world.system();
+        let cancel = filament_exact::Cancel::new();
+        let work = filament_exact::WorkScope::new(base.meter_limits());
+        let system = base
+            .scoped_probability_worker(work.clone(), &cancel)
+            .unwrap();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claims()
+            .iter()
+            .find(|claim| claim.name == "Lower")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = work.meter().with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
+        let initial = budget.initial_states(&timed).unwrap().remove(0);
+        let frame = Frame::initial(&timed, &initial, &grid.caps, &mut budget).unwrap();
+        let choices = physical_choices(&frame, &timed, grid.scale, &mut budget).unwrap();
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].draws.len(), 2);
+        assert!(choices[0]
+            .draws
+            .iter()
+            .all(|draw| !draw.probability.is_zero()));
+        let identities =
+            enabled_physical_identities(&frame, &timed, grid.scale, &mut budget).unwrap();
+        assert_eq!(identities.len(), 1);
+        assert_eq!(identities[0].0, choices[0].schedule);
+        let later = given::after_integral_delay(
+            &frame,
+            &timed,
+            grid.scale,
+            grid.scale,
+            &grid.caps,
+            &mut budget,
+        )
+        .unwrap()
+        .unwrap();
+        let point = later.physical(&timed, grid.scale, &mut budget).unwrap();
+        assert_eq!(timed.steps(&point).unwrap().len(), 1);
+        assert!(physical_choices(&later, &timed, grid.scale, &mut budget)
+            .unwrap()
+            .is_empty());
+        assert!(
+            enabled_physical_identities(&later, &timed, grid.scale, &mut budget)
+                .unwrap()
+                .is_empty(),
+            "one feasible draw cannot replace a complete positive law"
+        );
+    }
+
     #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     #[test]
     fn general_reused_race_templates_requalify_each_actual_clock_point() {
@@ -2602,10 +2717,22 @@ mod tests {
             let reused_bytes = *budget.storage - before;
             let before = *budget.storage;
             let rebuilt = physical_choices(&frame, &timed, 1, &mut budget).unwrap();
+            let rebuilt_bytes = *budget.storage - before;
             assert!(
-                *budget.storage - before > reused_bytes,
+                rebuilt_bytes > reused_bytes,
                 "fresh reconstruction includes the original paid law expansion"
             );
+            let before = *budget.storage;
+            let identities = enabled_physical_identities(&frame, &timed, 1, &mut budget).unwrap();
+            assert!(
+                *budget.storage - before < rebuilt_bytes,
+                "fairness does not copy physical payloads it never consumes"
+            );
+            assert_eq!(identities.len(), rebuilt.len());
+            for ((schedule, operation), choice) in identities.iter().zip(&rebuilt) {
+                assert_eq!(schedule, &choice.schedule);
+                assert_eq!(operation, &choice.identity.operation);
+            }
             assert_eq!(reused.len(), rebuilt.len());
             let point = frame.physical(&timed, 1, &mut budget).unwrap();
             let actual = timed.steps(&point).unwrap();
