@@ -106,6 +106,7 @@ pub(super) fn is_tp4_with_property_form(
         |form| form == PropertyForm::Liveness,
     )
 }
+#[implements("FR-259-AC-7")]
 pub(super) fn encoded(
     context: &StateContext,
     max_bytes: u64,
@@ -150,6 +151,7 @@ pub(super) fn canonical_state_key(
 }
 
 #[implements("FR-338-AC-5")]
+#[implements("FR-259-AC-7")]
 pub(super) fn admit_envelope<T>(
     context_octets: &[u8],
     max_bytes: u64,
@@ -175,6 +177,7 @@ pub(super) fn admit_envelope<T>(
     Ok((AutomatonStateKey::imported(octets.to_vec()), state))
 }
 
+#[implements("FR-259-AC-7")]
 pub(super) fn canonical(node: NodeRef<'_>, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
     quire_canonical::to_vec(&node, Limits::new(max_bytes))
         .map_err(|error| canonical_error(&error, max_bytes))
@@ -219,6 +222,7 @@ pub(super) fn decimal(text: &str) -> Result<u64, KeyRefusal> {
 }
 
 /// Preserve canonical reader allocation and configured identity denials.
+#[implements("FR-259-AC-7", "FR-259-AC-8")]
 pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> KeyRefusal {
     use fsl_eval::simulation::EncodingRefusal;
     match error {
@@ -236,6 +240,7 @@ pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> K
     }
 }
 
+#[implements("FR-259-AC-7")]
 pub(super) fn canonical_error(error: &quire_canonical::Error, max_bytes: u64) -> KeyRefusal {
     KeyRefusal::Canonical(fsl_eval::simulation::EncodingRefusal::of(
         error,

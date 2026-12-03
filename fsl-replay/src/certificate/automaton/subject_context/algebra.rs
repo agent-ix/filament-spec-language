@@ -306,6 +306,7 @@ fn path_enc(path: &[u64]) -> Enc {
 
 /// `items` as an array sorted by complete canonical octets, without
 /// duplicates.
+#[implements("FR-259-AC-7")]
 fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
@@ -623,6 +624,7 @@ fn set<'d, T>(
 ///
 /// The facts are compared as the canonical sets they encode to, so the order
 /// they were given in does not matter.
+#[implements("FR-259-AC-7")]
 fn same_facts(
     left: &Configuration,
     right: &Configuration,

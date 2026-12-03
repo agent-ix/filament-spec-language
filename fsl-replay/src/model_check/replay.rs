@@ -1693,6 +1693,7 @@ pub fn replay_model_trace_with_temporal_selections(
 /// differs, or witness re-execution refuses.
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
 #[implements("FR-128-AC-19")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub fn replay_checked_source_model_trace(
     subject: &CheckedSubject<'_>,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
@@ -2994,6 +2995,7 @@ struct FormulaReplay<'a> {
 
 /// Prepare atom and activation reads from the replay's own admitted package.
 #[implements("FR-128-AC-13", "FR-531-AC-69")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn own_clause_letters<'s, 'p>(
     system: &'s ModelSystem<'p>,
     clause: &'s fsl_semantics::check::CheckedTemporalClause,

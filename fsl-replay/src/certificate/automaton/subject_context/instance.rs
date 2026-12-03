@@ -43,6 +43,7 @@ pub(crate) struct LivenessTranslation {
 impl Translation {
     /// Resolve a carried native key before it participates in membership.
     #[implements("FR-338-AC-25")]
+    #[implements("FR-259-AC-7")]
     pub(crate) fn admit(&self, octets: &[u8]) -> Result<(), fsl_eval::automaton::KeyRefusal> {
         match self {
             Self::Safety(translation) => translation.admit(octets).map(|_| ()),
@@ -61,6 +62,7 @@ impl Translation {
 /// The model and input are the checker's admitted values, with the invocation's
 /// original reference ledger; this function creates no input, system or ledger.
 #[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-25", "FR-951-AC-1")]
+#[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
 pub(crate) fn instances_for(
     item: &CheckItem<'_>,
     clause: Option<&CheckedTemporalClause>,

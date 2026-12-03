@@ -948,6 +948,7 @@ impl ReplayDerivation {
             emit: self.limits.package.emit(),
         })
     }
+    #[implements("FR-1022-AC-18", "FR-128-AC-19")]
     fn model_system_for<'a>(
         &'a self,
         reference: &fsl_semantics::model::observation::DocumentRef,
@@ -960,6 +961,7 @@ impl ReplayDerivation {
         .ok()
     }
 
+    #[implements("FR-1022-AC-18")]
     fn checked_subject(&self) -> Option<fsl_replay::CheckedSubject<'_>> {
         let initial = self.initial.as_ref()?;
         fsl_replay::checked_subject(

@@ -75,6 +75,7 @@ pub(crate) struct Bounded {
 impl Bounded {
     /// The translation of a bounded operator under a bounded or the
     /// infinite-trace profile.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn in_profile(
         shape: Option<(BoundedKind, u64, FormulaNodeId)>,
         context: &StateContext,
@@ -122,6 +123,7 @@ impl Bounded {
         Self::clause_with_limits(clause, context, IdentityLimits::default())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn clause_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -280,6 +282,7 @@ impl Bounded {
     /// budget; no truncated key is produced. [`KeyRefusal::Unreachable`] for
     /// [`BoundedState::Idle`] of a clause that is not `on each`.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[implements("FR-259-AC-7")]
     pub fn key(&self, state: BoundedState) -> Result<AutomatonStateKey, KeyRefusal> {
         if state == BoundedState::Idle && !self.each {
             return Err(KeyRefusal::Unreachable);
@@ -334,6 +337,7 @@ impl Bounded {
     ///
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
+    #[implements("FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
         let document =
             quire_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;

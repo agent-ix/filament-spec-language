@@ -732,6 +732,7 @@ type Instance = (Option<fsl_eval::model_subject::ModelInstance>, Translation);
 /// and instance bounds are `bounds`.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-338-AC-1", "FR-338-AC-4", "FR-338-AC-5", "FR-339-AC-6")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn check_system<S: SubjectSystem>(
     system: &S,
     model: &ModelSystem<'_>,

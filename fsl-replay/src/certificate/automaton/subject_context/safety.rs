@@ -38,6 +38,7 @@ impl Safety {
         Self::new(SafetyItem::DeadlockFreedom, &context::deadlock_freedom())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn deadlock_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(
             SafetyItem::DeadlockFreedom,
@@ -56,6 +57,7 @@ impl Safety {
         Self::new(SafetyItem::RaceFreedom, &context::race_freedom())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn race_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(SafetyItem::RaceFreedom, &context::race_freedom(), identity)
     }
@@ -71,6 +73,7 @@ impl Safety {
         Self::new(SafetyItem::StateInvariant, &context::invariant(occurrence))
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn state_invariant_with_limits(
         occurrence: OccurrenceKey,
         identity: IdentityLimits,
@@ -87,6 +90,7 @@ impl Safety {
         Self::new(SafetyItem::LoopInvariant, &context::loop_invariant(repeat))
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn loop_invariant_with_limits(
         repeat: ProtocolNodeId,
         identity: IdentityLimits,
@@ -106,6 +110,7 @@ impl Safety {
         )
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn loop_termination_with_limits(
         repeat: ProtocolNodeId,
         identity: IdentityLimits,
@@ -140,6 +145,7 @@ impl Safety {
         Self::new(SafetyItem::ReachableInvariant { atom }, context).map_err(TranslationRefusal::Key)
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn reachable_invariant_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -157,10 +163,12 @@ impl Safety {
             .map_err(TranslationRefusal::Key)
     }
 
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     fn new(item: SafetyItem, context: &StateContext) -> Result<Self, KeyRefusal> {
         Self::new_with_limits(item, context, IdentityLimits::default())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn new_with_limits(
         item: SafetyItem,
         context: &StateContext,
@@ -195,6 +203,7 @@ impl Safety {
     /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
     /// budget; no truncated key is produced.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[implements("FR-259-AC-7")]
     pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
         canonical_state_key(&self.context, state_encoding(state), self.max_bytes)
             .map_err(|error| super::context::canonical_error(&error, self.max_bytes))
@@ -207,6 +216,7 @@ impl Safety {
     ///
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
+    #[implements("FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
@@ -381,6 +391,7 @@ impl SafetyKeys {
     /// holds a timed interval, has more operand paths than the path bound,
     /// or `context` names another profile; [`TranslationRefusal::Key`] when
     /// the context does not encode.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn clause(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -391,6 +402,7 @@ impl SafetyKeys {
 
     /// Build safety states from the paired FSL source clause so its checked
     /// property-form classification remains authoritative.
+    #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn clause_from_source(
         node: &TemporalClauseNode,
         context: &StateContext,
@@ -406,6 +418,7 @@ impl SafetyKeys {
         )
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(crate) fn clause_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -415,6 +428,7 @@ impl SafetyKeys {
         Self::clause_with_property_form(clause, context, subject, None, identity)
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn clause_with_property_form(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -457,6 +471,7 @@ impl SafetyKeys {
     /// obligation-free-subsumption normalization, are a state this context
     /// would refuse.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[implements("FR-259-AC-7")]
     pub fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
         let key = canonical_state_key(
             &self.context,
@@ -476,6 +491,7 @@ impl SafetyKeys {
     ///
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
+    #[implements("FR-259-AC-7")]
     pub fn admit(
         &self,
         octets: &[u8],

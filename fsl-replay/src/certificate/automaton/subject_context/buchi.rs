@@ -63,6 +63,7 @@ impl BuchiKeys {
         Self::clause_with_limits(clause, context, subject, IdentityLimits::default())
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn clause_with_limits(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -119,6 +120,7 @@ impl BuchiKeys {
     /// byte budget; any other [`KeyRefusal`] when the facts, normalized as
     /// for a safety branch, are a state this context would refuse.
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
+    #[implements("FR-259-AC-7")]
     pub fn key(&self, state: &BuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
         let (form, phase, branch) = match state {
             BuchiState::Elementary(branch) => (BuchiForm::Origin, None, branch),
@@ -153,6 +155,7 @@ impl BuchiKeys {
     ///
     /// The first [`KeyRefusal`] the octets meet.
     #[implements("FR-338-AC-5")]
+    #[implements("FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
