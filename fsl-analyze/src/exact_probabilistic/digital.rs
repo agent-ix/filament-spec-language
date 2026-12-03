@@ -8829,6 +8829,7 @@ impl<'c> Builder<'_, '_, 'c> {
         )
     }
 
+    #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-45")]
     fn retain_due_outcome(
         &mut self,
         at: usize,
@@ -8916,6 +8917,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-30", "FR-204-AC-45")]
     fn observed_due_episode(
         &mut self,
         at: usize,
@@ -9053,6 +9055,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-45")]
     fn hop_prefix_matches(&self, expected: &[TraceHop], actual: &[TraceHop]) -> Step<bool> {
         if actual.len() > expected.len() {
             return Ok(false);
@@ -9083,6 +9086,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Native histories are disjoint G/PM2/current-draw outcomes of ONE policy.
     /// Their terminal masses recover each visible prefix before conditioning.
+    #[implements("FR-202-AC-8", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-45")]
     fn marginal_hop_probabilities(
         &self,
         reference: &[TraceHop],
@@ -9117,6 +9121,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(prefix_masses)
     }
 
+    #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-20", "FR-204-AC-45")]
     fn collect_observed_due(
         &mut self,
         at: usize,
@@ -9154,6 +9159,13 @@ impl<'c> Builder<'_, '_, 'c> {
         )
     }
 
+    #[implements(
+        "FR-202-AC-8",
+        "FR-202-AC-25",
+        "FR-196-AC-30",
+        "FR-204-AC-21",
+        "FR-204-AC-45"
+    )]
     fn undefined_tick_policy(
         &mut self,
         at: usize,
