@@ -2827,6 +2827,7 @@ where
         parallel_map(states, workers, |state| self.system.successors(&state))
     }
 
+    #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
     fn choose(
         &self,
         state: &ProtocolState<M>,
@@ -2905,6 +2906,7 @@ where
     }
 }
 
+#[implements("FR-162-AC-8")]
 fn protocol_candidate(
     seed: usize,
     enabled: &[bool],
@@ -2932,6 +2934,7 @@ fn protocol_candidate(
     members
 }
 
+#[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
 fn protocol_ample_of<'r, 'a, M>(
     system: &'r ProtocolSystem<'a, M>,
     item: &Item<'_>,
@@ -4515,6 +4518,7 @@ where
     /// Judging C3 reads each successor's letter, so the readings come back,
     /// one per kept step, for `create` to use instead of reading the letter
     /// again; they are all `None` when nothing was judged.
+    #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8", "FR-162-AC-9")]
     fn ample(
         &mut self,
         at: usize,

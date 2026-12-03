@@ -434,6 +434,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// on state (weak-memory classification, a role, compensation, scope, or
     /// branch settlement), receive a conservative universal location so
     /// they cannot be mistaken for independent steps.
+    #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
     pub fn por_footprint(
         &self,
         step: &ProtocolTransition,

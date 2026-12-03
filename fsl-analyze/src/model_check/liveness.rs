@@ -2827,6 +2827,7 @@ where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
+    #[implements("FR-162-AC-8")]
     fn choose(
         &self,
         state: &LState<ProtocolState<M>>,
@@ -2919,6 +2920,7 @@ where
     }
 }
 
+#[implements("FR-162-AC-8")]
 fn protocol_candidate(seed: usize, enabled: &[bool], footprints: &[Footprint]) -> Vec<bool> {
     let mut members = vec![false; footprints.len()];
     members[seed] = true;
