@@ -2199,7 +2199,10 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
             obligation
                 .as_object_mut()
                 .expect("serialized obligation object")
-                .insert("basis".to_owned(), json!("recording"));
+                .insert("basis".to_owned(), json!("observed"));
+            if obligation["obligation"]["kind"] == "causal-edge" {
+                obligation["obligation"]["kind"] = json!("causal-order");
+            }
         }
         assert_eq!(obligations, prefix["obligations"]);
     }
@@ -2208,7 +2211,10 @@ fn assert_source_assessment_pair(source: &str, recording: &Value, item: &Value) 
         obligation
             .as_object_mut()
             .expect("serialized obligation object")
-            .insert("basis".to_owned(), json!("recording"));
+            .insert("basis".to_owned(), json!("observed"));
+        if obligation["obligation"]["kind"] == "causal-edge" {
+            obligation["obligation"]["kind"] = json!("causal-order");
+        }
     }
     assert_eq!(obligations, item["obligations"]);
 }

@@ -1579,6 +1579,8 @@ impl std::fmt::Debug for DocumentGraphs {
 pub struct ItemDetail {
     /// The item's request index.
     pub request_index: RequestIndex,
+    /// The admitted recording identity, retained even if correspondence declines.
+    pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// The states, transitions and automaton states an explicit-state
     /// engine explored; `None` for an engine that explores no states.
     pub exploration: Option<fsl_replay::RunStats>,
@@ -1630,6 +1632,7 @@ impl ItemDetail {
         let protocol = record.protocol_check.as_deref();
         Self {
             request_index: record.request_index,
+            recording_identity: record.recording_identity.clone(),
             exploration: model
                 .and_then(|model| model.exploration)
                 .or_else(|| {
@@ -2636,6 +2639,11 @@ pub struct Disposed {
 /// What an engine reports for one item. Only the crate's item adapters
 /// construct one, from the engine's own layer-6 settlement.
 pub(crate) enum EngineReport {
+    /// Provenance admitted before a recording assessment's terminal result.
+    RecordingIdentity {
+        original: Box<EngineReport>,
+        identity: fsl_replay::ConformanceRecordingIdentity,
+    },
     /// One original native report with an exact consuming-use refusal.
     /// Only consuming_use constructs this, at most once per report.
     ConsumingUse {
@@ -2717,6 +2725,25 @@ pub(crate) struct FiniteHyperReport {
     pub terminal: TerminalRecord,
     /// The FR-898 false-tuple witness, when refuted.
     pub counterexample: Option<serde_json::Value>,
+}
+
+impl EngineReport {
+    /// Retain a provisioned recording identity after its header was admitted.
+    pub(crate) fn with_recording_identity(
+        self,
+        identity: Option<&fsl_semantics::model::observation::DocumentRef>,
+    ) -> Self {
+        match identity {
+            Some(identity) => Self::RecordingIdentity {
+                original: Box::new(self),
+                identity: fsl_replay::ConformanceRecordingIdentity {
+                    authority: identity.authority.clone(),
+                    identity: identity.identity.clone(),
+                },
+            },
+            None => self,
+        }
+    }
 }
 
 /// The FR-281 "Engine refusals" table's rows.
@@ -3112,6 +3139,8 @@ fn unsupported_kind(kind: Capability) -> Diagnostic {
 /// One item's settlement.
 #[derive(Debug)]
 pub struct AnalyzeRecord {
+    /// The provisioned identity admitted before recording correspondence.
+    pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// Backend counterexample spelling prepared against the actual runtime.
     pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
     /// The original typed backend output refusal, when conversion stopped.
@@ -3217,6 +3246,7 @@ impl AnalyzeRecord {
     fn of(request_index: RequestIndex, settlement: Settlement) -> Self {
         Self {
             request_index,
+            recording_identity: None,
             backend_counterexample: None,
             reference_output_error: None,
             hyper_check: None,
@@ -4106,6 +4136,13 @@ fn settle(
         )
     };
     match report {
+        EngineReport::RecordingIdentity { original, identity } => {
+            let mut record = settle(index, kind, engine, *original);
+            if !matches!(&record.settlement, Settlement::Disposed(_)) {
+                record.recording_identity = Some(identity);
+            }
+            record
+        }
         EngineReport::ConsumingUse {
             original,
             failure,

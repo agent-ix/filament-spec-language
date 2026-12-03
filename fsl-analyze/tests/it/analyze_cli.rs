@@ -919,7 +919,20 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
             .all(|verdict| verdict["verdict"] == "satisfied"),
         "{item}"
     );
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| verdict["basis"] == "observed"),
+        "{item}"
+    );
+    assert!(
+        verdicts
+            .iter()
+            .all(|verdict| verdict["obligation"]["kind"] != "causal-edge"),
+        "{item}"
+    );
     assert_eq!(item["closure"]["state"], "closed");
+    assert_eq!(item["closure"]["producer"], "recording");
     assert_eq!(item["global"]["complete"], true);
     assert!(
         item.get("replay").is_none(),
@@ -974,6 +987,41 @@ fn a_recording_result_echoes_its_provisioned_identity_without_replay_subject() {
         item["closure"]["premises"]
     );
     assert_eq!(other_item["global"], item["global"]);
+
+    for (member, value) in [("role", "Courier"), ("node", "Flow::Missing")] {
+        let declined_ws = Workspace::new(&format!("cli-recording-correspondence-{member}"));
+        let mut declined_recording = other_binding_recording.clone();
+        declined_recording["observations"][0][member] = json!(value);
+        declined_ws.write("recording.json", declined_recording.to_string().as_bytes());
+        let declined = analyze(&litmus_request(
+            &declined_ws,
+            &order_protocol(true),
+            json!({"items": [{"claim":"Flow", "kind":"global-conformance",
+                "recording":{"authority":"test", "identity":"admitted"}}],
+                "documents":[{"file":"recording.json", "identity":{"authority":"test", "identity":"admitted"}}]}),
+        ));
+        let declined_item = declined.item(0);
+        assert_eq!(label(&declined_item), "declined", "{declined_item}");
+        assert_eq!(declined_item["record"]["settled_by"], "result");
+        assert_eq!(
+            declined_item["recording"],
+            json!({"authority":"test", "identity":"admitted"})
+        );
+        for absent in ["obligations", "closure", "global", "replay"] {
+            assert!(
+                declined_item.get(absent).is_none(),
+                "{absent}: {declined_item}"
+            );
+        }
+        assert_eq!(
+            declined_item["record"]["diagnostic"]["code"],
+            "invalid_runtime_input"
+        );
+        assert_eq!(
+            declined_item["record"]["diagnostic"]["cause"],
+            "missing-name"
+        );
+    }
 }
 
 /// FR-1032-AC-3: document identity errors point at the identity member (or

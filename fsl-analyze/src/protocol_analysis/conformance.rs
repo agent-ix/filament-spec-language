@@ -182,7 +182,10 @@ fn recording_result(
         Ok(assessment) => assessment,
         Err(refusal) => {
             if refusal.is_limit() || refusal.is_fault() {
-                return crate::analyze::EngineReport::Refused(engine_refusal(&refusal));
+                return crate::analyze::EngineReport::Refused(engine_refusal(&refusal))
+                    .with_recording_identity(
+                        recording_identity.filter(|_| refusal.header_admitted()),
+                    );
             }
             let detail = [("detail".to_owned(), serde_json::json!(refusal.to_string()))]
                 .into_iter()
@@ -199,7 +202,8 @@ fn recording_result(
                     refusal.code(),
                     detail,
                 ),
-            );
+            )
+            .with_recording_identity(recording_identity.filter(|_| refusal.header_admitted()));
         }
     };
     let prefixes = if incremental {
