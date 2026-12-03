@@ -56,6 +56,7 @@ mod model_world;
 mod native_plan_countercheck;
 mod observation_mapping;
 mod package_dense_timed_clauses;
+mod package_clause_facts;
 mod package_enum;
 mod package_generated_contract_isolation;
 mod package_loop_invariant;
