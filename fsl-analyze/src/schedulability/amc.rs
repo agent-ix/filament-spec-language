@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! AMC-rtb (ADR-026 RT-6; Baruah, Burns and Davis).
 
+use ix_trace_rs::implements;
+
 use crate::task_admission::schedule as admission;
 
 use filament_exact::{Identifier, Rational};
@@ -14,6 +16,7 @@ use super::busy_period::{jobs, Jobs, Level, Term};
 use super::{Analysed, Pace};
 
 /// Low mode: every budget is `C(LO)`.
+#[implements("FR-247-AC-3")]
 fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
     Level {
         own: admission::low_budget(&task.wcet),
@@ -32,6 +35,7 @@ fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
 /// High mode of a `HI` task: `C(HI)` over higher-priority `HI` tasks, and
 /// higher-priority `LO` tasks charged only up to `low_response`, the task's
 /// low-mode response time.
+#[implements("FR-247-AC-3")]
 fn high_level<'a>(
     subject: &'a ScheduleSubject,
     task: &'a Task,
@@ -63,6 +67,7 @@ fn high_level<'a>(
     }
 }
 
+#[implements("FR-247-AC-3")]
 pub(super) fn analyse(
     subject: &ScheduleSubject,
     pace: &mut Pace<'_>,

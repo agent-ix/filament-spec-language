@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-derived FR-418 queue rows and finite-product closure members.
 
+use ix_trace_rs::implements;
+
 use filament_checked::model::task::{Arrival, CheckedTaskSet, Criticality, Wcet};
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use fsl_replay::{
@@ -9,6 +11,7 @@ use fsl_replay::{
     TaskTimeProgress,
 };
 
+#[implements("FR-249-AC-7")]
 fn slots(interarrival: &Rational, deadline: &Rational) -> Option<u64> {
     let zero = Rational::from_integer(Integer::zero());
     if interarrival <= &zero || deadline <= &zero {
@@ -26,6 +29,7 @@ fn slots(interarrival: &Rational, deadline: &Rational) -> Option<u64> {
 }
 
 /// Derive queue rows in checked declaration order using exact `ceil(D/T)+1`.
+#[implements("FR-249-AC-7")]
 pub fn queue_bounds(task_set: &CheckedTaskSet) -> Option<Vec<TaskQueueBound>> {
     let mut rows = Vec::with_capacity(task_set.tasks().len());
     for task in task_set.tasks() {
@@ -56,6 +60,7 @@ pub fn queue_bounds(task_set: &CheckedTaskSet) -> Option<Vec<TaskQueueBound>> {
 }
 
 /// State a finite-product closure only for singleton work and a finite live cap.
+#[implements("FR-249-AC-1")]
 pub fn closed_finite_product(
     queue_bounds: Vec<TaskQueueBound>,
     clock_ceilings: Vec<TaskClockCeiling>,

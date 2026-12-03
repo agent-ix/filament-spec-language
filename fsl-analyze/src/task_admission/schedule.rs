@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-246 task admission and EN-7 selection from native stored members.
 
+use ix_trace_rs::implements;
+
 use filament_exact::{Integer, Rational};
 use fsl_replay::{
     Arrival, ClosedFormAnalysis, Criticality, QualifiedName, ScheduleClaim, ScheduleSubject,
@@ -8,6 +10,7 @@ use fsl_replay::{
 };
 
 /// Validate declarations before storing the native task-set members.
+#[implements("FR-246-AC-2")]
 pub(crate) fn task_set(name: QualifiedName, tasks: Vec<Task>) -> Result<TaskSet, TaskSetRefusal> {
     if tasks.is_empty() {
         return Err(TaskSetRefusal::Empty { task_set: name });
@@ -64,6 +67,7 @@ pub(crate) fn task_set(name: QualifiedName, tasks: Vec<Task>) -> Result<TaskSet,
 }
 
 /// Validate policy premises before storing the native subject members.
+#[implements("FR-246-AC-2")]
 pub(crate) fn subject(
     task_set: TaskSet,
     claim: ScheduleClaim,
@@ -133,6 +137,7 @@ pub(crate) fn subject(
 }
 
 /// The declared arrival interval, without checker-side interpretation.
+#[implements("FR-247-AC-1")]
 pub(crate) fn interval(arrival: &Arrival) -> &Rational {
     match arrival {
         Arrival::Periodic { period } => period,
@@ -141,6 +146,7 @@ pub(crate) fn interval(arrival: &Arrival) -> &Rational {
 }
 
 /// The low-mode execution budget selected by EN-7.
+#[implements("FR-247-AC-3")]
 pub(crate) fn low_budget(wcet: &Wcet) -> &Rational {
     match wcet {
         Wcet::Single(value) | Wcet::Dual { lo: value, .. } => value,
@@ -148,6 +154,7 @@ pub(crate) fn low_budget(wcet: &Wcet) -> &Rational {
 }
 
 /// The high-mode execution budget selected by EN-7.
+#[implements("FR-247-AC-3")]
 pub(crate) fn high_budget(wcet: &Wcet) -> &Rational {
     match wcet {
         Wcet::Single(value) | Wcet::Dual { hi: value, .. } => value,
@@ -155,6 +162,7 @@ pub(crate) fn high_budget(wcet: &Wcet) -> &Rational {
 }
 
 /// Tasks in ascending numeric priority, preserving declaration order on ties.
+#[implements("FR-247-AC-1")]
 pub(crate) fn by_priority(subject: &ScheduleSubject) -> Vec<&Task> {
     let mut tasks: Vec<_> = subject.task_set().tasks().iter().collect();
     tasks.sort_by_key(|task| task.priority);
@@ -162,6 +170,7 @@ pub(crate) fn by_priority(subject: &ScheduleSubject) -> Vec<&Task> {
 }
 
 /// Interference candidates in declaration order.
+#[implements("FR-247-AC-1")]
 pub(crate) fn higher_priority<'a>(
     subject: &'a ScheduleSubject,
     task: &'a Task,
@@ -174,6 +183,7 @@ pub(crate) fn higher_priority<'a>(
 }
 
 /// A response claim selects its named task; other claims visit priority order.
+#[implements("FR-247-AC-1")]
 pub(crate) fn analysed(subject: &ScheduleSubject) -> Vec<&Task> {
     match subject.claim() {
         ScheduleClaim::Response { task: named, .. } => subject
@@ -188,6 +198,7 @@ pub(crate) fn analysed(subject: &ScheduleSubject) -> Vec<&Task> {
 }
 
 /// The response claim's explicit bound, or the task's declared deadline.
+#[implements("FR-247-AC-1")]
 pub(crate) fn bound<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> &'a Rational {
     match subject.claim() {
         ScheduleClaim::Response { task: named, bound } if *named == task.name => bound,
@@ -196,6 +207,7 @@ pub(crate) fn bound<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> &'a Rat
 }
 
 /// The analysis named by the stored native claim.
+#[implements("FR-248-AC-1", "FR-248-AC-3")]
 pub(crate) fn analysis(subject: &ScheduleSubject) -> ClosedFormAnalysis {
     match subject.claim() {
         ScheduleClaim::Schedulable(SchedulingPolicy::Edf) => ClosedFormAnalysis::EdfQpa,

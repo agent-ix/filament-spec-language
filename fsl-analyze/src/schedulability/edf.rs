@@ -2,6 +2,8 @@
 //! The EDF processor-demand test with Quick Processor-demand Analysis
 //! (ADR-026 RT-5; Baruah, Rosier and Howell; Zhang and Burns).
 
+use ix_trace_rs::implements;
+
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
@@ -12,6 +14,7 @@ use fsl_replay::{
 use super::arith::{ceil, floor, int, quotient};
 use super::{Analysed, Pace};
 
+#[implements("FR-247-AC-1", "FR-247-AC-11")]
 fn utilization(subject: &ScheduleSubject) -> Rational {
     subject.task_set().tasks().iter().fold(int(0), |sum, task| {
         sum.add(&quotient(
@@ -22,6 +25,7 @@ fn utilization(subject: &ScheduleSubject) -> Rational {
 }
 
 /// `dbf(t) = sum of max(0, floor((t - D) / T) + 1) * C`.
+#[implements("FR-247-AC-1")]
 fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
     subject.task_set().tasks().iter().fold(int(0), |sum, task| {
         let jobs = floor(&quotient(
@@ -39,6 +43,7 @@ fn demand_bound(subject: &ScheduleSubject, t: &Rational) -> Rational {
 
 /// The synchronous busy period: the least `w` with
 /// `w = sum of ceil(w / T) * C`, which exists when utilization is at most 1.
+#[implements("FR-247-AC-10")]
 fn busy_period(subject: &ScheduleSubject, pace: &mut Pace<'_>) -> Analysed<Rational> {
     let tasks = subject.task_set().tasks();
     let mut window = tasks.iter().fold(int(0), |sum, task| {
@@ -58,6 +63,7 @@ fn busy_period(subject: &ScheduleSubject, pace: &mut Pace<'_>) -> Analysed<Ratio
 }
 
 /// The greatest absolute deadline strictly below `t`.
+#[implements("FR-247-AC-1")]
 fn deadline_below(subject: &ScheduleSubject, t: &Rational) -> Option<Rational> {
     subject
         .task_set()

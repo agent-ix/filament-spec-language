@@ -2,6 +2,8 @@
 //! The fixed-priority recurrence over the jobs of a task's level-`i` busy
 //! period (ADR-026 RT-4), shared by fixed priority and both AMC modes.
 
+use ix_trace_rs::implements;
+
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Rational;
@@ -53,6 +55,7 @@ pub(super) enum Jobs {
 
 /// Iterate each job of `task`'s busy period until the busy period closes or
 /// a job's response time `w + J - q * T` passes `bound`.
+#[implements("FR-247-AC-5", "FR-247-AC-9")]
 pub(super) fn jobs(
     task: &Task,
     level: &Level<'_>,

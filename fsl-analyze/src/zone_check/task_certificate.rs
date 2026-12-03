@@ -8,6 +8,8 @@
 //! `task_product` member and the TD-6 `admitted` witness, which is built
 //! here from the engine's own graph.
 
+use ix_trace_rs::implements;
+
 use std::collections::{BTreeMap, VecDeque};
 use std::hash::{Hash, Hasher};
 
@@ -178,6 +180,7 @@ fn advances(effects: &[&super::task_symbolic::SymbolicEffect]) -> bool {
 }
 
 /// The `task_product` member the engine states for the closed quotient.
+#[implements("FR-249-AC-7")]
 fn member(
     automaton: &TaskAutomaton<'_, '_, '_>,
     graph: &SymbolicGraph,

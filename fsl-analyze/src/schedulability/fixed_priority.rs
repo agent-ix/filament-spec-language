@@ -2,6 +2,8 @@
 //! Fixed-priority response-time analysis (ADR-026 RT-4) and `response`
 //! claims.
 
+use ix_trace_rs::implements;
+
 use crate::task_admission::schedule as admission;
 
 use fsl_replay::{
@@ -13,6 +15,7 @@ use super::busy_period::{jobs, Jobs, Level, Term};
 use super::{Analysed, Pace};
 
 /// The level-`i` recurrence of `task` with every budget at its highest.
+#[implements("FR-247-AC-1")]
 fn level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
     Level {
         own: admission::high_budget(&task.wcet),
@@ -30,6 +33,7 @@ fn level<'a>(subject: &'a ScheduleSubject, task: &'a Task) -> Level<'a> {
 
 /// Analyse each claimed task, highest priority first: the first to pass its
 /// bound is the miss.
+#[implements("FR-247-AC-1", "FR-247-AC-2")]
 pub(super) fn analyse(
     subject: &ScheduleSubject,
     pace: &mut Pace<'_>,

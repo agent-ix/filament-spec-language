@@ -72,6 +72,7 @@ fn identifier(name: &str) -> Result<Identifier, Unread> {
 type ScheduleSubjectRead = Result<(ScheduleSubject, String), TaskSetRefusal>;
 type ScheduleSubjectResult = Result<(OccurrenceKey, bool, ScheduleSubjectRead), Unread>;
 
+#[implements("FR-246-AC-4")]
 fn read(
     package: &BarePackage<'_>,
     declaration: &CheckedNodeId,

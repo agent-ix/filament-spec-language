@@ -5,6 +5,8 @@
 //! item needs. EN-7 decides it in closed form (FR-247) and FR-248's map
 //! settles it after the independent recomputation agrees.
 
+use ix_trace_rs::implements;
+
 use crate::task_admission::schedule as admission;
 
 use filament_exact::Identifier;
@@ -122,6 +124,7 @@ fn item<'a>(
 
 /// The closed-form subject of the checked claim at `claim`: its task set and
 /// its claim, in the task set's one unit.
+#[implements("FR-246-AC-4")]
 fn subject_of(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
@@ -194,6 +197,7 @@ fn task(task: &checked::Task) -> Result<Task, Lowering> {
 /// time value an FR-181 rational in the task set's checked unit `unit`.
 /// `None` for an outcome that is no miss, or a miss naming a task the set
 /// does not hold.
+#[implements("FR-248-AC-1", "FR-248-AC-3")]
 pub(super) fn miss_wire(
     claim: &str,
     unit: &str,
