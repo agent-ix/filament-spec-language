@@ -84,7 +84,7 @@ the entry point a caller of that subject uses:
 | Consumer type | FSL subject | Entry point |
 | --- | --- | --- |
 | `language` | the compiler (S0 to S4 and the checked package) | `compile` |
-| `runtime` | the reference runtime, and the replay facade for a vector whose input is a replay request | `run`, `replay` |
+| `runtime` | the reference runtime, native analysis and the replay facade | `run`, `analyze`, `replay` |
 | `tool` | the formatter | `format` |
 
 FSL reads capability applicability from each
@@ -133,7 +133,7 @@ The corpus and its adapter encodings are defined by FSpec FR-336 (AC-4 to
 AC-8). FSL SHALL consume the input adapters applicable to its public
 operations under that contract and invoke only the corresponding FSL public
 operations: `compile` (FR-027), `format` (FR-003), `run` (FR-100) and
-`replay` (FR-071/FR-098). FSL adds no product request wire or corpus-owned
+`analyze` (FR-620/FR-621) and `replay` (FR-071/FR-098). FSL adds no product request wire or corpus-owned
 encoding. Textual operation, disposition, argument, domain and witness tags
 are read at the declared shared string-edge intake boundaries. Witness tags
 and record-slot tags are decoded once into transient typed traversal state;
@@ -183,6 +183,36 @@ provenance and artifacts. A null `result` alone never establishes a match.
 The existing `CallInput` function and value comparison of AC-8 is unchanged.
 This interpretation uses FSpec FR-336's consumer-owned `input` kind and typed
 `ValueDisposition`; it adds no shared schema field or product wire.
+
+### Native analysis request inputs
+
+For a runtime `analyze` vector, exactly one listed `kind: input` file SHALL
+carry an existing source-backed `native-analyze/1` request. The runner SHALL
+invoke the public native analyze route, preserving authored identities,
+effective caller limits, cancellation and the product's typed admission.
+Its registered engines SHALL match the shipped native driver inventory:
+the public analyze route's built-in engines and the linked reference hybrid
+engine. The complete outcome retains that actual registry as meaningful metadata.
+The caller SHALL settle items through the authoritative shared CG
+`negotiate_item` operation using the actual manifest, item requirements,
+candidates and classified extent. A bounded-only singleton for an unbounded
+extent SHALL settle `requires-bound` with diagnostic
+`requires_bound/requires-bound` when a finite bound is available, and
+`unsupported` with `unsupported_projection/unbounded-extent` when it is not.
+The listed-file controls of native run mode also apply to analysis source,
+model, snapshot and recording documents. Missing, unlisted or unsafe references,
+multiple requests, mixed native modes or a native request mixed with a `call`
+input SHALL fail. Malformed input JSON SHALL never fall back to another mode.
+Package handoff selection remains outside this adapter's source-backed subset.
+
+The oracle's `expected.disposition: value` SHALL carry the complete typed
+`OutcomeDocument` envelope, including root category, result, items, diagnostics,
+witnesses, axes, provenance and meaningful metadata. This carrier is independent
+of the vector's class. A category-refusal whose root diagnostics are empty and
+result is null SHALL retain the actual nested item diagnostic, including its
+code, cause, detail and item attribution. The runner SHALL compare the entire
+envelope without extracting a diagnostic or inventing a source region or locus.
+
 
 ### The replay-request adapter
 
@@ -481,6 +511,7 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-41 | Independently changing an expected retained trace witness, provenance member, plan step disposition or synthesis candidate fails full-value comparison although the outer status is unchanged. Real conditional members and nulls are preserved. Two equal executions retain their actual complete public document bytes for determinism; an absent lifecycle outcome on a valid specialized success is not a tool failure and never causes a fabricated lifecycle wrapper. | Test |
 | FR-350-AC-42 | In a fixture holding one valid function-entry vector and one valid vector of each recognized specialized family, the shared parity caller builds only the function case and reports the three specialized vectors not selected under FR-563. No function call, executed comparison, parity PASS or unbuildable finding is attributed to those three specialized modes. Selected defective function cases retain their existing unbuildable-case behavior; corpus equality does not establish specialized parity. | Test |
 | FR-350-AC-26 | A runtime `run` vector carrying one listed `native-run/1` function-call or clause request invokes the public command route and matches an independently authored complete `filament-outcome/1` envelope. Mutating an expected item's truth or settlement, or any emitted witness or provenance member, fails even when top-level `result` is null. Missing, unlisted or unsafe source, model and snapshot references, multiple requests and a native request mixed with a `call` input fail before execution. Authored identities and effective caller limit overrides are preserved; legacy AC-8 function/value vectors retain their behavior. | Test |
+| FR-350-AC-27 | A runtime `analyze` vector carrying one listed source-backed `native-analyze/1` request executes through the public native analyze route and matches its independently authored complete typed outcome envelope. A category-refusal with only a nested item diagnostic preserves that diagnostic's actual code, cause, detail and item attribution. Mutating item truth or settlement, a nested diagnostic, witness or provenance member fails comparison while root result remains null. Missing, unlisted or unsafe source, model, snapshot or recording references, mixed native modes, multiple requests, call inputs and malformed requests fail under existing file and limit controls. Authored identities, effective caller limits and cancellation remain owned by the native route; AC-8 and AC-26 retain their closed subsets and behavior. | Test |
 
 
 ## Dependencies
