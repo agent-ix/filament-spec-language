@@ -5104,9 +5104,8 @@ mod tests {
         // Reuse the Braking model of FR-447's package-owner fixture.
         // A plain record temporal clause correctly performs no hybrid read.
         let hybrid_directory = tempfile::tempdir().unwrap();
-        let hybrid_unit = format!("{UNIT}\n{}", r#"
-profile v = "filament.value.complete/v1";
-profile p = "filament.temporal.infinite-trace/v1";
+        let hybrid_header = UNIT.replace("record Sample", "profile v = \"filament.value.complete/v1\";\nprofile p = \"filament.temporal.infinite-trace/v1\";\nrecord Sample");
+        let hybrid_unit = format!("{hybrid_header}\n{}", r#"
 dimension Time;
 unit s : Time = rational(1, 1);
 hybrid Braking using p {
