@@ -2631,6 +2631,7 @@ impl Offer<'_> {
 #[implements("FR-921-AC-33")]
 #[implements("FR-201-AC-36", "FR-201-AC-38", "FR-201-AC-91")]
 #[implements("FR-196-AC-9")]
+#[implements("FR-201-AC-21", "FR-201-AC-22")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],

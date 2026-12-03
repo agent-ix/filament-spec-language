@@ -881,6 +881,7 @@ fn no_value() -> ModelTraceSettlement {
     "FR-128-AC-5",
     "FR-128-AC-13"
 )]
+#[implements("FR-128-AC-19")]
 pub fn replay_model_trace(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1324,6 +1325,7 @@ mod host_allocation_admission_tests {
     "FR-128-AC-5",
     "FR-128-AC-13"
 )]
+#[implements("FR-128-AC-19")]
 pub fn replay_model_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -1566,6 +1568,7 @@ pub fn replay_model_trace_from_package(
     "FR-128-AC-5",
     "FR-128-AC-13"
 )]
+#[implements("FR-128-AC-19")]
 pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1689,6 +1692,7 @@ pub fn replay_model_trace_with_temporal_selections(
 /// [`ReplayRefusal`] when the envelope names another clause, its fairness
 /// differs, or witness re-execution refuses.
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
+#[implements("FR-128-AC-19")]
 pub fn replay_checked_source_model_trace(
     subject: &CheckedSubject<'_>,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
@@ -1791,6 +1795,7 @@ pub fn replay_checked_source_model_trace(
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 #[implements("FR-1051-AC-4", "FR-237-AC-1", "FR-237-AC-2", "FR-237-AC-4")]
+#[implements("FR-237-AC-15")]
 pub fn replay_timed_counterexample(
     subject: &CheckedSubject<'_>,
     reading: &TimedReplay,
@@ -2525,6 +2530,7 @@ fn replay_on(
     replay((package, compiled.package.clone()), &simulation, meter)
 }
 
+#[implements("FR-128-AC-19", "FR-145-AC-9", "FR-237-AC-15")]
 pub(crate) fn poll_cancel(cancel: &Cancel) -> Result<(), ReplayRefusal> {
     if let Some(cause) = cancel.tripped() {
         return Err(ReplayRefusal::Cancelled(cause));

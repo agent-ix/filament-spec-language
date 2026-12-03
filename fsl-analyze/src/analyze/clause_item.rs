@@ -340,6 +340,7 @@ impl<'a> ClauseSubject<'a> {
     ///
     /// [`ReplayRefusal`] as `replay_model_trace` refuses it.
     #[implements("FR-128-AC-13")]
+    #[implements("FR-128-AC-19")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
@@ -373,6 +374,7 @@ impl<'a> ClauseSubject<'a> {
     }
     /// FR-128's replay of `payload` over the same source and subject.
     #[implements("FR-621-AC-31", "FR-128-AC-18")]
+    #[implements("FR-128-AC-19")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,
@@ -509,6 +511,7 @@ pub(crate) fn replay_budget(input: &ModelCheckInput<'_>) -> Option<ReferenceBudg
 }
 
 /// Stop the original invocation before constructing its replay inputs.
+#[implements("FR-128-AC-19")]
 pub(super) fn poll_replay_cancel(cancel: &filament_exact::Cancel) -> Result<(), ReplayRefusal> {
     if let Some(cause) = cancel.tripped() {
         return Err(ReplayRefusal::Cancelled(cause));
@@ -538,6 +541,7 @@ pub(crate) struct ReplayShape {
 /// FR-128's replay of `payload` over the same source and subject, for the
 /// item `shape` names.
 #[implements("FR-128-AC-13")]
+#[implements("FR-128-AC-19")]
 pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
@@ -1212,6 +1216,7 @@ impl<'a> PackageClauseSubject<'a> {
     ///
     /// [`ReplayRefusal`] as `replay_model_trace_from_package` refuses it.
     #[implements("FR-128-AC-13")]
+    #[implements("FR-128-AC-19")]
     pub fn replay_counterexample(
         &self,
         payload: &TemporalCounterexample,
@@ -1223,6 +1228,7 @@ impl<'a> PackageClauseSubject<'a> {
     /// FR-128's replay of `payload` over the package bytes and the handoff
     /// supply: the request carries the package and the subject's documents
     /// and no source provision.
+    #[implements("FR-128-AC-19")]
     fn replay(
         &self,
         payload: &TemporalCounterexample,

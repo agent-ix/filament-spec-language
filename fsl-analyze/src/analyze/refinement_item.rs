@@ -124,6 +124,7 @@ struct RefinementTarget<'a> {
 
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
 #[implements("FR-940-AC-61")]
+#[implements("FR-145-AC-9")]
 fn run(
     target: RefinementTarget<'_>,
     concrete: &ModelSimulationRequest<'_>,

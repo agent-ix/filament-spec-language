@@ -41,6 +41,7 @@ pub(crate) trait ReplayCompletion {
 }
 
 impl ReplayCompletion for crate::RefinementTraceSettlement {
+    #[implements("FR-145-AC-9")]
     fn has_resource_stop(&self) -> bool {
         match self {
             Self::Stopped(_) => true,
@@ -50,6 +51,7 @@ impl ReplayCompletion for crate::RefinementTraceSettlement {
 }
 
 impl ReplayCompletion for crate::ProtocolAssumptionReplaySettlement {
+    #[implements("FR-145-AC-9")]
     fn has_resource_stop(&self) -> bool {
         match self {
             Self::Stopped(_) => true,
@@ -75,6 +77,7 @@ impl ReplayCompletion for () {
     "FR-255-AC-30",
     "FR-255-AC-47"
 )]
+#[implements("FR-145-AC-9")]
 pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     stopped: impl FnOnce(ReachedLimit) -> R,
@@ -216,6 +219,7 @@ pub(crate) fn with_systems_accounted<R: ReplayCompletion>(
 }
 
 #[implements("FR-145-AC-1", "FR-145-AC-7")]
+#[implements("FR-145-AC-9")]
 pub(crate) fn with_systems<R: ReplayCompletion>(
     request: &RefinementReplayRequest<'_, '_>,
     stopped: impl FnOnce(ReachedLimit) -> R,

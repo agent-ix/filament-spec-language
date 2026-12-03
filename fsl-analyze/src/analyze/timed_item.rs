@@ -120,6 +120,7 @@ struct Run<'r, 'a> {
 }
 
 #[implements("FR-1051-AC-4")]
+#[implements("FR-237-AC-15")]
 fn run(read: &Run<'_, '_>, cancel: &filament_exact::Cancel) -> EngineReport {
     let Run {
         package,
@@ -380,6 +381,7 @@ pub(super) fn certificate_simulation<'a>(
 /// is a symbolic run concretised with exact rational delays (FR-241), and a
 /// Zeno behaviour is reported by it (FR-240).
 #[implements("FR-1051-AC-4")]
+#[implements("FR-237-AC-15")]
 pub(super) fn zone_derived_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,

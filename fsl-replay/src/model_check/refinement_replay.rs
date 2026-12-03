@@ -881,6 +881,7 @@ pub fn replay_protocol_assumption_witness(
 /// # Errors
 /// Preserves typed subject admission, clock and replay refusals.
 #[implements("FR-1051-AC-4", "FR-900-AC-2", "FR-255-AC-30")]
+#[implements("FR-145-AC-9", "FR-237-AC-15")]
 pub fn replay_timed_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
@@ -906,6 +907,7 @@ pub fn replay_timed_refinement_trace(
 /// # Errors
 /// Preserves typed subject admission, clock and replay refusals.
 #[implements("FR-1051-AC-4", "FR-900-AC-5", "FR-255-AC-30")]
+#[implements("FR-145-AC-9", "FR-237-AC-15")]
 pub fn replay_free_delay_refinement_trace(
     request: &RefinementReplayRequest<'_, '_>,
     payload: &TemporalCounterexample,
@@ -976,6 +978,7 @@ fn refinement_trace_on(
 /// lasso's history or candidates drift, it is unfair under `F_C`, or an
 /// internal fault occurs.
 #[implements("FR-900-AC-2")]
+#[implements("FR-145-AC-9", "FR-237-AC-15")]
 fn timed_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1006,6 +1009,7 @@ fn timed_refinement_trace_on(
 /// model, whose arbitrary delays are shared with the abstract model's
 /// derived clocks. The concrete time source has zero clock placements.
 #[implements("FR-900-AC-5")]
+#[implements("FR-145-AC-9", "FR-237-AC-15")]
 fn free_delay_refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
@@ -1028,6 +1032,7 @@ fn free_delay_refinement_trace_on(
     )
 }
 
+#[implements("FR-145-AC-9", "FR-237-AC-15")]
 fn replay_refinement_trace_with_time_source(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,

@@ -206,6 +206,7 @@ pub(super) fn settle_model_item(item: ModelItem<'_>, cancel: &Cancel) -> EngineR
 }
 
 #[implements("FR-940-AC-61")]
+#[implements("FR-128-AC-19")]
 fn settle_model_item_inner(
     item: ModelItem<'_>,
     cancel: &Cancel,
@@ -542,6 +543,7 @@ fn run_zone_item<'a, S: Clone + Eq + 'a>(
 /// The EN-6 run of `item` and its settlement (FR-235): the zone search,
 /// FR-245's certificate check and the replay of a counterexample.
 #[implements("FR-940-AC-61")]
+#[implements("FR-237-AC-15")]
 pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
     item: TimedItem<'_, S>,
     cancel: &Cancel,
@@ -794,6 +796,7 @@ fn join_terminals<'p>(
 /// recompiled package it replayed over declares other terminal states than
 /// `expected` (FR-411 "Deadlock-freedom verdict join"), so a refutation
 /// found under one declaration never settles the item under another.
+#[implements("FR-128-AC-19")]
 pub(super) fn joined_replay<'a>(
     replay: Box<CounterexampleReplayFn<'a>>,
     expected: TerminalKeys,

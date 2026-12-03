@@ -75,6 +75,7 @@ impl From<TimedStop> for ExploreStop {
 }
 
 /// FR-237: explore `start`'s forward closure under `limits`.
+#[implements("FR-237-AC-15")]
 pub(crate) fn explore(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
@@ -148,6 +149,7 @@ impl<K: Ord> Graph<K> {
 
     /// Whether some cycle passes through an edge along which time advances:
     /// one whose ends lie in one strongly connected component.
+    #[implements("FR-237-AC-15")]
     fn advancing_cycle(&self, cancel: &Cancel) -> Result<bool, ExploreStop> {
         poll(cancel)?;
         let count = self.out.len();
@@ -190,6 +192,7 @@ impl<K: Ord> Graph<K> {
     }
 }
 
+#[implements("FR-237-AC-15")]
 fn poll(cancel: &Cancel) -> Result<(), ExploreStop> {
     if let Some(cause) = cancel.tripped() {
         return Err(ExploreStop::Cancelled(cause));
@@ -218,6 +221,7 @@ fn key_of(timed: &TimedSystem<'_, '_>, state: &ModelSimState) -> Result<Vec<u8>,
 }
 
 /// Under a tick source: explicit timed states.
+#[implements("FR-237-AC-15")]
 fn explore_ticks(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
@@ -336,6 +340,7 @@ fn constrain(
 }
 
 /// Under a dense source: zones with the `z` clock.
+#[implements("FR-237-AC-15")]
 fn explore_zones(
     timed: &TimedSystem<'_, '_>,
     start: &TimedState,
