@@ -918,21 +918,50 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     }
 }
 
-/// The published rollout completes under its original request and defaults.
+/// The rollout's host envelope matches the published fixture and reproduces O1.
 #[test]
 #[trace("FSpec-TC-1960", "FSpec-FR-810-AC-1")]
-fn the_reference_rollout_plans_with_its_published_default_request() {
-    let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+#[trace("FSpec-FR-013-AC-8", "FR-1014-AC-2")]
+fn the_reference_rollout_plans_with_its_published_request() {
+    let (directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+    let model: Value = serde_json::from_slice(
+        &std::fs::read(directory.path().join("model.semantic-ir.json")).unwrap(),
+    )
+    .unwrap();
+    let operations = model["types"][2]["operations"].as_array().unwrap();
+    assert_eq!(operations.len(), 3);
+    for (operation, (name, fields)) in operations.iter().zip([
+        ("drain", vec!["ix://example/plan-rollout/Server/state"]),
+        (
+            "upgrade",
+            vec![
+                "ix://example/plan-rollout/Server/state",
+                "ix://example/plan-rollout/Server/version",
+            ],
+        ),
+        ("rejoin", vec!["ix://example/plan-rollout/Server/state"]),
+    ]) {
+        assert_eq!(operation["name"], name);
+        assert_eq!(operation["frame"]["modifies"], json!([]));
+        assert_eq!(operation["frame"]["modifies_receiver"], json!(fields));
+        assert_eq!(operation["frame"]["creates"], json!([]));
+        assert_eq!(operation["frame"]["deletes"], json!([]));
+    }
     std::fs::write(
         &path,
         include_bytes!("../../examples/planning/o1-rollout/request.json"),
     )
     .unwrap();
     let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(
-        request["request"]["synthesis"].get("accounting").is_none(),
-        "the published rollout uses the default evaluation allowance"
+    let published: Value =
+        serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
+            .unwrap();
+    assert_eq!(request["request"]["synthesis"], published);
+    assert_eq!(
+        published["accounting"],
+        json!({"work_units": 100_000_000_u64})
     );
+    eprintln!("actual published rollout request before native execution: {request}");
     let (exit, value) = run_plan_path(&path);
     let outcome = &value["synthesis"];
     eprintln!(
@@ -954,7 +983,107 @@ fn the_reference_rollout_plans_with_its_published_default_request() {
         "{value}"
     );
     assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["replay"]["steps"], 15, "{value}");
     assert_eq!(outcome["certification"], "certified", "{value}");
+    assert_eq!(outcome["certificate"]["type"], "potential", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    let actual_steps: Vec<_> = outcome["plan"]["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|step| {
+            (
+                step["operation"].as_str().unwrap(),
+                step["receiver"]["identity"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actual_steps,
+        [
+            ("drain", "6e31"),
+            ("drain", "6e32"),
+            ("upgrade", "6e31"),
+            ("upgrade", "6e32"),
+            ("rejoin", "6e31"),
+            ("drain", "6e33"),
+            ("upgrade", "6e33"),
+            ("rejoin", "6e32"),
+            ("drain", "6e34"),
+            ("upgrade", "6e34"),
+            ("rejoin", "6e33"),
+            ("drain", "6e35"),
+            ("upgrade", "6e35"),
+            ("rejoin", "6e34"),
+            ("rejoin", "6e35"),
+        ]
+    );
+    let states = outcome["plan"]["states"].as_array().unwrap();
+    assert_eq!(states.len(), 16);
+    for state in states {
+        let objects = state["populations"][0]["objects"].as_array().unwrap();
+        assert_eq!(objects.len(), 5);
+        let serving = objects
+            .iter()
+            .filter(|object| object["fields"]["state"]["member"] == "serving")
+            .count();
+        assert!(serving >= 3, "{state}");
+    }
+    for (index, pair) in states.windows(2).enumerate() {
+        let receiver_hex = actual_steps[index].1;
+        let receiver = [
+            ("6e31", "n1"),
+            ("6e32", "n2"),
+            ("6e33", "n3"),
+            ("6e34", "n4"),
+            ("6e35", "n5"),
+        ]
+        .into_iter()
+        .find(|(identity, _)| *identity == receiver_hex)
+        .unwrap()
+        .1;
+        let before = pair[0]["populations"][0]["objects"].as_array().unwrap();
+        let after = pair[1]["populations"][0]["objects"].as_array().unwrap();
+        for object in before.iter().filter(|object| object["key"] != receiver) {
+            let same = after
+                .iter()
+                .find(|candidate| candidate["key"] == object["key"])
+                .unwrap();
+            assert_eq!(same, object, "nonreceiver changed at step {index}");
+        }
+    }
+}
+
+/// Omitting the example's explicit allowance restores the actual global default.
+#[test]
+#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
+fn the_rollout_without_accounting_stops_at_the_default_work_bound() {
+    let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+    let mut request: Value = serde_json::from_slice(include_bytes!(
+        "../../examples/planning/o1-rollout/request.json"
+    ))
+    .unwrap();
+    assert_eq!(
+        request["request"]["synthesis"]
+            .as_object_mut()
+            .unwrap()
+            .remove("accounting"),
+        Some(json!({"work_units": 100_000_000_u64}))
+    );
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(actual, request);
+    assert!(actual["request"]["synthesis"].get("accounting").is_none());
+    let (exit, value) = run_plan_path(&path);
+    eprintln!("actual default request: {actual}; native exit={exit}; outcome={value}");
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
+    assert_eq!(
+        value["synthesis"]["cause"],
+        json!({"type": "limit-reached", "limit": "work_units", "value": 1_000_000,
+            "setting": "accounting.work_units"}),
+        "{value}"
+    );
 }
 
 /// The final request carries its explicit evaluation allowance into the real
@@ -965,12 +1094,19 @@ fn the_reference_rollout_plans_with_its_published_default_request() {
 fn a_rollout_request_uses_work_bounds_above_the_default() {
     let mut explored = Vec::new();
     for bound in [1_u64, 1_000_001, 10_000_000] {
-        let (_directory, path) = fixture_request(
-            "o1-rollout",
-            &|unit| unit,
-            json!({"accounting": {"work_units": bound}}),
+        let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
+        let mut request: Value = serde_json::from_slice(include_bytes!(
+            "../../examples/planning/o1-rollout/request.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            request["request"]["synthesis"]["accounting"],
+            json!({"work_units": 100_000_000_u64})
         );
-        let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        request["request"]["synthesis"]["accounting"] = json!({"work_units": bound});
+        std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(actual, request);
         assert_eq!(
             request["request"]["synthesis"]["accounting"]["work_units"],
             bound
