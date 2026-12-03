@@ -5150,6 +5150,14 @@ fn mixed_unit_clock(checked_with_selections: bool) -> MixedUnitClock {
 /// than the model package that owns the time units (FSpec FR-370-AC-20: the
 /// clock unit node is the unit's own node in its owning package).
 fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUnitClock {
+    mixed_unit_clock_with_over(library, checked_with_selections, "Sample")
+}
+
+fn mixed_unit_clock_with_over(
+    library: &str,
+    checked_with_selections: bool,
+    over: &str,
+) -> MixedUnitClock {
     use crate::spine::{
         check_with_temporal_selections_and_execution_points, parse, select, DependencyInput,
         ParseRequest, SpineLimits,
@@ -5178,7 +5186,7 @@ fn mixed_unit_clock_in(library: &str, checked_with_selections: bool) -> MixedUni
          profile t = \"filament.temporal.timestamped-event.finite-window/v1\";\n\
          model Counters = {package:?};\n\
          record Sample {{ v: Int[0, 9]; }}\n\
-         temporal Window using t over (e: Sample) clock \"plant-ms\" on origin \
+         temporal Window using t over (e: {over}) clock \"plant-ms\" on origin \
          {{ always[0,3] (count over past[0 Counters::s, 300000 Counters::ms] >= 1) }}\n"
     );
     let identity = fsl_foundation::SourceIdentity::new("test", "window");
@@ -5624,7 +5632,7 @@ fn closure_path_reemits_in(library: &str) {
         packages,
         selections,
         ..
-    } = mixed_unit_clock_in(library, true);
+    } = mixed_unit_clock_with_over(library, true, "Counters::Counter");
     let package = checked.package();
     let [node] = package.graph().temporal_clauses() else {
         panic!("one clause");
@@ -5663,8 +5671,8 @@ fn closure_path_reemits_in(library: &str) {
     let cancel = filament_exact::Cancel::new();
     let with = check_closure(&request(&selections), &certificate, &limits, &cancel);
     assert!(
-        !matches!(with, Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(_)))),
-        "the selections reach the re-emit: {:?}",
+        matches!(with, Err(ClosureRefusal::NoInitialState)),
+        "the selections reach the re-emit and empty-state check: {:?}",
         with.err()
     );
     let without = check_closure(&request(&[]), &certificate, &limits, &cancel);
