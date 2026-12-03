@@ -481,13 +481,20 @@ fn two_refuting_requirements_select_the_same_canonical_evidence_in_either_source
     use crate::protocol_composition::{kernel_replay_items, order_requiring, order_steps_over};
     use fsl_semantics::check::wire_id::structural_id;
     let mut witnessed_orders = [false; 2];
-    for (fails, undefined) in [("A", "Z"), ("Z", "A")] {
+    for (fails_formula, undefined_formula) in [
+        (
+            "always holds(k.r1 != k.r1)",
+            "not eventually holds(q(k.r1 - k.r1) >= 0)",
+        ),
+        (
+            "not eventually holds(k.r1 = k.r1)",
+            "always holds(q(k.r1 - k.r1) >= 0)",
+        ),
+    ] {
+        let (fails, undefined) = ("Fails", "Undefined");
         let declarations = format!(
             "function q using v(x: Integer): Integer pure {{ 6 mod x }}\n{}",
-            order_requiring(&[
-                (fails, "always holds(k.r1 != k.r1)"),
-                (undefined, "always holds(q(k.r1 - k.r1) >= 0)")
-            ])
+            order_requiring(&[(fails, fails_formula), (undefined, undefined_formula)])
         );
         let checked = crate::litmus::package_kernel(&declarations);
         let clauses = checked.graph().temporal_clauses();
