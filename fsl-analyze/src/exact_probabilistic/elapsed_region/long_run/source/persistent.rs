@@ -20,15 +20,15 @@ impl Source {
     ) -> Result<bool, Error> {
         let count = timed.places().len();
         let states = self.positions.len();
-        admission
-            .reserve(states)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-        let mut proved = vec![false; states];
+        let mut proved = Vec::new();
+        reserve_capacity(admission, &mut proved, states)?;
+        collection_work(admission, Some(states))?;
+        proved.resize(states, false);
         for place in 0..count {
-            admission
-                .reserve(states)
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
-            let mut bad = vec![false; states];
+            let mut bad = Vec::new();
+            reserve_capacity(admission, &mut bad, states)?;
+            collection_work(admission, Some(states))?;
+            bad.resize(states, false);
             for (at, position) in self.positions.iter().enumerate() {
                 admission
                     .work(
@@ -129,9 +129,7 @@ impl Source {
             {
                 continue;
             }
-            admission
-                .reserve(std::mem::size_of::<ProbStateId>())
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            reserve_capacity(admission, &mut self.physical_locks, 1)?;
             self.physical_locks.push(state);
             admission
                 .work(
@@ -141,12 +139,7 @@ impl Source {
                 )
                 .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
             if !self.product.decided.iter().any(|(old, _)| *old == state) {
-                admission
-                    .reserve(std::mem::size_of::<(
-                        ProbStateId,
-                        fsl_eval::probabilistic::MonitorVerdict,
-                    )>())
-                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                reserve_capacity(admission, &mut self.product.decided, 1)?;
                 self.product
                     .decided
                     .push((state, fsl_eval::probabilistic::MonitorVerdict::Reject));

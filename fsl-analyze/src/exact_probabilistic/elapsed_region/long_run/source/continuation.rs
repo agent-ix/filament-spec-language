@@ -133,9 +133,7 @@ impl Source {
             {
                 continue;
             }
-            admission
-                .reserve(std::mem::size_of::<ProbStateId>())
-                .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+            reserve_capacity(&mut admission, &mut self.physical_locks, 1)?;
             self.physical_locks.push(ProbStateId(at));
             if !self
                 .product
@@ -143,12 +141,7 @@ impl Source {
                 .iter()
                 .any(|(old, _)| old.index() == at)
             {
-                admission
-                    .reserve(std::mem::size_of::<(
-                        ProbStateId,
-                        fsl_eval::probabilistic::MonitorVerdict,
-                    )>())
-                    .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
+                reserve_capacity(&mut admission, &mut self.product.decided, 1)?;
                 self.product.decided.push((
                     ProbStateId(at),
                     fsl_eval::probabilistic::MonitorVerdict::Reject,
@@ -471,5 +464,194 @@ mod tests {
                 },
             );
         }
+    }
+
+    #[trace("FR-204-AC-44", "FR-204-AC-45")]
+    #[test]
+    fn general_persistent_masks_keep_spent_storage_and_first_work_or_deadline() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+        for case in 0..3 {
+            with_source(
+                world(false),
+                |timed, _, _, source, work, cancel, _, storage| {
+                    let paid = *storage;
+                    let states = source.positions.len();
+                    assert!(states > 0);
+                    let locks = source.physical_locks.len();
+                    let decisions = source.product.decided.len();
+                    if case == 1 {
+                        let remaining = timed
+                            .system()
+                            .meter_limits()
+                            .work_units
+                            .checked_sub(work.consumed_work())
+                            .unwrap();
+                        work.meter()
+                            .charge(
+                                Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)),
+                            )
+                            .unwrap();
+                    }
+                    if case == 2 {
+                        cancel.cancel(CancelCause::Deadline);
+                    }
+                    let bound = paid + u64::try_from(states).unwrap() - 1;
+                    let mut meter = work.meter();
+                    let mut admission =
+                        ProbabilityKeyAdmission::new(&mut meter, storage, bound, cancel);
+                    let result = source.mark_ready_persistent_locks(timed, &mut admission);
+                    match (case, result) {
+                        (
+                            0,
+                            Err(Error::Document(ProbabilityDocumentError::Limit {
+                                limit: ProbabilityDocumentLimit::StorageBytes,
+                                bound: actual_bound,
+                                actual,
+                            })),
+                        ) => {
+                            assert_eq!(actual_bound, bound);
+                            assert_eq!(actual, paid + u64::try_from(states).unwrap());
+                        }
+                        (1, Err(Error::Document(ProbabilityDocumentError::Accounting(record)))) => {
+                            assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+                        }
+                        (
+                            2,
+                            Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                                CancelCause::Deadline,
+                            ))),
+                        ) => (),
+                        (_, result) => {
+                            panic!("the native mask owner retains the first stop: {result:?}")
+                        }
+                    }
+                    drop(admission);
+                    assert_eq!(*storage, paid);
+                    assert_eq!(source.physical_locks.len(), locks);
+                    assert_eq!(source.product.decided.len(), decisions);
+                },
+            );
+        }
+    }
+
+    #[trace("FR-204-AC-44", "FR-204-AC-45")]
+    #[test]
+    fn general_persistent_mask_exact_request_stays_spent_before_the_next_mask() {
+        with_source(
+            world(false),
+            |timed, _, _, source, work, cancel, _, storage| {
+                let paid = *storage;
+                let states = u64::try_from(source.positions.len()).unwrap();
+                assert!(states > 0);
+                let locks = source.physical_locks.len();
+                let decisions = source.product.decided.len();
+                let mut meter = work.meter();
+                let mut admission =
+                    ProbabilityKeyAdmission::new(&mut meter, storage, paid + states, cancel);
+                assert!(matches!(
+                    source.mark_ready_persistent_locks(timed, &mut admission),
+                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+                    })) if bound == paid + states && actual == paid + 2 * states
+                ));
+                drop(admission);
+                assert_eq!(*storage, paid + states);
+                assert_eq!(source.physical_locks.len(), locks);
+                assert_eq!(source.product.decided.len(), decisions);
+            },
+        );
+    }
+
+    #[trace("FR-204-AC-44", "FR-204-AC-45", "FR-877-AC-17")]
+    #[test]
+    fn general_persistent_result_retention_keeps_native_suffixes_without_duplicate_locks() {
+        with_source(
+            world(false),
+            |timed, _, _, source, work, cancel, limits, storage| {
+                let root = source.product.initial[0].2;
+                let states = source.product.states.len();
+                let edges = source.product.edges.len();
+                let mut meter = work.meter();
+                let mut admission = ProbabilityKeyAdmission::new(
+                    &mut meter,
+                    storage,
+                    limits.document.storage_bytes,
+                    cancel,
+                );
+                assert!(source
+                    .mark_ready_persistent_locks(timed, &mut admission)
+                    .unwrap());
+                assert!(source.physical_locks.contains(&root));
+                assert!(source
+                    .product
+                    .decided
+                    .iter()
+                    .any(|(state, verdict)| *state == root
+                        && *verdict == fsl_eval::probabilistic::MonitorVerdict::Reject));
+                let locks = source.physical_locks.clone();
+                let decisions = source.product.decided.clone();
+                assert!(!source
+                    .mark_ready_persistent_locks(timed, &mut admission)
+                    .unwrap());
+                assert_eq!(source.physical_locks, locks);
+                assert_eq!(source.product.decided, decisions);
+                assert_eq!(source.product.states.len(), states);
+                assert_eq!(source.product.edges.len(), edges);
+                for state in &source.physical_locks {
+                    let position = &source.positions[state.index()];
+                    assert!(matches!(
+                        position.control,
+                        GeneralLongRunControl::Ready { .. } | GeneralLongRunControl::Tied { .. }
+                    ));
+                    assert_eq!(position.tail, DigitalTail::Running);
+                    assert!(position.selected.is_none() && position.pending.is_none());
+                }
+            },
+        );
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_native_lock_result_capacity_fits_then_refuses_growth_before_mutation() {
+        with_source(
+            world(false),
+            |timed, _, _, source, work, cancel, limits, storage| {
+                let root = source.product.initial[0].2;
+                let mut meter = work.meter();
+                let mut admission = ProbabilityKeyAdmission::new(
+                    &mut meter,
+                    storage,
+                    limits.document.storage_bytes,
+                    cancel,
+                );
+                source
+                    .mark_ready_persistent_locks(timed, &mut admission)
+                    .unwrap();
+                assert!(source.physical_locks.contains(&root));
+                drop(admission);
+                let mut locks = std::mem::take(&mut source.physical_locks);
+                locks.retain(|state| *state == root);
+                assert_eq!(locks, [root]);
+                let old_capacity = locks.capacity();
+                let old_pointer = locks.as_ptr();
+                let paid = *storage;
+                let mut admission = ProbabilityKeyAdmission::new(&mut meter, storage, paid, cancel);
+                reserve_capacity(&mut admission, &mut locks, old_capacity - 1).unwrap();
+                assert!(matches!(
+                    reserve_capacity(&mut admission, &mut locks, old_capacity),
+                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+                    })) if bound == paid && actual == paid + u64::try_from(
+                        old_capacity.saturating_mul(2).max(old_capacity + 1)
+                            * std::mem::size_of::<ProbStateId>()
+                    ).unwrap()
+                ));
+                drop(admission);
+                assert_eq!(*storage, paid);
+                assert_eq!(locks, [root]);
+                assert_eq!(locks.capacity(), old_capacity);
+                assert_eq!(locks.as_ptr(), old_pointer);
+            },
+        );
     }
 }

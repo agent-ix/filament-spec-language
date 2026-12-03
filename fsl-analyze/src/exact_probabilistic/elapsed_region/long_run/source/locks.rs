@@ -22,11 +22,10 @@ where
             return Ok(());
         }
         let count = self.source.positions.len();
-        self.reserve(count.saturating_mul(
-            std::mem::size_of::<bool>()
-                + 2 * std::mem::size_of::<(ProbStateId, fsl_eval::probabilistic::MonitorVerdict)>(),
-        ))?;
-        let mut bad = vec![false; count];
+        let mut bad = Vec::new();
+        Self::reserve_capacity(&mut self.admission, &mut bad, count)?;
+        Self::collection_work(&mut self.admission, Some(count))?;
+        bad.resize(count, false);
         for at in 0..count {
             self.work(1)?;
             if matches!(
@@ -66,6 +65,7 @@ where
                     .iter()
                     .any(|(old, _)| *old == state)
             {
+                Self::reserve_capacity(&mut self.admission, &mut self.source.product.decided, 1)?;
                 self.source
                     .product
                     .decided

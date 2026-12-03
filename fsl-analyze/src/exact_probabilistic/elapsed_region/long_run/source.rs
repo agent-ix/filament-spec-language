@@ -114,6 +114,48 @@ fn admitted_live(
         .map_err(|error| Error::Document(admission.refusal(error)))
 }
 
+#[implements("FR-204-AC-45")]
+fn capacity_request(
+    admission: &mut ProbabilityKeyAdmission<'_>,
+    bytes: Option<usize>,
+) -> Result<(), ModelKeyError> {
+    let bytes = bytes.ok_or(ModelKeyError::SizeOverflow)?;
+    let units = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
+    admission.work(units).map_err(|_| ModelKeyError::Denied)?;
+    admission.reserve(bytes).map_err(|_| ModelKeyError::Denied)
+}
+
+#[implements("FR-204-AC-45")]
+fn reserve_capacity<T>(
+    admission: &mut ProbabilityKeyAdmission<'_>,
+    values: &mut Vec<T>,
+    additional: usize,
+) -> Result<(), Error> {
+    admission
+        .work(1)
+        .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
+    let mut reserve = |bytes| capacity_request(admission, bytes);
+    let result = DigitalBuilder::reserve_source_capacity_with(
+        values,
+        additional,
+        &mut Some((&mut reserve, &mut |error| error)),
+    );
+    result.map_err(|error| Error::Document(admission.refusal(error)))
+}
+
+#[implements("FR-204-AC-45")]
+fn collection_work(
+    admission: &mut ProbabilityKeyAdmission<'_>,
+    units: Option<usize>,
+) -> Result<(), Error> {
+    let units = units
+        .and_then(|units| u64::try_from(units).ok())
+        .ok_or_else(|| Error::Document(admission.refusal(ModelKeyError::SizeOverflow)))?;
+    admission
+        .work(units)
+        .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
+}
+
 /// Original timed subject and its already-derived source grid.
 pub(crate) struct Subject<'b, 's, 'm> {
     pub(crate) timed: &'b TimedSystem<'s, 'm>,
@@ -522,32 +564,12 @@ where
     }
 
     #[implements("FR-204-AC-45")]
-    fn capacity_request(
-        admission: &mut ProbabilityKeyAdmission<'_>,
-        bytes: Option<usize>,
-    ) -> Result<(), ModelKeyError> {
-        let bytes = bytes.ok_or(ModelKeyError::SizeOverflow)?;
-        let units = u64::try_from(bytes).map_err(|_| ModelKeyError::SizeOverflow)?;
-        admission.work(units).map_err(|_| ModelKeyError::Denied)?;
-        admission.reserve(bytes).map_err(|_| ModelKeyError::Denied)
-    }
-
-    #[implements("FR-204-AC-45")]
     fn reserve_capacity<T>(
         admission: &mut ProbabilityKeyAdmission<'_>,
         values: &mut Vec<T>,
         additional: usize,
     ) -> Result<(), Error> {
-        admission
-            .work(1)
-            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
-        let mut reserve = |bytes| Self::capacity_request(admission, bytes);
-        let result = DigitalBuilder::reserve_source_capacity_with(
-            values,
-            additional,
-            &mut Some((&mut reserve, &mut |error| error)),
-        );
-        result.map_err(|error| Error::Document(admission.refusal(error)))
+        reserve_capacity(admission, values, additional)
     }
 
     #[implements("FR-204-AC-45")]
@@ -559,7 +581,7 @@ where
         admission
             .work(1)
             .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))?;
-        let mut reserve = |bytes| Self::capacity_request(admission, bytes);
+        let mut reserve = |bytes| capacity_request(admission, bytes);
         let result = DigitalBuilder::reserve_source_queue_capacity_with(
             values,
             additional,
@@ -573,12 +595,7 @@ where
         admission: &mut ProbabilityKeyAdmission<'_>,
         units: Option<usize>,
     ) -> Result<(), Error> {
-        let units = units
-            .and_then(|units| u64::try_from(units).ok())
-            .ok_or_else(|| Error::Document(admission.refusal(ModelKeyError::SizeOverflow)))?;
-        admission
-            .work(units)
-            .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
+        collection_work(admission, units)
     }
 
     #[implements("FR-204-AC-45")]
