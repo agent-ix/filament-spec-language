@@ -255,7 +255,10 @@ impl<'a> AnalyzeInputs<'a> {
                 bytes,
             })
             .collect();
-        let settings = meaning_settings(&self.limits);
+        let settings = meaning_settings(&self.limits)
+            .into_iter()
+            .map(|(name, value)| (name, value.to_string()))
+            .collect();
         let required = selected
             .requests()
             .iter()
@@ -311,12 +314,12 @@ impl<'a> AnalyzeInputs<'a> {
             ]
         });
         let diagnostics = self.limits.diagnostics.map(|grant| DiagnosticMeaning {
-            retained_bytes: grant.retained_bytes,
-            max_candidates: grant.max_candidates,
+            retained_bytes: grant.retained_bytes.to_string(),
+            max_candidates: grant.max_candidates.to_string(),
             scalar: fsl_replay::AccountingLimits(grant.scalar_limits)
                 .bounds()
                 .into_iter()
-                .map(|(setting, bound)| (setting.name(), bound))
+                .map(|(setting, bound)| (setting.name(), bound.to_string()))
                 .collect(),
         });
         let meaning = Meaning {
@@ -329,7 +332,11 @@ impl<'a> AnalyzeInputs<'a> {
             required,
             require_certified: self.certification == Some(CertificationPolicy::RequireCertified),
             fingerprint,
-            spill: self.limits.model_check_search.spill_memory_ceiling_bytes,
+            spill: self
+                .limits
+                .model_check_search
+                .spill_memory_ceiling_bytes
+                .map(|bytes| bytes.to_string()),
             subject: &subject,
             memory,
             invocation,
@@ -361,9 +368,9 @@ struct Memory<'a> {
 
 #[derive(Serialize, FixedShape)]
 struct DiagnosticMeaning {
-    retained_bytes: u64,
-    max_candidates: u64,
-    scalar: BTreeMap<&'static str, u64>,
+    retained_bytes: String,
+    max_candidates: String,
+    scalar: BTreeMap<&'static str, String>,
 }
 
 struct DeclaredMeaning<'a> {
@@ -385,11 +392,11 @@ struct Meaning<'a> {
     sources: Vec<Content<'a>>,
     documents: Vec<Content<'a>>,
     requests: &'a [serde_json::Value],
-    settings: BTreeMap<&'static str, u64>,
+    settings: BTreeMap<&'static str, String>,
     required: Vec<bool>,
     require_certified: bool,
     fingerprint: Option<Fingerprint>,
-    spill: Option<u64>,
+    spill: Option<String>,
     subject: &'a [u8],
     memory: Vec<Memory<'a>>,
     invocation: Option<Vec<&'a str>>,
