@@ -254,29 +254,34 @@ impl<'a> PackageDeadlockSubject<'a> {
         form: &TemporalItem,
     ) -> Self {
         Self::new_with_invocation(
-            package,
-            package_bytes,
-            supply,
-            binding,
-            limits,
+            super::PackageItemInputs {
+                input: package,
+                package_bytes,
+                supply,
+                binding,
+                limits,
+                invocation: None,
+            },
             claim,
             form,
-            None,
         )
     }
 
     /// The package route's deadlock-freedom subject with the caller-selected
     /// function invocation identity for counterexample replay.
     pub fn new_with_invocation(
-        package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
-        package_bytes: &'a [u8],
-        supply: fsl_replay::HandoffSupply<'a>,
-        binding: SubjectBinding<'a>,
-        limits: AnalyzeLimits,
+        inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
         form: &TemporalItem,
-        invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Self {
+        let super::PackageItemInputs {
+            input: package,
+            package_bytes,
+            supply,
+            binding,
+            limits,
+            invocation,
+        } = inputs;
         Self {
             input: package.input(),
             owner: package,

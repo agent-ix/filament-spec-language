@@ -2340,18 +2340,20 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         }
         let mut form = temporal_settings(&temporal);
         let clause_subject = PackageClauseSubject::new_with_invocation(
-            input,
-            self.package_bytes,
-            self.supply,
-            self.binding.clone(),
-            self.limits,
+            PackageItemInputs {
+                input,
+                package_bytes: self.package_bytes,
+                supply: self.supply,
+                binding: self.binding.clone(),
+                limits: self.limits,
+                invocation: self.invocation.cloned(),
+            },
             claim,
             ClauseLimits {
                 limits: form.limits.limits,
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
-            self.invocation.cloned(),
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
@@ -4311,14 +4313,16 @@ impl<'a> WorkInputs<'_, 'a> {
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
                 PackageDeadlockSubject::new_with_invocation(
-                    self.input,
-                    self.package_bytes,
-                    self.supply,
-                    self.binding.clone(),
-                    self.limits,
+                    PackageItemInputs {
+                        input: self.input,
+                        package_bytes: self.package_bytes,
+                        supply: self.supply,
+                        binding: self.binding.clone(),
+                        limits: self.limits,
+                        invocation: self.invocation.cloned(),
+                    },
                     &item.claim,
                     form,
-                    self.invocation.cloned(),
                 )
                 .item(item.request_index)
             }
@@ -4382,6 +4386,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         supply: self.supply,
                         binding: self.binding.clone(),
                         limits: self.limits,
+                        invocation: self.invocation.cloned(),
                     },
                     &item.claim,
                     &form,

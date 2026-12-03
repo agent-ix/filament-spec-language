@@ -545,7 +545,7 @@ pub(crate) fn check<R: PlanRules>(
                             Control::Stop
                         }
                         ClauseOutcome::FamilyIncomplete(_) => {
-                            denied = super::family_incomplete_stop(&outcome);
+                            denied = super::family_incomplete_stop(outcome);
                             Control::Stop
                         }
                         ClauseOutcome::KernelRefused(_)

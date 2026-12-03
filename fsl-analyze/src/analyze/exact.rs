@@ -4416,16 +4416,17 @@ fn run(
                 cancel,
                 Some(&work),
             )?,
-            None => proof_document::probability_proof_document_with_infinite_values(
-                &system,
-                claim,
-                &item,
-                &certificate,
-                &positive_infinity_values,
-                document_limits,
-                cancel,
-                Some(&work),
-            )?,
+            None => {
+                let mut cx = proof_document::Cx::new(document_limits, cancel, Some(&work));
+                proof_document::probability_proof_document_with_infinite_values(
+                    &system,
+                    claim,
+                    &item,
+                    &certificate,
+                    &positive_infinity_values,
+                    &mut cx,
+                )?
+            }
         };
         let document = document.with_positive_infinity_values(positive_infinity_values.clone());
         certificate.values = document.document().values.clone();
