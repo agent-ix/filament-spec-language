@@ -86,6 +86,7 @@ pub(super) fn note_choices(
     Ok(())
 }
 
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn same_data_effect(
     left: &GuardedStep,
     right: &GuardedStep,
@@ -98,6 +99,7 @@ fn same_data_effect(
     )
 }
 
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn carried_slot(step: &GuardedStep, slot: usize) -> usize {
     step.carries()
         .iter()
@@ -235,6 +237,7 @@ pub(super) fn qualify_post_effects(
 /// Equality cells are feasibility alternatives, never probability mass.
 /// Actual cells preserve saturated source origins; a legacy forgotten Above
 /// value remains an unavailable boundary rather than an equality witness.
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 pub(super) fn qualify_post_effects_in_cell(
     cell: law_cell::LawCell,
     frame: &Frame,
@@ -274,6 +277,7 @@ pub(super) fn qualify_post_effects_in_cell(
 
 /// The same native data/reset/carry effect comparison with an original law
 /// relation instead of a sampled firing time.
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn same_effect_in_cell(
     cell: law_cell::LawCell,
     frame: &Frame,

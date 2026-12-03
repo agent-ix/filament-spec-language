@@ -183,6 +183,7 @@ impl Zone<Integer> {
 
     /// The same admitted universe, with only source origins `1..source_end`
     /// permitted to be signed. Proposals and the winner remain nonnegative.
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     pub(crate) fn universe_with_signed_origins_with_budget(
         dim: usize,
         source_end: usize,
@@ -197,6 +198,7 @@ impl Zone<Integer> {
         Self::universe_domains_with_budget(dim, source_end, budget, cancel)
     }
 
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn universe_domains_with_budget(
         dim: usize,
         source_end: usize,

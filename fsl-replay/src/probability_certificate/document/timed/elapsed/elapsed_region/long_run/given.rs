@@ -885,6 +885,13 @@ pub(super) fn remaining_choices(
     remaining_from_qualified(choices, original, remaining, workload, budget)
 }
 
+#[implements(
+    "FR-196-AC-28",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 fn remaining_from_qualified(
     mut choices: Vec<PhysicalChoice>,
     original: &[Schedule],
@@ -905,6 +912,7 @@ fn remaining_from_qualified(
     Ok((choices, disabled))
 }
 
+#[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
 fn validate_remaining(original: &[Schedule], remaining: &[Schedule]) -> Result<(), Error> {
     if original.windows(2).any(|pair| pair[0] >= pair[1])
         || remaining.windows(2).any(|pair| pair[0] >= pair[1])
@@ -996,6 +1004,14 @@ pub(super) fn ordered_trees_at_point(
 
 /// Complete an already policy-restricted original law at the actual Ready
 /// fiber, leaving winner and proposals existential throughout the same stack.
+#[implements(
+    "FR-196-AC-31",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 pub(super) fn ordered_trees_at_ready(
     cell: LawCell,
     ready: &Frame,
@@ -1076,7 +1092,13 @@ fn fork_point(
     ))
 }
 
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[implements(
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FR-204-AC-20",
+    "FSpec-FR-725-AC-20"
+)]
 fn ordered_trees_with(
     cell: LawCell,
     frame: &Frame,
@@ -1301,6 +1323,7 @@ fn ordered_trees_with(
     Ok(complete)
 }
 
+#[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
 fn fork_choices(
     choices: &[PhysicalChoice],
     timed: &TimedSystem<'_, '_>,
@@ -1315,6 +1338,7 @@ fn fork_choices(
 
 /// Disjoint truth cases for one native conjunction, preserving a false
 /// prefix without constraining unread atoms after its first false atom.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn split_conjunction(
     cell: LawCell,
     ages: &[law_cell::Age],
@@ -1344,6 +1368,7 @@ fn split_conjunction(
 
 /// The native post condition is its guard disjunction followed by the
 /// invariants on its simultaneous carry/reset image.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn split_post(
     cell: LawCell,
     before: &[law_cell::Age],
@@ -1389,6 +1414,7 @@ fn split_post(
 
 /// Partition before deciding enabledness, so no conditional positive draw
 /// or PM2 identity disappears through an existential post selection.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn symbolic_choices(
     cell: LawCell,
     frame: &Frame,
@@ -1450,6 +1476,13 @@ fn symbolic_choices(
 
 /// Expand one pending node of the original causal stack. This mode reads
 /// native data and symbolic clock images, never the Frame geometry as time.
+#[implements(
+    "FR-196-AC-28",
+    "FR-204-AC-20",
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-18",
+    "FSpec-FR-725-AC-20"
+)]
 fn symbolic_node(
     cell: LawCell,
     frame: &Frame,
@@ -1587,6 +1620,7 @@ fn symbolic_node(
     Ok(result)
 }
 
+#[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
 fn queue_symbolic_post(
     frame: &Frame,
     post: Option<&fsl_eval::simulation::model::GuardedStep>,

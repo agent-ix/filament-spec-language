@@ -203,6 +203,7 @@ impl Budget<'_> {
             .map_err(|error| admission.refusal(error))
     }
 
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn universe_with_source_origins(
         &mut self,
         dim: usize,
@@ -580,6 +581,12 @@ impl LawCell {
 
     /// Preserve every native source identity for actual-fiber checks. The
     /// caller still authenticates Ready and intersects its exact source tuple.
+    #[implements(
+        "FR-204-AC-45",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
     pub(super) fn new_for_actual_ready(
         region: &CheckerRegion,
         live_slots: &[usize],
@@ -591,6 +598,12 @@ impl LawCell {
         Self::new_with_origins(region, live_slots, caps, slot_count, racers, true, budget)
     }
 
+    #[implements(
+        "FR-204-AC-45",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
     fn new_with_origins(
         region: &CheckerRegion,
         live_slots: &[usize],
@@ -1017,6 +1030,7 @@ impl LawCell {
         Ok(!self.relation.is_empty())
     }
 
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn timestamp(&self, racer: Option<usize>) -> Result<usize, Error> {
         match racer {
             Some(racer) => self.proposals.get(racer).copied().ok_or_else(unavailable),
@@ -1024,6 +1038,7 @@ impl LawCell {
         }
     }
 
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn constraint_at(
         &mut self,
         timestamp: usize,
@@ -1115,6 +1130,12 @@ impl LawCell {
 
     /// Partition equality of native clock images at the same event. Forgotten
     /// saturated values need source provenance; their equality is not inferred.
+    #[implements(
+        "FR-204-AC-20",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20"
+    )]
     pub(super) fn split_age_equality(
         &self,
         left: &Age,

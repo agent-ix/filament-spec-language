@@ -303,6 +303,7 @@ fn complete_cells(
 
 /// The same original windows, retaining signed saturated source origins for
 /// the exact authenticated Ready fiber instead of forgetting their identity.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 pub(super) fn complete_cells_at_ready(
     ready: &Frame,
     actual: &TimedState,
@@ -315,6 +316,7 @@ pub(super) fn complete_cells_at_ready(
     complete_cells_with(ready, given, eligible, true, source, budget)
 }
 
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
 fn complete_cells_with(
     ready: &Frame,
     given: &[(Schedule, u64)],
