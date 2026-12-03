@@ -235,6 +235,7 @@ impl WindowQuery {
         self.horizon.saturating_add(1)
     }
 
+    #[implements("FR-204-AC-56")]
     fn threshold(&self) -> Option<&Rational> {
         match &self.kind {
             WindowKind::Steps(_, c) | WindowKind::Accumulate(_, c) => Some(c),
@@ -254,6 +255,7 @@ impl WindowQuery {
 
     /// Position 0, at window clock 0.
     #[implements("FR-196-AC-32", "FR-921-AC-38")]
+    #[implements("FR-204-AC-56")]
     pub(super) fn initial(&self, seen: Observed) -> Window {
         let monitor = match &self.kind {
             WindowKind::Steps(..) | WindowKind::Accumulate(..) => {
@@ -350,6 +352,7 @@ impl WindowQuery {
 
     /// A discrete step of reward `reward` to a post-state read as `seen`.
     #[implements("FR-196-AC-32", "FR-921-AC-38")]
+    #[implements("FR-204-AC-56")]
     pub(super) fn fire(&self, window: &Window, reward: &Rational, seen: Observed) -> Window {
         let mut next = window.clone();
         if !next.open() {
@@ -440,6 +443,7 @@ impl WindowQuery {
     }
 
     /// The payoff of a decided state; `None` while the measure is open.
+    #[implements("FR-204-AC-56")]
     pub(super) fn payoff(&self, window: &Window) -> Option<Payoff> {
         match (&self.kind, &window.monitor) {
             (
@@ -671,6 +675,7 @@ pub(super) struct WindowClaim<'a> {
 /// The time-window measure of `claim` on the digital grid `scale`, `None`
 /// when the claim is no such measure (FR-204 "Time-window measures").
 #[implements("FR-921-AC-38")]
+#[implements("FR-204-AC-56")]
 pub(super) fn claim_measure(
     claim: &CheckedProbabilisticClaim,
 ) -> Option<(&Rational, WindowKind, MeasureReads<'_>, Bound, bool)> {
@@ -1156,6 +1161,7 @@ impl Keyed {
     }
 
     /// FR-920's accumulator member, in FR-196's encoding.
+    #[implements("FR-920-AC-13")]
     pub(super) fn accumulator_json(&self) -> Result<JsonValue, ProbabilityDocumentError> {
         let (activated, count) = match &self.window.monitor {
             Monitor::Waiting | Monitor::Unactivated => (false, Some(int(0))),
