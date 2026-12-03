@@ -4046,6 +4046,7 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         }
     }
 
+    #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
     fn footprint(
         &self,
         transition: &Self::TransitionId,
