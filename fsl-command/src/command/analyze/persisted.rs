@@ -446,7 +446,7 @@ impl<'a> AnalyzeReadContext<'a> {
         }
         let graph = self
             .inputs
-            .wire_graph()
+            .wire_graph(&self.selection)
             .map_err(AnalyzeReadError::Identity)?;
         let providers: Vec<_> = self.selection.providers().collect();
         let mut records = Vec::new();
