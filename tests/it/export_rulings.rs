@@ -134,18 +134,21 @@ fn hybrid_closure(checked: &Value) -> Vec<&Value> {
         .enumerate()
         .map(|(position, node)| (canonical_node(&node["node_id"]), position))
         .collect();
-    let root = nodes
+    let roots = nodes
         .iter()
-        .position(|node| {
+        .enumerate()
+        .filter(|(_, node)| {
             node["node_tag"] == "temporal" && node["semantic_form"] == "temporal_clause"
         })
-        .expect("the one hybrid claim");
+        .map(|(position, _)| position);
     let mut closure = Closure {
         nodes,
         index,
         seen: BTreeSet::new(),
     };
-    assert_eq!(fold(&mut closure, root), Ok(()));
+    for root in roots {
+        assert_eq!(fold(&mut closure, root), Ok(()));
+    }
     closure
         .seen
         .into_iter()
@@ -156,7 +159,30 @@ fn hybrid_closure(checked: &Value) -> Vec<&Value> {
 fn assert_hybrid_closure_is_accounted(value: &Value, checked: &Value) {
     let module = text(value);
     let entries = value["export"]["name_map"].as_array().unwrap();
-    let causes = value["export"]["records"][0]["causes"].as_array().unwrap();
+    let causes = value["export"]["records"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|record| record["causes"].as_array().unwrap())
+        .collect::<Vec<_>>();
+    for pair in entries.windows(2) {
+        let key = |entry: &Value| {
+            (
+                entry["name"].as_str().unwrap().to_owned(),
+                entry["binding"].as_str().map(str::to_owned),
+            )
+        };
+        assert!(
+            key(&pair[0]) <= key(&pair[1]),
+            "unsorted name map: {pair:?}"
+        );
+    }
+    for (position, entry) in entries.iter().enumerate() {
+        assert!(
+            !entries[..position].contains(entry),
+            "duplicate entry: {entry}"
+        );
+    }
     for node in hybrid_closure(checked) {
         let id = canonical_node(&node["node_id"]);
         let mapped = entries
@@ -1011,7 +1037,7 @@ fn an_unrepresented_claim_still_exports_its_model() {
     let with_unrelated = format!(
         "{BRAKING}hybrid Other using p {{ mode Hidden invariant {{ x >= 0 }} flow {{ x' = 0; }} }}\n"
     );
-    let (exit, value) = export(&with_unrelated, false, member);
+    let (exit, value) = export(&with_unrelated, false, member.clone());
     assert_eq!(exit, 0, "{value}");
     let module = text(&value);
     assert!(
@@ -1019,6 +1045,54 @@ fn an_unrepresented_claim_still_exports_its_model() {
         "{module}"
     );
     assert!(!module.contains("Hidden"), "{module}");
+
+    let two_claims = format!(
+        "{BRAKING}temporal AlsoSlow using p over (h: Braking) clock \"model-time\" \
+         on origin {{ always holds(h.v < 25) }}\n"
+    );
+    member["obligations"] = json!(["SlowEnough", "AlsoSlow"]);
+    let (_directory, result, checked) = export_checked(&two_claims, member);
+    let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+    assert_eq!(result.exit_code, 0, "{value}");
+    assert_hybrid_closure_is_accounted(&value, &checked);
+    let entries = value["export"]["name_map"].as_array().unwrap();
+    let binders = entries
+        .iter()
+        .filter(|entry| entry["name"] == "o_h")
+        .collect::<Vec<_>>();
+    assert_eq!(binders.len(), 2, "{value}");
+    assert_ne!(binders[0]["binding"], binders[1]["binding"], "{value}");
+    let nodes = checked["semantic_graph"]["nodes"].as_array().unwrap();
+    for clause in nodes
+        .iter()
+        .filter(|node| node["node_tag"] == "temporal" && node["semantic_form"] == "temporal_clause")
+    {
+        let entry = binders
+            .iter()
+            .find(|entry| entry["binding"] == canonical_node(&clause["node_id"]))
+            .expect("each introducing clause has its own binding entry");
+        let clause: fsl_package::CheckedTerm =
+            serde_json::from_value(clause["body"].clone()).unwrap();
+        let fsl_package::CheckedTerm::Application { arguments, .. } = clause else {
+            panic!("the temporal clause is an application")
+        };
+        let fsl_package::CheckedTerm::Reference { target: over } = &arguments[0] else {
+            panic!("the temporal clause references its over binder")
+        };
+        assert_eq!(
+            entry["node"],
+            canonical_node(&serde_json::to_value(over).unwrap())
+        );
+    }
+    let module = text(&value);
+    for name in ["SlowEnough", "AlsoSlow"] {
+        let definition = module
+            .lines()
+            .find(|line| line.starts_with(&format!("c_{name}(o_h) == F_hybrid_")))
+            .expect("each claim declares the canonical formal");
+        assert!(definition.ends_with("(o_h, 0, Real)"), "{definition}");
+    }
+    assert!(!module.contains("p_SlowEnough"), "{module}");
 }
 
 #[test]

@@ -77,7 +77,7 @@ pub(super) fn lower(
         format!("VARIABLES {}", all_variables.join(", ")),
     )?;
     for (&parameter, variable) in &variables {
-        output.map_existing(parameter, variable)?;
+        output.map_existing(parameter, variable, None)?;
     }
     for &position in closure {
         let builtin = match graph.package.node_kind(&graph.node(position).node_id) {
@@ -87,7 +87,7 @@ pub(super) fn lower(
             _ => None,
         };
         if let Some(builtin) = builtin {
-            output.map_existing(position, builtin)?;
+            output.map_existing(position, builtin, None)?;
         }
     }
     let symbolic_variables = fields
@@ -311,13 +311,7 @@ pub(super) fn lower(
             .map(|clause| clause.name.as_str())
             .ok_or_else(|| internal("a hybrid claim has no authored name"))?;
         let over = reference(graph, over)?;
-        let parameter = mangle(
-            "p_",
-            &format!(
-                "{clause}::{}",
-                text(required(&graph.node(over).body, "name")?)?
-            ),
-        );
+        let parameter = mangle("o_", text(required(&graph.node(over).body, "name")?)?);
         let symbol = mangle("c_", clause);
         let root = reference(graph, formula)?;
         let formula = symbols
@@ -328,7 +322,8 @@ pub(super) fn lower(
             &symbol,
             format!("{symbol}({parameter}) == {formula}({parameter}, 0, {domain})"),
         )?;
-        output.map_existing(over, &parameter)?;
+        let (binding, _) = graph.locate(position)?;
+        output.map_existing(over, &parameter, Some(&binding))?;
     }
     let flows = graph.flows(closure)?;
     for &position in closure {
@@ -348,6 +343,16 @@ pub(super) fn lower(
         "---- MODULE {module} ----\nEXTENDS Reals\n\n{}\n\n====\n",
         output.text.join("\n\n")
     );
+    // Scalar target names can cover several native nodes. Preserve those
+    // source identities while ordering binding sites canonically.
+    output.names.sort_by(|left, right| {
+        left["name"]
+            .as_str()
+            .cmp(&right["name"].as_str())
+            .then_with(|| left["binding"].as_str().cmp(&right["binding"].as_str()))
+            .then_with(|| left["node"].as_str().cmp(&right["node"].as_str()))
+    });
+    output.names.dedup();
     Ok(Skeleton::Assembled(text, output.names, definitions))
 }
 
@@ -448,18 +453,21 @@ impl Definitions<'_, '_> {
     fn push(&mut self, position: usize, name: &str, body: String) -> Result<()> {
         let comment = lower::comment(self.graph, position, Target::Tla)
             .map_err(|_| internal("a hybrid definition has no source comment"))?;
-        self.map_existing(position, name)?;
+        self.map_existing(position, name, None)?;
         self.text.push(format!("{comment}\n{body}"));
         Ok(())
     }
 
     #[implements("FSpec-FR-811-AC-7")]
-    fn map_existing(&mut self, position: usize, name: &str) -> Result<()> {
+    fn map_existing(&mut self, position: usize, name: &str, binding: Option<&str>) -> Result<()> {
         let (node, _) = self.graph.locate(position)?;
         let region =
             lower::source_region(self.graph, position).map(|(_, start, end)| json!([start, end]));
-        self.names
-            .push(json!({"name": name, "node": node, "region": region}));
+        let mut entry = json!({"name": name, "node": node, "region": region});
+        if let Some(binding) = binding {
+            entry["binding"] = json!(binding);
+        }
+        self.names.push(entry);
         Ok(())
     }
 }
