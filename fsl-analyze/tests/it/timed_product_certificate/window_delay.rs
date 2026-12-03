@@ -18,7 +18,19 @@ fn source_at(
     timed_world::world(
         &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
         PROFILES,
-        &format!(
+        &source_body(send, reply, horizon, predicate, bound, activation),
+    )
+}
+
+fn source_body(
+    send: &str,
+    reply: &str,
+    horizon: &str,
+    predicate: &str,
+    bound: &str,
+    activation: &str,
+) -> String {
+    format!(
             "{}\
              pre Send using v on M::Call::send {{ self.phase = 0 }}\n\
              post Sent using v on M::Call::send {{ self.phase = 1 }}\n\
@@ -30,8 +42,45 @@ fn source_at(
              probabilistic Claim using ev on M over (c: M::Call) under All {activation} \
              {{ mean of (fraction holds({predicate}) over [0 ms, {horizon}] weighted by delay) <= {bound} }}\n",
             timed_world::DENSE,
-        ),
     )
+}
+
+#[trace("FR-254-AC-13", "FR-254-AC-15", "FSpec-FR-420-AC-22")]
+#[test]
+fn delay_window_clock_guard_keeps_its_existing_source_check_refusal() {
+    let body = source_body(
+        "2 ms",
+        "10 ms",
+        "5 ms",
+        "c.phase = 1",
+        "1",
+        "on each (q: M::Call) when (q.x >= 2 ms)",
+    );
+    let refusals = timed_world::try_refusals(
+        &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
+        PROFILES,
+        &body,
+    )
+    .expect_err("the existing clock-reading guard boundary emits no package");
+    let [refusal] = refusals.as_slice() else {
+        panic!("one clock guard refusal: {refusals:?}");
+    };
+    assert_eq!(
+        (refusal.cause.code(), refusal.cause.cause()),
+        (
+            fsl_foundation::diagnostic::Code::UnsupportedConstruct,
+            Some("not-yet-implemented")
+        )
+    );
+    let fsl_semantics::check::CheckCause::TimedNotChecked {
+        construct: fsl_semantics::check::TimedConstruct::ClockReadingPredicate,
+        span,
+    } = refusal.cause.as_ref()
+    else {
+        panic!("original clock guard cause: {refusal:?}");
+    };
+    let text = timed_world::unit_text(timed_world::PACKAGE, PROFILES, &body);
+    assert_eq!(&text[span.start..span.end], "q.x");
 }
 
 #[trace("FR-204-AC-57", "FR-204-AC-59", "FR-921-AC-38", "FR-875-AC-11")]
