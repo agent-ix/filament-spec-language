@@ -581,6 +581,7 @@ fn native_outcomes_do_not_admit_reading_or_loop_proof_judgments() {
             "fsl_eval::hyper::closed::ClosedVerdict",
             "fsl_eval::hyper::finite::FiniteFalseTuple",
             "fsl_eval::temporal::outcome::TemporalOutcome",
+            "fsl_eval::temporal::outcome::TemporalRefusal",
             "fsl_eval::simulation::reduction::ConstraintValue",
             "fsl_eval::simulation::protocol::ProtocolLoopProofFailure",
         ],
@@ -594,7 +595,8 @@ pub mod finite { pub struct FiniteFalseTuple; pub fn replays_finite_refutation()
 }
 pub mod temporal { pub mod outcome {
 pub enum TemporalOutcome { Holds } impl TemporalOutcome { pub fn category() {} }
-} }
+pub enum TemporalRefusal { EmptyTrace } impl TemporalRefusal { pub fn catalog_code() {} }
+} pub mod observed { pub fn evaluate_observed() {} } }
 pub mod simulation {
 pub mod reduction { pub enum ConstraintValue { Holds } pub struct Permutation; impl Permutation { pub fn compose() {} } }
 pub mod protocol { pub enum ProtocolLoopProofFailure { Undefined } pub struct ProtocolSystem; impl ProtocolSystem { pub fn new_with_loop_proof() {} } }
@@ -602,11 +604,14 @@ pub mod protocol { pub enum ProtocolLoopProofFailure { Undefined } pub struct Pr
     );
     fixture.checker(
         "use fsl_eval::hyper::{closed::ClosedVerdict, finite::FiniteFalseTuple};
-use fsl_eval::temporal::outcome::TemporalOutcome;
+use fsl_eval::temporal::outcome::{TemporalOutcome, TemporalRefusal};
 use fsl_eval::simulation::{reduction::ConstraintValue, protocol::ProtocolLoopProofFailure};
 pub fn probe() {
     fsl_eval::hyper::closed::judge_closed_tuple();
     fsl_eval::hyper::finite::replays_finite_refutation();
+    let _ = TemporalRefusal::EmptyTrace;
+    TemporalRefusal::catalog_code();
+    fsl_eval::temporal::observed::evaluate_observed();
     TemporalOutcome::category();
     fsl_eval::simulation::reduction::Permutation::compose();
     fsl_eval::simulation::protocol::ProtocolSystem::new_with_loop_proof();
@@ -617,18 +622,23 @@ pub fn probe() {
         ..BARE
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
-    assert_eq!(outcome.findings.len(), 7, "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 9, "{}", outcome.report());
     for item in [
         "fsl_eval::hyper::closed::judge_closed_tuple",
         "fsl_eval::hyper::finite::replays_finite_refutation",
         "fsl_eval::temporal::outcome::TemporalOutcome::category",
+        "fsl_eval::temporal::outcome::TemporalRefusal::catalog_code",
+        "fsl_eval::temporal::observed::evaluate_observed",
         "fsl_eval::simulation::reduction::Permutation outside",
         "fsl_eval::simulation::reduction::Permutation::compose",
         "fsl_eval::simulation::protocol::ProtocolSystem outside",
         "fsl_eval::simulation::protocol::ProtocolSystem::new_with_loop_proof",
     ] {
         assert!(
-            outcome.findings.iter().any(|finding| finding.contains(item)),
+            outcome
+                .findings
+                .iter()
+                .any(|finding| finding.contains(item)),
             "{}",
             outcome.report()
         );

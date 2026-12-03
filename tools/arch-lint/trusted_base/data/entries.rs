@@ -29,8 +29,8 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_eval::automaton::translate::PropertyAutomaton",
         4,
     ),
-    shared("S-4", "fsl_eval::fairness::constraint::Constraint::new", 7),
-    shared("S-4", "fsl_eval::fairness::constraint::Strength::from", 3),
+    shared("S-4", "fsl_eval::fairness::constraint::Constraint::new", 5),
+    shared("S-4", "fsl_eval::fairness::constraint::Strength::from", 2),
     shared("S-4", "fsl_eval::fairness::graph::Graph", 7),
     shared("S-4", "fsl_eval::fairness::graph::Graph::new", 3),
     shared("S-4", "fsl_eval::fairness::graph::Identity::new", 9),
@@ -94,7 +94,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     shared("S-6", "fsl_eval::temporal::letters::CaptureReading", 10),
     shared("S-6", "fsl_eval::temporal::letters::LetterStop", 21),
     shared("S-6", "fsl_eval::temporal::letters::TemporalLetters", 2),
-    shared("S-6", "fsl_eval::temporal::outcome::TemporalRefusal", 8),
     shared("S-6", "fsl_eval::temporal::position::TemporalPosition", 15),
     shared(
         "S-6",
