@@ -72,6 +72,7 @@
 //! the clause reads. A clause with no instance is `Undecided(NoInstance)`
 //! before any state is explored (FR-125).
 
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use ix_trace_rs::implements;
 
 #[cfg(test)]
@@ -299,7 +300,9 @@ fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, A
     } else {
         ModelSystem::new(simulation)
     }?;
-    Ok(system.with_proof_bounds(&request.subject.proof_bounds))
+    Ok(system
+        .with_identity_limits(request.limits.identity)
+        .with_proof_bounds(&request.subject.proof_bounds))
 }
 /// Why [`check_model`] explored nothing (FR-126).
 #[derive(Debug, thiserror::Error)]
@@ -395,6 +398,9 @@ pub enum ModelCheckRefusal {
     /// byte budget.
     #[error(transparent)]
     Key(#[from] KeyRefusal),
+    /// A model key operation stopped with its original typed cause.
+    #[error(transparent)]
+    KeyConstruction(ModelKeyError),
     /// The item has no canonical translation.
     #[error(transparent)]
     Item(ItemRefusal),
@@ -826,6 +832,7 @@ impl From<ProtocolFairnessError> for ModelCheckRefusal {
 /// instead, is returned as the `Err`.
 pub(super) fn atom_refusal(stop: AtomStop) -> Result<ModelCheckRefusal, Incomplete> {
     match stop {
+        AtomStop::Encoding(error) => Ok(ModelCheckRefusal::Encoding(error)),
         AtomStop::Incomplete(incomplete) => Err(incomplete),
         AtomStop::FamilyIncomplete(cause) => {
             Ok(ModelCheckRefusal::FamilyIncomplete(Box::new(cause)))
@@ -1622,7 +1629,8 @@ pub(crate) fn check_protocol_retaining(
     let max_candidates = simulation.expansion.max_candidates;
     let no_initial = simulation.initial.is_empty();
     let model = ModelSystem::new(simulation)
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?
+        .with_identity_limits(request.limits.identity);
     let definition = subject
         .model
         .simulation
@@ -2621,7 +2629,7 @@ trait Chooser<State, Transition> {
 type IndexedExpansion<Transition, State> = (
     usize,
     State,
-    Result<(Expansion<Transition, State, ModelFinding>, Cut), ExpansionStop>,
+    Result<(Expansion<Transition, State, ModelFinding>, Cut), ModelKeyExpansionError>,
 );
 
 /// Map one bounded BFS batch on scoped threads, returning outcomes in input
@@ -3092,7 +3100,8 @@ trait Reducer<State> {
         &self,
         state: &State,
         group: &SymmetryGroup,
-    ) -> Result<(State, Permutation), ExpansionStop>;
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<(State, Permutation), ModelKeyExpansionError>;
 
     fn constraint_value(&self, state: &State, name: &str)
         -> Result<ConstraintValue, ExpansionStop>;
@@ -3103,8 +3112,9 @@ impl Reducer<ModelSimState> for ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         group: &SymmetryGroup,
-    ) -> Result<(ModelSimState, Permutation), ExpansionStop> {
-        ModelSystem::canonicalise(self, state, group)
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
+        ModelSystem::canonicalise_with_identity(self, state, group, identity)
     }
 
     fn constraint_value(
@@ -3123,7 +3133,8 @@ impl<M: MemoryModel> Reducer<ProtocolState<M>> for ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
         _group: &SymmetryGroup,
-    ) -> Result<(ProtocolState<M>, Permutation), ExpansionStop> {
+        _identity: filament_semantic_value::identity_limits::IdentityLimits,
+    ) -> Result<(ProtocolState<M>, Permutation), ModelKeyExpansionError> {
         Ok((state.clone(), Permutation::identity()))
     }
 
@@ -3281,12 +3292,16 @@ where
                     self.workers,
                 )
                 .into_iter()
-                .map(|result| result.map(|expansion| (expansion, Cut::default())))
+                .map(|result| {
+                    result
+                        .map(|expansion| (expansion, Cut::default()))
+                        .map_err(Into::into)
+                })
                 .collect(),
             None => parallel_map(
                 states.iter().map(|(_, state)| state.clone()).collect(),
                 self.workers,
-                |state| system.successors_bounded(state),
+                |state| system.successors_bounded_with_identity(state, self.limits.identity),
             ),
         };
         Ok(states
@@ -3294,7 +3309,17 @@ where
             .zip(outcomes)
             .map(|((position, state), result)| {
                 #[cfg(test)]
-                let result = super::scripted::apply(system.atom_state(&state).as_ref(), result);
+                let result = match result {
+                    Ok(value) => {
+                        super::scripted::apply(system.atom_state(&state).as_ref(), Ok(value))
+                            .map_err(Into::into)
+                    }
+                    Err(ModelKeyExpansionError::Expansion(stop)) => {
+                        super::scripted::apply(system.atom_state(&state).as_ref(), Err(stop))
+                            .map_err(Into::into)
+                    }
+                    Err(error) => Err(error),
+                };
                 (position, state, result)
             })
             .collect())
@@ -3339,7 +3364,11 @@ where
         } else {
             let initial = self
                 .system
-                .initial_for_check_with_symmetry(self.limits.limits.max_states, &self.group)
+                .initial_for_check_with_identity(
+                    self.limits.limits.max_states,
+                    &self.group,
+                    self.limits.identity,
+                )
                 .nth(self.nodes[root].initial_index)
                 .ok_or_else(|| fault("a-root-index-names-an-initial-state"))?
                 .map_err(|error| -> Halt {
@@ -3370,8 +3399,8 @@ where
             let target_identity = self.node_identity(child)?;
             let expansion = self
                 .system
-                .successors_bounded(&state)
-                .map_err(|stop| self.expansion_stop(stop))?
+                .successors_bounded_with_identity(&state, self.limits.identity)
+                .map_err(|error| self.key_expansion_stop(error))?
                 .0;
             let mut successors = Vec::with_capacity(expansion.successors.len());
             for (candidate, successor) in expansion.successors {
@@ -3993,8 +4022,11 @@ where
         // Equal keys coalesce into the first initial state that has the key;
         // the budget refuses before the remaining states are constructed.
         let initial = admit_initial(
-            self.system
-                .initial_for_check_with_symmetry(self.limits.limits.max_states, &self.group),
+            self.system.initial_for_check_with_identity(
+                self.limits.limits.max_states,
+                &self.group,
+                self.limits.identity,
+            ),
             self.limits.limits.max_states,
             |_, state| {
                 let (state, permutation) = self.canonical(state)?;
@@ -4385,8 +4417,8 @@ where
         }
         self.reducer
             .ok_or_else(|| fault("a-reduced-run-has-a-reducer"))?
-            .canonicalise(&state, &self.group)
-            .map_err(|stop| self.expansion_stop(stop))
+            .canonicalise(&state, &self.group, self.limits.identity)
+            .map_err(|error| self.key_expansion_stop(error))
     }
 
     /// Whether a terminal state takes the terminal stutter edge: a TP-1 or
@@ -4491,8 +4523,8 @@ where
                     None => {
                         reexpanded = self
                             .system
-                            .successors_bounded(&state)
-                            .map_err(|stop| self.expansion_stop(stop))?
+                            .successors_bounded_with_identity(&state, self.limits.identity)
+                            .map_err(|error| self.key_expansion_stop(error))?
                             .0;
                         reexpanded
                             .successors
@@ -5454,6 +5486,14 @@ where
 
     /// An expansion stop: a named budget settles V-7 naming it, a broken
     /// invariant refuses, any other stop settles V-7 with no limit.
+    fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> Halt {
+        match error {
+            ModelKeyExpansionError::Expansion(stop) => self.expansion_stop(stop),
+            ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => error.into(),
+            ModelKeyExpansionError::Key(other) => ModelCheckRefusal::KeyConstruction(other).into(),
+        }
+    }
+
     fn expansion_stop(&self, stop: ExpansionStop) -> Halt {
         #[cfg(test)]
         WORKER_TEST_MERGE.with(|merge| WORKER_TEST_STOP_MERGE.set(merge.get()));
@@ -5483,8 +5523,8 @@ where
         let target = self.node_identity(child)?;
         let expansion = self
             .system
-            .successors_bounded(&state)
-            .map_err(|stop| self.expansion_stop(stop))?
+            .successors_bounded_with_identity(&state, self.limits.identity)
+            .map_err(|error| self.key_expansion_stop(error))?
             .0;
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, successor) in expansion.successors {
@@ -5538,6 +5578,7 @@ where
                 .limits
                 .max_transitions
                 .saturating_sub(self.edges),
+            self.limits.identity,
         )
         .map_err(|stop| self.lift_stop(stop))?;
         for index in path.iter().skip(1) {
@@ -5584,8 +5625,8 @@ where
         let blocked = if matches!(kind, CounterexampleKind::Deadlock) {
             let steps: Vec<&S::TransitionId> = prefix.iter().map(|step| &step.transition).collect();
             self.system
-                .blocked(&self.state_at(at)?, &steps)
-                .map_err(|stop| self.expansion_stop(stop))?
+                .blocked_with_identity(&self.state_at(at)?, &steps, self.limits.identity)
+                .map_err(|error| self.key_expansion_stop(error))?
         } else {
             Vec::new()
         };
@@ -5672,6 +5713,7 @@ impl Run<'_, ModelSystem<'_>> {
                 &self.group,
                 &root_state,
                 budget,
+                self.limits.identity,
             )?;
             for (transition, target, permutation) in &replayed_edges {
                 lift.edge(transition, target, permutation)?;

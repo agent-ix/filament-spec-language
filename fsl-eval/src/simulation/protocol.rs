@@ -163,6 +163,9 @@ impl Unsupported {
 /// Why building a protocol system or one of its initial states failed (FR-205 "Subject").
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ProtocolRefusal {
+    /// Canonical identity encoding stopped under the operation allowance.
+    #[error(transparent)]
+    Encoding(EncodingRefusal),
     /// A package protocol constraint retains its original selection refusal.
     #[error("package node footprint projection failed at {node}: {failure:?}")]
     PackageNodeFootprint {
@@ -259,6 +262,9 @@ impl ProtocolRefusal {
     /// The refusal's catalog code.
     pub fn code(&self) -> Code {
         match self {
+            Self::Encoding(EncodingRefusal::Limit(_)) => Code::StageLimitExceeded,
+            Self::Encoding(EncodingRefusal::Allocation { .. }) => Code::ResourceExhausted,
+            Self::Encoding(EncodingRefusal::NoEncoding(_)) => Code::InvalidRuntimeInput,
             Self::PackageParameterType { failure, .. }
             | Self::PackageNodeFootprint { failure, .. } => match &**failure {
                 fsl_package::BareSelectionFailure::Slot(_) => Code::RuntimeInvariant,
@@ -283,6 +289,9 @@ impl ProtocolRefusal {
     /// The refusal's catalog cause.
     pub fn cause(&self) -> &'static str {
         match self {
+            Self::Encoding(EncodingRefusal::Limit(_)) => "input-bytes-exceeded",
+            Self::Encoding(EncodingRefusal::Allocation { .. }) => "allocation-failed",
+            Self::Encoding(EncodingRefusal::NoEncoding(_)) => "invalid-value",
             Self::PackageParameterType { failure, .. }
             | Self::PackageNodeFootprint { failure, .. } => match &**failure {
                 fsl_package::BareSelectionFailure::Slot(_) => "established-invariant-broken",
@@ -2419,6 +2428,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         })
     }
 
+    /// Select the immutable canonical identity allowance of this owned operation.
+    #[must_use]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn with_identity_limits(mut self, identity: IdentityLimits) -> Self {
+        self.model = self.model.with_identity_limits(identity);
+        self
+    }
+
+    /// The operation's canonical identity allowance.
+    pub fn identity_limits(&self) -> IdentityLimits {
+        self.model.identity_limits()
+    }
+
     /// The subject's admitted model system.
     pub fn model(&self) -> &ModelSystem<'a> {
         &self.model
@@ -3950,36 +3972,17 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         max_states: usize,
     ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + '_ {
-        let mut admitted = BTreeMap::new();
-        self.model
-            .generated_initial()
-            .flat_map(|model| {
-                let model = Rc::new(model);
-                self.over_values
-                    .iter()
-                    .map(move |over| (Rc::clone(&model), over))
-            })
-            .map(move |(model, over)| {
-                // The model's semantic member and the over input are both
-                // in the resulting root key. A fresh pair cannot coalesce
-                // with any settled root, so refuse it before running start.
-                let mut members = vec![self.model.semantic_enc(&model)];
-                if self.over_values.len() > 1 {
-                    members.push(value_enc(&over, self.model.typing()));
-                }
-                let identity = identity_limits();
-                let key = self
-                    .model
-                    .canonical()
-                    .to_vec(
-                        &Enc::Array(members),
-                        quire_canonical::Limits::new(identity.input_bytes),
-                    )
-                    .map_err(|error| EncodingRefusal::of(&error, identity))?;
-                admit_initial_root(&mut admitted, key, max_states, || {
-                    self.initial_state(&model, &over)
-                })
-            })
+        self.initial_for_check_using_identity(max_states, identity_limits())
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    fn initial_for_check_with_identity<'a>(
+        &'a self,
+        max_states: usize,
+        _symmetry: &'a crate::simulation::SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+        self.initial_for_check_using_identity(max_states, identity)
     }
 
     fn loop_proof_violation<'s>(
@@ -4030,6 +4033,69 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         ProtocolSystem::concrete_cycle_step(self, source, transition, target)
     }
 
+    fn loop_state_key_with_identity(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<crate::simulation::StateKey, EncodingRefusal> {
+        match (&self.message_reads, &self.delivery_reads) {
+            (Some(messages), Some(deliveries)) => {
+                self.cycle_key_with_reads_and_identity(state, messages, deliveries, identity)
+            }
+            _ => self.encoded_state_key(state, identity),
+        }
+    }
+
+    fn concrete_cycle_step_with_identity(
+        &self,
+        source: &Self::State,
+        transition: &Self::TransitionId,
+        target: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<
+        Option<(Self::TransitionId, Self::State)>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        ProtocolSystem::concrete_cycle_step_with_identity(
+            self, source, transition, target, identity,
+        )
+    }
+
+    fn successors_bounded_with_identity(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<
+        Bounded<Self::TransitionId, Self::State>,
+        crate::simulation::model::ModelKeyExpansionError,
+    > {
+        let (mut expansion, cut) = self.expand_bounded_with_identity(state, identity)?;
+        self.canonical_successors_with_identity(&mut expansion, identity)?;
+        Ok((expansion, cut))
+    }
+
+    fn blocked_with_identity(
+        &self,
+        state: &Self::State,
+        prefix: &[&Self::TransitionId],
+        identity: IdentityLimits,
+    ) -> Result<Vec<BlockedThread>, crate::simulation::model::ModelKeyExpansionError> {
+        self.blocked_threads_with_identity(state, prefix, identity)
+    }
+
+    fn reported_with_identity(
+        &self,
+        transition: ProtocolTransition,
+        post: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<ProtocolTransition, crate::simulation::model::ModelKeyExpansionError> {
+        if self.governing.values().any(|model| model.is_weak()) {
+            Ok(transition.with_memory(CarriedComponent::of_with_identity(&post.memory, identity)?))
+        } else {
+            Ok(transition)
+        }
+    }
+
     fn transition_key(&self, transition: &ProtocolTransition) -> Result<Vec<u8>, EncodingRefusal> {
         key::canonical_bytes(transition, identity_limits())
     }
@@ -4064,11 +4130,11 @@ impl<M: MemoryModel> SubjectSystem for ProtocolSystem<'_, M> {
         &self,
         authored: &[filament_semantic_value::fairness::FairnessConstraint],
         transitions: &[ProtocolTransition],
-        identity: &dyn Fn(&ProtocolTransition) -> Option<Identity>,
+        identity: &dyn Fn(&ProtocolTransition) -> Result<Option<Identity>, EncodingRefusal>,
     ) -> Result<Vec<Constraint>, ConstraintError> {
         let members = self.fairness_set(authored)?;
         Ok(protocol_constraints(&members, transitions, |transition| {
-            identity(transition).ok_or(ConstraintError::Unnumbered)
+            identity(transition)?.ok_or(ConstraintError::Unnumbered)
         })?
         .into_iter()
         .map(|(_, constraint)| constraint)
@@ -4130,6 +4196,43 @@ fn admit_initial_root<T: Clone>(
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    fn initial_for_check_using_identity(
+        &self,
+        max_states: usize,
+        identity: IdentityLimits,
+    ) -> impl Iterator<Item = Result<ProtocolState<M>, InitialStateRefusal>> + '_ {
+        let mut admitted = BTreeMap::new();
+        self.model
+            .generated_initial()
+            .flat_map(|model| {
+                let model = Rc::new(model);
+                self.over_values
+                    .iter()
+                    .map(move |over| (Rc::clone(&model), over))
+            })
+            .map(move |(model, over)| {
+                // The model's semantic member and the over input are both
+                // in the resulting root key. A fresh pair cannot coalesce
+                // with any settled root, so refuse it before running start.
+                let mut members = vec![self.model.semantic_enc(&model)];
+                if self.over_values.len() > 1 {
+                    members.push(value_enc(&over, self.model.typing()));
+                }
+                let key = self
+                    .model
+                    .canonical()
+                    .to_vec(
+                        &Enc::Array(members),
+                        quire_canonical::Limits::new(identity.input_bytes),
+                    )
+                    .map_err(|error| EncodingRefusal::of(&error, identity))?;
+                admit_initial_root(&mut admitted, key, max_states, || {
+                    self.initial_state(&model, &over)
+                })
+            })
+    }
+
     /// The RFC 8785 bytes of `state`'s key ([`TransitionSystem::key`]),
     /// written without the event writer: the members through the model's
     /// canonical writer, the memory member through [`MemoryModel::key_bytes`].

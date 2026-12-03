@@ -189,6 +189,30 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         gathered: &mut Gathered<M>,
         step: impl FnOnce(&mut Gathered<M>) -> Result<(), ExpansionStop>,
     ) -> Result<(), ExpansionStop> {
+        self.by_owner_typed(instance, owner, only, gathered, step)
+    }
+
+    pub(super) fn by_owner_with_identity(
+        &self,
+        instance: &Instance,
+        owner: Option<usize>,
+        only: Option<&[StepKind]>,
+        gathered: &mut Gathered<M>,
+        step: impl FnOnce(
+            &mut Gathered<M>,
+        ) -> Result<(), crate::simulation::model::ModelKeyExpansionError>,
+    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
+        self.by_owner_typed(instance, owner, only, gathered, step)
+    }
+
+    pub(super) fn by_owner_typed<E: From<ExpansionStop>>(
+        &self,
+        instance: &Instance,
+        owner: Option<usize>,
+        only: Option<&[StepKind]>,
+        gathered: &mut Gathered<M>,
+        step: impl FnOnce(&mut Gathered<M>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let acting = self.acting(instance, owner)?;
         let from = gathered.successors.len();
         if matches!(&acting, Acting::By { actors, .. } if actors.is_empty()) && only.is_none() {
@@ -457,6 +481,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// An [`ExpansionStop`] when the guard's evaluation stops.
     pub fn instance_limited(&self, state: &ProtocolState<M>) -> Result<bool, ExpansionStop> {
         let mut scratch = Gathered {
+            identity: self.identity_limits(),
             budget: self.model.budget(),
             successors: Vec::new(),
             findings: Vec::new(),

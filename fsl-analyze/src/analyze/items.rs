@@ -1384,13 +1384,26 @@ fn symmetry() -> Refusal {
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
-        ModelCheckRefusal::Encoding(error)
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(error),
+        )
+        | ModelCheckRefusal::Encoding(error)
         | ModelCheckRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error))
         | ModelCheckRefusal::Item(ItemRefusal::Translation(
             fsl_eval::automaton::TranslationRefusal::Key(
                 fsl_eval::automaton::KeyRefusal::Canonical(error),
             ),
         )) => Refusal::Identity(error.clone()),
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Cancelled(source),
+        ) => Refusal::Incomplete(IncompleteCause::Cancelled { source: *source }),
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Denied
+            | fsl_eval::simulation::model::ModelKeyError::SizeOverflow,
+        ) => Refusal::Incomplete(IncompleteCause::ResourceExhausted),
+        ModelCheckRefusal::KeyConstruction(
+            fsl_eval::simulation::model::ModelKeyError::Unsupported(_),
+        ) => Refusal::Failed(INVALID_VALUE),
         ModelCheckRefusal::Admission(failure) => {
             if let AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record) =
                 failure.as_ref()

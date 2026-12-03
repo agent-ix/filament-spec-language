@@ -240,10 +240,17 @@ impl<'a> ClauseSubject<'a> {
                     }
                 }
                 let system = match ModelSystem::new(subject.simulation()) {
-                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
+                    Ok(system) => system
+                        .with_identity_limits(super::reference_output::identity_limits(
+                            &subject.limits,
+                        ))
+                        .with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let Ok(letters) = system.clause_letters(subject.node) else {
+                let Ok(letters) = system.clause_letters_with_identity(
+                    subject.node,
+                    super::reference_output::identity_limits(&subject.limits),
+                ) else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let item = || ModelCheckItem::Clause {
@@ -348,8 +355,14 @@ impl<'a> ClauseSubject<'a> {
         let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
         let system = ModelSystem::new(self.simulation())
             .map_err(ReplayRefusal::Admission)?
+            .with_identity_limits(super::reference_output::identity_limits(&self.limits))
             .with_proof_bounds(&self.proof_bounds);
-        let letters = system.clause_letters(self.node).map_err(|_| broken())?;
+        let letters = system
+            .clause_letters_with_identity(
+                self.node,
+                super::reference_output::identity_limits(&self.limits),
+            )
+            .map_err(|_| broken())?;
         let original = self.replay(payload, &letters);
         match letters.take_use_failure() {
             Some(failure) => Err(ReplayRefusal::ConsumingUse {
@@ -426,9 +439,13 @@ impl<'a> ClauseSubject<'a> {
         };
         let system = ModelSystem::new(self.simulation())
             .map_err(ReplayRefusal::Admission)?
+            .with_identity_limits(super::reference_output::identity_limits(&self.limits))
             .with_proof_bounds(&self.proof_bounds);
         let letters = system
-            .clause_letters(self.node)
+            .clause_letters_with_identity(
+                self.node,
+                super::reference_output::identity_limits(&self.limits),
+            )
             .map_err(|_| fault("clause-letters"))?;
         fsl_replay::replay_checked_source_model_trace(
             self.package,
@@ -1068,12 +1085,18 @@ impl<'a> PackageClauseSubject<'a> {
                     }
                 }
                 let system = match ModelSystem::new(subject.simulation()) {
-                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
+                    Ok(system) => system
+                        .with_identity_limits(super::reference_output::identity_limits(
+                            &subject.limits,
+                        ))
+                        .with_proof_bounds(&subject.proof_bounds),
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
-                let Ok(letters) = system
-                    .package_clause_letters_for_use(&subject.source_clause, &subject.occurrence)
-                else {
+                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                    &subject.source_clause,
+                    &subject.occurrence,
+                    super::reference_output::identity_limits(&subject.limits),
+                ) else {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let item = || ModelCheckItem::Clause {
@@ -1207,9 +1230,14 @@ impl<'a> PackageClauseSubject<'a> {
         let broken = || ReplayRefusal::Fault(InternalFault::new("analyze", "clause-letters"));
         let system = ModelSystem::new(self.simulation())
             .map_err(ReplayRefusal::Admission)?
+            .with_identity_limits(super::reference_output::identity_limits(&self.limits))
             .with_proof_bounds(&self.proof_bounds);
         let letters = system
-            .package_clause_letters_for_use(&self.source_clause, &self.occurrence)
+            .package_clause_letters_for_use_with_identity(
+                &self.source_clause,
+                &self.occurrence,
+                super::reference_output::identity_limits(&self.limits),
+            )
             .map_err(|_| broken())?;
         let original = self.replay(payload, &letters);
         match letters.take_use_failure() {
@@ -1513,7 +1541,7 @@ impl<'a> PackageProtocolWork<'a> {
                     Err(failure) => return EngineReport::Refused(admission(&failure)),
                 };
                 let clause_letters = match self.clause.as_ref() {
-                    Some(clause) => match system.package_clause_letters_for_use(clause, &self.occurrence) {
+                    Some(clause) => match system.package_clause_letters_for_use_with_identity(clause, &self.occurrence, self.form.limits.identity) {
                         Ok(letters) => Some(letters),
                         Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                     },

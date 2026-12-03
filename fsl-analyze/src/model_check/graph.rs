@@ -6,6 +6,7 @@
 //! it is keyed, and each retained edge keeps the permutation its target was
 //! canonicalised by: the annotated quotient (AQ-1).
 
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, VecDeque};
 
 use filament_semantic_value::catalog::CatalogCode;
@@ -482,6 +483,9 @@ type RetainResult<S: RetainedTransitionSystem> = Result<
 /// Why a graph could not be retained.
 #[derive(Debug, thiserror::Error)]
 pub enum RetainError {
+    /// Canonical symmetry stopped with its original key cause.
+    #[error(transparent)]
+    Key(ModelKeyError),
     /// An initial state failed while it settled.
     #[error(transparent)]
     Initial(ProtocolRefusal),
@@ -493,6 +497,8 @@ pub enum RetainError {
 impl RetainError {
     pub(super) fn model_refusal(self, identity: IdentityLimits) -> ModelCheckRefusal {
         match self {
+            Self::Key(ModelKeyError::Encoding(error)) => ModelCheckRefusal::Encoding(error),
+            Self::Key(other) => ModelCheckRefusal::KeyConstruction(other),
             Self::Initial(error) => ModelCheckRefusal::Protocol(error),
             Self::Encoding(error) => {
                 ModelCheckRefusal::Encoding(EncodingRefusal::of(&error, identity))
@@ -612,14 +618,17 @@ fn canonical<S: TransitionSystem>(
     system: &S,
     group: &SymmetryGroup,
     state: S::State,
-) -> Result<(S::State, Permutation), CatalogCode> {
+    identity: IdentityLimits,
+) -> Result<(S::State, Permutation), ModelKeyExpansionError> {
     if group.is_trivial() {
         return Ok((state, Permutation::identity()));
     }
-    match system.canonical(&state, group) {
-        Some(Ok(canonical)) => Ok(canonical),
-        Some(Err(stop)) => Err(stop.cause),
-        None => Err(NOT_OFFERED),
+    match system.canonical_with_identity(&state, group, identity) {
+        Some(result) => result,
+        None => Err(ModelKeyExpansionError::Expansion(ExpansionStop {
+            cause: NOT_OFFERED,
+            limit: None,
+        })),
     }
 }
 
@@ -736,9 +745,11 @@ where
     let mut fingerprint_key_inputs = 0_u64;
     for state in system.initial_iter() {
         let state = state.map_err(|error| RetainError::Initial(error.into()))?;
-        let state = match canonical(system, group, state) {
+        let state = match canonical(system, group, state, identity_limits) {
             Ok((state, _)) => state,
-            Err(cause) => {
+            Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+            Err(ModelKeyExpansionError::Expansion(stop)) => {
+                let cause = stop.cause;
                 let outcome = Outcome::Stopped {
                     stats: graph.stats(0),
                     frontier: Vec::new(),
@@ -871,9 +882,11 @@ where
         };
         let mut successors = Vec::with_capacity(expansion.successors.len());
         for (transition, state) in expansion.successors {
-            let (state, permutation) = match canonical(system, group, state) {
+            let (state, permutation) = match canonical(system, group, state, identity_limits) {
                 Ok(canonical) => canonical,
-                Err(cause) => {
+                Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
+                Err(ModelKeyExpansionError::Expansion(stop)) => {
+                    let cause = stop.cause;
                     break 'run Outcome::Stopped {
                         stats: graph.stats(transitions),
                         frontier: graph.frontier(source, &queue),

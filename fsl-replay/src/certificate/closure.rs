@@ -68,6 +68,7 @@
 //! kernels poll `cancel`. Remaining work: QSL-878 gives that search its own
 //! typed auxiliary-exhaustion limit (FR-338-AC-6).
 
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_exact::{Cancel, Meter, ScalarLimits};
@@ -228,6 +229,9 @@ pub enum ClosureRefusal {
     /// The item has no canonical translation.
     #[error(transparent)]
     Item(#[from] ItemRefusal),
+    /// An owned key operation stopped before certificate acceptance.
+    #[error(transparent)]
+    KeyConstruction(ModelKeyError),
     /// The item has no instance (FR-125), so there is nothing to certify.
     #[error("the item has no instance")]
     NoInstance,
@@ -404,11 +408,12 @@ fn check_model(
         admit_read_identities(simulation, &subject.proof_bounds)
     } else {
         admit(simulation, &subject.proof_bounds)
-    }?;
+    }?
+    .with_identity_limits(limits.identity);
     let clause = own_item_clause(&request.subject.package, &request.item)?;
     let letters = clause
         .as_ref()
-        .map(|clause| clause.letters(&system))
+        .map(|clause| clause.letters(&system, limits.identity))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
@@ -678,7 +683,7 @@ fn check_protocol_system<M: MemoryModel>(
     let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
     let letters = clause
         .as_ref()
-        .map(|clause| clause.letters(model))
+        .map(|clause| clause.letters(model, limits.identity))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
@@ -841,7 +846,7 @@ fn check_system<S: SubjectSystem>(
         keys: BTreeSet::new(),
         limited: BTreeSet::new(),
         instance_limited: BTreeSet::new(),
-        recording: proof.components.map(|_| Recording::new()),
+        recording: proof.components.map(|_| Recording::new(limits.identity)),
     };
     let run = check.run(&mut instances);
     // ADR-025 MB-4: a reached set closed only because the memory bound cut
@@ -1063,6 +1068,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 recorded.identity(self.system, transition)
             })
             .map_err(|error| match error {
+                ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
                 ConstraintError::UnknownOperation { name } => {
                     ClosureRefusal::Fairness(ProtocolFairnessError::UnknownOperation { name })
                 }
@@ -1646,6 +1652,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(cause));
                 }
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ClosureRefusal::Canonical(error).into())
+                }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
                 }
@@ -1677,6 +1686,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                 }
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(cause));
+                }
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ClosureRefusal::Canonical(error).into())
                 }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
@@ -1994,6 +2006,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 ));
             }
             Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(cause)),
+            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => {
                 return Err(fault(refused_invariant(&outcome)).into());
@@ -2308,8 +2321,8 @@ impl<S: SubjectSystem> Check<'_, S> {
         self.poll()?;
         let (expansion, cut) = self
             .system
-            .successors_bounded(state)
-            .map_err(|stop| self.expansion_stop(stop))?;
+            .successors_bounded_with_identity(state, self.limits.identity)
+            .map_err(|error| self.key_expansion_stop(error))?;
         if cut.memory {
             self.limited.insert(at.model_state.clone());
         }
@@ -2383,6 +2396,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
+            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
@@ -2423,9 +2437,20 @@ impl<S: SubjectSystem> Check<'_, S> {
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
+            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
+        }
+    }
+
+    fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> Halt {
+        match error {
+            ModelKeyExpansionError::Expansion(stop) => self.expansion_stop(stop),
+            ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => {
+                ClosureRefusal::Canonical(error).into()
+            }
+            ModelKeyExpansionError::Key(other) => ClosureRefusal::KeyConstruction(other).into(),
         }
     }
 

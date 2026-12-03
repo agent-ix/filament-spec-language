@@ -93,6 +93,7 @@
 //! from its `Enabled` finding, and a run that completes to its horizon
 //! settles `ReductionHorizon`.
 
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -674,7 +675,8 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         state: &Self::State,
         enforce: bool,
         stutter_closure: bool,
-    ) -> Result<Bounded<Tr<Self>, Self::State>, ExpansionStop>;
+        identity: IdentityLimits,
+    ) -> Result<Bounded<Tr<Self>, Self::State>, ModelKeyExpansionError>;
 
     /// Expand a bounded batch concurrently, preserving its input order.
     fn expand_live_batch(
@@ -683,6 +685,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         enforce: bool,
         stutter_closure: bool,
         workers: usize,
+        identity: IdentityLimits,
     ) -> Vec<BoundedExpansion<Tr<Self>, Self::State>>;
 
     /// The heap storage an expansion would retain in the product's exact
@@ -738,7 +741,8 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
     ) -> Result<Second<Tr<Self>>, ModelCheckRefusal>;
 }
 
-type BoundedExpansion<Transition, State> = Result<Bounded<Transition, State>, ExpansionStop>;
+type BoundedExpansion<Transition, State> =
+    Result<Bounded<Transition, State>, ModelKeyExpansionError>;
 type PrefetchedExpansions<State, Transition> =
     RefCell<BTreeMap<RawExpansionKey, BoundedExpansion<Transition, State>>>;
 type ProductIdentity = (StateKey, PropertyKey, u64);
@@ -837,7 +841,8 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         state: &ModelSimState,
         enforce: bool,
         _stutter_closure: bool,
-    ) -> Result<Bounded<ModelTransition, ModelSimState>, ExpansionStop> {
+        _identity: IdentityLimits,
+    ) -> Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError> {
         let expanded = if enforce {
             self.successors_enforced(state)
         } else {
@@ -846,7 +851,7 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         .map(|expansion| (expansion, Cut::default()));
         #[cfg(test)]
         let expanded = super::scripted::apply(state, expanded);
-        expanded
+        expanded.map_err(Into::into)
     }
 
     fn expand_live_batch(
@@ -855,9 +860,10 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         enforce: bool,
         stutter_closure: bool,
         workers: usize,
-    ) -> Vec<Result<Bounded<ModelTransition, ModelSimState>, ExpansionStop>> {
+        identity: IdentityLimits,
+    ) -> Vec<Result<Bounded<ModelTransition, ModelSimState>, ModelKeyExpansionError>> {
         parallel_map(states, workers, |state| {
-            self.expand_live(state, enforce, stutter_closure)
+            self.expand_live(state, enforce, stutter_closure, identity)
         })
     }
 
@@ -1015,8 +1021,9 @@ where
         state: &Self::State,
         _enforce: bool,
         _stutter_closure: bool,
-    ) -> Result<Bounded<ProtocolTransition, Self::State>, ExpansionStop> {
-        self.successors_bounded(state)
+        identity: IdentityLimits,
+    ) -> Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError> {
+        self.successors_bounded_with_identity(state, identity)
     }
 
     fn expand_live_batch(
@@ -1025,9 +1032,10 @@ where
         enforce: bool,
         stutter_closure: bool,
         workers: usize,
-    ) -> Vec<Result<Bounded<ProtocolTransition, Self::State>, ExpansionStop>> {
+        identity: IdentityLimits,
+    ) -> Vec<Result<Bounded<ProtocolTransition, Self::State>, ModelKeyExpansionError>> {
         parallel_map(states, workers, |state| {
-            self.expand_live(state, enforce, stutter_closure)
+            self.expand_live(state, enforce, stutter_closure, identity)
         })
     }
 
@@ -1953,6 +1961,18 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         Err(self.record(halt).cause)
     }
 
+    fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> ExpansionStop {
+        match error {
+            ModelKeyExpansionError::Expansion(stop) => self.record(Halt::Expansion(stop)),
+            ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => {
+                self.record(Halt::Refusal(ModelCheckRefusal::Encoding(error)))
+            }
+            ModelKeyExpansionError::Key(other) => {
+                self.record(Halt::Refusal(ModelCheckRefusal::KeyConstruction(other)))
+            }
+        }
+    }
+
     fn record(&self, halt: Halt) -> ExpansionStop {
         let mut slot = self.halt.borrow_mut();
         if slot.is_none() {
@@ -1998,9 +2018,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     .borrow_mut()
                     .remove(&model_key)
                     .unwrap_or_else(|| self.expand_raw(&state.model))
-                    .inspect_err(|&stop| {
-                        self.record(Halt::Expansion(stop));
-                    })?;
+                    .map_err(|error| self.key_expansion_stop(error))?;
                 self.retain_expansion(model_key, expansion)?
             }
         };
@@ -2029,9 +2047,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
         }
         let expansion = prefetched
             .unwrap_or_else(|| self.expand_raw(state))
-            .inspect_err(|&stop| {
-                self.record(Halt::Expansion(stop));
-            })?;
+            .map_err(|error| self.key_expansion_stop(error))?;
         Ok(self
             .retain_expansion(model_key, expansion)?
             .as_ref()
@@ -2089,13 +2105,16 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     /// Expand a raw model state outside the product cache. The dead-root
     /// second pass has no automaton state to key, but still commits its result
     /// on the coordinator.
-    fn expand_raw(&self, state: &S::State) -> Result<Bounded<Tr<S>, S::State>, ExpansionStop> {
+    fn expand_raw(
+        &self,
+        state: &S::State,
+    ) -> Result<Bounded<Tr<S>, S::State>, ModelKeyExpansionError> {
         #[cfg(feature = "engine-probe")]
         if let Some(probe) = self.probe {
             probe.raw_liveness_expansion(1);
         }
         self.system
-            .expand_live(state, self.enforce, self.stutter_closure)
+            .expand_live(state, self.enforce, self.stutter_closure, self.identity)
     }
 
     #[implements("FR-126-AC-3")]
@@ -2121,6 +2140,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
                     self.enforce,
                     self.stutter_closure,
                     worker_batch,
+                    self.identity,
                 )
             },
         );
@@ -2292,9 +2312,9 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     ) -> Result<(), ExpansionStop> {
         let mut initial = BTreeMap::new();
         let identity = self.identity;
-        'models: for model in self
-            .system
-            .initial_for_check_with_symmetry(max_states, group)
+        'models: for model in
+            self.system
+                .initial_for_check_with_identity(max_states, group, self.identity)
         {
             let model = match model {
                 Ok(model) => model,
@@ -2709,6 +2729,29 @@ impl<S: LiveSubject> TransitionSystem for LassoSystem<'_, S> {
                 })
                 .inspect_err(|&stop| {
                     self.record(Halt::Expansion(stop));
+                }),
+        )
+    }
+    fn canonical_with_identity(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> Option<Result<(Self::State, Permutation), ModelKeyExpansionError>> {
+        Some(
+            self.system
+                .canonical_with_identity(&state.model, group, identity)?
+                .and_then(|(model, permutation)| {
+                    let model_key = self.system.encoded_state_key(&model, identity)?;
+                    Ok((
+                        LState {
+                            model,
+                            model_key,
+                            property: state.property.clone(),
+                            depth: state.depth,
+                        },
+                        permutation,
+                    ))
                 }),
         )
     }
@@ -3882,6 +3925,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     run.product.enforce,
                     run.product.stutter_closure,
                     self.request.workers,
+                    self.request.limits.identity,
                 );
                 prefetched.extend(indices.into_iter().zip(expansions));
             }
@@ -4119,6 +4163,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                     &SymmetryGroup::default(),
                     &root.model,
                     self.concrete_budget(),
+                    self.request.limits.identity,
                 )?,
             };
             for index in chain.iter().skip(1) {
@@ -4213,6 +4258,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             &run.binding.group,
             &state.model,
             self.concrete_budget(),
+            self.request.limits.identity,
         )
     }
 

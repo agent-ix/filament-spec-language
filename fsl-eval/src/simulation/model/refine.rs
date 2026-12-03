@@ -18,6 +18,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_exact::ValueType;
+use filament_semantic_value::identity_limits::IdentityLimits;
 
 use super::domain::Odometer;
 use super::walk::{exhausted, stop};
@@ -142,6 +143,16 @@ impl ModelSystem<'_> {
         max_states: usize,
         symmetry: Option<&'s crate::simulation::SymmetryGroup>,
     ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
+        self.generated_initial_for_check_with_identity(max_states, symmetry, identity_limits())
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    pub(crate) fn generated_initial_for_check_with_identity<'s>(
+        &'s self,
+        max_states: usize,
+        symmetry: Option<&'s crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
+    ) -> Box<dyn Iterator<Item = Result<ModelSimState, InitialStateRefusal>> + 's> {
         if self.initial_domain {
             let mut recipes = super::initial_domain::recipes(self);
             let mut admitted = std::collections::BTreeSet::new();
@@ -155,7 +166,7 @@ impl ModelSystem<'_> {
                     .overrides()
                     .ok_or_else(|| InitialStateRefusal::Expansion(stop(BROKEN)))
                     .and_then(|overrides| {
-                        self.initial_projection_key(&recipe.base, &overrides, symmetry)
+                        self.initial_projection_key(&recipe.base, &overrides, symmetry, identity)
                     });
                 let key = match projected {
                     Ok(key) => key,
@@ -311,7 +322,7 @@ impl ModelSystem<'_> {
                         );
                 }
             }
-            let projected_key = self.initial_projection_key(base, &overrides, symmetry);
+            let projected_key = self.initial_projection_key(base, &overrides, symmetry, identity);
             let key = match projected_key {
                 Ok(key) => key,
                 Err(refusal) => {
@@ -338,21 +349,12 @@ impl ModelSystem<'_> {
             if cfg!(debug_assertions) {
                 let comparison = match symmetry.filter(|group| !group.is_trivial()) {
                     Some(group) => self
-                        .canonicalise(&generated, group)
+                        .canonicalise_with_identity(&generated, group, identity)
                         .ok()
-                        .and_then(|(canonical, _)| {
-                            self.state_key(
-                                &canonical,
-                                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            )
-                            .ok()
-                        })
+                        .and_then(|(canonical, _)| self.state_key(&canonical, identity).ok())
                         .map(|(bytes, _)| bytes),
                     _ => self
-                        .state_key(
-                            &generated,
-                            filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        )
+                        .state_key(&generated, identity)
                         .ok()
                         .map(|(bytes, _)| bytes),
                 };
@@ -380,10 +382,11 @@ impl ModelSystem<'_> {
         base: &ModelSimState,
         overrides: &encode::InitialOverrides,
         symmetry: Option<&crate::simulation::SymmetryGroup>,
+        identity: IdentityLimits,
     ) -> Result<Vec<u8>, InitialStateRefusal> {
-        let limits = identity_limits();
+        let limits = identity;
         let permutation = if let Some(group) = symmetry.filter(|group| !group.is_trivial()) {
-            let limits = quire_canonical::Limits::new(identity_limits().input_bytes);
+            let limits = quire_canonical::Limits::new(identity.input_bytes);
             let mut placeholders = Vec::new();
             for class in &group.classes {
                 let text = match encode::declaration_text(&class.population, limits) {
