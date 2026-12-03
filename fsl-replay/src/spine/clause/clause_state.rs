@@ -1947,6 +1947,14 @@ impl<'a> ClauseState<'a> {
         Arc::clone(&self.report)
     }
 
+    /// The newest exact stamp and completeness boundary of a timed state.
+    /// Non-timed states carry neither and return `None`.
+    #[implements("FR-643-AC-4")]
+    pub fn timed_bounds(&self) -> Option<(Option<ExactRational>, Option<ExactRational>)> {
+        (self.open.kind == ClauseTraceKind::Timed)
+            .then(|| (self.timed_stamps.last().copied(), self.through))
+    }
+
     /// FR-820: the number of admitted positions the state holds by value.
     pub fn retained(&self) -> u64 {
         match self.reading {

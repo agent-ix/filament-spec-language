@@ -1709,6 +1709,10 @@ impl<'a> MonitorSession<'a> {
                 None => {
                     let bytes = saved["state"].as_str().ok_or_else(state_mismatch)?;
                     let state = restore(bytes)?;
+                    if timed && (state.cited() != session.seen
+                        || state.timed_bounds() != Some((session.timed_newest, session.through))) {
+                        return Err(state_mismatch());
+                    }
                     slot.record = record_of(
                         package,
                         session.request.sources,
@@ -1763,6 +1767,18 @@ impl<'a> MonitorSession<'a> {
                 Some("decided") => {
                     let bytes = saved["decided_state"].as_str().ok_or_else(state_mismatch)?;
                     let decided = restore(bytes)?;
+                    let reading = reading_from(&saved["reading"])?;
+                    if timed {
+                        let (last, through) = decided.timed_bounds().ok_or_else(state_mismatch)?;
+                        let horizon = reading.through.or(last).ok_or_else(state_mismatch)?;
+                        if decided.cited() > session.seen
+                            || reading.horizon != MonitorStamp::Exact(horizon)
+                            || reading.through.is_some_and(|value| through != Some(value))
+                            || last.is_some_and(|last| session.timed_newest.is_none_or(|newest| exact_cmp(last, newest).is_gt()))
+                            || through.is_some_and(|through| session.through.is_none_or(|latest| exact_cmp(through, latest).is_gt())) {
+                            return Err(state_mismatch());
+                        }
+                    }
                     deciding_progress = Some(decided.progress_tracker());
                     slot.record = record_of(
                         package,
@@ -1775,7 +1791,7 @@ impl<'a> MonitorSession<'a> {
                     slot.settlement = Some(Settlement {
                         step: step.ok_or_else(state_mismatch)?,
                         trigger: SettleTrigger::Decided,
-                        reading: Some(reading_from(&saved["reading"])?),
+                        reading: Some(reading),
                     });
                 }
                 Some(_) => return Err(state_mismatch()),

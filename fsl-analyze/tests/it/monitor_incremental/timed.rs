@@ -18,7 +18,7 @@ temporal Bound using t over (r: Reading) clock "plant" on origin {
     always[0 ms, 300 ms] (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))
 }
 temporal Fraction using t over (r: Reading) clock "plant" on origin {
-    eventually[0 ms, 1/2 ms] holds(r.ack)
+    eventually[0 ms, 0.5 ms] holds(r.ack)
 }
 "#;
 
@@ -326,6 +326,16 @@ fn timed_checkpoint_rejects_missing_or_inconsistent_metadata() {
         {
             let mut v = original.clone();
             v["timed"]["extra"] = serde_json::json!(1);
+            v
+        },
+        {
+            let mut v = original.clone();
+            v["timed"]["newest"] = serde_json::to_value(stamp(1, 1)).unwrap();
+            v
+        },
+        {
+            let mut v = original.clone();
+            v["timed"]["newest"] = serde_json::json!({"kind": "rational", "numerator": "2", "denominator": "2"});
             v
         },
     ] {
