@@ -155,6 +155,7 @@ pub(super) fn objective(
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 #[implements("FR-201-AC-68")]
+#[implements("FR-201-AC-91", "FSpec-FR-412-AC-45")]
 pub(super) fn enumerate(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

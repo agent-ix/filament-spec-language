@@ -259,6 +259,7 @@ impl Subject<'_, '_> {
         )
     }
 
+    #[implements("FR-201-AC-91", "FSpec-FR-412-AC-45")]
     fn enumerate(
         &self,
         profile: Profile,
