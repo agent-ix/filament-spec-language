@@ -1354,17 +1354,50 @@ pub(crate) fn pending_transition_bytes(
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ModelKeyError> {
     let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
-    let operation = pending_operation(&scope, scheduled.operation())?;
+    let schedule = transition_schedule(&scope, scheduled)?;
+    pending_from_schedule(&scope, &schedule, random, typing)
+}
+
+#[implements("FR-196-AC-25", "FR-204-AC-45")]
+pub(crate) fn scheduled_transition_bytes(
+    scheduled: &filament_semantic_value::model_transition::ModelTransition,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    transition_schedule(&scope, scheduled)
+}
+
+#[implements("FR-196-AC-25", "FR-204-AC-45")]
+pub(crate) fn pending_schedule_bytes(
+    schedule: &[u8],
+    random: &[Value],
+    typing: Typing<'_>,
+    identity: IdentityLimits,
+    budget: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let scope = Scope::admitted(identity, AdmittedBudget::Existing(budget), cancel);
+    pending_from_schedule(&scope, schedule, random, typing)
+}
+
+#[implements("FR-196-AC-25", "FR-204-AC-45")]
+fn transition_schedule(
+    scope: &Scope<'_>,
+    scheduled: &filament_semantic_value::model_transition::ModelTransition,
+) -> Result<Vec<u8>, ModelKeyError> {
+    let operation = pending_operation(scope, scheduled.operation())?;
     let receiver = scheduled
         .receiver()
-        .map(|text| pending_document(&scope, text.as_bytes()))
+        .map(|text| pending_document(scope, text.as_bytes()))
         .transpose()?;
     let mut arguments = Vec::new();
     scope.reserve(&mut arguments, scheduled.arguments().len())?;
     for argument in scheduled.arguments() {
-        arguments.push(pending_document(&scope, argument.as_bytes())?);
+        arguments.push(pending_document(scope, argument.as_bytes())?);
     }
-    let schedule = scope.canonical(|writer| {
+    scope.canonical(|writer| {
         writer.begin_array()?;
         operation.root().encode_into(writer)?;
         match &receiver {
@@ -1377,8 +1410,7 @@ pub(crate) fn pending_transition_bytes(
         }
         writer.end_array()?;
         writer.end_array()
-    })?;
-    pending_from_schedule(&scope, &schedule, random, typing)
+    })
 }
 
 #[cfg(test)]
@@ -1740,6 +1772,29 @@ mod tests {
             "the original data-only drawn bytes must be unchanged"
         );
         let wire: serde_json::Value = serde_json::from_slice(&original).unwrap();
+        let schedule = scheduled_transition_bytes(
+            &transition,
+            IdentityLimits::default(),
+            &mut admitted(),
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&schedule).unwrap(),
+            wire[1]
+        );
+        assert_eq!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut admitted(),
+                &cancel,
+            )
+            .unwrap(),
+            original
+        );
         assert_eq!(wire[0], "drawn");
         assert_eq!(
             wire[1][2][0],
@@ -1781,6 +1836,26 @@ mod tests {
             )
             .unwrap();
             let actual: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let schedule = scheduled_transition_bytes(
+                &selected,
+                IdentityLimits::default(),
+                &mut admitted(),
+                &cancel,
+            )
+            .unwrap();
+            assert_eq!(
+                pending_schedule_bytes(
+                    &schedule,
+                    &random,
+                    Typing::none(),
+                    IdentityLimits::default(),
+                    &mut admitted(),
+                    &cancel,
+                )
+                .unwrap(),
+                bytes,
+                "reusing the complete schedule keeps each opaque selector"
+            );
             assert_eq!(actual[1][2][0], wire[1][2][0]);
             assert_eq!(actual[1][2][1], selector);
             assert_eq!(actual[2], wire[2]);
@@ -1825,6 +1900,164 @@ mod tests {
                 filament_exact::CancelCause::Deadline
             ))
         );
+    }
+
+    #[trace("FR-196-AC-25", "FR-204-AC-45")]
+    #[test]
+    fn reused_pending_schedule_keeps_bytes_and_avoids_duplicate_identity_staging() {
+        let (_, transition) = scheduled_fixture();
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let schedule = scheduled_transition_bytes(
+            &transition,
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        let prefix = budget.storage;
+        let random = [Value::Integer(Integer::from(19_u64)), Value::Boolean(false)];
+        let reused = pending_schedule_bytes(
+            &schedule,
+            &random,
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        let reused_storage = budget.storage - prefix;
+        let before = budget.storage;
+        let original = pending_transition_bytes(
+            &transition,
+            &random,
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(reused, original);
+        assert!(budget.storage - before > reused_storage);
+        assert!(prefix > 0 && budget.storage > prefix);
+    }
+
+    #[trace("FR-196-AC-25", "FR-204-AC-45", "FR-921-AC-29")]
+    #[test]
+    fn reused_pending_schedule_preserves_spent_prefix_random_admission_and_first_cancel() {
+        let (_, transition) = scheduled_fixture();
+        let cancel = Cancel::new();
+        let mut budget = admitted();
+        let schedule = scheduled_transition_bytes(
+            &transition,
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .unwrap();
+        let prefix = budget.storage;
+        budget.storage_limit = prefix;
+        let random = [Value::Integer(Integer::from(23_u64))];
+        assert_eq!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut budget,
+                &cancel,
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(budget.storage, prefix);
+        budget.storage_limit = usize::MAX;
+        budget.work_limit = budget.work;
+        assert_eq!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut budget,
+                &cancel,
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert_eq!(budget.storage, prefix);
+        budget.work_limit = u64::MAX;
+        assert!(matches!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits { input_bytes: 0 },
+                &mut budget,
+                &cancel,
+            ),
+            Err(ModelKeyError::Encoding(EncodingRefusal::Limit(_)))
+        ));
+        assert_eq!(budget.storage, prefix);
+        budget.deny_integer = true;
+        pending_schedule_bytes(
+            &schedule,
+            &[],
+            Typing::none(),
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .expect("the admitted Schedule needs no new current-draw integer");
+        let integers = budget.integers;
+        assert_eq!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut budget,
+                &cancel,
+            ),
+            Err(ModelKeyError::Denied)
+        );
+        assert!(
+            budget.integers > integers,
+            "current draw values still enter native admission"
+        );
+        assert!(budget.storage > prefix);
+        budget.deny_integer = false;
+        budget.cancel_on_integer = Some(cancel.clone());
+        let before = budget.storage;
+        assert_eq!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut budget,
+                &cancel,
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+        assert!(budget.storage > before);
+        let spent = budget.storage;
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        budget.storage_limit = spent;
+        assert_eq!(
+            pending_schedule_bytes(
+                &schedule,
+                &random,
+                Typing::none(),
+                IdentityLimits::default(),
+                &mut budget,
+                &cancel,
+            ),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        );
+        assert_eq!(budget.storage, spent);
     }
 
     #[test]

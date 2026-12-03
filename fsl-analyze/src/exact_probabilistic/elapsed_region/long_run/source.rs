@@ -976,8 +976,8 @@ where
                 .map_err(|error| Error::Document(self.admission.refusal(error)))?;
                 let pending = self
                     .system
-                    .pending_transition_key_bytes_with_budget(
-                        &law.selected,
+                    .pending_schedule_key_bytes_with_budget(
+                        law.schedule.as_bytes(),
                         &draw.random,
                         IdentityLimits::default(),
                         &mut self.admission,
@@ -1064,8 +1064,8 @@ where
         for draw in std::mem::take(&mut law.draws) {
             let pending = self
                 .system
-                .pending_transition_key_bytes_with_budget(
-                    &selected,
+                .pending_schedule_key_bytes_with_budget(
+                    law.schedule.as_bytes(),
                     &draw.random,
                     IdentityLimits::default(),
                     &mut self.admission,
@@ -1230,15 +1230,14 @@ where
             for selected in selected {
                 let bytes = self
                     .system
-                    .pending_transition_key_bytes_with_budget(
+                    .scheduled_transition_key_bytes_with_budget(
                         &selected,
-                        &[],
                         IdentityLimits::default(),
                         &mut self.admission,
                         self.cancel,
                     )
                     .map_err(|error| Error::Document(self.admission.refusal(error)))?;
-                let schedule = Schedule::read_pending_with_budget(
+                let schedule = Schedule::read_canonical_with_budget(
                     &bytes,
                     IdentityLimits::default(),
                     &mut self.admission,

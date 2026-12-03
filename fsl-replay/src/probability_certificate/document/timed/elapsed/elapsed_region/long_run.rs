@@ -2515,8 +2515,8 @@ fn physical_templates_with<'steps, Post>(
                     );
                     let bytes = timed
                         .system()
-                        .pending_transition_key_bytes_with_budget(
-                            &scheduled,
+                        .pending_schedule_key_bytes_with_budget(
+                            schedule.as_bytes(),
                             &draw.random,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
                             &mut admission,
@@ -2577,9 +2577,7 @@ fn physical_templates_with<'steps, Post>(
     Ok(result)
 }
 
-/// Decode the full canonical Schedule through the existing admitted pending
-/// owner, using an empty temporary draw only to project a scheduled identity.
-/// No source Operation node or current random draw is created by this helper.
+/// Read the original complete Schedule through its native admitted encoder.
 #[implements("FR-196-AC-25", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
 fn schedule_of_transition(
     timed: &TimedSystem<'_, '_>,
@@ -2593,17 +2591,16 @@ fn schedule_of_transition(
         budget.limits.storage_bytes,
         budget.cancel,
     );
-    let pending = timed
+    let encoded = timed
         .system()
-        .pending_transition_key_bytes_with_budget(
+        .scheduled_transition_key_bytes_with_budget(
             scheduled,
-            &[],
             identity,
             &mut admission,
             budget.cancel,
         )
         .map_err(|error| admission.refusal(error))?;
-    Schedule::read_pending_with_budget(&pending, identity, &mut admission, budget.cancel)
+    Schedule::read_canonical_with_budget(&encoded, identity, &mut admission, budget.cancel)
         .map_err(|error| admission.refusal(error))
 }
 

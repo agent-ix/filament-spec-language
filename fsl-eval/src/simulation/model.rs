@@ -3216,6 +3216,49 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
+    /// Encode the original complete scheduled transition, without a draw.
+    /// Opaque canonical clock-selector arguments remain unchanged.
+    ///
+    /// # Errors
+    /// Original identity, caller storage/work, cancellation and encoding refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn scheduled_transition_key_bytes_with_budget(
+        &self,
+        scheduled: &ModelTransition,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::scheduled_transition_bytes(scheduled, identity, budget, cancel)
+    }
+
+    /// Encode a current draw using its already admitted complete Schedule.
+    /// The caller retains the Schedule of this same original invocation;
+    /// this representation operation does not authenticate source membership.
+    /// Random-value projection and the complete drawn body use the original
+    /// pending-key codec and this caller's cumulative admission.
+    ///
+    /// # Errors
+    /// Original canonical input, identity, caller and cancellation refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn pending_schedule_key_bytes_with_budget(
+        &self,
+        schedule: &[u8],
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_schedule_bytes(
+            schedule,
+            random,
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
     /// The object a transition applies to, when it names one.
     pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
         transition.receiver().and_then(encode::parse_reference)
