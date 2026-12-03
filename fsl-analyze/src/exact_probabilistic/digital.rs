@@ -3431,18 +3431,12 @@ impl<'c> Builder<'_, '_, 'c> {
                 window: window_key.as_ref().and_then(|(_, _, clock)| *clock),
             };
             if let (
-                Form::Window(WindowForm {
-                    measure:
-                        WindowMeasure::Fraction {
-                            weight: FractionWeight::Delay,
-                            ..
-                        },
-                    ..
-                }),
+                Form::Window(window),
                 Some(WindowControl::Fraction {
                     weighted, total, ..
                 }),
             ) = (&self.form, &state.window)
+                && matches!(window.measure, WindowMeasure::Fraction { weight: FractionWeight::Delay, .. })
             {
                 self.poll()?;
                 let mut meter = self.system.fresh_meter();

@@ -5269,7 +5269,7 @@ fn build_refusal(refusal: ProductRefusal, subject: SubjectLimits<'_>) -> EngineR
             } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
                 limit: limit.model_limit(),
                 value: bound,
-                required: Some(actual),
+                required: Some(actual.into()),
             })),
             other => document_failure(other, subject),
         },
@@ -7282,8 +7282,8 @@ mod threshold_tests {
             EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                 value: 37,
-                required: Some(41),
-            }))
+                required: Some(ref required),
+            })) if required == &filament_exact::Integer::from(41)
         ));
         let cancelled = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::Cancelled(
