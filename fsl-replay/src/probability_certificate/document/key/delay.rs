@@ -189,6 +189,16 @@ mod tests {
     use serde_json::json;
 
     fn input(scale: u64) -> DigitalProductKeyInput {
+        let declaring = NodeKey::new(
+            "fixture",
+            ["model", "object_type", "Cell"]
+                .into_iter()
+                .map(|part| filament_exact::PathSegment::Text(part.to_owned()))
+                .collect(),
+            0,
+        )
+        .unwrap();
+        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring).unwrap();
         DigitalProductKeyInput {
             binding: None,
             discrete: json!({"type":"simulation-state","semantic":null,"control":null,"queues":null,"roles":null,"observations":null,"bounds":null,"memory":null}),
@@ -199,12 +209,12 @@ mod tests {
             scale,
             clocks: vec![
                 DigitalClockKey {
-                    identity: json!([["package", "model", "object_type", 1], "z", ["c"]]),
+                    identity: json!([declaring, "z", ["c"]]),
                     value: 1,
                     cap: 4,
                 },
                 DigitalClockKey {
-                    identity: json!([["package", "model", "object_type", 1], "a", ["c"]]),
+                    identity: json!([declaring, "a", ["c"]]),
                     value: 0,
                     cap: 4,
                 },

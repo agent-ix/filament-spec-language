@@ -4,7 +4,14 @@
 use super::*;
 
 fn source(send: &str, reply: &str, horizon: &str, predicate: &str, bound: &str) -> World {
-    source_at(send, reply, horizon, predicate, bound, "on origin")
+    source_at(
+        send,
+        reply,
+        horizon,
+        predicate,
+        &format!("<= {bound}"),
+        "on origin",
+    )
 }
 
 fn source_at(
@@ -40,7 +47,7 @@ fn source_body(
              delay M::Call::reply ~ discrete {{ {reply}: 1 }};\n\
              workload All on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
              probabilistic Claim using ev on M over (c: M::Call) under All {activation} \
-             {{ mean of (fraction holds({predicate}) over [0 ms, {horizon}] weighted by delay) <= {bound} }}\n",
+             {{ mean of (fraction holds({predicate}) over [0 ms, {horizon}] weighted by delay) {bound} }}\n",
             timed_world::DENSE,
     )
 }
@@ -53,7 +60,7 @@ fn delay_window_clock_guard_keeps_its_existing_source_check_refusal() {
         "10 ms",
         "5 ms",
         "c.phase = 1",
-        "1",
+        ">= 0.99",
         "on each (q: M::Call) when (q.x >= 2 ms)",
     );
     let refusals = timed_world::try_refusals(
@@ -95,7 +102,7 @@ fn delay_window_later_activation_has_its_own_hand_value_and_authenticated_root()
         "10 ms",
         "5 ms",
         "c.phase = 1",
-        "1",
+        ">= 0.99",
         "on each (q: M::Call) when (q.phase = 1)",
     );
     let record = settle(&later, "Claim");
@@ -206,7 +213,7 @@ fn scaled_delay_window_retains_original_unit_sums_and_idle_tail() {
 #[test]
 fn delay_window_endpoint_has_zero_duration_and_clock_free_truth_uses_actual_data() {
     // The operation at exactly H changes P but contributes no time to it.
-    let at_end = source("5 ms", "10 ms", "5 ms", "c.phase = 1", "0");
+    let at_end = source("5 ms", "10 ms", "5 ms", "c.phase = 1", "0.1");
     assert_eq!(proved_value(&settle(&at_end, "Claim")), ratio(0, 1));
     // Zero-time send sets the keyed discrete phase before the positive wait.
     // No private delay changes that phase or P; the idle tail preserves it.
@@ -219,7 +226,14 @@ fn delay_window_endpoint_has_zero_duration_and_clock_free_truth_uses_actual_data
 #[trace("FR-196-AC-32", "FR-204-AC-59", "FR-921-AC-38")]
 #[test]
 fn a_compared_delay_fraction_pays_the_hand_indicator() {
-    let original = source_body("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6", "on origin");
+    let original = source_body(
+        "2 ms",
+        "10 ms",
+        "5 ms",
+        "c.phase = 1",
+        "<= 0.6",
+        "on origin",
+    );
     let mean = "mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by delay) <= 0.6";
     assert!(original.contains(mean));
     for (bound, expected) in [("0.6", true), ("0.5", false)] {
