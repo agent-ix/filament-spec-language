@@ -6,6 +6,11 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
+mod delay;
+pub use delay::digital_probability_product_key_with_delay;
+
+const WINDOW_DELAY_WEIGHT: &str = "delay";
+
 /// Borrowed model-key admission, shared by region, activation and control owners.
 /// It owns no work or storage counter; refusals remain with the supplied caller.
 pub(crate) struct ModelKeyScope<'a> {
@@ -1168,6 +1173,7 @@ fn step_measure_key(monitor: NodeRef<'_>, window: bool) -> bool {
 /// `["steps",activated,amount]`, `["reward",activated,reward,unit,amount]`
 /// or `["weighted-fraction",reward,unit,true_sum,total_sum]`. The values
 /// themselves are the rebuild's to compare.
+#[implements("FR-920-AC-15")]
 fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
     let parts = accumulator.collect::<Vec<_>>();
     let above = |part: NodeRef<'_>| {
@@ -1195,9 +1201,16 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
                 && (rational(parts[4]) || above(parts[4]))
         }
         Some(Node::String("weighted-fraction")) => {
+            let delay = parts
+                .get(1)
+                .is_some_and(|weight| matches!(weight.node(), Node::String(WINDOW_DELAY_WEIGHT)));
             parts.len() == 5
-                && reward(parts[1])
-                && unit(parts[2])
+                && (reward(parts[1]) || delay)
+                && (if delay {
+                    matches!(parts[2].node(), Node::Array(_))
+                } else {
+                    unit(parts[2])
+                })
                 && rational(parts[3])
                 && rational(parts[4])
         }

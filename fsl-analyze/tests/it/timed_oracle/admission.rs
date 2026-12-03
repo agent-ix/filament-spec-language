@@ -223,6 +223,7 @@ fn assert_digital_proof(world: &World, claim: &str) {
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-10")]
 #[trace("FSpec-FR-331-AC-74")]
+#[trace("FR-204-AC-60")]
 #[test]
 fn overtake_mixed_delays_are_not_read_at_integer_times() {
     let world = overtake(&unbounded(
@@ -230,17 +231,22 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
         "under W",
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
-    assert_region_refuted(&world, "Overtake");
     let record = settle(&world, "Overtake");
     assert_eq!(
-        record
-            .probabilistic_counterexample
-            .as_ref()
-            .expect("the dense refutation replays")
-            .mass()
-            .expect("replayed mass"),
-        &ratio(1, 1)
+        record.terminal().map(|terminal| terminal.value()),
+        Some(&TerminalValue::Incomplete(
+            IncompleteCause::RouteUnavailableRegionMdp
+        )),
+        "{record:#?}"
     );
+    assert_eq!(record.region_cause, Some(RegionCause::MixedDelays));
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+    // Admission still requires regions; this source objective is not built.
+    assert!(matches!(
+        checker(&world, "Overtake"),
+        Ok(TimedProbabilityRoute::Region)
+    ));
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]

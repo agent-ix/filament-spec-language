@@ -104,13 +104,13 @@ fn row_3447_reward_fraction_concrete_rewards_routes() {
     assert_routes(&reward_fraction("0.75", ratio(3, 4)).exact_route());
 }
 
-#[trace("FSpec-FR-407-AC-20")]
+#[trace("FSpec-FR-407-AC-20", "FSpec-FR-725-AC-23")]
 #[test]
 fn row_3447_delay_fraction_concrete_stamps_hand() {
     assert_hand(&delay_fraction("0.5", half()));
 }
 
-#[trace("FSpec-FR-407-AC-20")]
+#[trace("FSpec-FR-407-AC-20", "FSpec-FR-725-AC-23", "FR-204-AC-59")]
 #[test]
 fn row_3447_delay_fraction_concrete_stamps_routes() {
     assert_routes(&delay_fraction("0.5", half()));
