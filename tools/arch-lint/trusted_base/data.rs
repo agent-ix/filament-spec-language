@@ -436,17 +436,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
         ],
     ),
     row(
-        "S-3",
-        Rule::SharedSemantics,
-        &[
-            ("fsl_eval::probabilistic", &["fsl_eval::probabilistic"]),
-            (
-                "fsl_eval::probabilistic::key",
-                &["fsl_eval::probabilistic::key"],
-            ),
-        ],
-    ),
-    row(
         "S-4",
         Rule::SharedSemantics,
         &[("fsl_eval::fairness", &["fsl_eval::fairness"])],

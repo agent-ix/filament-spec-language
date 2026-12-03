@@ -302,6 +302,47 @@ pub fn probe() {
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn native_deadline_data_does_not_admit_monitor_progression() {
+    const DEADLINE_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &[
+            "fsl_eval::probabilistic::DeadlineKind",
+            "fsl_eval::probabilistic::TimedOperatorState",
+            "fsl_eval::probabilistic::MonitorState",
+        ],
+    }];
+    let fixture = Fixture::new();
+    fixture.write(
+        "fsl-eval/src/lib.rs",
+        "pub mod probabilistic {
+pub enum DeadlineKind { Eventually }
+pub struct TimedOperatorState;
+pub struct MonitorState;
+impl MonitorState { pub fn is_decided() {} }
+}",
+    );
+    fixture.checker(
+        "use fsl_eval::probabilistic::{DeadlineKind, TimedOperatorState, MonitorState};
+pub fn probe() { MonitorState::is_decided(); }
+",
+    );
+    let outcome = fixture.run(&Policy {
+        base: DEADLINE_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "checker code names fsl_eval::probabilistic::MonitorState::is_decided outside the trusted base: fsl-replay/src/certificate.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn a_native_query_function_cannot_be_declared_as_type_data() {
     const BAD_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
