@@ -6667,6 +6667,7 @@ struct Resolve<'a> {
 /// context type and for the type declaring its operation. Each unresolved
 /// name refuses at its span, the ambiguous population at the clause's
 /// context.
+#[implements("FSpec-FR-322-AC-267")]
 fn state_clauses(
     forms: Vec<StateClauseForm>,
     resolve: &Resolve<'_>,

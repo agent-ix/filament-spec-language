@@ -4555,6 +4555,7 @@ fn post_presence(located: &Located<'_>, id: ExprId) -> Option<(ClockId, bool)> {
 /// and unions").
 #[implements("FR-230-AC-11")]
 #[implements("FR-230-AC-67")]
+#[implements("FSpec-FR-322-AC-267")]
 fn resets(
     located: &Located<'_>,
     clause: &StateClauseDeclaration,
@@ -5321,6 +5322,7 @@ fn unchecked_selector(
 /// One state clause, its clocks read out: a precondition's guard parts or a
 /// postcondition's resets, and the clause body with each clock constraint
 /// and reset replaced by the Boolean it contributes to the data reading.
+#[implements("FSpec-FR-322-AC-267")]
 fn read_clause(
     clause: &mut StateClauseDeclaration,
     clocks: &Clocks<'_>,

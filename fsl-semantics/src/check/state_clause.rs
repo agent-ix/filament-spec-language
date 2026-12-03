@@ -1335,6 +1335,7 @@ impl CheckedStateClause {
     /// Whether this declaration has a package clause node. A presence-only
     /// postcondition remains its original presence-read expression (CW-05).
     /// The result is retained from the original timed conjunct classifier.
+    #[implements("FSpec-FR-322-AC-267")]
     pub fn has_package_clause_node(&self) -> bool {
         !self.presence_only_postcondition
     }

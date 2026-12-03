@@ -8744,6 +8744,7 @@ impl<'g> Candidates<'g> {
 
 #[ix_trace_rs::string_edge]
 #[implements("FSpec-FR-322-AC-137")]
+#[implements("FSpec-FR-322-AC-267")]
 fn candidates_of<'g>(
     ids: &StructuralIds,
     foreign: &ForeignNodes,
