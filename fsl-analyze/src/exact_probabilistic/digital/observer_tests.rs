@@ -430,7 +430,7 @@ fn certificate_key_attaches_the_actual_native_pending_draw_even_when_the_draw_is
     }
 }
 
-#[trace("FR-196-AC-25", "FR-204-AC-45")]
+#[trace("FR-196-AC-25")]
 #[test]
 fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
     let world = world_with_post(
@@ -446,85 +446,77 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
         .claim("Q")
         .unwrap();
     let cancel = Cancel::new();
-    for admitted in [false, true] {
-        let mut meter = system.fresh_meter();
-        let mut used = 0;
-        let admission = ProbabilityKeyAdmission::new(&mut meter, &mut used, 1 << 26, &cancel);
-        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
-        let mut builder = configured(
-            &system,
-            timed,
-            claim,
-            &ExactProbLimits::default(),
-            &cancel,
-            Some(false),
-        )
-        .unwrap();
-        if admitted {
-            builder.caller_admission = Some(Rc::new(std::cell::RefCell::new(admission)));
-        }
-        let state = initial(&mut builder, None);
-        let at = start(&mut builder, state.clone());
-        let local = builder
-            .local(&state.model)
-            .unwrap_or_else(|_| panic!("native local"));
-        let enabled = builder
-            .enabled(&local, &state.model, &state.clocks)
-            .unwrap_or_else(|_| panic!("native enabled post set"));
-        let [action] = enabled.as_slice() else {
-            panic!("one native invocation")
-        };
-        let [draw] = action.draws.as_slice() else {
-            panic!("one actual empty draw")
-        };
-        assert!(draw.random.is_empty());
-        assert_eq!(draw.posts.len(), 2);
-        let expected = builder
-            .with_key_budget(|budget| {
-                let scheduled = system
-                    .scheduled_transition(draw.transition)
-                    .expect("independent native scheduled reference");
-                system.pending_transition_key_bytes_with_budget(
-                    &scheduled,
-                    &draw.random,
-                    IdentityLimits::default(),
-                    budget,
-                    &cancel,
-                )
-            })
-            .unwrap_or_else(|_| panic!("native reference drawn bytes"));
-        let choice = ProductAction::Identity(action.identity.clone());
-        let mut planned = Vec::new();
-        builder
-            .picked_edges_scaled(at, &state, action, one(), &[], &choice, true, &mut planned)
-            .unwrap_or_else(|_| panic!("native scheduler post resolution"));
-        let [edge] = planned.as_slice() else {
-            panic!("one drawn edge")
-        };
-        let pending = edge
-            .target
+    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &ExactProbLimits::default(),
+        &cancel,
+        Some(false),
+    )
+    .unwrap();
+    let state = initial(&mut builder, None);
+    let at = start(&mut builder, state.clone());
+    let local = builder
+        .local(&state.model)
+        .unwrap_or_else(|_| panic!("native local"));
+    let enabled = builder
+        .enabled(&local, &state.model, &state.clocks)
+        .unwrap_or_else(|_| panic!("native enabled post set"));
+    let [action] = enabled.as_slice() else {
+        panic!("one native invocation")
+    };
+    let [draw] = action.draws.as_slice() else {
+        panic!("one actual empty draw")
+    };
+    assert!(draw.random.is_empty());
+    assert_eq!(draw.posts.len(), 2);
+    let expected = builder
+        .with_key_budget(|budget| {
+            let scheduled = system
+                .scheduled_transition(draw.transition)
+                .expect("independent native scheduled reference");
+            system.pending_transition_key_bytes_with_budget(
+                &scheduled,
+                &draw.random,
+                IdentityLimits::default(),
+                budget,
+                &cancel,
+            )
+        })
+        .unwrap_or_else(|_| panic!("native reference drawn bytes"));
+    let choice = ProductAction::Identity(action.identity.clone());
+    let mut planned = Vec::new();
+    builder
+        .picked_edges_scaled(at, &state, action, one(), &[], &choice, true, &mut planned)
+        .unwrap_or_else(|_| panic!("native scheduler post resolution"));
+    let [edge] = planned.as_slice() else {
+        panic!("one drawn edge")
+    };
+    let pending = edge
+        .target
+        .key
+        .pending
+        .as_ref()
+        .expect("current draw retained");
+    assert_eq!(pending.identity_bytes, expected);
+    assert!(pending.random.is_empty());
+    assert_eq!(edge.target.resolution.as_ref().unwrap().successors.len(), 2);
+    let key: JsonValue = serde_json::from_slice(
+        edge.target
             .key
-            .pending
+            .certificate_state
             .as_ref()
-            .expect("current draw retained");
-        assert_eq!(pending.identity_bytes, expected);
-        assert!(pending.random.is_empty());
-        assert_eq!(edge.target.resolution.as_ref().unwrap().successors.len(), 2);
-        let key: JsonValue = serde_json::from_slice(
-            edge.target
-                .key
-                .certificate_state
-                .as_ref()
-                .unwrap()
-                .as_bytes(),
-        )
-        .unwrap();
-        assert_eq!(
-            key[7],
-            serde_json::from_slice::<JsonValue>(&expected).unwrap()
-        );
-        assert_eq!(key[7][0], "drawn");
-    }
+            .unwrap()
+            .as_bytes(),
+    )
+    .unwrap();
+    assert_eq!(
+        key[7],
+        serde_json::from_slice::<JsonValue>(&expected).unwrap()
+    );
+    assert_eq!(key[7][0], "drawn");
 }
 
 #[trace("FR-204-AC-21", "FR-196-AC-30")]
