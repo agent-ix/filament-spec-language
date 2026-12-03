@@ -201,6 +201,7 @@ fn the_resolved_model_is_the_identity_and_not_the_source_clause() {
                     clause: sc.checked().graph().temporal_clauses()[0].clause(),
                     letters: sc.letters,
                 },
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
@@ -357,6 +358,7 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
             temporal_clock_selections: &temporal_clock_selections,
             subject: case.subject(&tso),
             item: ModelCheckItem::DeadlockFreedom,
+            constraint: None,
             max_depth: None,
             max_store_buffer,
             max_messages: None,
@@ -2045,6 +2047,56 @@ fn three_unfenced_stores_are_cut_at_bound_two_and_whole_at_bound_three() {
     );
 }
 
+/// FR-225-AC-4: with `Zero` and a TSO store buffer of two, a state whose only
+/// enabled step is the third store is a constraint boundary, not a deadlock;
+/// it contributes no stutter successor.
+#[trace("TC-670", "FR-225-AC-4")]
+#[test]
+fn third_store_at_the_tso_bound_is_not_a_deadlock_or_stutter() {
+    let run = format!(
+        "parallel Both {{ branch left sequence L {{ {} {} {} }} \
+         branch right sequence R {{ {} {} {} }} }} join all [left, right];",
+        attempt("Sx", "w", "Cell::set", "release", "IsX, StoreOne"),
+        attempt("Sy", "w", "Cell::setw", "release", "IsXw, FlagOne"),
+        attempt("Sz", "w", "Cell::set", "release", "IsY, StoreOne"),
+        attempt("Lx", "c", "Core::read1", "acquire", "ReadsX1, Read1"),
+        attempt("Ly", "c", "Core::read2", "acquire", "ReadsX2, ReadFlag2"),
+        attempt("Lz", "c", "Core::read3", "acquire", "ReadsY3, Read3"),
+    );
+    let body = format!(
+        "{}constraint Zero using v on M::Cell at current {{ self.v <= 0 }}\n",
+        sb_unit(&run)
+    );
+    let case = Case::with_three_cells(&body);
+    let selection = [select("SB::Both", MemoryModelName::Tso)];
+    let request = ProtocolCheckRequest {
+        fingerprint: None,
+        spill_memory_ceiling_bytes: None,
+        workers: 1,
+        temporal_clock_selections: case.temporal_clock_selections(),
+        subject: case.subject(&selection),
+        item: ModelCheckItem::DeadlockFreedom,
+        constraint: Some("Zero"),
+        max_depth: None,
+        max_store_buffer: Some(2),
+        max_messages: None,
+        max_live_instances: None,
+        limits: ModelCheckLimits::default(),
+        ignore_memory_constraints: false,
+    };
+    let outcome = check_protocol(request, &Cancel::new()).expect("the protocol admits");
+    let ModelCheckOutcome::Reduction {
+        cause: ReductionCause::ConstraintReached { boundary_states },
+        stats,
+    } = outcome
+    else {
+        panic!("the third-store boundary is not a deadlock: {outcome:?}");
+    };
+    assert_eq!(boundary_states, 8);
+    assert!(stats.bound_limited > 0, "{stats:?}");
+    assert_eq!(stats.stutter_edges, 0, "{stats:?}");
+}
+
 /// A protocol system under `Sc` refuses a subject that resolves a
 /// `parallel` to `tso`, and one under `Tso` refuses `ra`:
 /// `unsupported_construct`/`not-yet-implemented`.
@@ -2772,6 +2824,7 @@ fn the_memory_bound_settles_before_the_instance_bound() {
                 temporal_clock_selections: two.temporal_clock_selections(),
                 subject: two.subject(&tso),
                 item: ModelCheckItem::DeadlockFreedom,
+                constraint: None,
                 max_depth: Some(max_depth),
                 max_store_buffer: None,
                 max_messages: None,

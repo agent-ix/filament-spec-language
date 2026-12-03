@@ -311,6 +311,7 @@ fn analyze_case_items(
                 temporal_clock_selections: &[],
                 subject: case.subject("P"),
                 item: check_item,
+                constraint: None,
                 max_depth: None,
                 max_store_buffer: None,
                 max_messages: None,
