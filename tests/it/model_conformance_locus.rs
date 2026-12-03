@@ -20,7 +20,7 @@ function f using v(p: Population<M::Base>[1]): Boolean pure { size(allInstances<
 
 fn source(file: &str, identity: &str) -> Value {
     json!({"authority":"agent-ix", "identity":identity, "file":file,
-        "document":identity, "formal_revision":1})
+        "document":identity.replace('/', "-"), "formal_revision":1})
 }
 
 fn model_document(text: &str) -> Value {
