@@ -39,6 +39,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-1037
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-644
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-567
+    type: depends_on
 ---
 # FR-350: Run the complete-V1 conformance corpus against FSL
 
@@ -159,6 +163,66 @@ their original field identities even when an inherited or redefining slot
 supplies their values; optional, empty and collection values keep their
 admitted meanings. All population arguments share the caller's one binding
 admission meter.
+### Native batch monitor input
+
+For a `runtime` / `run` vector, one listed `kind: input` document whose
+format is `native-monitor/1` SHALL select FR-644's existing batch run route.
+This is a distinct input mode from a legacy CallInput or a native-run/1
+function or state-clause request. Multiple native request documents, a native
+request together with a CallInput, or a native request for another operation
+SHALL be refused as ambiguous or mismatched corpus input before the operation
+runs. Qualification adds no request member, trace format or monitor algorithm.
+
+The selected FR-567 Driver-owned host SHALL invoke the public batch operation
+with the same authoritative negotiation and provider assembly used by its
+other native operations. The qualifier SHALL NOT instantiate another registry,
+select another host, use a subprocess, or use the clause-only adapter's local
+no-analysis negotiator for this mode. A missing required host SHALL refuse
+before any qualification part executes under FR-567. A request with provider
+items SHALL retain their owning settlement path; a request without items SHALL
+retain FR-644's rule that it negotiates no item.
+
+Before invoking the host, the qualifier SHALL establish the request's whole
+input closure from the vector's listed files: source and library files, model
+and object-context documents, the records file, observation snapshot files,
+and any selected ledger, resume state or item document. References in the
+record file SHALL be checked as well as references in the request. Inline
+snapshots remain inline data and observation keys resolve through the request's
+observations map; neither becomes an invented file path. Input resolution
+SHALL use the existing owner request/record readers and corpus path rules,
+without replacing them with a second request or record DTO. An absolute,
+parent-traversing, escaping or unlisted reference SHALL be a per-vector
+`tool-failure` with cause `corpus-decode` naming its referring member before
+the host executes; an unreadable listed file SHALL retain its `input-io`
+failure. Malformed request data SHALL retain its owning diagnostic and member
+rather than falling through to another input mode. Malformed record data SHALL
+retain FR-644's record-local refusal event and continuation behavior; closure
+checking SHALL NOT replace that event with a whole-request refusal. Reference
+validation does not evaluate snapshots or formulas: a present snapshot that
+fails product admission remains the monitor's diagnostic at its actual record
+and trace position. Source identities, model selection, record order and bytes,
+and effective caller limits SHALL be preserved. No input or corpus file SHALL
+be overwritten by staging or a monitor output.
+
+For a completed batch call, the expected Value disposition SHALL compare the
+entire FR-644 `filament.monitor-run/1` document returned by the public operation,
+using the existing deep expected-value comparison. This includes every ordered
+event, its disposition and settlement, the complete summary, any item records
+and registry, and all provenance/witness members the owning writers supply.
+Absent or null ordinary result values SHALL NOT reduce that comparison to a
+null value, a lifecycle outcome, the first event or an extracted truth. The
+library entry SHALL retain the public document's bytes. The returned typed
+operation outcome and exit category still select the existing settlement
+partition; they do not replace the document being compared. A whole-request
+operation error SHALL retain its public monitor outcome diagnostic instead of
+manufacturing a completed monitor-run document. Unknown or malformed owner
+output SHALL fail closed, retaining identifiable unserved observations under
+the existing Required-gap rules.
+
+This mapping qualifies the batch requests actually exercised. It does not
+establish timed/through preparation or streaming qualification, or extend
+FR-644's batch trace kinds with FR-283's separate lasso-document input.
+
 ### The replay-request adapter
 
 The runner reads a `replay-request` file with its own decoder in `xtask`,
@@ -543,6 +607,11 @@ retain the per-vector oracle settlements defined above.
 | FR-350-AC-29 | Raw standard policy metadata cannot grant permission before public binding preflight. An ordinary-refusal or unknown expected classification rejects its binding before execution. After preflight, changing code, cause, locus, one nested item or actual success preserves the existing oracle mismatch and grants no permission. Removing the binding revokes permission; its ticket is not a comparison substitute. | Test |
 | FR-350-AC-30 | A native envelope with an unsupported second item below a refusal root and null result records that known item gap. Unknown root or other item classification prevents admission or qualification while retaining every known unserved fact. An unsupported root with one successful item is mixed and receives no whole-vector policy permission; a fully validated unsupported root with no items or only unsupported items remains eligible for the standard's whole-vector check. | Test |
 | FR-350-AC-31 | A successful typed scalar or record containing diagnostic-looking fields retains its ordinary value result and creates no unserved or unknown-classification gap. The same holds for diagnostic-looking user data inside a native envelope's result. Changing a genuine native root or item category still exercises AC-30; the adapter's carrier mode, not JSON field resemblance, selects the classifier. | Test |
+| FR-350-AC-32 | A runtime/run vector carrying one listed native-monitor/1 request over independently authored snapshots of the same counter at 0, 1 and 2 executes through the selected host's public batch route. The complete monitor-run document matches its independent oracle: eventually[0,2] reaching 2 succeeds while eventually[0,1] reaching 2 violates, with their distinct event and summary settlements and observed provenance retained. The compared bytes are the operation's complete document even when it has no ordinary result member. | Test |
+| FR-350-AC-33 | Independently changing an expected event's truth/disposition, settlement, trace position, or witness/provenance member makes AC-32's vector failed and retains the unequal complete expected and actual documents. A change to a summary item record also fails comparison for a request carrying provider items. Comparing only a null result, first event, lifecycle category or summary truth cannot pass these controls. | Test |
+| FR-350-AC-34 | Removing or unlisting each referenced source, model, object-context, records or snapshot file refuses before the host executes, naming the referring member and preserving the specified corpus-decode or input-io failure. Absolute, parent-traversing and escaping paths likewise refuse. The record stream's snapshot keys are checked against the request's observations map; valid inline snapshot data is not interpreted as a path. Malformed requests, duplicate/ambiguous native requests and mixed CallInput/native requests cannot execute another input mode. | Test |
+| FR-350-AC-35 | A valid listed snapshot at the second trace position that fails the owning snapshot admission produces the public monitor diagnostic at that position and record, with its owning cause/member retained in the complete batch document. It is neither a temporal Boolean result nor an unrelated source error. This control uses the batch route's actual snapshot-refusal constructor; FR-283's separate empty-loop document refusal does not substitute for it. | Test |
+| FR-350-AC-36 | Under the same selected host, existing legacy function, native-run state-clause, native analyze and replay controls retain their previous complete results. A monitor request with provider items uses that host's existing negotiation and records all item settlements in its summary; a request without items invokes no negotiator/provider. A missing host refuses before any qualification part. The public operation receives unchanged authored source/model identities and effective caller limits, and no second host, registry or subprocess is used. | Test |
 | FR-350-AC-37 | Exactly one listed source-backed native model-based-test, executing verification-plan or value-synthesis request selects its specialized Runtime mode. Every selected program, model, extension, initial and universe file is staged with its real identity and relative path. Removing or unlisting each reference, supplying an unsafe path, malformed or duplicate request, mixed selectors or a legacy call beside it prevents host execution with the owning corpus-decode or input-I/O failure; valid inline data is not a path. Existing function, clause, analyze, replay and monitor controls retain their respective modes and results. | Test |
 | FR-350-AC-38 | The worked Counter/Low request reaches the public model-trace tester and matches its independent complete native-model-based-test-result/1 value, retaining the four-inc replayable minimal counterexample and actual operation coverage. Its zero max_cases and zero max_trace_length controls keep the genuine product member refusal, and do not pass by hitting an excluded-family guard or scalar shrinker. | Test |
 | FR-350-AC-39 | The worked Release request executes the selected plan with its actual source, model and initial snapshot, max_trace_length 8 and the selected host's provider assembly. The full verification_plan wrapper, inputs, methods, step dispositions, evidence and actual declared dependency results match the independent oracle. Its string seed or missing-name selection gives the genuine public Execute refusal document; emitted plan syntax alone establishes no executed result. A negotiated-method plan control additionally reaches the real selected negotiation callback. | Test |
