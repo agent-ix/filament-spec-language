@@ -1408,6 +1408,37 @@ fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certific
     let [activation] = activations.as_slice() else {
         panic!("the operation activates one task");
     };
+    let ready = release.target.control();
+    assert_eq!(ready.arrival_started, [true]);
+    let [job] = ready.jobs.as_slice() else {
+        panic!("the release creates one job");
+    };
+    assert_eq!((job.task_index, job.slot, job.started), (0, 0, false));
+    assert_eq!(job.phase, fsl_eval::simulation::model::JobPhase::Ready);
+    let ready_steps = automaton
+        .successors(&release.target)
+        .expect("ready successors");
+    let dispatch = ready_steps.edges.iter().find(|edge| matches!(
+        &edge.kind,
+        fsl_eval::simulation::model::EdgeKind::Scheduler(template)
+            if template.action == fsl_eval::simulation::model::TaskTransitionAction::Dispatch
+    )).expect("the ready job dispatches");
+    let [job] = dispatch.target.control().jobs.as_slice() else {
+        panic!("dispatch preserves the single job");
+    };
+    assert_eq!(job.phase, fsl_eval::simulation::model::JobPhase::Running);
+    assert!(job.started);
+    let running_steps = automaton
+        .successors(&dispatch.target)
+        .expect("running successors");
+    let miss = running_steps.edges.iter().find(|edge| matches!(
+        &edge.kind,
+        fsl_eval::simulation::model::EdgeKind::Scheduler(template)
+            if template.action == fsl_eval::simulation::model::TaskTransitionAction::DeadlineMiss
+    )).expect("the running job can miss before completing");
+    assert!(miss.target.control().missed);
+    assert_eq!(dispatch.target.source_key(), location.source_key());
+    assert_eq!(miss.target.source_key(), location.source_key());
     let template = fsl_replay::TaskTransitionTemplate {
         action: fsl_replay::TaskTransitionAction::Activate,
         task_set: activation.task_set.clone(),
@@ -1419,8 +1450,10 @@ fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certific
         priority: activation.priority,
     };
     let source = location.source_key().hex();
-    let transition = fsl_replay::task_source_transition_wire(&template.release)
-        .expect("canonical release")
+    // Product keys retain the native operation identity text, including its
+    // JSON string escaping; the trace wire's operation projection differs.
+    let transition = fsl_eval::simulation::model::canonical_json(&template.release)
+        .expect("native canonical release")
         .to_string();
     let keys = [
         format!("{source}|0:-;|ql."),
