@@ -27,6 +27,8 @@ const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
 static NEXT_OUTPUT_STAGE: AtomicU64 = AtomicU64::new(0);
 
+pub use fsl_analyze::analyze::{BackendTool as GenerateTool, EmptyToolMember as EmptyGenerateTool};
+pub use fsl_analyze::analyze::document::RegistryEntry as GenerateRegistryEntry;
 pub use fsl_replay::outcome::{
     GenerateArtifactData as GenerateArtifact, GenerateItemResult, GenerateSourceMapEntry,
     GenerateTarget,
@@ -88,10 +90,10 @@ struct RequestGenerateLimits {
 pub enum GenerateAdmittedInputs {
     /// A source request whose selected program, libraries, models and
     /// request-level documents have been admitted by FSL.
-    Source(GenerateSourceInputs),
+    Source(Box<GenerateSourceInputs>),
     /// A checked package request admitted by the existing strict V2 handoff
     /// reader, with its identity and equality evidence retained.
-    Package(GeneratePackageInputs),
+    Package(Box<GeneratePackageInputs>),
 }
 
 impl GenerateAdmittedInputs {
@@ -354,11 +356,10 @@ impl GeneratePackageInputs {
     /// strictly admitted package, charging the same native-join ledger used
     /// by its reader. Candidate selection remains with the driver.
     pub fn route_context(
-        &mut self,
+        &self,
         row_index: usize,
         request_index: usize,
-        subject: &fsl_analyze::analyze::document::SubjectSelection,
-        hybrid_work_limit: u64,
+        inputs: GenerateRouteInputs<'_, '_>,
     ) -> Result<
         (
             fsl_semantics::family::Requirements,
@@ -715,6 +716,20 @@ pub struct GeneratePackageRequirementRows<'a> {
     equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
 }
 
+/// Borrowed request context and ledgers for one package-row projection.
+pub struct GenerateRouteInputs<'a, 'model> {
+    /// The admitted run-wide model or protocol subject.
+    pub subject: &'a fsl_analyze::analyze::document::SubjectSelection,
+    /// Original admitted model inputs, when the requirement needs them.
+    pub model_input: Option<&'a fsl_eval::simulation::model::PackageModelInput<'model>>,
+    /// The original admitted hybrid view, when available.
+    pub hybrid_read: Option<&'a fsl_package::HybridRead>,
+    /// The existing charged package-admission ledger.
+    pub native_join_budget: &'a mut filament_contract_model::NativeJoinBudget,
+    /// The caller's hybrid preparation work bound.
+    pub hybrid_work_limit: u64,
+}
+
 impl<'a> GeneratePackageRequirementRows<'a> {
     /// Build the same typed row view over any checked package returned by
     /// FSL's strict V2 reader, including a source route's own strict read.
@@ -745,6 +760,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// Whether the selected strict package row needs model admission for its
     /// canonical route context.
     pub fn requires_model_input(&self, row_index: usize) -> Result<bool, GeneratePackageItemError> {
+        let GenerateRouteInputs {subject, model_input, hybrid_read, native_join_budget, hybrid_work_limit} = inputs;
         let row = self
             .rows
             .get(row_index)
@@ -843,33 +859,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         });
         let first = found.next()?;
         found.next().is_none().then_some(first)
-    }
-
-    /// Build the complete FSL-derived route context for a strict requirement
-    /// row. This does not filter candidates. If the checked-package wire has
-    /// omitted a source-derived constraint, return a typed error rather than
-    /// broadening the candidate set.
-    pub fn requirement_parts(
-        &self,
-        row_index: usize,
-        request_index: usize,
-        subject: &fsl_analyze::analyze::document::SubjectSelection,
-        model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
-        hybrid_read: Option<&fsl_package::HybridRead>,
-        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
-        hybrid_work_limit: u64,
-    ) -> Result<fsl_route::request::RequirementItemParts, GeneratePackageItemError> {
-        Ok(self
-            .route_context(
-                row_index,
-                request_index,
-                subject,
-                model_input,
-                hybrid_read,
-                native_join_budget,
-                hybrid_work_limit,
-            )?
-            .2)
     }
 
     /// Derive the owned FSL candidate constraints and typed route item parts
@@ -983,7 +972,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                     .iter()
                     .map(|guard| {
                         let key = view
-                            .node_key(&guard.guard)
+                            .node_key(guard.guard)
                             .ok_or(GeneratePackageItemError::NodeNotInPackage)?;
                         Ok(fsl_semantics::check::PathGuard::new(
                             semantic_value::provenance::OccurrenceKey::new(
@@ -1459,33 +1448,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
                 })
         });
         Ok((hybrid, timed, fairness))
-    }
-
-    /// Assemble the route item with the driver's candidate outcome after the
-    /// typed row context has been admitted.
-    pub fn requirement_item(
-        &self,
-        row_index: usize,
-        request_index: usize,
-        subject: &fsl_analyze::analyze::document::SubjectSelection,
-        model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
-        hybrid_read: Option<&fsl_package::HybridRead>,
-        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
-        hybrid_work_limit: u64,
-        candidates: fsl_route::CandidateOutcome,
-    ) -> Result<fsl_route::request::RequirementItem, GeneratePackageItemError> {
-        let parts = self.requirement_parts(
-            row_index,
-            request_index,
-            subject,
-            model_input,
-            hybrid_read,
-            native_join_budget,
-            hybrid_work_limit,
-        )?;
-        Ok(fsl_route::request::RequirementItem::from_parts(
-            parts, candidates,
-        ))
     }
 
     /// Every package-wide value-validity record and its owning requirement
@@ -2109,10 +2071,10 @@ enum GenerateRecord {
         backend: String,
     },
     Disposition {
-        diagnostic: fsl_replay::outcome::OutcomeDiagnostic,
+        diagnostic: Box<fsl_replay::outcome::OutcomeDiagnostic>,
     },
     Diagnostics {
-        first: fsl_replay::outcome::OutcomeDiagnostic,
+        first: Box<fsl_replay::outcome::OutcomeDiagnostic>,
     },
 }
 
@@ -2126,7 +2088,7 @@ impl GenerateSettlement {
         Self {
             result,
             record: GenerateRecord::Disposition {
-                diagnostic: diagnostic.clone(),
+                diagnostic: Box::new(diagnostic.clone()),
             },
             diagnostics: vec![diagnostic],
             last_stage: None,
@@ -2142,7 +2104,7 @@ impl GenerateSettlement {
         Self {
             result: item_result(terminal),
             record: GenerateRecord::Disposition {
-                diagnostic: diagnostic.clone(),
+                diagnostic: Box::new(diagnostic.clone()),
             },
             diagnostics: vec![diagnostic],
             last_stage: None,
@@ -2179,7 +2141,7 @@ impl GenerateSettlement {
         Ok(Self {
             result: item_result(terminal),
             record: GenerateRecord::Diagnostics {
-                first: first.clone(),
+                first: Box::new(first.clone()),
             },
             diagnostics,
             last_stage: None,
@@ -2376,6 +2338,9 @@ pub trait GeneratePrepared {
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
 }
 
+/// The executor's prepared subject, ordered selections and registered tools.
+pub type GeneratePreparation<P> = Result<(P, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement>;
+
 /// The FSL-owned callback boundary implemented by the driver.
 pub trait GenerateExecutor {
     /// Driver-owned lowered package and complete ordered FR-290 plan.
@@ -2389,14 +2354,7 @@ pub trait GenerateExecutor {
         inputs: &mut GenerateAdmittedInputs,
         items: &[GenerateRequestItem],
         cancel: &Cancel,
-    ) -> Result<
-        (
-            Self::Prepared,
-            Vec<GenerateSelection>,
-            Vec<fsl_replay::outcome::GenerateRegistryEntry>,
-        ),
-        GenerateSettlement,
-    >;
+    ) -> GeneratePreparation<Self::Prepared>;
 
     /// Invoke the selected backend for one item-target pair.
     fn generate_item(
@@ -2447,7 +2405,7 @@ pub enum GenerateRunFailure {
     /// The request document could not be read. Keep the original typed cause
     /// so the command adapter can preserve its category and diagnostic.
     #[error("native-generate request could not be read: {0}")]
-    InputAdmission(#[source] super::RunCause),
+    InputAdmission(#[source] Box<super::RunCause>),
     /// The executor returned a malformed selection plan.
     #[error("the driver returned an invalid FR-290 selection plan")]
     SelectionPlan,
@@ -2734,7 +2692,7 @@ pub fn generate_from_path<E: GenerateExecutor>(
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     let bytes = super::read_file(request_path, read_limits.request_bytes)
-        .map_err(GenerateRunFailure::InputAdmission)?;
+        .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
     let directory = request_path.parent().unwrap_or_else(|| Path::new("."));
     generate_bytes(
         directory,
@@ -2837,10 +2795,10 @@ fn outcome_item(
             backend: backend.clone(),
         },
         GenerateRecord::Disposition { diagnostic } => GenerateItemRecord::Disposition {
-            diagnostic: diagnostic.clone(),
+            diagnostic: diagnostic.as_ref().clone(),
         },
         GenerateRecord::Diagnostics { first } => GenerateItemRecord::Disposition {
-            diagnostic: first.clone(),
+            diagnostic: first.as_ref().clone(),
         },
     };
     let artifacts = artifacts.iter().cloned().map(|artifact| OutcomeArtifact::from_data(index, artifact)).collect();
@@ -2857,7 +2815,7 @@ fn outcome_item(
 
 fn strict_result(
     items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
-    registry: Vec<fsl_replay::outcome::GenerateRegistryEntry>,
+    registry: Vec<GenerateRegistryEntry>,
     diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     strict_result_with(items, registry, diagnostics)
@@ -2865,7 +2823,7 @@ fn strict_result(
 
 fn output_failure_result(
     request: GenerateRequest,
-    registry: Vec<fsl_replay::outcome::GenerateRegistryEntry>,
+    registry: Vec<GenerateRegistryEntry>,
     path: &Path,
     source: std::io::Error,
 ) -> Result<GenerateResult, GenerateRunFailure> {
@@ -2903,7 +2861,7 @@ fn output_failure_settlement() -> GenerateSettlement {
     GenerateSettlement {
         result: GenerateItemResult::InternalFailure,
         record: GenerateRecord::Disposition {
-            diagnostic: diagnostic.clone(),
+            diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
         last_stage: None,
@@ -2920,7 +2878,7 @@ fn internal_invariant_settlement(message: &str) -> GenerateSettlement {
     GenerateSettlement {
         result: GenerateItemResult::InternalFailure,
         record: GenerateRecord::Disposition {
-            diagnostic: diagnostic.clone(),
+            diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
         last_stage: None,
@@ -2929,7 +2887,7 @@ fn internal_invariant_settlement(message: &str) -> GenerateSettlement {
 
 fn strict_result_with(
     items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
-    registry: Vec<fsl_replay::outcome::GenerateRegistryEntry>,
+    registry: Vec<GenerateRegistryEntry>,
     diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
     strict_result_at(
@@ -2942,10 +2900,13 @@ fn strict_result_with(
 
 fn strict_result_at(
     items: Vec<fsl_replay::outcome::GenerateOutcomeItem>,
-    registry: Vec<fsl_replay::outcome::GenerateRegistryEntry>,
+    registry: Vec<GenerateRegistryEntry>,
     diagnostics: Vec<fsl_replay::outcome::OutcomeDiagnostic>,
     last_stage: Option<fsl_replay::OutcomeStage>,
 ) -> Result<GenerateResult, GenerateRunFailure> {
+    let mut registry = registry;
+    registry.sort_by(|left, right| left.backend.cmp(&right.backend));
+    let registry = registry.iter().map(GenerateRegistryEntry::wire).collect();
     let document =
         fsl_replay::outcome::OutcomeDocument::from_generate_at(last_stage, items, registry)
             .with_diagnostics(diagnostics);
@@ -2982,7 +2943,7 @@ fn limit_settlement(setting: &str, limit: u64, value: u64) -> GenerateSettlement
     GenerateSettlement {
         result: GenerateItemResult::Incomplete,
         record: GenerateRecord::Disposition {
-            diagnostic: diagnostic.clone(),
+            diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
         last_stage: None,
@@ -3013,7 +2974,7 @@ fn stopped_settlement(
     GenerateSettlement {
         result: typed_result,
         record: GenerateRecord::Disposition {
-            diagnostic: diagnostic.clone(),
+            diagnostic: Box::new(diagnostic.clone()),
         },
         diagnostics: vec![diagnostic],
         last_stage: None,
@@ -3139,7 +3100,7 @@ mod tests {
         .expect_err("missing request file is a typed I/O failure");
         assert!(matches!(
             error,
-            GenerateRunFailure::InputAdmission(super::super::RunCause::Io { .. })
+            GenerateRunFailure::InputAdmission(cause) if matches!(*cause, super::super::RunCause::Io { .. })
         ));
         assert_eq!(executor.calls, 0);
     }
@@ -3187,7 +3148,7 @@ mod tests {
             (
                 Self::Prepared,
                 Vec<GenerateSelection>,
-                Vec<fsl_replay::outcome::GenerateRegistryEntry>,
+                Vec<GenerateRegistryEntry>,
             ),
             GenerateSettlement,
         > {
@@ -3202,14 +3163,10 @@ mod tests {
                         backend: "en-1".to_owned(),
                     })
                     .collect(),
-                vec![fsl_replay::outcome::GenerateRegistryEntry::new(
-                    "en-1".to_owned(),
-                    fsl_replay::outcome::GenerateTool::new(
-                        "test-driver".to_owned(),
-                        "1".to_owned(),
-                    )
-                    .expect("tool metadata is valid"),
-                )],
+                vec![GenerateRegistryEntry {
+                    backend: fsl_foundation::BackendId::new("en-1"),
+                    tool: GenerateTool::new("test-driver", "1").expect("tool metadata is valid"),
+                }],
             ))
         }
 
@@ -3656,7 +3613,7 @@ mod tests {
     impl GenerateExecutor for SettlingExecutor {
         type Prepared = FakePrepared;
         fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
-            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<fsl_replay::outcome::GenerateRegistryEntry>), GenerateSettlement> {
+            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement> {
             self.prepared += 1;
             let (prepared, mut plan, registry) = self.inner.prepare(inputs, items, cancel)?;
             for selection in plan.iter_mut().skip(self.settled_from) {
@@ -3734,7 +3691,7 @@ mod tests {
 
     struct BothInputRoutes {
         inner: FakeExecutor<'static>,
-        retained: Option<(filament_contract_model::CheckedPackageV2, Vec<GenerateSelection>, Vec<fsl_replay::outcome::GenerateRegistryEntry>)>,
+        retained: Option<(filament_contract_model::CheckedPackageV2, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>)>,
         source: PathBuf,
         preparations: usize,
     }
@@ -3742,7 +3699,7 @@ mod tests {
     impl GenerateExecutor for BothInputRoutes {
         type Prepared = FakePrepared;
         fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
-            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<fsl_replay::outcome::GenerateRegistryEntry>), GenerateSettlement> {
+            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<GenerateRegistryEntry>), GenerateSettlement> {
             self.preparations += 1;
             match inputs {
                 GenerateAdmittedInputs::Package(_) => {

@@ -1236,7 +1236,7 @@ pub(super) fn admit_generate_inputs(
                             .map(|law| (library.identity.clone(), law))
                     }))
                 })
-                .map_err(|refusal| invalid("libraries", &refusal.to_string()))?;
+                .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
             let profile_limits = fsl_semantics::library::bundle::PackageLimits::default();
             let parsed_program = if fsl_semantics::model::intake::is_model_unit_source(
                 input.source.source().text().as_bytes(),
@@ -1268,7 +1268,7 @@ pub(super) fn admit_generate_inputs(
                         "boundary must be `model-state` or `observe-only`",
                     )
                 })?;
-            Ok(super::generate::GenerateAdmittedInputs::Source(
+            Ok(super::generate::GenerateAdmittedInputs::Source(Box::new(
                 super::generate::GenerateSourceInputs {
                     package_name: super::package_name(input.source.source().identity()),
                     spine_limits: caller.spine(),
@@ -1294,7 +1294,7 @@ pub(super) fn admit_generate_inputs(
                     clocks: input.compile.clocks,
                     check_mode: input.compile.check_mode,
                 },
-            ))
+            )))
         }
         Readout::Package(selection) => {
             let PackageSelection {
@@ -1315,7 +1315,7 @@ pub(super) fn admit_generate_inputs(
                     )
                 })?;
             let members = *members;
-            Ok(super::generate::GenerateAdmittedInputs::Package(
+            Ok(super::generate::GenerateAdmittedInputs::Package(Box::new(
                 super::generate::GeneratePackageInputs {
                     package_name: admitted.package.name().to_owned(),
                     package: std::sync::Arc::new(admitted.package),
@@ -1340,7 +1340,7 @@ pub(super) fn admit_generate_inputs(
                     identity_bytes: admitted.identity_bytes,
                     equality_bytes: admitted.equality_bytes,
                 },
-            ))
+            )))
         }
     }
 }

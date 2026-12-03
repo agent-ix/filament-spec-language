@@ -3601,60 +3601,10 @@ impl GenerateOutcomeItem {
     }
 }
 
-/// One backend/tool pair in the generation registry.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenerateRegistryEntry {
-    backend: String,
-    tool: GenerateTool,
-}
-
-impl GenerateRegistryEntry {
-    /// Construct one registered backend with the descriptor's FR-331 tool.
-    #[implements("FR-286-AC-44")]
-    pub fn new(backend: String, tool: GenerateTool) -> Self {
-        Self { backend, tool }
-    }
-}
-
-/// The shared FR-331 `{name, version}` tool record written in a registry.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct GenerateTool {
-    name: String,
-    version: String,
-}
-
-impl GenerateTool {
-    /// Construct a nonempty FR-331 tool record.
-    #[implements("FSpec-FR-331-AC-37")]
-    pub fn new(name: String, version: String) -> Result<Self, EmptyGenerateTool> {
-        if name.is_empty() || version.is_empty() {
-            return Err(EmptyGenerateTool);
-        }
-        Ok(Self { name, version })
-    }
-
-    /// The descriptor's tool name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The descriptor's tool version.
-    pub fn version(&self) -> &str {
-        &self.version
-    }
-}
-
-/// An FR-331 tool record with an empty name or version.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a registry tool requires nonempty name and version")]
-pub struct EmptyGenerateTool;
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct GenerateItems {
     items: Vec<GenerateOutcomeItem>,
-    registry: Vec<GenerateRegistryEntry>,
+    registry: Vec<serde_json::Value>,
     aggregate: GenerateAggregate,
 }
 
@@ -4076,7 +4026,7 @@ impl OutcomeDocument {
     #[implements("FR-286-AC-44")]
     pub fn from_generate(
         items: Vec<GenerateOutcomeItem>,
-        registry: Vec<GenerateRegistryEntry>,
+        registry: Vec<serde_json::Value>,
     ) -> Self {
         Self::from_generate_at(Some(OutcomeStage::S5), items, registry)
     }
@@ -4087,9 +4037,8 @@ impl OutcomeDocument {
     pub fn from_generate_at(
         last_stage: Option<OutcomeStage>,
         items: Vec<GenerateOutcomeItem>,
-        mut registry: Vec<GenerateRegistryEntry>,
+        registry: Vec<serde_json::Value>,
     ) -> Self {
-        registry.sort_by(|left, right| left.backend.cmp(&right.backend));
         let gaps = items
             .iter()
             .filter(|item| {
@@ -5023,9 +4972,7 @@ mod tests {
 
     #[test]
     #[trace("FR-286-AC-44")]
-    fn generate_outcome_writes_typed_registry_tools_and_item_artifacts() {
-        let tool = GenerateTool::new("filament-driver".to_owned(), "1.2.3".to_owned())
-            .expect("tool metadata is nonempty");
+    fn generate_outcome_writes_typed_items_and_artifacts() {
         let item = GenerateOutcomeItem::new(
             0,
             GenerateTarget::ProofHarness,
@@ -5050,16 +4997,12 @@ mod tests {
         );
         let document = OutcomeDocument::from_generate(
             vec![item],
-            vec![GenerateRegistryEntry::new("kani".to_owned(), tool)],
+            Vec::new(),
         );
 
         let wire = json_of(&document);
         assert_eq!(wire["operation"], "generate");
-        assert_eq!(wire["registry"][0]["backend"], "kani");
-        assert_eq!(
-            wire["registry"][0]["tool"],
-            json!({"name": "filament-driver", "version": "1.2.3"})
-        );
+        assert_eq!(wire["registry"], json!([]));
         assert_eq!(wire["items"][0]["target"], "proof-harness");
         assert_eq!(
             wire["items"][0]["artifacts"][0]["bytes"],
