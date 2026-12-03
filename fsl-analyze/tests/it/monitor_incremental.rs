@@ -2846,6 +2846,82 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
     }
 }
 
+#[test]
+#[trace("FR-194-AC-3", "FR-194-AC-9")]
+fn aggregate_cache_work_keeps_an_already_undefined_reading() {
+    for (profile, clock, ages, kind, binding) in [
+        (
+            "e",
+            "events",
+            "1,2",
+            ClauseTraceKind::Progressed,
+            events_binding(),
+        ),
+        (
+            "w",
+            "plant-ms",
+            "1 ms,2 ms",
+            ClauseTraceKind::Timestamped,
+            stamped_binding(),
+        ),
+    ] {
+        let source = format!("{UNIT}\ntemporal Short using {profile} over (r: Reading) clock \"{clock}\" on origin {{ always[0,2] (sum of r.level over past[{ages}] >= 0) }}\n");
+        let world = world_source(&source);
+        let mut open = clause_open(
+            &world,
+            kind,
+            Some(binding),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        let run = |open: &ClauseOpen<'_>| {
+            let mut state =
+                ClauseState::open(world.unit.package(), clause_node(&world, "Short"), open)
+                    .unwrap();
+            for (index, level) in [0, 1].iter().enumerate() {
+                state
+                    .advance(
+                        admitted(
+                            &world,
+                            "Short",
+                            &text(*level),
+                            u64::try_from(index).unwrap(),
+                        ),
+                        &Cancel::new(),
+                    )
+                    .unwrap();
+            }
+            state
+                .assert_progress(&progress(20), &Cancel::new())
+                .unwrap()
+        };
+        let full = run(&open);
+        assert!(
+            matches!(
+                full.report.disposition,
+                spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Undefined {
+                    at: 0,
+                    cause: spine::TemporalUndefinedCause::InsufficientData {
+                        count: 0,
+                        min_count: 1
+                    }
+                })
+            ),
+            "{clock}: {:?}",
+            full.report.disposition
+        );
+        open.limits.accounting = filament_exact::ScalarLimits {
+            work_units: work(&full.report.usage).checked_sub(1).unwrap(),
+            ..UNLIMITED
+        };
+        let limited = run(&open);
+        assert_eq!(
+            members(&limited.report),
+            members(&full.report),
+            "{clock}: cache work cannot replace the first undefined atom"
+        );
+    }
+}
+
 /// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1
 /// each report's usage is the session's `{cumulative, step}`, `step` the
 /// call's own charge and `cumulative` the sum of the steps, while every
