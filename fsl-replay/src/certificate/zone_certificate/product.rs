@@ -745,6 +745,7 @@ impl<O> Checker<'_, '_, O> {
     /// FR-235/FR-245: recompute whether an accepting cycle exists when the
     /// divergence set is omitted, using the independently checked component
     /// reasons and their positioned nodes.
+    #[implements("FR-245-AC-1", "FR-131-AC-1", "FR-131-AC-2")]
     fn non_zeno(&self, _components: &Components) -> Step<(), O> {
         let live = self.live()?;
         let count = self.certificate.nodes.len();
