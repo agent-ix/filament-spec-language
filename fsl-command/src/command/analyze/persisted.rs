@@ -189,6 +189,9 @@ impl<'a> AnalyzeCompute<'a> {
             .records
             .iter()
             .map(|record| {
+                if record.settled_by_disposition() {
+                    return None;
+                }
                 record
                     .backend()
                     .and_then(|backend| self.registry.descriptor(backend))

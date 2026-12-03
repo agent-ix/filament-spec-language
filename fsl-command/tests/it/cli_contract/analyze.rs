@@ -530,6 +530,39 @@ mod persisted_analyze {
         (case, vec![source_path, package_path])
     }
 
+    fn assert_supported_facts(facts: &command::AnalyzeFacts, expected: &str) {
+        assert!(!facts.contains_wall_time);
+        assert_eq!(facts.records.len(), 1);
+        assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);
+        match expected {
+            "proved" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Proved {
+                    certification: fsl_replay::Certification::Uncertified,
+                    ..
+                }
+            )),
+            "refuted" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Refuted
+            )),
+            "inconclusive" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Inconclusive(_)
+            )),
+            "incomplete" => assert!(matches!(
+                facts.records[0].value(),
+                fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                    limit: fsl_replay::ModelCheckLimit::ValueCheckMaxCases,
+                    value: 1,
+                    ..
+                })
+            )),
+            _ => panic!("unexercised terminal form"),
+        }
+        assert_eq!(facts.category, facts.records[0].value().category());
+    }
+
     fn round_trip(item: Value, expected: &str, counted: bool) {
         let (_case, paths) = paths(item);
         for path in paths {
@@ -548,7 +581,9 @@ mod persisted_analyze {
                 &Cancel::new(),
                 |execution| {
                     let (reader, compute) = execution.into_parts();
-                    let fresh = compute.execute().expect("native settlement");
+                    let (fresh, original_facts) =
+                        compute.execute_with_facts().expect("native settlement");
+                    assert_supported_facts(&original_facts, expected);
                     assert_eq!(
                         fresh.value.as_value()["items"][0]["record"]["result"],
                         expected
@@ -592,40 +627,7 @@ mod persisted_analyze {
                     let value = reader
                         .read(&fresh.1, LIMITS)
                         .expect("authoritative context-bound read");
-                    assert!(!value.facts().contains_wall_time);
-                    assert_eq!(value.facts().records.len(), 1);
-                    assert_eq!(
-                        value.facts().origins,
-                        [Some(fsl_route::ProviderOrigin::Linked)]
-                    );
-                    match expected {
-                        "proved" => assert!(matches!(
-                            value.facts().records[0].value(),
-                            fsl_replay::TerminalValue::Proved {
-                                certification: fsl_replay::Certification::Uncertified,
-                                ..
-                            }
-                        )),
-                        "refuted" => assert!(matches!(
-                            value.facts().records[0].value(),
-                            fsl_replay::TerminalValue::Refuted
-                        )),
-                        "inconclusive" => assert!(matches!(
-                            value.facts().records[0].value(),
-                            fsl_replay::TerminalValue::Inconclusive(_)
-                        )),
-                        "incomplete" => assert!(matches!(
-                            value.facts().records[0].value(),
-                            fsl_replay::TerminalValue::Incomplete(
-                                fsl_replay::IncompleteCause::LimitReached {
-                                    limit: fsl_replay::ModelCheckLimit::ValueCheckMaxCases,
-                                    value: 1,
-                                    ..
-                                }
-                            )
-                        )),
-                        _ => panic!("unexercised terminal form"),
-                    }
+                    assert_supported_facts(value.facts(), expected);
                     compute
                         .finish(&reader, value)
                         .expect("original owner finishes typed hit")
