@@ -6,6 +6,7 @@ use filament_eval::FamilyOutcome;
 use filament_semantic_value::call::InputRefusal;
 use fsl_semantics::model::clause_observation::Observation;
 use fsl_semantics::model::observation::AdmittedObservations;
+use ix_trace_rs::implements;
 use std::collections::BTreeSet;
 
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
@@ -195,12 +196,32 @@ pub(crate) fn evaluate_with_cancel<H: ClauseHost + ?Sized>(
 
 /// Evaluate the same canonical clause groups using fresh ordinary meters
 /// supplied by the owning run. Only their upstream work scope may be shared.
+#[implements("FR-107-AC-15", "FR-107-AC-16", "FR-107-AC-18", "FR-107-AC-19")]
 pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &AdmittedObservations)],
     types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
+    if let [(name, observations)] = clauses {
+        let observation = package.clause_observation(name, observations)?;
+        let group = [(name, *observations)];
+        let mut results = Vec::new();
+        let mut seen = Vec::new();
+        run_group(
+            package,
+            &group,
+            types,
+            fresh_meter,
+            matches!(observation, Observation::Pre),
+            &mut results,
+            &mut seen,
+        )?;
+        return Ok(ClauseSetEvaluation {
+            outcome: combine(&seen),
+            results,
+        });
+    }
     // Refuse a bad set whole, before any clause is evaluated.
     let mut named = BTreeSet::new();
     for (name, _) in clauses {

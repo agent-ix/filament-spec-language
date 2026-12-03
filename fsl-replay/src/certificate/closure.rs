@@ -1091,12 +1091,10 @@ impl<S: SubjectSystem> Check<'_, S> {
         let mut initial = Vec::new();
         for (index, state) in self.system.initial_iter().enumerate() {
             let state = state.map_err(|error| ClosureRefusal::Protocol(error.into()))?;
-            let key = self
+            let state_key = self
                 .system
-                .encoded_state_key(&state, self.limits.identity)?
-                .as_bytes()
-                .to_vec();
-            let state_key = StateKey::from_canonical_bytes(key.clone());
+                .encoded_state_key(&state, self.limits.identity)?;
+            let key = state_key.as_bytes().to_vec();
             initial.push((key, index, state_key, state));
         }
         initial.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -2157,12 +2155,9 @@ impl<S: SubjectSystem> Check<'_, S> {
             let order = self
                 .system
                 .encoded_transition_key(&transition, self.limits.identity)?;
-            let key = self
+            let state_key = self
                 .system
-                .encoded_state_key(&state, self.limits.identity)?
-                .as_bytes()
-                .to_vec();
-            let state_key = StateKey::from_canonical_bytes(key);
+                .encoded_state_key(&state, self.limits.identity)?;
             keyed.push((order, state_key, transition, state));
         }
         keyed.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
