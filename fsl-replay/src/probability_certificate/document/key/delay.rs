@@ -245,8 +245,8 @@ mod tests {
             digital_probability_product_key_with_delay(
                 input(scale),
                 &crate::fixture_node(2),
-                &Rational::new(Integer::from(3), Integer::from(scale)).unwrap(),
-                &Rational::new(Integer::from(5), Integer::from(scale)).unwrap(),
+                &Rational::new(Integer::from(3_u64), Integer::from(scale)).unwrap(),
+                &Rational::new(Integer::from(5_u64), Integer::from(scale)).unwrap(),
                 IdentityLimits::default(),
                 budget,
                 cancel,
@@ -335,8 +335,8 @@ mod tests {
                 digital_probability_product_key_with_delay(
                     value,
                     &crate::fixture_node(2),
-                    &Rational::new(Integer::from(3), Integer::from(1)).unwrap(),
-                    &Rational::new(Integer::from(5), Integer::from(1)).unwrap(),
+                    &Rational::new(Integer::from(3_u64), Integer::from(1_u64)).unwrap(),
+                    &Rational::new(Integer::from(5_u64), Integer::from(1_u64)).unwrap(),
                     IdentityLimits::default(),
                     budget,
                     &cancel,
@@ -353,7 +353,7 @@ mod tests {
         let cancel = Cancel::new();
         let digits = "9".repeat(800);
         let numerator: Integer = digits.parse().unwrap();
-        let amount = Rational::new(numerator.clone(), Integer::from(1)).unwrap();
+        let amount = Rational::new(numerator.clone(), Integer::from(1_u64)).unwrap();
         let (key, _) = funded(u64::MAX, u64::MAX, &cancel, |budget| {
             digital_probability_product_key_with_delay(
                 input(1),

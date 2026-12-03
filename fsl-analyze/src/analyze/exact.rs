@@ -7283,7 +7283,7 @@ mod threshold_tests {
                 limit: ModelCheckLimit::CertificateMaxWorkingBytes,
                 value: 37,
                 required: Some(ref required),
-            })) if required == &filament_exact::Integer::from(41)
+            })) if required == &filament_exact::Integer::from(41_u64)
         ));
         let cancelled = build_refusal(
             ProductRefusal::Document(Box::new(ProbabilityDocumentError::Cancelled(

@@ -2391,7 +2391,7 @@ pub(in crate::probability_certificate) fn replay_subsystem(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ExactProbabilityValue;
+    use crate::{ExactProbabilityValue, ProbabilityDocumentLimit};
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {

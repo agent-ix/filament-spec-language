@@ -140,7 +140,7 @@ fn delay_window_source_retains_actual_storage_denial_and_cancellation() {
         matches!(record.terminal().map(|terminal| terminal.value()),
         Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::CertificateMaxWorkingBytes, value: 1, required: Some(required),
-        })) if required > &Integer::from(1)),
+        })) if required > &Integer::from(1_u64)),
         "{record:#?}"
     );
     assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
