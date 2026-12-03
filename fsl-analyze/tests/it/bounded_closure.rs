@@ -14,6 +14,7 @@
 //! canonical bounded state yet (Remaining work: QSL-878).
 
 use filament_exact::{Cancel, Meter};
+use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::automaton::{AutomatonStateKey, BoundedState, BoundedTranslation, StateContext};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -29,7 +30,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::counter::{reference, subject, value, Letters, UNLIMITED};
-use crate::lasso_support::{bounded_fixture, bounded_fixture_on};
+use crate::lasso_support::{bounded_fixture, bounded_fixture_on, bounded_fixture_over_with_mode};
 use crate::liveness_support::Fixture;
 
 /// The letters of a clause over the one counter `c`: its `holds` atom and,
@@ -98,6 +99,28 @@ fn bounded(formula: &str, atom: fn(i64) -> Option<bool>) -> Bounded {
         letters: Condition {
             atoms: Letters { atom },
             when: |_| Some(true),
+        },
+    }
+}
+
+/// A clause whose authored atom or activation is allowed to be partial at runtime.
+fn partial(
+    formula: &str,
+    atom: fn(i64) -> Option<bool>,
+    activation: &str,
+    when: fn(i64) -> Option<bool>,
+) -> Bounded {
+    Bounded {
+        fixture: bounded_fixture_over_with_mode(
+            crate::counter::document(false),
+            crate::counter::CONTRACT,
+            activation,
+            formula,
+            CheckMode::Kernel,
+        ),
+        letters: Condition {
+            atoms: Letters { atom },
+            when,
         },
     }
 }
@@ -444,9 +467,11 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
     fn undefined_at_two(v: i64) -> Option<bool> {
         (v != 2).then_some(v >= 1)
     }
-    let unread = bounded(
+    let unread = partial(
         "eventually[0,1] holds(c.value >= 1 and 6 mod (2 - c.value) >= 0)",
         undefined_at_two,
+        "on origin",
+        |_| Some(true),
     );
     let proof = certificate(&unread.run());
     assert_eq!(
@@ -454,9 +479,11 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
         TemporalCertificateCheck::Accepted
     );
 
-    let read = bounded(
+    let read = partial(
         "eventually[0,2] holds(c.value >= 1 and 6 mod (2 - c.value) >= 0)",
         undefined_at_two,
+        "on origin",
+        |_| Some(true),
     );
     assert!(matches!(read.run(), ModelCheckOutcome::Violated { .. }));
     let held = read.certificate_of(&[
@@ -1056,10 +1083,10 @@ fn a_guarded_each_condition_that_reads_undefined_is_rejected() {
     fn undefined_at_two(v: i64) -> Option<bool> {
         (v != 2).then_some(false)
     }
-    let clause = guarded(
+    let clause = partial(
         "eventually[0,1] holds(c.value = 3)",
         is_three,
-        "6 mod (2 - q.value) < 0",
+        "on each (q: M::Counter) when (6 mod (2 - q.value) < 0)",
         undefined_at_two,
     );
     assert!(matches!(clause.run(), ModelCheckOutcome::Violated { .. }));

@@ -541,6 +541,30 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &["m", "other"],
             std::slice::from_ref(&model.initial),
         );
+        let system = ModelSystem::new(both.subject().simulation).unwrap();
+        let initial = system.initial().remove(0);
+        let state_key = system
+            .state_key(
+                &initial,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .unwrap();
+        let mut foreign_initial = witness.clone();
+        foreign_initial.initial_key = fsl_replay::ProbabilityProductKey::for_model_state(
+            witness.binding.as_ref(),
+            &state_key.0,
+        )
+        .unwrap();
+        let replayed = subject.replay_witness(
+            &foreign_initial.item,
+            &foreign_initial,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(replayed, Err(ProbabilityWitnessError::Refused)),
+            "the selected subject has no initial state with the two-object key: {replayed:?}"
+        );
         let unrestricted_subject = both.checker();
         let replayed = unrestricted_subject.replay_witness(
             &witness.item,
@@ -549,8 +573,13 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             &Cancel::new(),
         );
         assert!(
-            matches!(replayed, Err(ProbabilityWitnessError::Refused)),
-            "a one-object initial key cannot identify the two-object subject: {replayed:?}"
+            matches!(
+                replayed,
+                Err(ProbabilityWitnessError::Graph(
+                    fsl_replay::ExactProbabilityGraphError::UnsupportedDraw
+                ))
+            ),
+            "the unrestricted subject has several post-states per actual draw: {replayed:?}"
         );
     }
 }

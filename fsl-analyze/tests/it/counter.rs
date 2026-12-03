@@ -610,6 +610,15 @@ impl ModelLetters for Letters {
 /// The checked package of a full unit `text` over `document`, for a unit
 /// whose header differs from [`unit_text`]'s.
 pub(crate) fn package_from_text(document: &[u8], text: &str) -> CheckedPackage {
+    package_from_text_with_mode(document, text, CheckMode::Linked)
+}
+
+/// [`package_from_text`] checked under the selected mode, for partial functions.
+pub(crate) fn package_from_text_with_mode(
+    document: &[u8],
+    text: &str,
+    mode: CheckMode,
+) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let packages = package_input([document]).unwrap();
     let parsed = fsl_cst::parse(
@@ -641,7 +650,7 @@ pub(crate) fn package_from_text(document: &[u8], text: &str) -> CheckedPackage {
     )
     .expect("the unit assembles")
     .check(
-        CheckMode::Linked,
+        mode,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )
