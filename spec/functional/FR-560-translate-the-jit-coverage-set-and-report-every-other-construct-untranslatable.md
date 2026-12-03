@@ -45,18 +45,29 @@ The coverage SHALL list at least:
 - **Forms.** The ADR-012 `Value` family parsing forms `literal`, `name`,
   `operator`, `let`, `if`, `call`, `record` and `collection`. `name` is the
   read of a parameter or of a `let` binding, the checked syntax's `Name`
-  variant, named by the lower-casing rule below. A function declaration is
-  an entry, not a translated form.
+  variant. A function declaration is
+  an entry, not a translated form. The form set also SHALL list forall,
+  exists, present, deref, field, self, reaches and case. Seq is listed in the
+  operation set for its admitted collection types.
 - **Value types.** `Boolean`; `Integer`, both bounded (`Int[lo, hi]`) and
   unbounded; `Rational`; `Decimal` under the selected profile; `Text`; and
   records and collections whose members are of these types. A union type
   is not a record: the coverage lists it only if the JIT translates the
-  union's construction and `case` (the `SumCase` family), and v1 does not, so
-  a construct with a union operand, result or binding is outside the
-  coverage. A representation of coverage value types that groups several
+  union's construction and `case` (the `SumCase` family). The coverage
+  SHALL include unions over the floor member types. A representation of coverage value types that groups several
   checked type kinds under one name (a `Record` entry that also covers a
   union as a composite) lists a union only when the JIT translates it.
-- **Operations.** Every `Value`-family operator over the listed value types, except `present`, which the coverage does not list. The `record` form includes a record's field read (`e.f` over a record value); the `collection` form excludes the binder queries `forall` and `exists`, which the coverage does not list.
+- **Operations.** Every `Value`-family operator over the listed value types,
+  including `present`, `forall`, `exists` and `seq`, except query `only`.
+  `only` remains outside the JIT coverage because its cardinality failure
+  needs the evaluator's typed, source-specific undefined payload; until the
+  JIT can preserve that payload, `prepare` reports `only` as unsupported.
+  The floor also includes
+  `deref`, object `field`, `self`, `reaches` and union `case`, with their
+  checked reference, optional, object and union operand and result types.
+  Record field reads remain included. Iteration and early-stop order SHALL
+  equal the interpreter, including empty quantifier domains, absent optional
+  values, unreachable objects and cycles in reaches.
 
 The JIT may list more. Every construct it lists is held to the interpreter by
 the parity gate (FR-563), and an entry whose constructs all lie in the
@@ -64,15 +75,16 @@ coverage is never listed unsupported.
 
 ### Clause entries and the records beside the evaluation
 
-A clause entry's seam result is the `Evaluation` (FR-294), which the JIT
-compares with the interpreter's; the trail and receiver path FR-265 and
-FR-107 record beside the evaluation are not part of that result. A clause
-whose constructs all lie in the coverage is translated, and the JIT never
-lists it unsupported, and never reports a `Location` or a cause, because the
-trail or receiver path is not reproduced: the closed `UnsupportedCause` set
-(FR-294) has no such member, and the parity gate (FR-563) compares no such
-record. A clause that reads `self` is outside the coverage by the `self` row
-below.
+A clause entry SHALL reproduce the interpreter's complete clause evaluation:
+its Evaluation, quantifier stop reports, authored comparison reports, trail
+and receiver path. The seam's `evaluate` remains the Evaluation projection;
+`PreparedEntries::evaluate_clause` SHALL expose the existing ClauseEvaluation
+with the same clause, admitted-observation, accounting and cancellation
+inputs. It SHALL NOT re-evaluate a clause to recover detail records.
+The existing FR-265 derivation consumes those reports unchanged, including
+occurrence identities, deciding-element order and receiver provenance.
+This supersedes the phase-1 exemption from reproducing the records beside
+Evaluation; it does not add a new unsupported cause.
 
 ### The cause of an untranslatable entry
 
@@ -93,32 +105,13 @@ that FR-093 lowers the operation to, which `check` exposes on the checked
 operation (FR-093 "One node per checked expression"); the `Location` is the
 operation's own site.
 
-The v1 coverage lists no construct of the `StateModel`, `ProtocolClause` or
-`SumCase` family, and none of the `Value` constructs named below. The first
-such construct of an entry is
-`ExpressionForm(name)`, `name` the construct's ADR-012 name, for each of:
-
-| Construct | `name` | Family (ADR-012) |
-| --- | --- | --- |
-| a universal binder query, `forall(x in c: p)` | `forall` | `Value` |
-| an existential binder query, `exists(x in c: p)` | `exists` | `Value` |
-| a presence test, `present(e)` | `present` | `Value` |
-| a dereference of a model element reference | `deref` | `StateModel` |
-| a field read whose operand is an object value or a `deref` (a record's field read is the floor's `record` form) | `field` | `StateModel` |
-| a reachability test over a state clause's population | `reaches` | `StateModel` |
-| the `self` of a state clause | `self` | `ProtocolClause` |
-| a `case` over a union | `case` | `SumCase` |
-
-The names are the variant names of the checked syntax (the binder-query
-variants `Forall` and `Exists`, `Present`, `Deref`, `Field`, `SelfRef`,
-`Reaches`, `Case`), lower-cased. The interpreter, which
-FR-563 holds as the parity reference, is the only evaluator of such an entry;
-the JIT never runs it and `execute` never falls back (FR-296).
-
-The scalar constructs the v1 coverage lists are arithmetic, ordering,
-equality, boolean connectives, `let`, `if` and application (`call`) over
-`Integer` and `Boolean`, with the other floor value types and operations
-above.
+The phase-2 floor includes the formerly excluded forms with these ADR-012
+names: `forall`, `exists`, `present`, `deref`, `field`, `reaches`, `self`
+and `case`, and the Value-family `seq` operation. These names SHALL be
+reported as supported, rather than retained as an unconditional exclusion
+list. Constructs genuinely outside the published floor retain the cause
+precedence above. Protocol or temporal constructs not admitted by this floor
+remain unsupported on the selected backend; execute never falls back.
 
 An entry the JIT cannot prepare because the operating system refuses
 executable memory (a `PROT_EXEC` `mmap` or `mprotect` denied, as on a
@@ -157,11 +150,10 @@ A checked package and the selected entries (FR-294).
   the table gives for the first such construct in clause-node order.
 - When a selected entry is listed unsupported, the JIT's `prepare` shall
   prepare the other selected entries.
-- When a selected entry's first construct outside the coverage is a
-  `forall` or `exists` binder query, a presence test, a dereference, a
-  field read on an object value, a reachability test, the `self` of a state
-  clause or a `case`, the JIT's `prepare` shall list the entry unsupported
-  with the `ExpressionForm` cause the table above names.
+- The JIT SHALL translate each extended floor construct with the
+  interpreter's order, exact semantics and charge points.
+- The JIT SHALL reproduce FR-265's clause detail records beside Evaluation
+  and expose them without a second evaluation through evaluate_clause.
 - When the operating system refuses the JIT executable memory, the JIT's
   `prepare` shall return `Ok` with every selected entry listed unsupported
   with `EnvironmentRefused(ExecutableMemoryRefused)`, and shall not return
@@ -174,14 +166,14 @@ A checked package and the selected entries (FR-294).
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-560-AC-1 | `fsl_jit::coverage()` lists the floor forms, the floor value types (`Boolean`, bounded and unbounded `Integer`, `Rational`, `Decimal`, `Text`, and records and collections of them) and every `Value`-family operator over them. | Test (TC-1380) |
+| FR-560-AC-1 | `fsl_jit::coverage()` lists the floor forms, the floor value types (`Boolean`, bounded and unbounded `Integer`, `Rational`, `Decimal`, `Text`, and records and collections of them) and every `Value`-family operator over them except query `only`; preparing an entry containing `only` reports it as an unsupported operation. | Test (TC-1380, TC-1381) |
 | FR-560-AC-2 | The JIT prepared over each of the 10,000 units the FR-295 parity program generator yields at the default seed, every function selected, lists unsupported only entries whose first outside construct is one the table names, and lists no entry whose constructs all lie in the coverage; prepared over `add(a: Integer, b: Integer): Integer { a + b }`, `half(a: Rational[-9, 9; 1, 9], h: Rational[1, 1; 2, 2]): Rational[-9, 9; 1, 18] { a * h }` and `name(t: Text[0, 8; nfc]): Text[0, 8; nfc] { t }`, it lists none of the three unsupported. | Test (TC-1380) |
 | FR-560-AC-3 | For a form and a value type that `coverage()` does not list (the test takes the `SumCase` form `case` and the type `Timestamp` when unlisted, and otherwise the first unlisted ADR-012 form and K2 value type), an entry whose first outside construct is that form is listed with `ExpressionForm(<its name>)`, one whose first outside construct is a parameter of that type with `ValueType(<that type>)`, each with that construct's `Location`; an entry that calls the first entry is listed with `Operation(k)`, `k` the node key of the `call`, while the first entry keeps its own cause; and the other selected entries are prepared. | Test (TC-1381) |
 | FR-560-AC-4 | Over a property-generated set of entries built from the listed forms and types, the JIT lists none unsupported, and over the same entries with one construct replaced by an unlisted form, each is listed with that form's `ExpressionForm` cause. | Test (TC-1381) |
-| FR-560-AC-5 | Over one entry each for `forall`, `exists`, `present`, `deref`, a field read on an object value, `reaches`, `self` and `case`, `prepare` lists each entry unsupported with `Untranslatable { construct: ExpressionForm(<its name from the table>), location }`, `location` that construct's, and `unsupported` holds no other entry; the FR-563 runner over the same entries reports each with its `UnsupportedEntry` and records no `coverage-gap`. | Test (TC-1381) |
+| FR-560-AC-5 | Over one admitted entry each for forall, exists, present, deref, an object field read, reaches, self, case and seq using floor types, prepare lists none unsupported and each run equals the interpreter including empty domains, a quantifier early stop, absent reference, cyclic reaches and both case branches. FR-563 records neither difference nor coverage-gap for these entries. | Test |
 | FR-560-AC-6 | With a test executable-memory provider that denies every request (standing in for a `PROT_EXEC` refusal), `prepare` over three selected entries returns `Ok`, `unsupported` lists all three with `UnsupportedCause::EnvironmentRefused(ExecutableMemoryRefused)`, `PrepareFailure` is not returned, `call` on each returns `CallFailure::Unsupported` with that entry, and the exit code of the resulting outcome is 21; with the provider allowing the request, the same entries are translated. | Test (TC-1381) |
-| FR-560-AC-7 | A selected state clause whose constructs all lie in the coverage (no `self`) is translated and not listed unsupported, and its `evaluate` returns an `Evaluation` equal to the interpreter's, loss records included; the FR-563 runner over it reports no `difference` and no `coverage-gap`, although the interpreter's `ClauseEvaluation` also records a trail and receiver path the JIT does not. | Test (TC-1381) |
-| FR-560-AC-8 | An entry whose parameter is of a union type, with no `case` in it, is listed `Untranslatable { construct: ValueType(<the union type>), location }` with that parameter's `Location`, while `coverage()` lists no union type; `coverage()` lists the form `name`, and `add(a: Integer, b: Integer): Integer { a + b }` reads two names and is translated. | Test (TC-1381) |
+| FR-560-AC-7 | A selected state clause using self and quantifiers returns the same complete ClauseEvaluation as the interpreter through evaluate_clause. FR-265's derivation yields the same settlement basis and witness over its AllBelow, SomeAtLeast, GuardedAll and authored-comparison fixtures, including occurrence keys, stop index, deciding value, comparison operands, trail and receiver path; evaluate is the Evaluation projection of that one evaluation. A deliberately changed detail record fails the clause parity comparison. | Test |
+| FR-560-AC-8 | An entry whose parameter is a union over floor types, with and without case, is translated; coverage lists that union and the form name. A union containing an unlisted member type retains ValueType with the first offending construct's Location. Name reads in add(a: Integer, b: Integer): Integer remain translated. | Test |
 
 ## Dependencies
 

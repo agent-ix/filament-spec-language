@@ -610,6 +610,7 @@ pub fn analyze(
             limits,
             cancel,
             certification: request.certification,
+            source_read: None,
         },
     )
 }
@@ -619,7 +620,7 @@ pub fn analyze(
 /// composition) instead of the run's.
 #[implements("FR-281-AC-9", "FR-281-AC-20", "FR-621-AC-31", "FR-620-AC-17")]
 pub(crate) fn analyze_bound<'a>(
-    mut analysis: super::RunInput<'a>,
+    analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
     provision: &SourceProvision,
     requested: &[NegotiatedItem],
@@ -629,11 +630,44 @@ pub(crate) fn analyze_bound<'a>(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    with_analyze_bound(
+        analysis,
+        binding,
+        provision,
+        requested,
+        components,
+        execution,
+        |_, _, execute| execute(),
+    )?
+}
+
+#[implements("FR-620-AC-21")]
+#[implements("FR-620-AC-19")]
+#[implements("FR-286-AC-40", "FR-940-AC-61")]
+pub(crate) fn with_analyze_bound<'a, R>(
+    mut analysis: super::RunInput<'a>,
+    binding: &super::SubjectBinding<'_>,
+    provision: &SourceProvision,
+    requested: &[NegotiatedItem],
+    components: &BTreeMap<RequestIndex, Arc<fsl_package::CheckedPackage>>,
+    execution: AnalyzeExecution<'_>,
+    visit: impl FnOnce(
+        Option<&fsl_package::Emission>,
+        fsl_eval::simulation::model::ModelCheckInput<'a>,
+        Box<
+            dyn FnOnce() -> Result<
+                    fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+                    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+                > + '_,
+        >,
+    ) -> R,
+) -> Result<R, fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>> {
     let AnalyzeExecution {
         engines,
         limits,
         cancel,
         certification,
+        source_read,
     } = execution;
     use fsl_foundation::diagnostic::{StageFailure, Staged};
     let needs_invocation = requested
@@ -652,10 +686,6 @@ pub(crate) fn analyze_bound<'a>(
         }
         _ => {}
     }
-    analysis
-        .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
     let (reference_budget, reference_identity) = match analysis.model.reference_budget() {
         Some((budget, identity)) => (std::sync::Arc::clone(budget), identity),
         None => (
@@ -666,7 +696,7 @@ pub(crate) fn analyze_bound<'a>(
     analysis.model = analysis
         .model
         .with_reference_budget(reference_budget.clone(), reference_identity);
-    let (package, input) = (analysis.package, &analysis.model);
+    let package = analysis.package;
     // The compiled package is read back through the strict reader once,
     // before the binding is admitted and before any item runs: a reader
     // refusal (a domain package the binding leaves out, among them) is this
@@ -675,13 +705,15 @@ pub(crate) fn analyze_bound<'a>(
     // settle as they do without one.
     let mut own_refusal = None;
     let selections = super::clause_item::clock_selections(package, provision);
-    let (read, retained) = crate::provider::read_package_with_graph(
-        package,
-        binding.packages,
-        limits.emit,
-        limits.read,
-        &selections,
-    );
+    let (read, retained) = source_read.unwrap_or_else(|| {
+        crate::provider::read_package_with_graph(
+            package,
+            binding.packages,
+            limits.emit,
+            limits.read,
+            &selections,
+        )
+    });
     let read = match read {
         Ok(read) => Some(read),
         Err(crate::provider::NotAdmitted::Refused(refusal)) => {
@@ -699,6 +731,13 @@ pub(crate) fn analyze_bound<'a>(
             None
         }
     };
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| StageFailure::Refused(super::AnalyzeRefusal::Binding(failure)))?;
+    // Continuation users share the prepared owners and their spent meters.
+    let source_input = analysis.model.clone();
+    let input = &analysis.model;
     let simulation = simulation(input, binding, limits);
     let probability_only = !requested.is_empty()
         && requested.iter().all(|requested| {
@@ -809,41 +848,48 @@ pub(crate) fn analyze_bound<'a>(
         .iter()
         .map(super::AnalyzeItem::requirement)
         .collect::<Vec<_>>();
-    let settled = super::analyze_items(engines, items, cancel, certification);
-    let aggregate = super::aggregate(&requirements, &settled);
-    let details = settled.iter().map(super::ItemDetail::of).collect();
-    let protocol_conformance = settled
-        .iter()
-        .filter_map(|record| {
-            record
-                .protocol_conformance
-                .clone()
-                .map(|output| (record.request_index, output))
-        })
-        .collect();
-    let closed_form = settled
-        .iter()
-        .filter_map(|record| {
-            record
-                .closed_form
-                .as_deref()
-                .map(|outcome| (record.request_index, outcome.clone()))
-        })
-        .collect();
-    let (records, counterexamples) = super::split_records(settled, package);
-    Ok(Staged::new(super::AnalyzeOutcome {
-        records,
-        counterexamples,
-        aggregate,
-        details,
-        protocol_conformance,
-        closed_form,
-        graphs: super::DocumentGraphs {
-            own,
-            dependencies: dependency_graphs,
-            unavailable_nodes,
-        },
-    }))
+    let execute = Box::new(|| {
+        let settled = super::analyze_items(engines, items, cancel, certification);
+        let aggregate = super::aggregate(&requirements, &settled);
+        let details = settled.iter().map(super::ItemDetail::of).collect();
+        let protocol_conformance = settled
+            .iter()
+            .filter_map(|record| {
+                record
+                    .protocol_conformance
+                    .clone()
+                    .map(|output| (record.request_index, output))
+            })
+            .collect();
+        let closed_form = settled
+            .iter()
+            .filter_map(|record| {
+                record
+                    .closed_form
+                    .as_deref()
+                    .map(|outcome| (record.request_index, outcome.clone()))
+            })
+            .collect();
+        let (records, counterexamples) = super::split_records(settled, package);
+        Ok(Staged::new(super::AnalyzeOutcome {
+            records,
+            counterexamples,
+            aggregate,
+            details,
+            protocol_conformance,
+            closed_form,
+            graphs: super::DocumentGraphs {
+                own,
+                dependencies: dependency_graphs,
+                unavailable_nodes,
+            },
+        }))
+    });
+    Ok(visit(
+        read.as_ref().map(|read| read.emission()),
+        source_input,
+        execute,
+    ))
 }
 
 pub(crate) struct AnalyzeExecution<'a> {
@@ -851,6 +897,12 @@ pub(crate) struct AnalyzeExecution<'a> {
     pub(crate) limits: &'a super::AnalyzeLimits,
     pub(crate) cancel: &'a filament_exact::Cancel,
     pub(crate) certification: fsl_replay::CertificationPolicy,
+    /// The original acquisition when document reduction admission needed it
+    /// before negotiation; no reader or allowance is restarted for execution.
+    pub(crate) source_read: Option<(
+        Result<fsl_package::AdmittedPackageRead<'a>, crate::provider::NotAdmitted>,
+        Option<fsl_package::EmissionGraph>,
+    )>,
 }
 
 #[implements("FR-281-AC-20")]

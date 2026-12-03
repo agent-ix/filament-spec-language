@@ -37,7 +37,7 @@ pub fn from_bytes(data: &[u8]) -> GeneratedProgram {
             }),
         ),
         1 => {
-            let denominator = u8::from(data.get(2).copied().unwrap_or(0) % 2) + 1;
+            let denominator = data.get(2).copied().unwrap_or(0) % 2 + 1;
             let rational = Rational::new(Integer::one(), Integer::from(i64::from(denominator)))
                 .expect("the generated denominator is nonzero");
             (

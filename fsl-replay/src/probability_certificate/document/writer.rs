@@ -561,28 +561,38 @@ pub(super) fn encode_fair_profile(
     positive_infinity_values: &[ProbabilityProductKey],
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
     encode_role_profile(
-        document,
-        limits,
-        cancel,
-        cyclic_mdp,
-        fair_mdp,
-        fairness,
-        positive_infinity_values,
-        CertificateRole::Claim,
+        RoleProfileContext {
+            document,
+            limits,
+            cancel,
+            role: CertificateRole::Claim,
+        },
+        RoleProfileOptions {
+            cyclic_mdp,
+            fair_mdp,
+            fairness,
+            positive_infinity_values,
+        },
     )
 }
 
 #[implements("FR-877-AC-14", "FR-877-AC-18")]
 fn encode_role_profile(
-    document: &ProbabilityCertificateDocument,
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    cyclic_mdp: bool,
-    fair_mdp: bool,
-    fairness: &[super::fairness::Record],
-    positive_infinity_values: &[ProbabilityProductKey],
-    role: CertificateRole,
+    context: RoleProfileContext<'_>,
+    options: RoleProfileOptions<'_>,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let RoleProfileContext {
+        document,
+        limits,
+        cancel,
+        role,
+    } = context;
+    let RoleProfileOptions {
+        cyclic_mdp,
+        fair_mdp,
+        fairness,
+        positive_infinity_values,
+    } = options;
     poll(cancel)?;
     if document.event.is_none() && !document.failures.is_empty() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -644,6 +654,20 @@ fn encode_role_profile(
         },
     };
     encode_events(&events)
+}
+
+struct RoleProfileContext<'a> {
+    document: &'a ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &'a Cancel,
+    role: CertificateRole,
+}
+
+struct RoleProfileOptions<'a> {
+    cyclic_mdp: bool,
+    fair_mdp: bool,
+    fairness: &'a [super::fairness::Record],
+    positive_infinity_values: &'a [ProbabilityProductKey],
 }
 
 fn encode_events(events: &Events<'_>) -> Result<Vec<u8>, ProbabilityDocumentError> {
@@ -755,14 +779,18 @@ pub(super) fn write_elapsed_quantile_subsystem(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     let bytes = encode_role_profile(
-        document,
-        limits,
-        cancel,
-        false,
-        false,
-        &[],
-        &[],
-        CertificateRole::Counterpart,
+        RoleProfileContext {
+            document,
+            limits,
+            cancel,
+            role: CertificateRole::Counterpart,
+        },
+        RoleProfileOptions {
+            cyclic_mdp: false,
+            fair_mdp: false,
+            fairness: &[],
+            positive_infinity_values: &[],
+        },
     )?;
     read_probability_certificate(&bytes, limits, cancel)?;
     Ok(bytes)

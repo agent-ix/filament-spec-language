@@ -1100,6 +1100,15 @@ impl TraceSubjectLetters<'_> {
             meter,
         )
         .map_err(|_error| fault("record-expression-evaluation"))?;
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = fsl_eval::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         if matches!(
             evaluation.outcome,
             FamilyOutcome::Evaluated(Outcome::Refused(_))
@@ -1406,6 +1415,15 @@ impl SubjectWindowSource<'_> {
             meter,
         )
         .map_err(|_| fault("aggregate-expression-call"))?;
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = fsl_eval::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok(WindowRead::Defined(value)),
             FamilyOutcome::Evaluated(Outcome::Undefined(undefined)) => {

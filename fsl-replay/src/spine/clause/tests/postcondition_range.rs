@@ -198,7 +198,7 @@ impl Bank {
             types[1]["clauses"] = json!([{
                 "identity": identity,
                 "clauseId": KEPT_REQUIRES,
-                "language": "quire",
+                "language": "filament",
                 "text": "amount <= self.balance",
                 "origin": generated(&identity),
             }]);
@@ -1128,10 +1128,12 @@ fn an_attempt_outside_the_precondition_records_one_finding_per_candidate_post_st
         })
         .collect();
     assert_eq!(undetermined.len(), 101, "{:?}", expanded.findings.first());
-    let candidates: BTreeSet<_> = undetermined
+    let mut candidates: Vec<_> = undetermined
         .iter()
         .map(|(_, candidate)| candidate.clone())
         .collect();
+    candidates.sort();
+    candidates.dedup();
     assert_eq!(candidates.len(), 101);
     assert!(expanded.successors.iter().all(|(transition, _)| {
         transition

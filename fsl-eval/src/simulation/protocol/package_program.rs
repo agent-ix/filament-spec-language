@@ -12,7 +12,7 @@ use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::{ChannelCapacity, ChannelDelivery, ChannelOverflow};
 use fsl_package::protocol_view::{
     self, ChannelOrdering, ControlBody, ControlOperation, Delivery, Overflow, ParallelJoinPolicy,
-    ProtocolExecutionView, ProtocolNodeId, QueueCapacity,
+    ProtocolExecutionView, ProtocolNodeId, ProtocolRoleModel, QueueCapacity,
 };
 use ix_trace_rs::implements;
 
@@ -117,11 +117,15 @@ pub struct PackageRole {
     /// The admitted role node.
     pub node: fsl_package::CheckedNodeId,
     /// The selected model type node.
-    pub model: fsl_package::CheckedNodeId,
+    pub model: Option<fsl_package::CheckedNodeId>,
     /// The selected model type's effective identity.
-    pub model_identity: filament_exact::EffectiveId,
+    pub model_identity: Option<filament_exact::EffectiveId>,
     /// The FR-531 declaration identity of the selected model type.
-    pub model_key: NodeKey,
+    pub model_key: Option<NodeKey>,
+    /// The selected package identity that owns the role's model.
+    pub model_package: String,
+    /// Whether the role is selected on the whole model rather than one type.
+    pub whole_model: bool,
     /// Whether this is a replicated role.
     pub replicated: bool,
     /// The declared replication maximum, when present.
@@ -434,6 +438,7 @@ impl<'a> PackageProtocolProgram<'a> {
         "FR-208-AC-6",
         "FR-940-AC-6"
     )]
+    #[implements("FR-205-AC-1")]
     fn from_form(
         input: &ModelCheckInput<'a>,
         form: ProtocolExecutionView<'a>,
@@ -1212,19 +1217,37 @@ impl<'a> PackageProtocolProgram<'a> {
             .roles
             .iter()
             .map(|role| {
-                let model_key = input
-                    .evaluator
-                    .package_node_key(role.model)
-                    .ok_or_else(|| PackageProgramRefusal::MissingIdentity(role.model.clone()))?;
-                let model_identity = input
-                    .evaluator
-                    .package_protocol_role_model(role.model)
-                    .ok_or_else(|| PackageProgramRefusal::MissingIdentity(role.model.clone()))?;
+                let (model, model_identity, model_key, model_package, whole_model) = match role
+                    .model
+                {
+                    ProtocolRoleModel::Type(model) => {
+                        let model_key = input
+                            .evaluator
+                            .package_node_key(model)
+                            .ok_or_else(|| PackageProgramRefusal::MissingIdentity(model.clone()))?;
+                        let model_identity = input
+                            .evaluator
+                            .package_protocol_role_model(model)
+                            .ok_or_else(|| PackageProgramRefusal::MissingIdentity(model.clone()))?;
+                        let model_package = model_identity.original().package().to_owned();
+                        (
+                            Some(model.clone()),
+                            Some(model_identity),
+                            Some(model_key),
+                            model_package,
+                            false,
+                        )
+                    }
+                    ProtocolRoleModel::WholeModel(model_package) => {
+                        (None, None, None, model_package.to_owned(), true)
+                    }
+                };
                 let mut binder = None;
                 let mut lifetime = PackageLifetime::Workflow;
                 if role.replicated {
                     let absent =
                         || PackageProgramRefusal::MissingIdentity(role.node.node_id.clone());
+                    let model_identity = model_identity.as_ref().ok_or_else(absent)?;
                     let replication = member(&role.node.body, "replication").ok_or_else(absent)?;
                     let text = |name| {
                         member(replication, name)
@@ -1274,9 +1297,11 @@ impl<'a> PackageProtocolProgram<'a> {
                 Ok(PackageRole {
                     name: role.path.last().cloned().unwrap_or_default(),
                     node: role.node.node_id.clone(),
-                    model: role.model.clone(),
+                    model,
                     model_identity,
                     model_key,
+                    model_package,
+                    whole_model,
                     replicated: role.replicated,
                     maximum: role.maximum,
                     binder,
@@ -1457,10 +1482,14 @@ impl<'a> PackageProtocolProgram<'a> {
             .iter()
             .find(|candidate| candidate.node == *role_id)
             .ok_or_else(|| PackageProgramRefusal::MissingRole(role_id.clone()))?;
+        let receiver = role
+            .model_identity
+            .clone()
+            .unwrap_or_else(|| declaring.clone());
         Ok(OperationRef {
             declaring,
             name,
-            receiver: role.model_identity.clone(),
+            receiver,
         })
     }
 

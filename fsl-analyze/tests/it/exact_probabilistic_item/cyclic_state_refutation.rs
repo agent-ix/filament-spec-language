@@ -505,7 +505,9 @@ fn cyclic_always_over_every_scheduler_carries_its_witness_scheduler() {
         ),
     ));
     let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let schedule = |name: &str| {
         let action = system
             .actions(initial)
@@ -843,7 +845,9 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
     let binding = claim_binding(&system, checked_claim).unwrap().unwrap();
     let raw = system
         .state_key(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         )
         .unwrap()
@@ -876,7 +880,10 @@ fn a_fair_minimum_ranking_over_the_repeatable_operation_cycle_is_malformed() {
         item: item_identity,
         binding: Some(binding.reference),
         instance: None,
-        initial: system.initial()[0].clone(),
+        initial: system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[0]
+            .clone(),
         initial_key: initial,
         scheduler: Vec::new(),
         paths: Vec::new(),

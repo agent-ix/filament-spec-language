@@ -13,6 +13,10 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-specification/FR-433
     type: depends_on
+  - target: ix://agent-ix/filament-specification/FR-464
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-850
+    type: references
 ---
 # FR-941: Decide a finite-replay item over a supplied protocol trace
 
@@ -91,8 +95,8 @@ clause's FSpec FR-352 `disposition.temporal`.
 - **Claim with a formula.** A protocol clause *states a temporal formula*
   when it carries one or more `requires temporal` requirements (FR-218).
   When every step replays and the clause states a formula, the item SHALL
-  evaluate each required temporal clause, in the order of its `requires`
-  members, over the replayed finite behaviour, as "Formula claims" below
+  evaluate each required temporal clause, in the admitted canonical
+  requirement-set order, over the replayed finite behaviour, as "Formula claims" below
   states, and settle by the table there.
 - **Undefined step.** When a protocol expression evaluates to the kernel's
   undefined value at a replayed state, the item SHALL settle `refuted`,
@@ -123,13 +127,23 @@ observations.
 - The item SHALL bind each required clause's `over` parameter to the
   protocol's subject object of the same type, and SHALL evaluate the clause
   over the observations of the replayed positions.
-- The item SHALL evaluate the required clauses in `requires` order and
+- The item SHALL evaluate the required clauses in the canonical order of the
+  protocol's admitted `requirements` set (FSpec FR-464: ascending node-id
+  order, compared on the resolved structural keys, not the wire ids) and
   SHALL report, as its record, the first clause whose disposition is
   `violated` or `undefined`; when none is, the first clause whose disposition
   is not `holds`; when every clause holds, a `proved` record. A protocol run
   fails its claim when any required clause fails on it, so one refuting
-  clause decides the item, and a fixed order makes the reported clause the
-  same on every run.
+  clause decides the item. A preceding non-refuting disposition never masks a
+  later `violated` or `undefined` disposition. The same canonical order
+  applies on the source route and the package route
+  ([FR-850](FR-850-analyze-a-selected-checked-package-from-its-bytes.md));
+  authored `requires` order, source regions and wire-id spellings SHALL NOT
+  select the reported clause. The order selects the deciding clause's
+  disposition, counterexample and diagnostic; it does not turn one refuting
+  requirement into a non-refuting one. No authored-order field is carried in
+  the package, and [FR-449](FR-449-derive-the-control-to-temporal-activation-map-from-the-protocol-nodes.md)'s
+  activation-map order remains unchanged.
 - The reported clause's FSpec FR-352 kind SHALL settle the item as follows,
   with `disposition.temporal` that row's kind, members, `category`, `truth`,
   `basis` and `outcome`:
@@ -148,6 +162,40 @@ observations.
 
 - Every counterexample of a refuted formula item SHALL replay by FSpec
   FR-433 step 4 or step 6, with `reproduced` `true`.
+
+### Worked canonical requirement selection
+
+Use AC-4's order fixture, supplied trace `Placed`, `Got`, `Ship`, subject
+binding and infinite-trace profile. Require both `Fails`, whose body is
+`always holds(k.r1 != k.r1)`, and `Undefined`, whose body is
+`always holds(q(k.r1 - k.r1) >= 0)` using AC-4's `Kernel`-checked `q`.
+`Fails` is `violated` at position 0; `Undefined` is `undefined` at position 0
+with cause `division-by-zero`. Each alone therefore refutes the item, but
+their reported evidence differs: the first has the formula counterexample,
+the second the undefined-evaluation locus and cause.
+
+Let their admitted resolved structural keys be `K_F` and `K_U`. For this
+worked case the checked-key comparison establishes `K_F < K_U`; this is a
+fixture precondition read from those keys, not an inference from the labels
+`Fails` and `Undefined`, their source positions or their wire ids. If a
+fixture's admitted keys instead establish `K_U < K_F`, the selected clause
+is `Undefined` in both source orders and on both routes.
+
+| Authored requirements, with `K_F < K_U` | Canonical requirement order | Selected result on either intake |
+| --- | --- | --- |
+| `requires temporal Fails; requires temporal Undefined;` | `Fails`, `Undefined` | `refuted`, `violated` at position 0; `Fails`'s formula counterexample |
+| `requires temporal Undefined; requires temporal Fails;` | `Fails`, `Undefined` | The same selected clause, disposition and evidence, never the later canonical clause's undefined-evaluation diagnostic |
+
+Compile each source variant into its own handoff, run its source request,
+then remove source provisions and run the corresponding package request with
+the same trace, models, bindings and sufficient limits. Each package result
+has the source result's selected clause, temporal disposition,
+counterexample, replay and exit code. Reversing only the authored
+requirements selects neither another clause nor another witness or cause;
+source identity and locations retain their normal provenance rules. This
+does not impose an identity or byte-equality rule on unrelated source
+metadata. The protocol's requirement set keeps FSpec FR-464's one encoding;
+no source-order witness or debug-span reconstruction is needed.
 
 ### Undefined steps
 
@@ -189,6 +237,7 @@ The order fixture is FR-636's.
 | FR-941-AC-4 | The order fixture with `requires temporal R;` and `R` a clause `using t0 over (k: M::Core) clock "model-steps" on origin` under the infinite-trace profile, over the supplied trace `Placed`, `Got`, `Ship`: with `R` `eventually holds(k.r1 = k.r1)` the item settles `proved` with `disposition.temporal` kind `holds` and 3 replayed steps; with `always holds(k.r1 != k.r1)` it settles `refuted`, kind `violated`, `position` 0, and a `kind: formula` counterexample that replays with `reproduced` `true`; with `always holds(k.r1 = k.r1)` it settles `inconclusive`, kind `pending`, category `pending`, basis `unsettled`, exit 0; with `always holds(q(k.r1 - k.r1) >= 0)`, where `function q using v(x: Integer): Integer pure { 6 mod x }` has its body checked under `CheckMode::Kernel` and the Linked clause calls it (FR-495-AC-3, FR-952), it settles `refuted`, kind `undefined`, cause `undefined-evaluation` with `cause` `division-by-zero` at position 0; with two requirements `requires temporal P; requires temporal R;`, `P` pending and `R` violated, it reports `R`'s `violated` disposition. | Test (TC-2965) |
 | FR-941-AC-5 | The order fixture with AC-4's `Kernel`-checked function `q`, the protocol capture `capture c: Integer = 0;` and the `Got` receive constraint `{ q(c) = 0 }`, over the supplied trace `Placed`, `Got`, `Ship` recorded from the fixture with constraint `{ true }`: the bare item settles `refuted`, cause `undefined-evaluation`, `where.position` 1, `where.locus` `protocol`, `cause` `division-by-zero`, with a counterexample of the one step `Placed` that replays to `reproduced-with-evaluated-witness`, never `declined`; the same trace with step 2's post-state key changed is still `refuted` at position 1; the same trace beginning with `Got` settles `declined` `invalid-input`, `invalid-value`, `details.position` 0. | Test (TC-2965) |
 | FR-941-AC-6 | The trace of AC-1 with step 1's `post_state.key` written `AB`, whose unused trailing bits are not zero, settles `declined` `invalid-input`, `invalid_runtime_input`/`invalid-value`, `details.position` 1, `details.path` `/prefix/1/post_state/key`; the same bad key in step 2 behind a stale step 0 reports the step-2 defect, not the stale step. | Test (TC-2621) |
+| FR-941-AC-7 | The worked canonical requirement selection, in both authored orders, reports the first `violated` or `undefined` clause in the admitted resolved-key order: with `K_F < K_U`, `Fails`'s position-0 `violated` disposition and formula counterexample, never `Undefined`'s diagnostic; with the opposite key order, `Undefined`'s position-0 undefined-evaluation locus and division-by-zero cause. Source and source-deleted package intakes select the same clause and evidence in each case; a preceding pending clause does not mask a later refutation, and all-holding requirements still settle `proved`. | Test |
 
 ## Dependencies
 

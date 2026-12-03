@@ -3713,7 +3713,7 @@ fn parse_type_invariants(
         })
 }
 
-/// FR-103: parses each kept `quire`-language `requires` and `ensures` clause
+/// FR-103: parses each kept `filament`-language `requires` and `ensures` clause
 /// of `model`'s operations with the unit clause production, and hands the
 /// parsed expressions to the assembler on the model. The first clause that
 /// does not parse refuses, located at the operation's `Operation.pre[k]` or

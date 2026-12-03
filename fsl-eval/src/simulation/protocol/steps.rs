@@ -20,6 +20,7 @@ use std::sync::Arc;
 
 use filament_checked::model::protocol::AccessClass;
 use filament_exact::Value;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::protocol::AccessOrdering;
@@ -48,8 +49,9 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::footprint::Location;
 use crate::simulation::model::encode::{reference_enc, value_enc, Enc};
 use crate::simulation::model::FootprintError;
+use crate::simulation::model::ModelKeyExpansionError;
 use crate::simulation::model::{
-    verdict, Applied, CandidateCount, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
+    Applied, CandidateCount, ClauseOutcome, FirstApplication, ModelFinding, ModelSimState,
     Observed, ObservedIdentities, OperationRef, Verdict, EXHAUSTED,
 };
 use crate::simulation::subject::Cut;
@@ -94,6 +96,7 @@ pub(super) type ProtocolExpansion<M> =
 /// What one expansion gathers: its candidate budget, its successors and its
 /// findings.
 pub(super) struct Gathered<M: MemoryModel> {
+    pub(super) identity: IdentityLimits,
     pub(super) budget: CandidateCount,
     pub(super) successors: Vec<Successor<M>>,
     pub(super) findings: Vec<ModelFinding>,
@@ -113,6 +116,22 @@ pub(super) struct Reader<'r> {
 pub(super) fn jcs(value: &impl quire_canonical::Encode) -> Result<Vec<u8>, ProtocolRefusal> {
     crate::simulation::key::canonical_bytes(value, super::identity_limits())
         .map_err(|_| ProtocolRefusal::fault("a-protocol-identity-encodes"))
+}
+
+/// Canonical protocol identity bytes under the operation's representation allowance.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
+pub(super) fn jcs_with_identity(
+    value: &impl quire_canonical::Encode,
+    identity: IdentityLimits,
+) -> Result<Vec<u8>, crate::simulation::EncodingRefusal> {
+    crate::simulation::key::canonical_bytes(value, identity)
+}
+
+pub(super) fn default_expansion_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+    match error {
+        ModelKeyExpansionError::Expansion(stop) => stop,
+        ModelKeyExpansionError::Key(_) => super::broken(),
+    }
 }
 
 /// Whether `policy` holds over `completed` of the joined labels (FSpec
@@ -138,6 +157,76 @@ fn policy_holds(
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// Every transition identity of the running protocol threads, including
+    /// disabled model applications at attempt nodes (FR-156). The ordinary
+    /// expansion contains only enabled steps; the POR candidate also needs
+    /// the disabled attempts whose enabling footprints an enabled step may
+    /// affect.
+    #[implements("FR-162-AC-8")]
+    pub fn transition_identities(
+        &self,
+        state: &ProtocolState<M>,
+    ) -> Result<Vec<ProtocolTransition>, ExpansionStop> {
+        let expansion = self.expand_bounded(state)?.0;
+        let mut identities: Vec<ProtocolTransition> = expansion
+            .successors
+            .iter()
+            .map(|(identity, _)| identity.clone())
+            .collect();
+        let model_identities = self.model.transition_identities(&state.model)?;
+        for instance in state.instances.values() {
+            for (path, thread) in &instance.threads {
+                if thread.disposition != Disposition::Running {
+                    continue;
+                }
+                let Rest::Node(node) = thread.rest else {
+                    continue;
+                };
+                let Some(attempt) = self.program.attempts.get(&node) else {
+                    continue;
+                };
+                let Some(operation) = self
+                    .model
+                    .operation_text(attempt.declaring.clone(), &attempt.operation)
+                else {
+                    return Err(super::broken());
+                };
+                let text = self.program.text(node).map_err(|_| super::broken())?;
+                for application in &model_identities {
+                    if application.operation() != operation {
+                        continue;
+                    }
+                    let Some(receiver) = application
+                        .receiver()
+                        .and_then(super::super::model::encode::parse_reference)
+                    else {
+                        return Err(super::broken());
+                    };
+                    let arguments = application
+                        .arguments()
+                        .iter()
+                        .map(|argument| {
+                            serde_json::from_str(argument)
+                                .map(Enc::Json)
+                                .map_err(|_| super::broken())
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    identities.push(ProtocolTransition::attempt(
+                        path.clone(),
+                        text.to_owned(),
+                        application.clone(),
+                        reference_enc(&receiver),
+                        arguments,
+                        None,
+                    ));
+                }
+            }
+        }
+        identities.sort();
+        identities.dedup();
+        Ok(identities)
+    }
+
     /// FR-148/FR-379: classify one admitted protocol state using the same
     /// bounded expansion and terminal predicate used by the ordinary
     /// protocol subject interface.
@@ -213,6 +302,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         state: &ProtocolState<M>,
     ) -> Result<(ProtocolExpansion<M>, Cut), ExpansionStop> {
+        self.expand_bounded_with_identity(state, super::identity_limits())
+            .map_err(default_expansion_stop)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn expand_bounded_with_identity(
+        &self,
+        state: &ProtocolState<M>,
+        identity: IdentityLimits,
+    ) -> Result<(ProtocolExpansion<M>, Cut), ModelKeyExpansionError> {
         let mut budget = self.model.budget();
         let identities = ObservedIdentities::new(&state.model);
         let accesses = self.state_accesses_observing(state, &mut budget, &identities)?;
@@ -222,6 +321,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             .cloned()
             .map(|location| ModelFinding::WeakAccessShared { location });
         let mut gathered = Gathered {
+            identity,
             budget,
             successors: Vec::new(),
             findings: self.model.invariant_findings(&state.model)?,
@@ -235,7 +335,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for (ordinal, instance) in &state.instances {
             for (path, thread) in &instance.threads {
                 if thread.disposition == Disposition::Running {
-                    running.push((jcs(path)?, *ordinal, instance, path, thread));
+                    running.push((
+                        jcs_with_identity(path, identity)?,
+                        *ordinal,
+                        instance,
+                        path,
+                        thread,
+                    ));
                 }
             }
         }
@@ -255,7 +361,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     }
                 }
                 Rest::Node(node) => {
-                    self.by_owner(
+                    self.by_owner_with_identity(
                         instance,
                         self.program.acting.get(&node).copied(),
                         None,
@@ -293,7 +399,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                             next,
                         ));
                     }
-                    self.by_owner(
+                    self.by_owner_with_identity(
                         instance,
                         self.program.acting.get(&awaited.event).copied(),
                         None,
@@ -316,12 +422,15 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 }
                 Rest::Finish => self.finish(state, ordinal, path, &mut gathered)?,
                 Rest::Compensate(index) | Rest::Retry(index) => {
-                    self.by_owner(
+                    self.by_owner_with_identity(
                         instance,
                         self.program.template(index)?.role,
                         Some(&[StepKind::CAttempt, StepKind::CFail, StepKind::CTimeout]),
                         &mut gathered,
-                        |gathered| self.compensation(state, ordinal, path, thread.rest, gathered),
+                        |gathered| {
+                            self.compensation(state, ordinal, path, thread.rest, gathered)
+                                .map_err(Into::into)
+                        },
                     )?;
                 }
                 Rest::Check(_) | Rest::End => {}
@@ -342,7 +451,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let mut keyed = Vec::with_capacity(gathered.successors.len());
         for (transition, next) in gathered.successors {
-            keyed.push((jcs(&transition)?, transition, next));
+            keyed.push((jcs_with_identity(&transition, identity)?, transition, next));
         }
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         Ok((
@@ -720,6 +829,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// The steps of the thread `path` at the event node `node`, by its kind,
     /// each settling the thread from `after`.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn event_node(
         &self,
         state: &ProtocolState<M>,
@@ -728,7 +838,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         accesses: &StateWeakAccesses,
         identities: &ObservedIdentities<'_>,
         gathered: &mut Gathered<M>,
-    ) -> Result<(), ExpansionStop> {
+    ) -> Result<(), ModelKeyExpansionError> {
         match self.program.control(step.node)?.step {
             ControlStep::Attempt => {
                 if self.gate(state, step.path, GatedStep::Attempt) {
@@ -1523,10 +1633,11 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .evaluator
                 .evaluate_join_predicate(function, arguments, &mut self.model.fresh_meter())
                 .map_err(|_| ProtocolRefusal::fault("a-join-predicate-evaluates"))?;
-            return match verdict(&evaluation.outcome) {
+            return match super::evaluation_verdict(evaluation)? {
                 Verdict::True => Ok(true),
                 Verdict::False => Ok(false),
                 Verdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => Err(ExpansionStop {
+                    allocation_requested: None,
                     cause: EXHAUSTED,
                     limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
                 }),
@@ -3136,7 +3247,18 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         prefix: &[&ProtocolTransition],
     ) -> Result<Vec<BlockedThread>, ExpansionStop> {
-        let (expansion, _) = self.expand_bounded(state)?;
+        self.blocked_threads_with_identity(state, prefix, super::identity_limits())
+            .map_err(default_expansion_stop)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn blocked_threads_with_identity(
+        &self,
+        state: &ProtocolState<M>,
+        prefix: &[&ProtocolTransition],
+        identity: IdentityLimits,
+    ) -> Result<Vec<BlockedThread>, ModelKeyExpansionError> {
+        let (expansion, _) = self.expand_bounded_with_identity(state, identity)?;
         let stepping: BTreeSet<&ThreadPath> = expansion
             .successors
             .iter()
@@ -3148,7 +3270,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 if thread.disposition != Disposition::Running || stepping.contains(path) {
                     continue;
                 }
-                let Some(cause) = self.wait_cause(state, instance, path, thread.rest, prefix)?
+                let Some(cause) =
+                    self.wait_cause(state, instance, path, thread.rest, prefix, identity)?
                 else {
                     continue;
                 };
@@ -3161,7 +3284,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         }
         let mut keyed = Vec::with_capacity(blocked.len());
         for entry in blocked {
-            keyed.push((jcs(&entry.path)?, entry));
+            keyed.push((jcs_with_identity(&entry.path, identity)?, entry));
         }
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
         Ok(keyed.into_iter().map(|(_, entry)| entry).collect())
@@ -3169,10 +3292,12 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
 
     /// The running threads of `instance` among `threads`, in ascending JCS
     /// bytes of their paths.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn running_of(
         instance: &Instance,
         threads: impl IntoIterator<Item = ThreadPath>,
-    ) -> Result<Vec<ThreadPath>, ProtocolRefusal> {
+        identity: IdentityLimits,
+    ) -> Result<Vec<ThreadPath>, ModelKeyExpansionError> {
         let mut keyed = Vec::new();
         for path in threads {
             if instance
@@ -3180,7 +3305,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 .get(&path)
                 .is_some_and(|thread| thread.disposition == Disposition::Running)
             {
-                keyed.push((jcs(&path)?, path));
+                keyed.push((jcs_with_identity(&path, identity)?, path));
             }
         }
         keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -3190,6 +3315,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// Why the running thread `path` resting at `rest`, which owns no
     /// enabled step, waits after the steps `prefix`; `None` at the end of
     /// its body.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn wait_cause(
         &self,
         state: &ProtocolState<M>,
@@ -3197,7 +3323,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         rest: Rest,
         prefix: &[&ProtocolTransition],
-    ) -> Result<Option<WaitCause>, ExpansionStop> {
+        identity: IdentityLimits,
+    ) -> Result<Option<WaitCause>, ModelKeyExpansionError> {
         // ADR-027 PD-4: a node a replicated role owns is `NoRoleInstance`
         // first, before the memory model's gate.
         if let Rest::Node(node) = rest {
@@ -3223,7 +3350,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .ok_or_else(|| ProtocolRefusal::fault("a-waiting-join-has-its-instance"))?;
                     let needed = join.joined.iter().map(|label| path.child(text, label, key));
                     WaitCause::JoinWaiting {
-                        threads: Self::running_of(instance, needed)?,
+                        threads: Self::running_of(instance, needed, identity)?,
                     }
                 } else {
                     WaitCause::Gate
@@ -3248,7 +3375,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     if !self.gate(state, path, GatedStep::Receive) {
                         WaitCause::Gate
                     } else {
-                        self.receive_cause(instance, path.instance, node, prefix)?
+                        self.receive_cause(instance, path.instance, node, prefix, identity)?
                     }
                 }
                 ControlStep::Event => WaitCause::Constraint,
@@ -3288,7 +3415,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         .filter(|other| *other != path)
                         .cloned();
                     WaitCause::FinishWaiting {
-                        threads: Self::running_of(instance, others)?,
+                        threads: Self::running_of(instance, others, identity)?,
                     }
                 }
             }

@@ -63,6 +63,7 @@ pub(super) enum WindowKind {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FractionWeight {
+    #[cfg(test)]
     Positions,
     Reward,
     /// Original ticks per model time unit; no region refinement is applied.
@@ -269,6 +270,7 @@ impl WindowQuery {
                 t: int(0),
                 total: int(0),
             },
+            #[cfg(test)]
             WindowKind::Fraction {
                 weight: FractionWeight::Positions,
                 ..
@@ -429,6 +431,7 @@ impl WindowQuery {
             return self.advance(window, self.horizon.saturating_sub(window.w));
         }
         let mut next = window.clone();
+        #[cfg(test)]
         let unweighted = matches!(
             self.kind,
             WindowKind::Fraction {
@@ -436,6 +439,8 @@ impl WindowQuery {
                 ..
             }
         );
+        #[cfg(not(test))]
+        let unweighted = false;
         if next.open() && !unweighted {
             next.end();
         }
@@ -2652,7 +2657,10 @@ mod tests {
             .unwrap()
             .unwrap();
         let timed = TimedSystem::for_subject(&system, &data.subject).unwrap();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the timed initial states construct")
+            .remove(0);
         let delayed = timed.delay(&initial, &int(2)).unwrap().unwrap();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let initial_key = system.state_key(initial.discrete(), identity).unwrap().0;

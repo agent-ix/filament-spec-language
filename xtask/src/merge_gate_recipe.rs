@@ -6510,12 +6510,12 @@ mod tests {
         .expect("recipe");
         assert!(
             output.contains(
-                "cargo test --locked -p fsl-source --features quire-extraction --test it --no-run\n"
+                "cargo test --locked -p fsl-source --features filament-extraction --test it --no-run\n"
             ),
             "{output}"
         );
         for line in output.lines().filter(|line| line.contains("-p fsl-source")) {
-            assert!(line.contains("--features quire-extraction"), "{line}");
+            assert!(line.contains("--features filament-extraction"), "{line}");
         }
     }
 
@@ -6560,7 +6560,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(lines.len(), 4, "{output}");
         for line in lines {
-            assert!(line.contains("--features quire-extraction"), "{line}");
+            assert!(line.contains("--features filament-extraction"), "{line}");
         }
     }
 

@@ -655,7 +655,12 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     };
     assert_eq!(cause.post_states, 2);
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial model state");
+    let [initial] = <[_; 1]>::try_from(
+        system
+            .try_initial()
+            .expect("the fixture native initial domain constructs"),
+    )
+    .expect("one initial model state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     let draw = actions
         .iter()
@@ -1554,7 +1559,8 @@ fn free_delay_refusal_names_product_key_and_transition() {
     };
     use fsl_eval::simulation::TransitionSystem;
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.initial()).expect("one initial state");
+    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
+        .expect("one initial state");
     let actions = system.actions(&initial).expect("expands").expect("decided");
     assert!(actions
         .iter()
@@ -2647,7 +2653,11 @@ fn operation_weight_is_shared_among_tied_identities() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the single-object Pair initial state expands")
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
@@ -2700,7 +2710,11 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     ));
     let system = world.system();
     let enabled = system
-        .actions(&system.initial_states()[0])
+        .actions(
+            &system
+                .initial_states()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .expect("the Pair initial state expands")
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled

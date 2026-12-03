@@ -409,7 +409,8 @@ fn a_backward_edge_rejection_is_written_in_the_fspec_locus_form() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     let mut at = serde_json::to_value(&source).expect("the source state serializes");
     at["model_state"] = json!({"key": at["model_state"].take()});
     assert_backward_edge_at(record.value, "ProductStateLocus", at);
@@ -493,6 +494,7 @@ fn a_liveness_proof_settles_certified_through_its_component_certificate() {
             &Cancel::new(),
             |_| panic!("a proof replays nothing"),
         )
+        .expect("the fixture native construction succeeds")
     };
     let proved = settle(&outcome);
     assert_eq!(
@@ -1085,6 +1087,7 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
             &Cancel::new(),
             |_| panic!("a proof replays nothing"),
         )
+        .expect("the fixture native construction succeeds")
     });
     assert_eq!(record.label, ResultLabel::Proved);
 
@@ -1110,7 +1113,10 @@ fn a_guarded_each_activation_has_its_own_acceptance_set_in_the_certificate() {
     // Binding `a`'s active state at `(1,0)`: its model state is the
     // successor of the start that updates `a`.
     let system = ModelSystem::new(world.unlimited().simulation).expect("admits");
-    let start = system.initial()[0].clone();
+    let start = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0]
+        .clone();
     let updated = system
         .successors(&start)
         .expect("expands")
@@ -1223,6 +1229,7 @@ fn a_closure_certificate_never_proves_a_liveness_claim() {
             &Cancel::new(),
             |_| panic!("a proof replays nothing"),
         )
+        .expect("the fixture native construction succeeds")
     };
     let record = settle(ProofCertificate::Closure(forged.closure.clone()), &request);
     assert_eq!(record.label, ResultLabel::Failed);
@@ -1319,7 +1326,8 @@ fn components_over_no_initial_state_are_refused_before_not_liveness() {
         &request,
         &Cancel::new(),
         |_| panic!("a proof replays nothing"),
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)

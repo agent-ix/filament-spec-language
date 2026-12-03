@@ -3,6 +3,7 @@
 //! visits, charging the meter and reading the letters, then lift the formula
 //! over the possibility sets and classify the result.
 
+use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::temporal::facts::ClauseFacts;
@@ -105,12 +106,17 @@ impl From<InternalFault> for Stop {
 }
 
 impl From<LetterStop> for Stop {
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::NativeConstruction(outcome) => {
+                Self::Refused(TemporalRefusal::NativeConstruction(outcome))
+            }
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),
+            LetterStop::Encoding(error) => Self::Refused(TemporalRefusal::Encoding(error)),
             LetterStop::Fault(internal) => Self::Refused(TemporalRefusal::Fault(internal)),
             // Every read of a letter goes through `Stop::at`, which knows
             // the position the refusal is returned at.

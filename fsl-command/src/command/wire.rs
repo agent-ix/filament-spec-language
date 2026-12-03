@@ -622,17 +622,17 @@ pub(super) struct Program {
     #[serde(deserialize_with = "from_object")]
     pub source: SourceFile,
     /// FR-031: extraction body identity selected from the original Markdown document.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[serde(default, deserialize_with = "from_object_opt")]
     pub extraction: Option<Extraction>,
     /// FR-031: authored clause bindings for the extraction.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     #[serde(default, deserialize_with = "deserialize_objects")]
     pub clauses: Vec<ClauseBinding>,
 }
 
 /// FR-031's extracted body identity.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Extraction {
@@ -641,7 +641,7 @@ pub(super) struct Extraction {
 }
 
 /// Native and formal identity of the body Quire extracts.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ExtractedBody {
@@ -652,7 +652,7 @@ pub(super) struct ExtractedBody {
 }
 
 /// One authored clause selection for an extraction.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ClauseBinding {

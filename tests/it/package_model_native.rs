@@ -178,7 +178,11 @@ impl Fixture {
             )
             .expect("the source model and temporal clause check");
             let system = model_system(checked.package(), &request, missing_b);
-            let mut state = system.initial().pop().expect("one authored initial state");
+            let mut state = system
+                .try_initial()
+                .expect("the initial states construct")
+                .pop()
+                .expect("one authored initial state");
             let mut keys = vec![
                 system
                     .state_key(
@@ -786,7 +790,11 @@ fn temporal_model_reference_literals_work_in_guards_and_captures() {
             .find(|node| node.clause().name() == "Low")
             .expect("the model package contains Low");
         let system = model_system(checked.package(), &fixture.request, true);
-        let state = system.initial().pop().expect("the initial model state");
+        let state = system
+            .try_initial()
+            .expect("the initial states construct")
+            .pop()
+            .expect("the initial model state");
         let instance = fsl_eval::model_subject::ModelInstance {
             population: DeclarationKey {
                 package: PACKAGE.to_owned(),

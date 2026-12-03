@@ -2,8 +2,6 @@
 //! TC-1053: FR-367's binding of a call's named values to a scalar
 //! application occurrence.
 
-use std::collections::BTreeMap;
-
 use filament_contract_model::{
     read_checked_package, CheckedOccurrence, CheckedPackageDispatchResult, CheckedPackageReadLimits,
 };

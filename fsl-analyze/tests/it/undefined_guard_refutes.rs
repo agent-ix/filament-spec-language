@@ -196,7 +196,8 @@ fn zone_refutation_settles_refuted_after_replay() {
                 terminals: Default::default(),
             })
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
 }
 

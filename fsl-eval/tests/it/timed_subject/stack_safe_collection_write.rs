@@ -156,7 +156,10 @@ fn stack_safe_collection_write_deep() {
             let world = deep_world(timer_sequence_written_by_reply(), &body, objects, DEPTH);
             let held = system(&world);
             let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-            let [initial] = &timed.initial()[..] else {
+            let [initial] = &timed
+                .initial()
+                .expect("the original timed initial states complete")[..]
+            else {
                 panic!("one initial state");
             };
             let delayed = timed
@@ -230,7 +233,10 @@ fn stack_safe_collection_write_matches_recursive() {
         );
         let held = system(&world);
         let timed = TimedSystem::new(&held, "M").expect("a timed subject");
-        let [initial] = &timed.initial()[..] else {
+        let [initial] = &timed
+            .initial()
+            .expect("the original timed initial states complete")[..]
+        else {
             panic!("one initial state");
         };
         let run = || oracle::logged(|| format!("{:?}", timed.steps(initial)));

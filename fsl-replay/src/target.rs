@@ -12,8 +12,10 @@ use std::fmt;
 
 use crate::identity::QualifiedName;
 use crate::witness::FrameOperation;
+use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 
 /// One of FSpec FR-323's replay target members, in FR-323's order.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -24,6 +26,31 @@ pub enum TargetMember {
     FrameOperation,
     /// `state_clause`: a state clause's declared `QualifiedName`.
     StateClause,
+}
+
+/// Typed internal selector for a model-derived temporal replay (FSpec
+/// FR-071-AC-34). It is deliberately absent from `RequestTargetWire` and
+/// cannot be converted to an FR-323 target member.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ModelSubjectTarget {
+    model_root: NodeKey,
+}
+
+impl ModelSubjectTarget {
+    /// Select the model root named by a generated model-item occurrence.
+    /// The replay entry checks that this root belongs to the admitted package.
+    #[implements("FR-071-AC-34")]
+    pub fn from_occurrence(occurrence: &OccurrenceKey) -> Option<Self> {
+        (occurrence.origin().role().as_str() == "generated" && occurrence.origin().ordinal() == 0)
+            .then(|| Self {
+                model_root: occurrence.node().clone(),
+            })
+    }
+
+    /// The selected model's structural root node.
+    pub fn model_root(&self) -> &NodeKey {
+        &self.model_root
+    }
 }
 
 /// The RFC 6901 pointer of the `function` target's optional owner.
@@ -107,6 +134,9 @@ pub enum NamedKind {
 /// recompiled package, so it sits beside the kind of declaration it names.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReplayTarget {
+    /// Internal typed selector for model-derived temporal replay. This arm
+    /// has no conversion to an FR-323 target member.
+    ModelSubject(ModelSubjectTarget),
     /// A function or a state clause, by its declared name (FR-098, FR-122).
     Declaration {
         /// Which kind of declaration the name selects.
@@ -165,9 +195,18 @@ impl ReplayTarget {
         }
     }
 
-    /// The FR-323 member this target is carried in.
+    /// The FR-323 member this external target is carried in.
+    ///
+    /// Model-subject targets are internal and have no FR-323 member; calling
+    /// this accessor for one indicates an invalid external-wire path.
+    ///
+    /// # Panics
+    ///
+    /// Panics when called on `ReplayTarget::ModelSubject`.
+    #[implements("FR-071-AC-34")]
     pub fn member(&self) -> TargetMember {
         match self {
+            Self::ModelSubject(_) => panic!("internal model subject has no FR-323 member"),
             Self::Declaration {
                 kind: NamedKind::Function,
                 ..
@@ -192,7 +231,8 @@ impl ReplayTarget {
                 kind: NamedKind::StateClause,
                 ..
             }
-            | Self::FrameOperation(_) => None,
+            | Self::FrameOperation(_)
+            | Self::ModelSubject(_) => None,
         }
     }
 
@@ -209,7 +249,8 @@ impl ReplayTarget {
                 kind: NamedKind::StateClause,
                 ..
             }
-            | Self::FrameOperation(_) => None,
+            | Self::FrameOperation(_)
+            | Self::ModelSubject(_) => None,
         }
     }
 
@@ -225,7 +266,8 @@ impl ReplayTarget {
                 kind: NamedKind::Function,
                 ..
             }
-            | Self::FrameOperation(_) => None,
+            | Self::FrameOperation(_)
+            | Self::ModelSubject(_) => None,
         }
     }
 
@@ -234,6 +276,7 @@ impl ReplayTarget {
         match self {
             Self::Declaration { occurrence_key, .. } => occurrence_key.as_ref(),
             Self::FrameOperation(_) => None,
+            Self::ModelSubject(_) => None,
         }
     }
 
@@ -241,7 +284,7 @@ impl ReplayTarget {
     pub fn as_frame_operation(&self) -> Option<&FrameOperation> {
         match self {
             Self::FrameOperation(operation) => Some(operation),
-            Self::Declaration { .. } => None,
+            Self::Declaration { .. } | Self::ModelSubject(_) => None,
         }
     }
 }
@@ -256,6 +299,7 @@ impl fmt::Display for ReplayTarget {
             } => write!(f, "{} `{name}` of `{owner}`", self.member()),
             Self::Declaration { name, .. } => write!(f, "{} `{name}`", self.member()),
             Self::FrameOperation(operation) => write!(f, "{} `{operation}`", self.member()),
+            Self::ModelSubject(target) => write!(f, "model subject `{}`", target.model_root()),
         }
     }
 }
@@ -375,28 +419,81 @@ impl ReplayTargetMembers {
     }
 }
 
-impl From<ReplayTarget> for ReplayTargetMembers {
-    fn from(target: ReplayTarget) -> Self {
+/// Why an internal replay selector cannot be represented in FR-323.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ReplayTargetConversionRefusal {
+    /// A typed model subject is internal and has no FR-323 target member.
+    ModelSubject,
+}
+
+impl TryFrom<ReplayTarget> for ReplayTargetMembers {
+    type Error = ReplayTargetConversionRefusal;
+
+    #[implements("FR-071-AC-34")]
+    fn try_from(target: ReplayTarget) -> Result<Self, Self::Error> {
         match target {
             ReplayTarget::Declaration {
                 kind: NamedKind::Function,
                 name,
                 owner: Some(owner),
                 ..
-            } => Self::imported_function(owner, name),
+            } => Ok(Self::imported_function(owner, name)),
             ReplayTarget::Declaration {
                 kind: NamedKind::Function,
                 name,
                 owner: None,
                 ..
-            } => Self::function(name),
+            } => Ok(Self::function(name)),
             ReplayTarget::Declaration {
                 kind: NamedKind::StateClause,
                 name,
                 ..
-            } => Self::state_clause(name),
-            ReplayTarget::FrameOperation(operation) => Self::frame_operation(operation),
+            } => Ok(Self::state_clause(name)),
+            ReplayTarget::FrameOperation(operation) => Ok(Self::frame_operation(operation)),
+            ReplayTarget::ModelSubject(_) => Err(ReplayTargetConversionRefusal::ModelSubject),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ModelSubjectTarget, NodeKey, ReplayTarget, ReplayTargetMembers, RequestTargetWire,
+    };
+    use ix_trace_rs::trace;
+
+    #[trace("FR-071-AC-34")]
+    #[test]
+    fn model_subject_cannot_be_converted_to_external_target_members() {
+        let root = NodeKey::new(
+            "test/model",
+            vec![filament_exact::PathSegment::Text("model_root".into())],
+            0,
+        )
+        .expect("model root");
+        let target = ReplayTarget::ModelSubject(ModelSubjectTarget { model_root: root });
+        assert_eq!(
+            ReplayTargetMembers::try_from(target.clone()),
+            Err(super::ReplayTargetConversionRefusal::ModelSubject)
+        );
+        assert_eq!(
+            RequestTargetWire::try_from(target),
+            Err(super::ReplayTargetConversionRefusal::ModelSubject)
+        );
+    }
+
+    #[trace("FR-071-AC-34")]
+    #[test]
+    #[should_panic(expected = "internal model subject has no FR-323 member")]
+    fn model_subject_has_no_external_target_member() {
+        let root = NodeKey::new(
+            "test/model",
+            vec![filament_exact::PathSegment::Text("model_root".into())],
+            0,
+        )
+        .expect("model root");
+        let target = ReplayTarget::ModelSubject(ModelSubjectTarget { model_root: root });
+        let _ = target.member();
     }
 }
 
@@ -481,13 +578,18 @@ impl From<ReplayTargetMembers> for RequestTargetWire {
     }
 }
 
-impl From<ReplayTarget> for RequestTargetWire {
-    fn from(target: ReplayTarget) -> Self {
-        Self {
-            occurrence_key: target.occurrence_key().cloned(),
+impl TryFrom<ReplayTarget> for RequestTargetWire {
+    type Error = ReplayTargetConversionRefusal;
+
+    #[implements("FR-071-AC-34")]
+    fn try_from(target: ReplayTarget) -> Result<Self, Self::Error> {
+        let occurrence_key = target.occurrence_key().cloned();
+        let members = ReplayTargetMembers::try_from(target)?;
+        Ok(Self {
+            occurrence_key,
             over: None,
-            ..ReplayTargetMembers::from(target).into()
-        }
+            ..members.into()
+        })
     }
 }
 

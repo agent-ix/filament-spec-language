@@ -114,10 +114,10 @@ snapshot data (ADR-012 §15.1).
 - The independent expected table SHALL include the four boundary cases:
   boundary-zero and boundary-max success/true, below-range and above-range
   admission refusal with `invalid_runtime_input`.
-- With `fsl-replay`'s feature `quire-extraction`, each case's unit SHALL also
+- With `fsl-replay`'s feature `filament-extraction`, each case's unit SHALL also
   be embedded in a Markdown fence and run through the I3 adapter. This check
   runs in `fsl-replay`'s tests built with that feature; the root crate has no
-  `quire-extraction` feature (ADR-011 §7.3 X-4). Its disposition (stage,
+  `filament-extraction` feature (ADR-011 §7.3 X-4). Its disposition (stage,
   category, truth and exit code) SHALL equal the direct run's, and its
   package SHALL be the extracted body's own, compiled under its body
   identity (FR-109-AC-6): a package is identified by its `LibraryName`
@@ -132,7 +132,7 @@ snapshot data (ADR-012 §15.1).
 | FR-108-AC-2 | For each of the 18 cases, the FR-267 native-run-result/2 writer and strict reader retain the report's stage, category, truth and code. | Test (TC-469) |
 | FR-108-AC-3 | Below-range and above-range refuse at admission with `invalid_runtime_input`; their native-run-result/2 records name the object (`root`, `child`) and field `versionNumber`. Boundary-zero and boundary-max complete with `true` (FSpec FR-180-AC-4, FSL's share). | Test (TC-469) |
 | FR-108-AC-4 | Generating the corpus twice gives identical files, and running it twice gives identical reports, each holding the disposition and the usage FR-109 states, so the case is fixed by its inputs (FSpec FR-180-AC-5). | Test (TC-469) |
-| FR-108-AC-5 | In `fsl-replay`'s tests built with `fsl-replay`'s `quire-extraction` feature, the Markdown run of each case, its unit extracted through I3 under its own body identity, gives the direct run's stage, category, truth and exit code. | Test (TC-469) |
+| FR-108-AC-5 | In `fsl-replay`'s tests built with `fsl-replay`'s `filament-extraction` feature, the Markdown run of each case, its unit extracted through I3 under its own body identity, gives the direct run's stage, category, truth and exit code. | Test (TC-469) |
 | FR-108-AC-6 | The emitted package bytes of the FR-108 unit admit through FSpec I04 `read` (FSpec FR-180's reference verdict contract). | Test (TC-469) |
 
 ## Dependencies

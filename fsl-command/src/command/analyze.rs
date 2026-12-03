@@ -10,9 +10,10 @@ use std::path::Path;
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::document::{
-    resolve_items, settle_package_run, settle_prove_package_run, settle_prove_run, settle_run,
-    AnalyzeDocumentError, AnalyzeRun, ItemSelection, Negotiate, PackageRun, PackageRunError,
-    ResolvedItem, SettledRun, SubjectSelection,
+    resolve_items, settle_prove_run, with_admitted_analyze, with_admitted_package_analyze,
+    with_admitted_package_prove, AdmittedAnalyze, AnalyzeDocumentError, AnalyzeRun,
+    AnalyzeSelection, ItemSelection, Negotiate, PackageRun, PackageRunError, ResolvedItem,
+    SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::provider::ProviderOptions;
@@ -54,6 +55,7 @@ fn receipt_failure(
     match error.into_analyze_error() {
         AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
         AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
         AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
@@ -467,6 +469,7 @@ fn package_composition_cause(
 /// its admitted package, read through `AnalysisView`, never compiling
 /// source, with the caller's `negotiate` under `cancel` and its deadline.
 /// Each item reads the admitted package form its engine family supports.
+#[implements("FR-620-AC-18")]
 fn run_package(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -475,6 +478,28 @@ fn run_package(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
+    run_package_with(
+        selection,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        operation,
+        |execution| execution.execute().map_err(|error| error.cause),
+    )?
+}
+
+#[implements("FR-620-AC-18")]
+#[implements("FR-620-AC-19")]
+fn run_package_with<R>(
+    selection: PackageSelection,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+) -> Result<R> {
     let engines = engines_with(providers, options)?;
     let PackageSelection {
         admitted,
@@ -529,6 +554,8 @@ fn run_package(
             .map(|form| ResolvedMemory::resolve_package(&form, entries))
     })?;
     subject.memory = memory;
+    let meaning_subject = subject.clone();
+    let meaning_invocation = invocation.clone();
     let binding = subject.binding(&supplied, &documents);
     let run = PackageRun {
         package: &package,
@@ -551,15 +578,51 @@ fn run_package(
         ),
         invocation,
     };
-    let mut settled = with_deadline(cancel, deadline_ms, || {
+    let invoke = |execution: AdmittedAnalyze<'_, PackageRunError>| {
+        visit(AnalyzeExecution {
+            admitted: execution.map_settlement(|result| {
+                let mut settled = result
+                    .map_err(|failure| package_run_cause(failure, package.package().name()))?;
+                settled
+                    .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
+                    .map_err(document_cause)?;
+                Ok(settled)
+            }),
+            sources: crate::Sources::default(),
+            cancel,
+            inputs: execution::AnalyzeInputs {
+                package: execution::Package::Admitted(
+                    &admitted,
+                    &package_bytes,
+                    &dependencies,
+                    &package,
+                ),
+                documents: &documents,
+                limits,
+                certification: certification_override,
+                selections: items.as_deref().unwrap_or_default(),
+                subject: &meaning_subject,
+                invocation: meaning_invocation.as_ref(),
+                provider_options: options,
+                frontend_deadline_ms: deadline_ms,
+            },
+        })
+    };
+    with_deadline(cancel, deadline_ms, || {
         if operation == fsl_replay::Operation::Prove {
-            settle_prove_package_run(run, negotiate, cancel).map_err(Box::new)
+            with_admitted_package_prove(run, negotiate, cancel, invoke)
+                .map_err(|failure| package_run_cause(failure, package.package().name()))
         } else {
-            settle_package_run(run, negotiate, cancel).map_err(Box::new)
+            with_admitted_package_analyze(run, negotiate, cancel, invoke)
+                .map_err(|failure| package_run_cause(failure, package.package().name()))
         }
     })
-    .map_err(|failure| match *failure {
-        PackageRunError::Input(refusal) => package_input_refusal(refusal, package.package().name()),
+}
+
+#[implements("FR-620-AC-21")]
+fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
+    match failure {
+        PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
@@ -578,6 +641,9 @@ fn run_package(
         PackageRunError::Document(AnalyzeDocumentError::ReferenceOutput(error)) => {
             reference_output_cause(error)
         }
+        PackageRunError::Document(AnalyzeDocumentError::NativeConstruction(outcome)) => {
+            native_construction_cause(outcome)
+        }
         PackageRunError::Document(AnalyzeDocumentError::Fault) => RunCause::AnalyzeFault,
         PackageRunError::Document(AnalyzeDocumentError::TemporalSmtOutcome(_)) => {
             RunCause::AnalyzeFault
@@ -588,23 +654,7 @@ fn run_package(
         PackageRunError::Document(AnalyzeDocumentError::Identity(error)) => {
             super::identity_cause(error)
         }
-    })?;
-    settled
-        .bind_effect_decisions(items.as_deref().unwrap_or_default(), &documents)
-        .map_err(|failure| match failure {
-            AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-            AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-            AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-        })?;
-    Ok(RunResult {
-        exit_code: settled.exit_code,
-        value: NativeResult::analyze_document(settled.document),
-        outcome: None,
-        requirements: None,
-        sources: crate::Sources::default(),
-    })
+    }
 }
 
 /// Retain the original admission, limit or invariant class of an input that
@@ -1545,6 +1595,7 @@ pub fn analyze_with_providers(
 ///
 /// As [`analyze_with_providers`]; and `invalid-request` naming `limits` when
 /// `caller` was built for another operation, before any work.
+#[implements("FR-620-AC-18")]
 pub fn analyze_with_providers_and_limits(
     path: &Path,
     limits: RunLimits,
@@ -1554,7 +1605,7 @@ pub fn analyze_with_providers_and_limits(
     options: &ProviderOptions,
     cancel: &Cancel,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    run_with_operation(
+    with_analyze_execution(
         path,
         limits,
         caller,
@@ -1562,11 +1613,168 @@ pub fn analyze_with_providers_and_limits(
         providers,
         options,
         cancel,
-        fsl_replay::Operation::Analyze,
-        None,
-    )
+        |execution| execution.execute(),
+    )?
 }
 
+/// Admit one analyze command and visit its selected operation before execution.
+///
+/// The callback runs within the original intake and source lifetime. Its result
+/// may carry a caller-owned operational error without converting it to an outcome.
+///
+/// # Errors
+/// Returns the same intake, compiler, provider-registration and admission refusals
+/// as [`analyze_with_providers_and_limits`], before invoking the callback.
+#[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The established analyze command arguments plus one scoped visitor preserve direct ownership and call-site parity."
+)]
+#[implements("FR-620-AC-20")]
+pub fn with_analyze_execution<R>(
+    path: &Path,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+) -> std::result::Result<R, Box<RunError>> {
+    caller
+        .require(super::limits::LimitedOperation::Analyze)
+        .map_err(|mismatch| {
+            Box::new(RunError {
+                cause: invalid("limits", mismatch.to_string()),
+                sources: crate::Sources::default(),
+            })
+        })?;
+    super::with_request_limits(path, limits.request_bytes, |directory, bytes| {
+        match read(
+            directory,
+            bytes,
+            limits,
+            caller,
+            super::request_shape::Family::Analyze,
+        )? {
+            Readout::Source(input, mut intake) => run_input_with(
+                &mut intake,
+                *input,
+                caller,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                fsl_replay::Operation::Analyze,
+                visit,
+            ),
+            Readout::Package(selection) => run_package_with(
+                *selection,
+                negotiate,
+                providers,
+                options,
+                cancel,
+                fsl_replay::Operation::Analyze,
+                visit,
+            ),
+        }
+    })
+}
+
+/// The scoped command execution over its original admitted source owners.
+pub struct AnalyzeExecution<'a> {
+    admitted: AdmittedAnalyze<'a, RunCause>,
+    sources: crate::Sources,
+    cancel: &'a Cancel,
+    inputs: execution::AnalyzeInputs<'a>,
+}
+
+mod execution;
+mod persisted;
+pub use execution::AnalyzeMeaningError;
+pub use persisted::{
+    AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError,
+    AnalyzeReadLimits, AnalyzeValue,
+};
+
+impl<'a> AnalyzeExecution<'a> {
+    /// The registry and selected effective request items of this operation.
+    #[implements("FR-620-AC-19")]
+    pub fn selection(&self) -> &AnalyzeSelection<'_> {
+        self.admitted.selection()
+    }
+
+    /// Execute the existing owner settlement once and finish its command result.
+    ///
+    /// # Errors
+    /// Preserves the original execution cause and admitted sources.
+    #[implements("FR-620-AC-18")]
+    pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
+        self.into_parts().1.execute()
+    }
+
+    /// The caller's original cancellation handle.
+    #[implements("FR-620-AC-21")]
+    pub fn cancel(&self) -> &Cancel {
+        self.cancel
+    }
+
+    /// Separate the original one-shot execution from its retained reader/finish context.
+    #[implements("FR-621-AC-34")]
+    #[implements("FR-620-AC-19", "FR-621-AC-36")]
+    pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
+        let (selection, execute) = self.admitted.into_parts();
+        let session = std::rc::Rc::new(());
+        let registry = selection.registry();
+        (
+            AnalyzeReadContext::new(
+                selection,
+                self.sources.clone(),
+                self.cancel,
+                self.inputs,
+                session.clone(),
+            ),
+            AnalyzeCompute::new(execute, self.sources, self.cancel, session, registry),
+        )
+    }
+
+    /// Canonical effective request meaning, including actual admitted content.
+    /// Physical intake paths and tool inventory are absent; logical source labels remain.
+    /// Resource ceilings use exact decimal text in the projection.
+    /// Request-backed items and a complete original emission are required.
+    /// Ordinary execution remains available when the projection returns `Unavailable`.
+    ///
+    /// # Errors
+    /// Returns the original projection/encoding refusal or the caller's byte bound.
+    #[implements("FR-620-AC-19")]
+    pub fn canonical_request(
+        &self,
+        max_bytes: u64,
+    ) -> std::result::Result<Vec<u8>, AnalyzeMeaningError> {
+        self.inputs
+            .canonical_request(self.admitted.selection(), &self.sources, max_bytes)
+    }
+
+    /// The existing nominal package identity as canonical structural JSON text.
+    /// This is the existing name/lock identity, never a content digest.
+    ///
+    /// # Errors
+    /// Returns a missing native emission or canonical projection refusal.
+    #[implements("FR-620-AC-19")]
+    pub fn package_identity(
+        &self,
+        max_bytes: u64,
+    ) -> std::result::Result<String, AnalyzeMeaningError> {
+        self.inputs
+            .package_identity(self.admitted.selection(), max_bytes)
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The shared legacy command arguments include the operation identity needed by the Prove sibling route."
+)]
+#[implements("FSpec-FR-833-AC-2")]
 pub(super) fn run_with_operation(
     path: &Path,
     limits: RunLimits,
@@ -1658,6 +1866,11 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
 }
 
 #[implements("FR-621-AC-31")]
+#[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The source-intake arguments directly compose the existing command and scoped execution boundary."
+)]
 fn run_input(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1668,6 +1881,36 @@ fn run_input(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
+    run_input_with(
+        intake,
+        input,
+        caller,
+        negotiate,
+        providers,
+        options,
+        cancel,
+        operation,
+        |execution| execution.execute().map_err(|error| error.cause),
+    )?
+}
+
+#[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The existing source-intake arguments plus a scoped visitor retain the original stack-owned native context."
+)]
+#[implements("FR-620-AC-19", "FR-620-AC-20")]
+fn run_input_with<R>(
+    intake: &mut super::Intake<'_>,
+    input: AnalyzeInput,
+    caller: &CommandLimits,
+    negotiate: &dyn Negotiate,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
+    visit: impl FnOnce(AnalyzeExecution<'_>) -> R,
+) -> Result<R> {
     // The registry is fixed before the program is read, so a provider that
     // cannot register refuses the request before any stage runs.
     let engines = engines_with(providers, options)?;
@@ -1707,9 +1950,9 @@ fn run_input(
         integer_division,
         None,
         super::SourceClockSelections::Available,
-        |_intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
+        |intake, checked, selections, _, packages, libraries, _, _, _, _, _| {
             let units = std::iter::once(&source).chain(libraries);
-            let settled = settle_items(
+            with_settled_items(
                 checked.package(),
                 &packages,
                 units,
@@ -1721,14 +1964,19 @@ fn run_input(
                     cancel,
                 },
                 operation,
-            )?;
-            Ok(RunResult {
-                exit_code: settled.exit_code,
-                value: NativeResult::analyze_document(settled.document),
-                outcome: None,
-                requirements: None,
-                sources: crate::Sources::default(),
-            })
+                |admitted| {
+                    visit(AnalyzeExecution {
+                        admitted,
+                        cancel,
+                        sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
+                        inputs: execution::AnalyzeInputs::source(
+                            checked.package(),
+                            &routed,
+                            options,
+                        ),
+                    })
+                },
+            )
         },
     )
 }
@@ -1768,6 +2016,7 @@ pub(super) struct RoutedItems {
 /// provision, or an internal fault.
 #[implements("FR-480-AC-2")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-18")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1777,6 +2026,35 @@ pub(super) fn settle_items<'u>(
     settle: &Settle<'_>,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun> {
+    with_settled_items(
+        package,
+        packages,
+        units,
+        selections,
+        routed,
+        settle,
+        operation,
+        |admitted| admitted.execute().map(|(_, result)| result),
+    )?
+}
+
+#[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The existing source-settlement arguments plus a scoped visitor retain the original native owners."
+)]
+#[implements("FR-620-AC-19")]
+#[implements("FR-620-AC-17")]
+fn with_settled_items<'u, R>(
+    package: &fsl_package::CheckedPackage,
+    packages: &fsl_semantics::model::intake::PackageInput,
+    units: impl IntoIterator<Item = &'u FormalSource>,
+    selections: &[fsl_package::TemporalClockSelection],
+    routed: &RoutedItems,
+    settle: &Settle<'_>,
+    operation: fsl_replay::Operation,
+    visit: impl FnOnce(AdmittedAnalyze<'_, RunCause>) -> R,
+) -> Result<R> {
     let mut provision = SourceProvision::default().with_temporal_selections(selections.to_vec());
     let mut labels = Vec::new();
     for read in units {
@@ -1815,6 +2093,16 @@ pub(super) fn settle_items<'u>(
         &binding,
         &routed.limits,
     );
+    routed
+        .limits
+        .engines
+        .admit_source_items(
+            package,
+            &binding,
+            routed.items.as_deref().unwrap_or_default(),
+            &resolved,
+        )
+        .map_err(admission_cause)?;
     if resolved.iter().any(|resolved| match resolved {
         ResolvedItem::Claim(claim) => {
             fsl_analyze::analyze::claim_requires_function_invocation(&claim.item)
@@ -1829,16 +2117,6 @@ pub(super) fn settle_items<'u>(
             "a selected function-target replay requires the caller-selected invocation DocumentRef",
         ));
     }
-    routed
-        .limits
-        .engines
-        .admit_source_items(
-            package,
-            &binding,
-            routed.items.as_deref().unwrap_or_default(),
-            &resolved,
-        )
-        .map_err(admission_cause)?;
     let run = AnalyzeRun {
         selections: routed.items.as_deref().unwrap_or_default(),
         package,
@@ -1853,33 +2131,53 @@ pub(super) fn settle_items<'u>(
         ),
         invocation: routed.invocation.clone(),
     };
-    let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
-        if operation == fsl_replay::Operation::Prove {
+    if operation != fsl_replay::Operation::Analyze {
+        let mut settled = with_deadline(settle.cancel, routed.deadline_ms, || {
             settle_prove_run(run, settle.negotiate, settle.cancel)
-        } else {
-            settle_run(run, settle.negotiate, settle.cancel)
-        }
+        })
+        .map_err(document_cause)?;
+        settled
+            .bind_effect_decisions(
+                routed.items.as_deref().unwrap_or_default(),
+                &routed.documents,
+            )
+            .map_err(document_cause)?;
+        return Ok(visit(AdmittedAnalyze::completed(&registry, settled)));
+    }
+    with_deadline(settle.cancel, routed.deadline_ms, || {
+        with_admitted_analyze(
+            run,
+            &registry,
+            settle.negotiate,
+            settle.cancel,
+            |admitted| {
+                visit(admitted.map_settlement(|result| {
+                    let mut settled = result.map_err(document_cause)?;
+                    settled
+                        .bind_effect_decisions(
+                            routed.items.as_deref().unwrap_or_default(),
+                            &routed.documents,
+                        )
+                        .map_err(document_cause)?;
+                    Ok(settled)
+                }))
+            },
+        )
     })
-    .map_err(|error| match error {
+    .map_err(document_cause)
+}
+
+#[implements("FR-620-AC-21")]
+fn document_cause(error: AnalyzeDocumentError) -> RunCause {
+    match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),
         AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-        AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
+        AnalyzeDocumentError::NativeConstruction(outcome) => native_construction_cause(outcome),
+        AnalyzeDocumentError::Fault | AnalyzeDocumentError::TemporalSmtOutcome(_) => {
+            RunCause::AnalyzeFault
+        }
         AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-        AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-    })?;
-    settled
-        .bind_effect_decisions(
-            routed.items.as_deref().unwrap_or_default(),
-            &routed.documents,
-        )
-        .map_err(|error| match error {
-            AnalyzeDocumentError::Refused(refusal) => RunCause::AnalyzeRefused(Box::new(refusal)),
-            AnalyzeDocumentError::ReferenceOutput(error) => reference_output_cause(error),
-            AnalyzeDocumentError::Fault => RunCause::AnalyzeFault,
-            AnalyzeDocumentError::Identity(error) => super::identity_cause(error),
-            AnalyzeDocumentError::TemporalSmtOutcome(_) => RunCause::AnalyzeFault,
-        })?;
-    Ok(settled)
+    }
 }
 
 /// Run `work` with `cancel` cancelled for `deadline` once `deadline_ms`
@@ -2711,5 +3009,20 @@ mod diagnostic_grant_intake_tests {
                 );
             }
         }
+    }
+}
+
+pub(super) fn native_construction_cause(
+    outcome: fsl_eval::simulation::model::ClauseOutcome,
+) -> RunCause {
+    match outcome {
+        fsl_eval::simulation::model::ClauseOutcome::Allocation {
+            requested,
+            location,
+        } => RunCause::NativeConstruction {
+            requested,
+            location,
+        },
+        _ => RunCause::AnalyzeFault,
     }
 }

@@ -686,6 +686,7 @@ pub fn observation_case(
         .map_err(|failure| fail("ModelSystem::new", failure))?;
     let initial = system
         .initial_states()
+        .map_err(|stop| fail("ModelSystem::initial_states", stop))?
         .first()
         .ok_or_else(|| fail("initial state", "none"))?
         .clone();
@@ -834,7 +835,9 @@ pub fn keys(objects: usize, fields: usize, parser: &ParserContext) -> Result<Wor
 /// [`AxisError`] when the subject has no initial state or the key has no
 /// encoding.
 pub fn run_encode(system: &ModelSystem<'_>) -> Result<Work, AxisError> {
-    let initial = system.initial();
+    let initial = system
+        .try_initial()
+        .map_err(|stop| fail("ModelSystem::try_initial", stop))?;
     let state = initial
         .first()
         .ok_or_else(|| fail("initial", "the subject has no initial state"))?;

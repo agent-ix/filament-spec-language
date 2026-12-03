@@ -30,6 +30,7 @@ pub mod diagnostic;
 pub mod identity_limits;
 pub mod intake_limits;
 pub mod json_number;
+pub mod native_allocation;
 mod node_identity;
 pub mod node_wire;
 pub mod reduction;

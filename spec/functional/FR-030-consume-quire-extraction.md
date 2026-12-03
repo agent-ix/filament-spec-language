@@ -70,10 +70,10 @@ limits work in the existing extractor before it builds its clause population;
 it is not a new Quire-wide performance guarantee. The spine limits, including the
 source-byte limit on the extracted body, remain independent and fresh for each
 request and apply at compilation.
-The `quire-extraction` Cargo feature of `fsl-source` is optional and is enabled
+The `filament-extraction` Cargo feature of `fsl-source` is optional and is enabled
 only through `fsl-replay`'s feature of the same name; it gates the extraction
 adapter. `fsl-replay` names quire-rs in every build for the result types of the
-extraction record (ADR-011 §6.1). The root crate has no `quire-extraction`
+extraction record (ADR-011 §6.1). The root crate has no `filament-extraction`
 feature (ADR-011 §7.3 X-4), and a build without `fsl-replay`'s feature calls no
 Quire extraction. quire-rs is also built transitively in every build, through
 FCD's `agent-ix-extraction-frontend` (`model::intake`). C retains changes to existing
@@ -87,7 +87,8 @@ repositories, schemas, CLI/wire adoption and broader integration.
 | FR-030-AC-2 | A successful extraction yields an ExtractedSource whose ClausesOutcome equals Quire's actual output unchanged: its availability, its complete clause population, its diagnostics and, for a clause tagged with an unchecked language, Quire's unchecked-language advisory. After a successful and after a failed spine compile of the body, the retained ClausesOutcome is still that one; an unchecked tag alone does not pass the S1 parser. | Test (TC-108) |
 | FR-030-AC-3 | Foreign context, missing/duplicate selected clauses and unavailable extraction refuse without a package; each foreign context field retains its distinct typed preflight cause before extraction. | Test (TC-108) |
 | FR-030-AC-4 | Verified original/body coordinates remain exact at body EOF and with trailing layout; invalid body identity and out-of-range mapping requests refuse. | Test (TC-108) |
-| FR-030-AC-5 | Original byte/line and spine limits return incomplete, with successful fresh retry; a build without `fsl-replay`'s `quire-extraction` calls no Quire extraction. | Test (TC-108) |
+| FR-030-AC-5 | Original byte/line and spine limits return incomplete, with successful fresh retry; a build without `fsl-replay`'s `filament-extraction` calls no Quire extraction. | Test (TC-108) |
+| FR-030-AC-6 | Exact lowercase `filament` fences are selected and retain the original bytes, identity and verified source map. Under `Invariants`, an invalid clause tag (`quire`, `fsl`, `Filament`, `QUIRE`, empty, unknown or malformed namespaced), alone or beside a valid `filament` fence, refuses through the actual Quire extractor with its diagnostics retained; neither returns a successful empty or partial fence selection. A nonsemantic Notes fence still yields an empty selection, as do valid carried `ocl`, `sysml`, `fretish` and namespaced clauses. | Test |
 
 ## Dependencies
 

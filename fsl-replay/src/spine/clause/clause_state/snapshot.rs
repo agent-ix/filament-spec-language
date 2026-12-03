@@ -139,7 +139,11 @@ impl<'a> ClauseState<'a> {
     /// holds as environments in trace order, into their letters and the
     /// stream, resolving `over` at position 0, and drop the bytes no decisive
     /// record can read any more.
-    pub(super) fn read_pending(&mut self, from: u64, meter: &mut Meter) {
+    pub(super) fn read_pending(
+        &mut self,
+        from: u64,
+        meter: &mut Meter,
+    ) -> Result<(), ClauseRefusal> {
         if let Some((first, _)) = self.objects.failed.first_key_value() {
             // FR-330: the first failed admission is the report; the bytes of
             // every later position, and of every other failure, are dropped.
@@ -148,12 +152,12 @@ impl<'a> ClauseState<'a> {
             self.objects
                 .bytes
                 .retain(|position, _| *position == first || *position == 0);
-            return;
+            return Ok(());
         }
         let len = u64::try_from(self.tape.len()).unwrap_or(u64::MAX);
         for index in from..len {
             let Some(position) = usize::try_from(index).ok() else {
-                return;
+                return Ok(());
             };
             if index == 0 {
                 let environment = match self.tape.entry(0) {
@@ -181,7 +185,7 @@ impl<'a> ClauseState<'a> {
                     self.tape
                         .push(TapeEntry::Read(fsl_eval::temporal::TapeLetter::default()));
                 }
-                return;
+                return Ok(());
             };
             let Some(TapeEntry::Object(environment)) = self.tape.entries().get(position).cloned()
             else {
@@ -200,6 +204,9 @@ impl<'a> ClauseState<'a> {
                             self.objects.stop = Some(index);
                         }
                     }
+                    Err(StreamStop::NativeConstruction(outcome)) => {
+                        return Err(ClauseRefusal::NativeConstruction(outcome))
+                    }
                     Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
                 }
             }
@@ -214,6 +221,7 @@ impl<'a> ClauseState<'a> {
             self.tape.replace(position, entry);
         }
         self.drop_unread_bytes();
+        Ok(())
     }
 
     /// The first position a decisive descent can still read: the stream's

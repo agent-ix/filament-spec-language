@@ -3495,7 +3495,7 @@ fn tc466_step3_completes_true_when_the_denied_charge_is_never_made() {
 // FR-109-AC-6: an I3 extracted source.
 // ---------------------------------------------------------------------------
 
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 mod extracted {
     use super::*;
     use fsl_foundation::{Source, SourceIdentity};
@@ -3637,7 +3637,7 @@ mod extracted {
 /// TC-468 step 6 (FR-109-AC-6): an I3 extracted source whose fence declares
 /// a language other than `ix:native` reports stage `compile`, `refusal`,
 /// `unknown_language`, exit 20.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[trace("TC-468", "FR-109-AC-6", "FR-031-AC-2")]
 #[test]
 fn run_clause_refuses_an_extracted_fence_that_is_not_ix_native() {
@@ -3669,7 +3669,7 @@ fn run_clause_refuses_an_extracted_fence_that_is_not_ix_native() {
 /// FR-031-AC-9 (TC-109): an extracted body declaring two clauses refuses at
 /// compile with `extraction-clause-count` and the actual count, on the
 /// single-run route.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[trace("TC-109", "FR-031-AC-9")]
 #[test]
 fn run_clause_refuses_an_extracted_body_declaring_two_clauses() {
@@ -3685,7 +3685,7 @@ fn run_clause_refuses_an_extracted_body_declaring_two_clauses() {
 }
 
 /// FR-031-AC-9 (TC-109): the same refusal on the batch route.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[trace("TC-109", "FR-031-AC-9")]
 #[test]
 fn run_clause_batch_refuses_an_extracted_body_declaring_two_clauses() {
@@ -3703,7 +3703,7 @@ fn run_clause_batch_refuses_an_extracted_body_declaring_two_clauses() {
 }
 
 /// FR-031-AC-9 (TC-109): the same refusal on the trace-subject route.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[trace("TC-109", "FR-031-AC-9")]
 #[test]
 fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
@@ -3728,7 +3728,7 @@ fn run_trace_subject_clause_refuses_an_extracted_body_declaring_two_clauses() {
 
 /// FR-031-AC-9 (TC-109): an extracted body with a syntax error refuses at
 /// compile with FR-109's source refusal, not the clause-count refusal.
-#[cfg(feature = "quire-extraction")]
+#[cfg(feature = "filament-extraction")]
 #[trace("TC-109", "FR-031-AC-9")]
 #[test]
 fn run_clause_refuses_an_extracted_body_with_a_syntax_error_at_the_source() {

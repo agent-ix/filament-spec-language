@@ -56,6 +56,9 @@ pub struct CheckedSynthesis {
     pub(crate) source_index: usize,
     /// The S2 declaration and its authored spans.
     pub(crate) form: fsl_forms::SynthesisForm,
+    /// The full identity of the profile selected by the declaration's
+    /// authored `using` alias.
+    pub(crate) profile_identity: Option<String>,
     /// The resolved candidate grammar type.
     pub(crate) grammar: ValueType,
     /// The resolved finite candidate domain type.
@@ -82,6 +85,12 @@ impl CheckedSynthesis {
     /// The authored declaration name used by checked-package claim selection.
     pub fn name(&self) -> &str {
         &self.form.name.name
+    }
+
+    /// The exact profile identity selected by this synthesis declaration.
+    #[implements("FSpec-FR-806-AC-9")]
+    pub fn profile_identity(&self) -> Option<&str> {
+        self.profile_identity.as_deref()
     }
 
     /// The complete source span of this declaration.
@@ -211,6 +220,8 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) source_owners:
         &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
     pub(crate) package_name: &'a str,
+    /// The profile identities selected by this unit's authored aliases.
+    pub(crate) profile_selections: &'a [fsl_foundation::selection::AuthoredProfileSelection],
     pub(crate) models: &'a [super::lowering::AdmittedModel],
     /// Names of hybrid declarations; their plan syntheses use the separate
     /// FSpec FR-819 checked representation.
@@ -231,7 +242,12 @@ pub(crate) struct SynthesisCheckContext<'a> {
 pub(crate) type CheckedForms = (Vec<CheckedSynthesis>, u64);
 
 #[implements("FR-255-AC-54")]
-#[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+#[implements(
+    "FSpec-FR-806-AC-9",
+    "FSpec-FR-808-AC-1",
+    "FSpec-FR-808-AC-2",
+    "FSpec-FR-808-AC-3"
+)]
 #[implements("FR-1021-AC-3")]
 pub(crate) fn check_forms(
     forms: &[fsl_forms::SynthesisForm],
@@ -243,6 +259,7 @@ pub(crate) fn check_forms(
         source,
         source_owners,
         package_name,
+        profile_selections,
         models,
         hybrid_models,
         probabilistic,
@@ -446,6 +463,10 @@ pub(crate) fn check_forms(
         checked.push(CheckedSynthesis {
             source_index: index,
             form: form.clone(),
+            profile_identity: profile_selections
+                .iter()
+                .find(|profile| profile.selection.alias == form.profile.alias)
+                .map(|profile| profile.selection.identity.clone()),
             grammar,
             domain,
             satisfies,

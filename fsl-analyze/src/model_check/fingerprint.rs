@@ -82,21 +82,32 @@ pub struct FingerprintOptions {
 /// Compute the truncated HMAC-SHA-256 fingerprint of a canonical state key.
 #[implements("FR-126-AC-33")]
 pub(super) fn fingerprint(options: FingerprintOptions, key: &[u8]) -> Vec<u8> {
+    hmac_sha256(&options.seed.bytes(), key)[..options.bits.byte_len()].to_vec()
+}
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
     const BLOCK: usize = 64;
+    let mut key_block = [0; BLOCK];
+    if key.len() > BLOCK {
+        let digest = Sha256::digest(key);
+        key_block[..digest.len()].copy_from_slice(&digest);
+    } else {
+        key_block[..key.len()].copy_from_slice(key);
+    }
     let mut inner_pad = [0x36; BLOCK];
     let mut outer_pad = [0x5c; BLOCK];
-    for (index, byte) in options.seed.bytes().into_iter().enumerate() {
+    for (index, byte) in key_block.into_iter().enumerate() {
         inner_pad[index] ^= byte;
         outer_pad[index] ^= byte;
     }
     let mut inner = Sha256::new();
     inner.update(inner_pad);
-    inner.update(key);
+    inner.update(message);
     let digest = inner.finalize();
     let mut outer = Sha256::new();
     outer.update(outer_pad);
     outer.update(digest);
-    outer.finalize()[..options.bits.byte_len()].to_vec()
+    outer.finalize().into()
 }
 
 fn hex_nibble(byte: u8) -> Option<u8> {
@@ -172,20 +183,14 @@ mod tests {
 
     #[test]
     #[trace("TC-3244", "FR-126-AC-33")]
-    fn fingerprint_matches_the_hmac_sha256_standard_vector() {
-        let seed = FingerprintSeed::from_hex(&"0b".repeat(32)).expect("valid seed");
-        let digest = fingerprint(
-            FingerprintOptions {
-                bits: FingerprintBits::Bits128,
-                seed,
-            },
-            b"Hi There",
-        );
+    fn hmac_sha256_matches_rfc4231_case_one() {
+        let digest = super::hmac_sha256(&[0x0b; 20], b"Hi There");
         assert_eq!(
             digest,
             [
                 0xb0, 0x34, 0x4c, 0x61, 0xd8, 0xdb, 0x38, 0x53, 0x5c, 0xa8, 0xaf, 0xce, 0xaf, 0x0b,
-                0xf1, 0x2b,
+                0xf1, 0x2b, 0x88, 0x1d, 0xc2, 0x00, 0xc9, 0x83, 0x3d, 0xa7, 0x26, 0xe9, 0x37, 0x6c,
+                0x2e, 0x32, 0xcf, 0xf7,
             ]
         );
     }

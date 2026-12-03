@@ -895,7 +895,12 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     pub fn initial(&self) -> Result<Vec<(TaskLocation, Vec<Rational>)>, TaskAutomatonRefusal> {
         let tasks = self.product.plan().tasks.len();
         let mut found = Vec::new();
-        for state in self.product.source().initial() {
+        for state in self
+            .product
+            .source()
+            .initial()
+            .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?
+        {
             let (_, source_key) = self.product.source().system().state_key(
                 state.discrete(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),

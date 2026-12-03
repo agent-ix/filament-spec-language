@@ -851,10 +851,11 @@ fn missing_package_role(
         .roles
         .iter()
         .filter(|role| !role.replicated)
-        .find(|role| !selected.contains(role.model_identity.original().package()))
+        .find(|role| !selected.contains(role.model_package.as_str()))
         .map(|role| role.name.clone())
 }
 
+#[implements("FR-205-AC-1")]
 fn package_role_bindings(
     program: &fsl_eval::simulation::protocol::PackageProtocolProgram<'_>,
     binding: &crate::analyze::SubjectBinding<'_>,
@@ -871,9 +872,9 @@ fn package_role_bindings(
     program
         .roles
         .iter()
-        .filter(|role| !role.replicated)
+        .filter(|role| !role.replicated && !role.whole_model)
         .filter_map(|role| {
-            let package = role.model_identity.original().package();
+            let package = role.model_package.as_str();
             packages
                 .contains(package)
                 .then(|| fsl_eval::model_subject::RoleBinding {
@@ -1577,8 +1578,20 @@ fn every_behavior_result(
             }
         }
     };
-    let mut record =
-        fsl_replay::settle_protocol_check(&outcome, &form.limits, &certificate, cancel, replay);
+    let mut record = match fsl_replay::settle_protocol_check(
+        &outcome,
+        &form.limits,
+        &certificate,
+        cancel,
+        replay,
+    ) {
+        Ok(record) => record,
+        Err(stop) => {
+            return crate::analyze::EngineReport::Refused(
+                crate::analyze::items::native_construction(stop),
+            )
+        }
+    };
     // FR-896-AC-11: the closure check reads neither a requirement nor the
     // exactly-once-premise channel premise, so a proof over a protocol with
     // either is `uncertified`; FR-1052 then settles it by policy.

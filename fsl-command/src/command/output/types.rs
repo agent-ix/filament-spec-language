@@ -11,11 +11,11 @@ pub(super) use fsl_foundation::wire_format::WireFormat as Format;
 pub(super) enum Stage {
     File,
     Request,
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     QuireContext,
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     ExtractionSelection,
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     Quire,
     Output,
     Intake,
@@ -32,11 +32,11 @@ impl Serialize for Stage {
         serializer.serialize_str(match self {
             Self::File => "file",
             Self::Request => "request",
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::QuireContext => "quire-context",
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::ExtractionSelection => "extraction-selection",
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::Quire => "quire",
             Self::Output => "output",
             Self::Intake => "intake",
@@ -56,6 +56,15 @@ pub(super) struct Diagnostic<'a> {
     pub path: &'a str,
     pub span: LocatedSpan,
     pub upstream: Option<&'a ir::Diagnostic>,
+    /// FR-272's unbuilt feature name, carried by a located native refusal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub feature: Option<&'a str>,
+    /// FR-272's owning declaration for an unimplemented feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declaration: Option<&'a str>,
+    /// FR-272's exact selected profile for an unimplemented feature.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub profile: Option<&'a str>,
     /// FR-001: `cause` and `label`, on an `invalid_source_identity`
     /// refusal only.
     #[serde(flatten)]

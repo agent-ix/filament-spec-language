@@ -2980,7 +2980,8 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
         )
     };
     let initial = system
-        .initial()
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("one literal initial w state");
@@ -3415,7 +3416,9 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
     );
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("coin2 model system");
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let identity = system
         .actions(initial)
         .expect("initial actions")
@@ -3609,7 +3612,9 @@ fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
         .expect("checked W model");
     let subject = world.checker();
-    let initial = &system.initial()[0];
+    let initial = &system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")[0];
     let actions = system
         .actions(initial)
         .expect("initial actions")
@@ -4573,7 +4578,7 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
     let model = prob_world::process(BINDINGS);
     let world = World::with_object_initials(
         &model,
-        &["p"],
+        &["p", "q"],
         &[
             serde_json::json!({"done": {"boolean": true}}),
             serde_json::json!({"done": {"boolean": true}}),
@@ -4696,7 +4701,7 @@ fn exact_reachability_accepts_all_product_initial_roots() {
         .expect("both bindings are admitted");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -4795,7 +4800,7 @@ fn exact_expected_reward_checks_every_product_initial_root() {
         .expect("both bindings admit");
     assert_eq!(instances.as_slice().len(), 2);
     let mut expected = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("initial key")
@@ -4885,7 +4890,7 @@ fn exact_expected_reward_lower_bound_covers_mixed_finite_and_infinite_roots() {
         )
         .expect("the admitted instance has a reference");
     let mut roots = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -4997,7 +5002,7 @@ fn exact_long_run_fraction_checks_every_product_initial_root() {
     let binding = claim_binding(&system, world.claim("Upper")).expect("the binding admits");
     let reference = binding.as_ref().map(|binding| &binding.reference);
     let mut roots = Vec::new();
-    for initial in system.initial() {
+    for initial in system.try_initial().expect("the initial states construct") {
         let model_key = system
             .state_key(&initial, Default::default())
             .expect("the initial state has a canonical key")
@@ -6011,7 +6016,8 @@ fn fair_maximum_checker_rejects_progress_through_an_action_that_is_not_tight() {
         );
 
         let initial = system
-            .initial()
+            .try_initial()
+            .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("one initial state");

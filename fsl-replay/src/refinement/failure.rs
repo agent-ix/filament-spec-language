@@ -607,6 +607,9 @@ pub struct StepResult {
 /// What deciding one concrete initial state or step gave (FR-141).
 #[derive(Clone, Debug)]
 pub enum StepVerdict {
+    /// Original physical native construction failure, with its requested
+    /// bytes and no configured limit or refinement verdict.
+    NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The initial state or step is an abstract one.
     Passes {
         /// The position after it.

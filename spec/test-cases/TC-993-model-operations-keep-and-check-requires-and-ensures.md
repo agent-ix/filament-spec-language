@@ -20,7 +20,7 @@ run 6. Scope: FR-103-AC-7 and FR-103-AC-8.
 ## Test Procedure
 
 1. Read TC-235's K2 domain package. Give `OrderLifecycle/place` the `post`
-   entry `self.placed` (language `quire`) and read the package (M06 run 7).
+   entry `self.placed` (language `filament`) and read the package (M06 run 7).
 2. Inspect the `OperationMemberRecord` of `place`.
 3. Give `OrderLifecycle` field `cancelled` and `place` the `pre` entry
    `not self.placed` and the `post` entry
@@ -34,7 +34,7 @@ run 6. Scope: FR-103-AC-7 and FR-103-AC-8.
 ## Expected Results
 
 1. The package admits after the same 21 charges as K2 and adds no declaration.
-2. `place` holds one `ensures` clause: language `quire`, text `self.placed`,
+2. `place` holds one `ensures` clause: language `filament`, text `self.placed`,
    position 0, and the operation key, artifact id and span of its `origin`. It
    holds no `requires` clause.
 3. The compile succeeds.

@@ -40,11 +40,14 @@ pub(crate) mod scripted;
 pub mod smt;
 mod spill;
 mod state_graph;
+#[cfg(test)]
 mod state_key_index;
 
 pub use ample::{Atoms, Por};
 #[cfg(feature = "engine-probe")]
 pub use check::check_model_with_probe_counters;
+#[cfg(feature = "test-support")]
+pub use check::choose_protocol_ample_for_test;
 pub use check::{
     check_model, check_protocol, protocol_certificate_request, ModelCheckRefusal,
     ModelCheckRequest, ModelCheckRequestIdentity, ProtocolCheckRequest,

@@ -610,7 +610,7 @@ mod host_allocation_tests {
     use super::{map_dispatch_result, HybridProcessRequestRefusal};
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
-        NativeJoinLocusSource, PackageReadStage,
+        NativeJoinLocusSource,
     };
     use ix_trace_rs::trace;
 
@@ -619,25 +619,45 @@ mod host_allocation_tests {
     #[trace("FSpec-FR-330-AC-17", "FR-096-AC-24")]
     #[test]
     fn hybrid_reader_host_allocation_is_not_a_package_refusal() {
-        let failure = CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::Envelope,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-                form: "package_bytes",
-            },
-            requested: 32,
-            consumed: 64,
-        };
-        let result =
-            map_dispatch_result(CheckedPackageDispatchResult::HostAllocationFailed(failure));
+        // Supplied native payloads: transport controls, not allocator injection.
+        for (stage, ordinal, form, requested, consumed, stage_name) in [
+            (
+                filament_contract_model::PackageReadStage::Envelope,
+                0,
+                "package_bytes",
+                32,
+                64,
+                "Envelope",
+            ),
+            (
+                filament_contract_model::PackageReadStage::Graph,
+                7,
+                "model_correspondence_node_ref_order",
+                128,
+                512,
+                "Graph",
+            ),
+        ] {
+            let failure = CheckedPackageHostAllocationFailed {
+                stage,
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::PackageRead(stage, ordinal),
+                    form,
+                },
+                requested,
+                consumed,
+            };
+            let result =
+                map_dispatch_result(CheckedPackageDispatchResult::HostAllocationFailed(failure));
 
-        let Err(HybridProcessRequestRefusal::HostAllocationFailed(found)) = result else {
-            panic!("reader allocation failure must remain a host failure");
-        };
-        assert_eq!(found, failure);
-        let message = HybridProcessRequestRefusal::HostAllocationFailed(found).to_string();
-        assert!(message.contains("Envelope"));
-        assert!(message.contains("32 bytes"));
+            let Err(HybridProcessRequestRefusal::HostAllocationFailed(found)) = result else {
+                panic!("reader allocation failure must remain a host failure");
+            };
+            assert_eq!(found, failure);
+            let message = HybridProcessRequestRefusal::HostAllocationFailed(found).to_string();
+            assert!(message.contains(stage_name));
+            assert!(message.contains(&format!("{requested} bytes")));
+        }
     }
 }
 

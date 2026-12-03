@@ -491,9 +491,11 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
 
     /// Initial source-plus-scheduler states. Task clocks start at zero and no
     /// task job exists until a checked source release transition occurs.
-    pub fn initial(&self) -> Vec<TaskProductState> {
-        self.source
+    pub fn initial(&self) -> Result<Vec<TaskProductState>, super::TimedStop> {
+        Ok(self
+            .source
             .initial()
+            .map_err(super::TimedStop::from)?
             .into_iter()
             .map(|source| TaskProductState {
                 source,
@@ -507,7 +509,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 criticality_mode: CriticalityMode::Lo,
                 pending_budget_changes: Vec::new(),
             })
-            .collect()
+            .collect())
     }
 
     /// Advances source and scheduler time together by an admissible delay.
@@ -1240,6 +1242,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
         let mut state = self
             .initial()
+            .map_err(TaskProductReplayRefusal::TimedSource)?
             .into_iter()
             .nth(trace.initial_state)
             .ok_or(TaskProductReplayRefusal::InitialState)?;

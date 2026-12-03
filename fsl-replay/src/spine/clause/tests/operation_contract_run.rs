@@ -38,7 +38,7 @@ fn set_contract(value: &mut serde_json::Value, requires: &[&str], ensures: &[&st
                         declared.push(json!({
                             "identity": format!("{owner}/{id}"),
                             "clauseId": id,
-                            "language": "quire",
+                            "language": "filament",
                             "text": text,
                             // A source-originated clause carries its span.
                             "sourceSpan": operation["origin"]["source"].clone(),

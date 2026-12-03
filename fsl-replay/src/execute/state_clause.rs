@@ -301,6 +301,7 @@ pub fn replay_state_clause(
             EnvelopeSource::Input(_) => ReplayResult::Input(
                 InputArmResult::settle_range_violation(value, Vec::new(), charges),
             ),
+            EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
         };
         return Ok(StateClauseReplayResult {
             result,
@@ -364,6 +365,7 @@ pub fn replay_state_clause(
             Vec::new(),
             charges,
         )),
+        EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };
     Ok(StateClauseReplayResult {
         result,

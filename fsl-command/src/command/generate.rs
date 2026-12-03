@@ -3371,7 +3371,7 @@ mod tests {
     #[test]
     #[trace("FR-280-AC-12")]
     #[trace("FSpec-FR-834-AC-10")]
-    #[trace("FR-286-AC-43")]
+    #[trace("FR-286-AC-44")]
     fn a_one_unit_limit_stops_before_the_second_item_target_call() {
         let cancel = Cancel::new();
         let mut executor = FakeExecutor {
@@ -3411,7 +3411,7 @@ mod tests {
     #[test]
     #[trace("FR-280-AC-12")]
     #[trace("FSpec-FR-834-AC-13")]
-    #[trace("FR-286-AC-43")]
+    #[trace("FR-286-AC-44")]
     fn cancellation_during_the_callback_discards_its_returned_artifact() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let target = directory.path().join("artifacts");
@@ -3547,7 +3547,7 @@ mod tests {
 
     #[test]
     #[trace("FR-280-AC-12")]
-    #[trace("FR-286-AC-43")]
+    #[trace("FR-286-AC-44")]
     fn generated_files_are_published_only_after_a_complete_outcome() {
         let directory = tempfile::tempdir().expect("temporary directory");
         let target = directory.path().join("artifacts");
@@ -3592,7 +3592,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("FR-286-AC-43")]
+    #[trace("FR-286-AC-44")]
     fn strict_reader_rejects_incomplete_or_unknown_generate_members() {
         let cancel = Cancel::new();
         let mut executor = FakeExecutor {

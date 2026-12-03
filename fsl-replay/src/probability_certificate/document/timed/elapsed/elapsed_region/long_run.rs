@@ -1458,7 +1458,7 @@ fn enumerate_every(
         #[cfg(test)]
         max_key_bytes: 0,
     };
-    for (position, initial) in timed_system.initial().into_iter().enumerate() {
+    for (position, initial) in timed_system.initial()?.into_iter().enumerate() {
         for binding in &bindings {
             for instance in &instances {
                 let frame = Frame::initial(timed_system, &initial, caps, budget)?;
@@ -2760,7 +2760,10 @@ mod tests {
             .unwrap();
         let foreign_timed =
             TimedSystem::for_subject(&foreign_system, &foreign_claim.subject).unwrap();
-        let initial = foreign_timed.initial().remove(0);
+        let initial = foreign_timed
+            .initial()
+            .expect("the foreign timed initial states construct")
+            .remove(0);
         let foreign_frame = Frame::initial(&foreign_timed, &initial, &[2], &mut budget).unwrap();
         let foreign_binding = activation::references(
             &foreign_system,

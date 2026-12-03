@@ -22,7 +22,9 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
     for value in [0, 1] {
         let snapshot = world.start(&format!("value-{value}"), &[Obj("c1", value, 0, None)]);
         let system = system(&world, vec![snapshot], &["c1"], UNLIMITED);
-        let initial = system.initial();
+        let initial = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs");
         let [initial] = initial.as_slice() else {
             panic!("one admitted initial state");
         };

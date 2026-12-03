@@ -489,13 +489,19 @@ pub(super) fn extrema(
             payoff,
             rewards: RefCell::new(Vec::new()),
         };
-        Extrema::or(timed.initial().iter().filter_map(|initial| {
-            walk.from(
-                initial,
-                &mut vec![initial.discrete().clone()],
-                &mut vec![whole(0)],
-            )
-        }))
+        Extrema::or(
+            timed
+                .initial()
+                .expect("the fixture native initial domain constructs")
+                .iter()
+                .filter_map(|initial| {
+                    walk.from(
+                        initial,
+                        &mut vec![initial.discrete().clone()],
+                        &mut vec![whole(0)],
+                    )
+                }),
+        )
     }))
 }
 

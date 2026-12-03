@@ -4,7 +4,8 @@
 
 use filament_contract_model::{
     CheckedEffectiveId, CheckedOccurrence, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedPackageV2ReadResult,
 };
 use filament_exact::{Cancel, EffectiveId, NodeKey};
 use fsl_foundation::SourceIdentity;
@@ -129,12 +130,7 @@ fn compile(declarations: &str) -> CheckedUnit {
 fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     let packages =
         fsl_semantics::model::intake::package_input([document.as_slice()]).expect("model intake");
-    let source_text = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.model.complete/v1\";\n\
-         model Config = {PACKAGE:?};\n\
-         {declarations}\n"
-    );
+    let source_text = source_text(declarations);
     let source = SourceIdentity::new("test", "dispatch");
     let cancel = Cancel::new();
     let limits = SpineLimits::default();
@@ -166,6 +162,15 @@ fn compile_with_model(document: Vec<u8>, declarations: &str) -> CheckedUnit {
     .map_err(failure)
     .expect("source checks")
     .into_value()
+}
+
+fn source_text(declarations: &str) -> String {
+    format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model Config = {PACKAGE:?};\n\
+         {declarations}\n"
+    )
 }
 
 fn optional_parameter_model() -> Vec<u8> {
@@ -351,7 +356,15 @@ fn admitted(bytes: &[u8]) -> CheckedPackageV2 {
     }
 }
 
-#[trace("TC-1282", "FR-494-AC-1", "FR-494-AC-3", "FR-494-AC-4")]
+#[trace(
+    "TC-1282",
+    "FR-494-AC-1",
+    "FR-494-AC-3",
+    "FR-494-AC-4",
+    "FR-531-AC-66",
+    "FSpec-FR-322-AC-560",
+    "FSpec-FR-322-AC-565"
+)]
 #[test]
 fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
     let (bytes, captured) = emit_with_capture(
@@ -452,17 +465,26 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
         .unwrap()
         .remove("checked_term_data");
     let without_carrier_bytes = serde_json::to_vec(&without_carrier).unwrap();
-    // No local function body holds a term, so no `body_locations` row is
-    // owed and the package reads without the carrier (FSpec FR-322).
-    let without_carrier = match CheckedPackageV2::read(
+    // The authored rootCall precondition requires state_condition use rows,
+    // independently of the callee functions' body_locations.
+    let refusal = match CheckedPackageV2::read(
         &without_carrier_bytes,
         CheckedPackageReadLimits::bounded(),
         &evidence(&without_carrier),
     ) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
-        other => panic!("graph-only package remains admitted: {other:?}"),
+        CheckedPackageV2ReadResult::Refused(refusal) => refusal,
+        other => panic!("missing authored consuming-use coverage must refuse: {other:?}"),
     };
-    assert_eq!(package.graph(), without_carrier.graph());
+    assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
+    assert_eq!(
+        refusal.cause,
+        Some(CheckedPackageRefusalCause::InvalidValue)
+    );
+    assert_eq!(
+        refusal.loci[0].path.as_ref().map(|path| path.as_str()),
+        Some("/checked_term_data/use_locations"),
+        "missing authored coverage has the array locus: {refusal:?}"
+    );
 
     let (with_precondition, precondition_decisions) = emit_with_capture(
         "body sizeA using v on Config::ConfigVersion::size() { 1 }\n\
@@ -525,9 +547,37 @@ fn an_omitted_optional_parameter_matches_an_explicit_absent_call() {
         omitted_wire["semantic_graph"]["nodes"], explicit_wire["semantic_graph"]["nodes"],
         "both calls lower to the same semantic graph"
     );
+    let mut checked_data = Vec::new();
+    for (wire, argument) in [(&omitted_wire, ""), (&explicit_wire, "absent")] {
+        let text = source_text(&optional_note_source(argument));
+        let mut data = wire["checked_term_data"].clone();
+        let rows = data["use_locations"]
+            .as_array_mut()
+            .expect("the equality and call retain their consuming-use rows");
+        assert_eq!(rows.len(), 2, "the equality and call each retain one row");
+        for (row, expression) in rows.iter_mut().zip([
+            format!("self.note({argument}) = 1"),
+            format!("self.note({argument})"),
+        ]) {
+            let start = text
+                .find(&expression)
+                .expect("original authored expression");
+            assert_eq!(
+                row["region"],
+                json!({"source": {"authority": "test", "identity": "dispatch"},
+                    "start": start, "end": start + expression.len()}),
+                "the consuming use selects its own original authored expression"
+            );
+            row.as_object_mut()
+                .expect("consuming-use row")
+                .remove("region")
+                .expect("the separately checked authored region");
+        }
+        checked_data.push(data);
+    }
     assert_eq!(
-        omitted_wire["checked_term_data"], explicit_wire["checked_term_data"],
-        "both calls produce the same checked term data"
+        checked_data[0], checked_data[1],
+        "every checked fact agrees; only separately verified authored regions differ"
     );
     let dispatch_calls: Vec<_> = omitted_wire["semantic_graph"]["nodes"]
         .as_array()

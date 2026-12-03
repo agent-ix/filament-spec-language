@@ -5,7 +5,7 @@
 //! and yield S0 bytes plus a document `SourceMap`. Quire retains Markdown, availability
 //! and schema ownership. This adapter never reaches the native compiler; the join lives
 //! in `fsl-replay`'s spine clause runner. Every dependency, `fsl-foundation` (layer F)
-//! and quire-rs among them, is behind this crate's `quire-extraction` feature. Without
+//! and quire-rs among them, is behind this crate's `filament-extraction` feature. Without
 //! that feature the crate is empty.
 //!
 //! `fsl-replay` runs the extraction only through this crate. It also names quire-rs
@@ -13,7 +13,7 @@
 //! layer-6 row). quire-rs is also built transitively through FCD's
 //! `agent-ix-extraction-frontend` (`model::intake`).
 
-#![cfg(feature = "quire-extraction")]
+#![cfg(feature = "filament-extraction")]
 
 use quire_rs::semantic::{extract_clauses, SourceLocus};
 use quire_rs::semantic::{read_semantic_block, BundleIndex};
@@ -420,9 +420,9 @@ pub struct NativeFence {
     pub map: SourceMap,
 }
 
-/// One Quire-language fence extracted from an artifact's original bytes.
+/// One Filament-language fence extracted from an artifact's original bytes.
 #[derive(Debug)]
-pub struct QuireFence {
+pub struct FilamentFence {
     /// The Quire clause heading that owns this fence.
     pub clause: String,
     /// First body line in the original document.
@@ -431,25 +431,31 @@ pub struct QuireFence {
     pub map: SourceMap,
 }
 
-/// Extract every `quire` fence and verify its body map before returning it.
+/// Extract every `filament` fence and verify its body map before returning it.
 ///
 /// The original document is passed unchanged to Quire. Each returned map is
 /// verified against that source before a caller can translate diagnostic
 /// offsets. Other clause languages are intentionally omitted.
-#[implements("FR-355-AC-4", "FR-355-AC-5", "FR-355-AC-8")]
+#[implements(
+    "FR-355-AC-4",
+    "FR-355-AC-5",
+    "FR-355-AC-8",
+    "FR-030-AC-6",
+    "FR-355-AC-10"
+)]
 #[ix_trace_rs::string_edge]
-pub fn extract_quire_fences(
+pub fn extract_filament_fences(
     original: &Source,
     context: &SemanticContext,
     package: &str,
     limits: Limits,
-) -> Result<Vec<QuireFence>, Box<Error>> {
+) -> Result<Vec<FilamentFence>, Box<Error>> {
     let selection = Selection {
         clause_id: String::new(),
         package: package.to_owned(),
         body: SourceIdentity::new(
             original.identity().authority.clone(),
-            format!("{}#quire", original.identity().identity),
+            format!("{}#filament", original.identity().identity),
         ),
     };
     if let Err(cause) = preflight::check(original, context, &selection, limits) {
@@ -459,11 +465,6 @@ pub fn extract_quire_fences(
             extraction: None,
             cause: Cause::Preflight(cause),
         }));
-    }
-    // Other languages do not participate in Quire extraction; avoid making
-    // their clause-language diagnostics turn an empty Quire result unavailable.
-    if quire_rs::diagrams_from_content(original.text(), Some("quire")).is_empty() {
-        return Ok(Vec::new());
     }
     let extraction = extract_clauses(original.text(), context);
     if extraction.availability.state == AvailabilityState::Unavailable {
@@ -480,7 +481,10 @@ pub fn extract_quire_fences(
     }
     let clauses = extraction.clauses.as_deref().unwrap_or(&[]);
     let mut fences = Vec::new();
-    for clause in clauses.iter().filter(|clause| clause.language == "quire") {
+    for clause in clauses
+        .iter()
+        .filter(|clause| clause.language == "filament")
+    {
         let Some(source_span) = &clause.source_span else {
             return Err(Box::new(Error {
                 original: original.clone(),
@@ -492,7 +496,7 @@ pub fn extract_quire_fences(
                 cause: Cause::Join(failure(
                     original,
                     Code::InvalidSourceMap,
-                    "extracted Quire clause has no original locus",
+                    "extracted Filament clause has no original locus",
                 )),
             }));
         };
@@ -505,7 +509,7 @@ pub fn extract_quire_fences(
             ),
         };
         let map = match body_map(original, &extraction, &body_selection) {
-            Ok((map, "quire")) => map,
+            Ok((map, "filament")) => map,
             Ok(_) => continue,
             Err(cause) => {
                 return Err(Box::new(Error {
@@ -516,7 +520,7 @@ pub fn extract_quire_fences(
                 }));
             }
         };
-        fences.push(QuireFence {
+        fences.push(FilamentFence {
             clause: clause.clause_id.clone(),
             first_line: source_span.start_line.saturating_add(1),
             map,

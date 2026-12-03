@@ -3066,7 +3066,10 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
     .unwrap();
     let ordinary = system(&world, Vec::new(), &["c1", "c2"], UNLIMITED);
     assert!(
-        ordinary.initial_states().is_empty(),
+        ordinary
+            .initial_states()
+            .expect("the fixture native initial domain constructs")
+            .is_empty(),
         "ordinary constructors retain an explicit empty initial list"
     );
     let system = ModelSystem::new_for_initial_domain(request(
@@ -3077,7 +3080,10 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         1_000_000,
     ))
     .unwrap();
-    let states: Vec<_> = system.generated_initial().collect();
+    let states: Vec<_> = system
+        .generated_initial()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("the fixture native initial domain constructs");
     let values: Vec<_> = states
         .iter()
         .map(|state| {
@@ -3248,7 +3254,11 @@ fn no_initial_states_enumerate_the_supplied_keys_and_finite_fields() {
         1_000_000,
     ))
     .unwrap();
-    let prefix: Vec<_> = wide.generated_initial().take(2).collect();
+    let prefix: Vec<_> = wide
+        .generated_initial()
+        .take(2)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("the fixture native initial prefix constructs");
     assert_eq!(prefix.len(), 2);
     for (index, state) in prefix.iter().enumerate() {
         let objects = &state.state().populations[&counters()];
@@ -3517,7 +3527,10 @@ fn no_initial_operation_coverage_admits_roots_before_materialization() {
         counterexample.trace.findings.is_empty(),
         "no authored anchor is invented"
     );
-    let roots: Vec<_> = system.generated_initial().collect();
+    let roots: Vec<_> = system
+        .generated_initial()
+        .collect::<Result<Vec<_>, _>>()
+        .expect("the fixture native initial domain constructs");
     assert!(roots.iter().all(|state| state.anchor().is_none()));
     let mut keys: Vec<_> = roots
         .iter()

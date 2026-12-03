@@ -545,11 +545,11 @@ pub use family::fixtures::{
     root_location, scope_with, SCALAR_LIMITS_UNLIMITED,
 };
 pub use ir::{
-    CheckedBody, CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity,
-    EqualityDimensionIdentity, EqualityDimensionRole, EqualityDimensionTermIdentity,
-    EqualityOperandTypeFact, EqualityOperandTypeIdentity, EqualityProducerData,
-    EqualityProducerIdentity, EqualityUnitIdentityFact, EqualityUnitOperandRole,
-    EqualityUnitTypeFact, Node, NodeChildIds, NodeId, Slot,
+    CheckedChildren, CheckedNode, EqualityConversionEdgeIdentity, EqualityDimensionIdentity,
+    EqualityDimensionRole, EqualityDimensionTermIdentity, EqualityOperandTypeFact,
+    EqualityOperandTypeIdentity, EqualityProducerData, EqualityProducerIdentity,
+    EqualityUnitIdentityFact, EqualityUnitOperandRole, EqualityUnitTypeFact, Node, NodeChildIds,
+    NodeId, Slot,
 };
 
 pub(crate) use assemble::dense_model_data_environment;
@@ -2697,8 +2697,11 @@ impl PackageDeclarations {
         "FR-531-AC-65",
         "FR-1048-AC-1",
         "FR-1048-AC-8",
-        "FR-096-AC-1"
+        "FR-096-AC-1",
+        "FR-136-AC-11"
     )]
+    #[implements("FSpec-FR-322-AC-267")]
+    #[implements("FR-397-AC-10")]
     fn check_retaining_protocols(
         mut self,
         mode: CheckMode,
@@ -3542,7 +3545,12 @@ impl PackageDeclarations {
             || self
                 .hyper_clauses
                 .iter()
-                .any(hyper_clause::declaration_has_ieee_literal);
+                .any(hyper_clause::declaration_has_ieee_literal)
+            || self.synthesis_forms.iter().any(|form| {
+                form.objective.as_ref().is_some_and(|objective| {
+                    objective.expression.expression.contains_ieee_literal()
+                }) || form.satisfies.expression.contains_ieee_literal()
+            });
         scope
             .select_declared_ieee_profile(&signatures, has_ieee_literal)
             .map_err(|refusal| vec![refusal])?;
@@ -3555,6 +3563,7 @@ impl PackageDeclarations {
                 source: &self.source,
                 source_owners: &self.source_owners,
                 package_name: &self.package_name,
+                profile_selections: &self.profile_selections,
                 models: &self.models,
                 hybrid_models: &self
                     .hybrids
@@ -4169,6 +4178,82 @@ impl PackageDeclarations {
             }
         }
         if !refusals.is_empty() {
+            // FR-136-AC-11: the function gate stops the unit before its
+            // protocol clauses, but it does not suppress model-only
+            // refinement refusals. Check every refinement in source order
+            // without clause views; abstract protocol resolution and
+            // protocol coverage remain deferred.
+            let declared_refinements: std::collections::BTreeSet<&str> = self
+                .refinements
+                .iter()
+                .map(|refinement| refinement.form.name.name.as_str())
+                .collect();
+            let internal_lists = refinement::ParsedLists::parse(
+                self.refinement_internals.as_ref(),
+                &declared_refinements,
+            );
+            for (owner, defect) in &internal_lists.defects {
+                refusals.push(SemanticCheckRefusal {
+                    location: Location::root(Origin::Expression),
+                    cause: Box::new(CheckCause::Refinement(Edge::new(RefinementRefusal {
+                        refinement: owner.clone().unwrap_or_default(),
+                        span: fsl_foundation::Span { start: 0, end: 0 },
+                        cause: RefinementCause::InternalList(defect.clone()),
+                    }))),
+                });
+            }
+            for refinement in &self.refinements {
+                let location = Location::root(Origin::Expression);
+                let declarations = state_clause::ClauseDeclarations {
+                    unit: None,
+                    scope: &scope,
+                    signatures: &signatures,
+                    dispatch_tables: &dispatch_tables,
+                    models: &models,
+                    checking_limits: limits,
+                    location: &location,
+                    nodes_used,
+                    cancel: Some(cancel),
+                    staged: None,
+                    preconditions: &[],
+                };
+                let mut contract_cx = crate::family::CheckContext::new(
+                    &declarations,
+                    contract_limits,
+                    &mut contract_meter,
+                    &mut contract_diagnostics,
+                    &mut contract_scopes,
+                )
+                .with_source_owner(self.source_owners.get(&refinement.form.name.name).cloned());
+                let env = refinement::RefinementEnv {
+                    support: self.refinement_support,
+                    lists: &internal_lists,
+                    protocols: &[],
+                    defer_abstract_protocol_resolution: true,
+                    clock_reading: &self.clock_reading,
+                };
+                let (checked, used) = refinement::check_refinement(
+                    refinement,
+                    &self.protocols,
+                    &declarations,
+                    &mut contract_cx,
+                    &env,
+                );
+                nodes_used = used;
+                let found = match checked {
+                    refinement::RefinementCheck::Checked(_) => Vec::new(),
+                    refinement::RefinementCheck::Protocol(pending) => pending.into_refusals(),
+                    refinement::RefinementCheck::Refused(found) => found,
+                };
+                let stop = cancel.tripped().is_some()
+                    || found.iter().any(|refusal| {
+                        matches!(refusal.cause.unwrapped(), CheckCause::ResourceExhausted(_))
+                    });
+                refusals.extend(found);
+                if stop {
+                    break;
+                }
+            }
             return Err(refusals);
         }
         // FR-104: each state clause, checked through the `ProtocolClause`
@@ -7955,6 +8040,7 @@ impl PackageDeclarations {
                     spans: form.spans,
                     has_result: typed.has_result,
                     bounds: typed.bounds,
+                    presence_only_postcondition: form.presence_only_postcondition,
                 })
             })
             .collect::<Result<Vec<_>, Vec<SemanticCheckRefusal>>>()?;

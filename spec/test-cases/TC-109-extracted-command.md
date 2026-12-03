@@ -11,10 +11,10 @@ relationships:
 ## Description
 
 Integration, P1, in `fsl-replay`'s tests built with
-`cargo test -p fsl-replay --features quire-extraction`: extract licensed
+`cargo test -p fsl-replay --features filament-extraction`: extract licensed
 generated Markdown through `fsl_source::extract` and run the extracted body
 through `fsl_replay::spine::run_clause` over FR-108's fixtures; and, in the
-root crate's tests built with `--features fsl-replay/quire-extraction`, run
+root crate's tests built with `--features fsl-replay/filament-extraction`, run
 the library `command::run` extraction mode. Scope: FR-031-AC-1 to
 FR-031-AC-4, FR-031-AC-6 to FR-031-AC-10 and FR-267-AC-17.
 

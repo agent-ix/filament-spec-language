@@ -214,6 +214,7 @@ impl Reader<'_, '_> {
     }
 
     #[implements("FR-940-AC-39")]
+    #[implements("FR-531-AC-75")]
     fn profile(&self, allowed: &[TemporalProfile]) -> Result<DefinitionRef, BareClauseRefusal> {
         let mut profiles = self
             .package
@@ -221,16 +222,17 @@ impl Reader<'_, '_> {
             .lock()
             .profile_selections
             .iter()
-            .filter(|profile| profile.role == CheckedSelectionRole::TemporalProfile);
+            .filter(|profile| {
+                profile.role == CheckedSelectionRole::TemporalProfile
+                    && profile.definition.authority.as_ref() == "agent-ix"
+                    && allowed
+                        .iter()
+                        .any(|allowed| allowed.identity() == profile.definition.identity.as_ref())
+            });
         let profile = profiles
             .next()
             .ok_or_else(|| self.pending("probabilistic-measure-profile"))?;
-        if profiles.next().is_some()
-            || profile.definition.authority.as_ref() != "agent-ix"
-            || !allowed
-                .iter()
-                .any(|allowed| allowed.identity() == profile.definition.identity.as_ref())
-        {
+        if profiles.next().is_some() {
             return Err(self.pending("probabilistic-measure-profile"));
         }
         DefinitionRef::new(

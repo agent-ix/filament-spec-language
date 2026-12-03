@@ -42,7 +42,7 @@ a successful partial unit.
 - A formatted document is new source. Give it a new revision before you bind
   it into evidence.
 
-## Rules from Markdown (`quire-extraction`)
+## Rules from Markdown (`filament-extraction`)
 
 `fsl_source::extract(original, context, selection, limits)` in the `fsl-source`
 crate calls quire-rs's extractor and returns an `ExtractedSource`, which holds:
@@ -63,7 +63,7 @@ The adapter checks source coordinates and exact bytes before it builds the
 source map, including the final LF that Quire omits on CRLF input. It does not
 compile. To run the verified body through the spine, pass the
 `ExtractedSource` as `fsl_replay::spine::ClauseRunSource::Extracted` and call
-`fsl_replay::spine::run_clause` with `fsl-replay/quire-extraction` enabled.
+`fsl_replay::spine::run_clause` with `fsl-replay/filament-extraction` enabled.
 The runner compiles the body under its own identity; the source map remains
 available on the `ExtractedSource`. Input is bounded to 1 MiB and 4096 lines.
 
@@ -71,7 +71,7 @@ The tests in [`fsl-source/tests/it/quire_source.rs`](../fsl-source/tests/it/quir
 show how the context and the selection are built. Run them with:
 
 ```sh
-cargo test -p fsl-source --features quire-extraction
+cargo test -p fsl-source --features filament-extraction
 ```
 
 ## Further reference

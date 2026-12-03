@@ -275,7 +275,7 @@ impl std::fmt::Display for OperationName {
 /// FR-109 Inputs' unit: the program source, or an I3 extracted source.
 ///
 /// `#[non_exhaustive]`: the `Extracted` variant exists only under the
-/// `quire-extraction` feature, and Cargo unifies features across a build,
+/// `filament-extraction` feature, and Cargo unifies features across a build,
 /// so a downstream match must not rely on which variants it sees.
 #[derive(Debug)]
 #[non_exhaustive]
@@ -294,7 +294,7 @@ pub enum ClauseRunSource {
     /// identity and path, is the unit `compile` reads. Its declared fence language
     /// must be `ix:native`, or the run reports
     /// [`ClauseDisposition::UnknownLanguage`] at stage `compile`.
-    #[cfg(feature = "quire-extraction")]
+    #[cfg(feature = "filament-extraction")]
     Extracted(fsl_source::ExtractedSource),
 }
 
@@ -321,7 +321,7 @@ impl ClauseRunSource {
                 bytes,
                 language: None,
             },
-            #[cfg(feature = "quire-extraction")]
+            #[cfg(feature = "filament-extraction")]
             Self::Extracted(extracted) => {
                 let map = extracted.map();
                 let body = map.body();
@@ -903,6 +903,27 @@ impl ClauseDisposition {
         }
     }
 
+    /// Move a native construction failure out before discarding this disposition.
+    /// The hollow replacement is destroyed only; it is never a semantic output.
+    #[implements("FR-356-AC-14", "FR-643-AC-12")]
+    pub(crate) fn take_native_construction(
+        &mut self,
+    ) -> Option<fsl_eval::simulation::model::ClauseOutcome> {
+        let mut current = self;
+        while let Self::ConsumingSlot { original, .. } = current {
+            current = original.as_mut();
+        }
+        match current {
+            Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
+                Some(core::mem::replace(
+                    outcome,
+                    fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// Move an admission failure out before this disposition is discarded or
     /// replaced. The hollow fault is never an emitted result.
     #[implements("FR-356-AC-14")]
@@ -1380,6 +1401,12 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// The original physical allocation failure, with its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
+    /// Canonical identity encoding preserved the selected caller allowance.
+    #[error(transparent)]
+    Encoding(fsl_eval::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -1448,9 +1475,11 @@ impl TemporalTraceRefusal {
     /// `unsupported_construct`/`expression-form` for a profile or trace shape
     /// the evaluator does not read, and
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
+            Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::SameStampOrderUnavailable { .. }
@@ -1463,6 +1492,9 @@ impl TemporalTraceRefusal {
             | Self::LassoUnderBoundedProfile { .. }
             | Self::ProfileNotEvaluated { .. } => {
                 CatalogCode::new("unsupported_construct", "expression-form")
+            }
+            Self::Encoding(error) => {
+                fsl_eval::temporal::TemporalRefusal::Encoding(error.clone()).catalog_code()
             }
             Self::Fault(fault) => fault.catalog_code(),
         }
@@ -2156,6 +2188,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 #[implements("FR-255-AC-16")]
 #[implements("FR-096-AC-10")]
+#[implements("FR-194-AC-3")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2444,6 +2477,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -2475,6 +2509,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),
@@ -3017,6 +3052,7 @@ fn run_compiled_clause_selection(
     report
 }
 
+#[implements("FR-194-AC-3")]
 fn evaluate_compiled_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,
@@ -3130,6 +3166,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -3161,6 +3198,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),

@@ -83,7 +83,7 @@ invariant ParentOrder using v on Config::ConfigVersion at current {
 ```
 ````
 
-The optional `fsl-replay/quire-extraction` feature reads the block's bytes from
+The optional `fsl-replay/filament-extraction` feature reads the block's bytes from
 the Markdown file through `fsl-source`, using
 [quire-rs](https://github.com/agent-ix/quire-rs), and keeps a source map to the
 document. Errors are reported at their line and column in the Markdown file.
@@ -358,7 +358,7 @@ uses `fsl analyze` to return advisory calls alongside model-state changes.
 
 | Feature | Adds |
 | --- | --- |
-| `fsl-replay/quire-extraction` | Enables FSL's replay library to read rules from Quire Markdown spec artifacts, with locations mapped to the document. |
+| `fsl-replay/filament-extraction` | Enables FSL's replay library to read rules from Quire Markdown spec artifacts, with locations mapped to the document. |
 | `population-fixtures` | Writes the population fixtures used by the admission tests. |
 
 FSL builds no command line of its own. `fsl` from [filament-driver](https://github.com/agent-ix/filament-driver)
@@ -423,7 +423,7 @@ The cross-repository check runs separately with
 | `fsl-conformance` | Shared library lifecycle cases and expected outcomes for driver conformance tests; see [outcome parity](docs/outcome-parity.md). |
 | `fsl-inspect` | Typed package and result views, rendered as bounded JSON, text or DOT. |
 | `fsl-replay` | Recompiles and re-runs counterexamples; codegen calls it. |
-| `fsl-source` | Reads rules from Quire Markdown; its `quire-extraction` feature is enabled by `fsl-replay/quire-extraction`. |
+| `fsl-source` | Reads rules from Quire Markdown; its `filament-extraction` feature is enabled by `fsl-replay/filament-extraction`. |
 | `fsl-string-edge` | The FR-064 string-edge scanner (library and `fsl-string-edge` command) that FSL's `xtask string-edge` and consumer repositories run; see [`fsl-string-edge/README.md`](fsl-string-edge/README.md). |
 | `fsl-walk-grow`, `fsl-bench` | Deep-recursion stack growth, benchmarks. |
 | root crate | The library facade. |

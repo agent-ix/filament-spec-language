@@ -1054,7 +1054,10 @@ fn run_and_replay(
         op,
         bound,
     };
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let at = ChoicePoint {
         seed: 7,
         trace: 0,
