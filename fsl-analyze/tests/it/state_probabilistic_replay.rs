@@ -489,7 +489,7 @@ fn adapter_budget_exhaustion_keeps_incomplete_without_evidence() {
     }
 }
 
-#[trace("TC-637", "FR-202-AC-20")]
+#[trace("TC-637", "FR-202-AC-20", "FR-202-AC-48")]
 #[test]
 fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
     for event in [UNTIL, ALWAYS] {
@@ -542,17 +542,16 @@ fn actual_s3_over_parameter_and_single_admitted_instance_drive_replay() {
             std::slice::from_ref(&model.initial),
         );
         let unrestricted_subject = both.checker();
-        assert!(matches!(
-            unrestricted_subject.replay_witness(
-                &witness.item,
-                witness,
-                &ExactProbLimits::default(),
-                &Cancel::new()
-            ),
-            Err(ProbabilityWitnessError::Graph(
-                fsl_replay::ExactProbabilityGraphError::UnsupportedBinding
-            ))
-        ));
+        let replayed = unrestricted_subject.replay_witness(
+            &witness.item,
+            witness,
+            &ExactProbLimits::default(),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(replayed, Err(ProbabilityWitnessError::Refused)),
+            "a one-object initial key cannot identify the two-object subject: {replayed:?}"
+        );
     }
 }
 

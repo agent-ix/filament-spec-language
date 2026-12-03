@@ -444,14 +444,20 @@ fn the_positions_of_the_horizon_are_read_after_the_monitor_accepts() {
     fn undefined_at_two(v: i64) -> Option<bool> {
         (v != 2).then_some(v >= 1)
     }
-    let unread = bounded("eventually[0,1] holds(c.value >= 1)", undefined_at_two);
+    let unread = bounded(
+        "eventually[0,1] holds(c.value >= 1 and 6 mod (2 - c.value) >= 0)",
+        undefined_at_two,
+    );
     let proof = certificate(&unread.run());
     assert_eq!(
         check(&unread.request(), &proof),
         TemporalCertificateCheck::Accepted
     );
 
-    let read = bounded("eventually[0,2] holds(c.value >= 1)", undefined_at_two);
+    let read = bounded(
+        "eventually[0,2] holds(c.value >= 1 and 6 mod (2 - c.value) >= 0)",
+        undefined_at_two,
+    );
     assert!(matches!(read.run(), ModelCheckOutcome::Violated { .. }));
     let held = read.certificate_of(&[
         (0, open(2)),
@@ -1053,7 +1059,7 @@ fn a_guarded_each_condition_that_reads_undefined_is_rejected() {
     let clause = guarded(
         "eventually[0,1] holds(c.value = 3)",
         is_three,
-        "q.value >= 2",
+        "6 mod (2 - q.value) < 0",
         undefined_at_two,
     );
     assert!(matches!(clause.run(), ModelCheckOutcome::Violated { .. }));
