@@ -1,0 +1,1058 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Checker-owned explicit continuations for checked finite bodies and calls.
+
+use super::carried_sum;
+use super::ordering::{Application, Position};
+use super::stop::{fault, Halt};
+use super::{calls, collections, frames::Frame, ordering, scalar::Scalar, union, values::Values};
+use filament_checked::node::{Connective, NodeKind, Visit};
+use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
+use filament_exact::Undefined;
+use filament_exact::{
+    evaluate_ieee, IeeeFlags, IeeeOperation, IeeeValue, IeeeWidth, Integer, IntegerInterval,
+    Outcome, Quantity, Rational, Value, ValueType,
+};
+use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::loss::LocatedLoss;
+use filament_semantic_value::loss::ValueLoss;
+use filament_semantic_value::quantity::UnitScope;
+use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation};
+use filament_semantic_value::stop::outcome_from_stop;
+use filament_semantic_value::stop::{outcome_into_stop, Stop};
+use fsl_eval::value::collections::Halt as CollectionHalt;
+use fsl_eval::value::collections::{Absorbed, Flow, Iteration, Sequence, Shape, Spec};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use fsl_semantics::source::CheckedNode;
+use fsl_semantics::{CheckedExpression, CheckedGraph};
+use std::mem;
+
+struct Package<'a> {
+    graph: &'a CheckedGraph,
+    units: UnitScope<'a>,
+}
+
+enum Task<'a> {
+    Eval(CheckedNode<'a>),
+    At(CheckedNode<'a>, Position),
+    Apply(CheckedNode<'a>, Application, Option<IntegerInterval>),
+    Bind(usize),
+    Branch(CheckedNode<'a>),
+    Short(CheckedNode<'a>, Option<Position>),
+    Retain,
+    Select(CheckedNode<'a>),
+    Element,
+    Return,
+    Guard {
+        node: CheckedNode<'a>,
+        function: usize,
+        arguments: Vec<Value>,
+        failure: filament_eval::PreconditionFailure,
+    },
+    Restore(Box<Package<'a>>),
+    Iterate(CheckedNode<'a>, Box<Iteration>),
+    Sequence(CheckedNode<'a>, Box<Sequence>),
+}
+
+pub(super) struct Driver<'a, 'run> {
+    graph: &'a CheckedGraph,
+    objects: &'a ObjectEnvironment,
+    meter: &'run mut filament_exact::Meter,
+    live: &'run mut LiveContext,
+    units: UnitScope<'a>,
+    values: Vec<Value>,
+    frames: Vec<Frame>,
+    tasks: Vec<Task<'a>>,
+    losses: Vec<LocatedLoss>,
+    imported: Vec<CheckedNode<'a>>,
+}
+
+impl<'a, 'run> Driver<'a, 'run> {
+    /// The caller already admitted the expression root in its B2 session.
+    /// All nested activations borrow that same session's original live context.
+    pub(super) fn run(
+        graph: &'a CheckedGraph,
+        expression: &'a CheckedExpression,
+        arguments: Vec<Value>,
+        objects: &'a ObjectEnvironment,
+        meter: &'run mut filament_exact::Meter,
+        live: &'run mut LiveContext,
+    ) -> Result<Evaluation, InternalFault> {
+        Self::root(
+            graph,
+            expression.root(),
+            expression.slots(),
+            expression.formed_units(),
+            arguments,
+            objects,
+            meter,
+            live,
+        )
+    }
+
+    pub(super) fn function(
+        graph: &'a CheckedGraph,
+        function: fsl_semantics::check::FunctionState<'a>,
+        arguments: Vec<Value>,
+        objects: &'a ObjectEnvironment,
+        meter: &'run mut filament_exact::Meter,
+        live: &'run mut LiveContext,
+    ) -> Result<Evaluation, InternalFault> {
+        Self::root(
+            graph,
+            function.body,
+            function.slots,
+            function.formed_units,
+            arguments,
+            objects,
+            meter,
+            live,
+        )
+    }
+
+    fn root(
+        graph: &'a CheckedGraph,
+        root: CheckedNode<'a>,
+        slots: usize,
+        formed: &fsl_semantics::FormedUnits,
+        arguments: Vec<Value>,
+        objects: &'a ObjectEnvironment,
+        meter: &'run mut filament_exact::Meter,
+        live: &'run mut LiveContext,
+    ) -> Result<Evaluation, InternalFault> {
+        let mut units = UnitScope::new(graph.evaluator_scope().types().units());
+        formed.evaluator_view().seed(&mut units);
+        let mut driver = Self {
+            graph,
+            objects,
+            meter,
+            live,
+            units,
+            values: Vec::new(),
+            frames: vec![Frame::expression(slots, arguments)],
+            tasks: vec![Task::Eval(root)],
+            losses: Vec::new(),
+            imported: Vec::new(),
+        };
+        let result = driver.drive(root);
+        // A stop can leave recursive activations pending. Close only charges
+        // opened by this driver, preserving the caller's original root charge.
+        for frame in driver.frames.drain(..).rev() {
+            frame.close(driver.live);
+        }
+        result
+    }
+
+    fn drive(&mut self, root: CheckedNode<'a>) -> Result<Evaluation, InternalFault> {
+        while let Some(task) = self.tasks.pop() {
+            let site = match &task {
+                Task::Eval(n)
+                | Task::At(n, _)
+                | Task::Apply(n, ..)
+                | Task::Branch(n)
+                | Task::Short(n, _)
+                | Task::Select(n)
+                | Task::Iterate(n, _)
+                | Task::Sequence(n, _) => *n,
+                Task::Guard { node, .. } => *node,
+                _ => root,
+            };
+            if let Err(halt) = self.step(task) {
+                let site = self.imported.first().copied().unwrap_or(site);
+                let (outcome, location) = match halt {
+                    Halt::Fault(fault) => return Err(fault),
+                    Halt::Family(result) => (
+                        FamilyOutcome::FamilyEvaluated(result),
+                        site.location().cloned(),
+                    ),
+                    Halt::Stop(Stop::Refused(filament_exact::Refusal::CheckedInvariant {
+                        cause,
+                    })) => {
+                        return Err(InternalFault::from_kernel(
+                            "S6a",
+                            "checked-program-invariant",
+                            cause,
+                        ))
+                    }
+                    Halt::Stop(stop) => (
+                        FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
+                        site.location().cloned(),
+                    ),
+                    Halt::Located {
+                        stop: Stop::Refused(filament_exact::Refusal::CheckedInvariant { cause }),
+                        ..
+                    } => {
+                        return Err(InternalFault::from_kernel(
+                            "S6a",
+                            "checked-program-invariant",
+                            cause,
+                        ))
+                    }
+                    Halt::Located { stop, location } => {
+                        let location = self
+                            .imported
+                            .first()
+                            .and_then(|call| call.location())
+                            .cloned()
+                            .or(location);
+                        (
+                            FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
+                            location,
+                        )
+                    }
+                };
+                return Ok(Evaluation {
+                    outcome,
+                    location,
+                    losses: Vec::new(),
+                    frame_depth: u32::try_from(self.frames.len().saturating_sub(1))
+                        .unwrap_or(u32::MAX),
+                    peak_live_occurrences: self.live.peak(),
+                });
+            }
+        }
+        let value = self.pop().map_err(|halt| match halt {
+            Halt::Fault(fault) => fault,
+            _ => InternalFault::new("S6a", "evaluation-result-stack-invalid"),
+        })?;
+        if !self.values.is_empty() {
+            return Err(InternalFault::new("S6a", "evaluation-result-stack-invalid"));
+        }
+        Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(value)),
+            location: None,
+            losses: mem::take(&mut self.losses),
+            frame_depth: 0,
+            peak_live_occurrences: self.live.peak(),
+        })
+    }
+
+    fn step(&mut self, task: Task<'a>) -> Result<(), Halt> {
+        match task {
+            Task::Eval(node) => self.eval(node),
+            Task::At(node, position) => {
+                match (position, node.kind()) {
+                    (Position::Part, NodeKind::IeeeNumericEquality(..)) => {
+                        self.tasks
+                            .push(Task::Apply(node, Application::OrderingPart, None));
+                        for child in node.children_iter().rev() {
+                            self.tasks.push(Task::Eval(child));
+                        }
+                    }
+                    (Position::NotPart, NodeKind::Not(inner)) => {
+                        self.tasks
+                            .push(Task::Apply(node, Application::Standalone, None));
+                        self.tasks.push(Task::At(node.at(*inner), Position::Part));
+                    }
+                    (
+                        Position::Ordering | Position::Parts | Position::Tail,
+                        NodeKind::Connective(..),
+                    ) => self.eval_at(node, Some(position))?,
+                    _ => return Err(fault("ordering-composition-position-mismatch")),
+                }
+                Ok(())
+            }
+            Task::Apply(node, application, domain) => self.apply(node, application, domain),
+            Task::Bind(slot) => {
+                let value = self.pop()?;
+                self.frame()?.bind(slot, value).map_err(Halt::Fault)?;
+                Ok(())
+            }
+            Task::Branch(node) => {
+                let NodeKind::If {
+                    then, otherwise, ..
+                } = node.kind()
+                else {
+                    return Err(fault("evaluation-branch-node-expected"));
+                };
+                let value = self.boolean()?;
+                self.tasks
+                    .push(Task::Eval(node.at(if value { *then } else { *otherwise })));
+                Ok(())
+            }
+            Task::Short(node, position) => {
+                let NodeKind::Connective(connective, _, _, right) = node.kind() else {
+                    return Err(fault("evaluation-connective-node-expected"));
+                };
+                let left = self.boolean()?;
+                let stopped = match connective {
+                    Connective::And => (!left).then_some(false),
+                    Connective::Or => left.then_some(true),
+                    Connective::Implies => (!left).then_some(true),
+                };
+                if let Some(value) = stopped {
+                    let value = filament_exact::retain_boolean(value, self.meter)?;
+                    self.values.push(Value::Boolean(value));
+                } else {
+                    self.tasks.push(Task::Retain);
+                    let right = node.at(*right);
+                    self.push_operand(right, position.map(|position| position.right(right)));
+                }
+                Ok(())
+            }
+            Task::Retain => {
+                let value = self.boolean()?;
+                let value = filament_exact::retain_boolean(value, self.meter)?;
+                self.values.push(Value::Boolean(value));
+                Ok(())
+            }
+            Task::Select(node) => {
+                let value = self.pop()?;
+                let types = self.graph.evaluator_scope().types();
+                let body = union::select(types, node, value, self.frame()?)?;
+                self.tasks.push(Task::Eval(body));
+                Ok(())
+            }
+            Task::Element => Ok(collections::charge_element(self.meter)?),
+            Task::Return => {
+                self.frames
+                    .pop()
+                    .ok_or_else(|| fault("evaluation-return-frame-missing"))?
+                    .close(self.live);
+                Ok(())
+            }
+            Task::Guard {
+                node: _,
+                function,
+                arguments,
+                failure,
+            } => {
+                let holds = self.boolean()?;
+                self.frames
+                    .pop()
+                    .ok_or_else(|| fault("evaluation-return-frame-missing"))?
+                    .close(self.live);
+                if !holds {
+                    return Err(Halt::Family(FamilyResult::Undefined(Box::new(
+                        filament_eval::StateModelUndefined::PreconditionFalse(failure),
+                    ))));
+                }
+                let callable = calls::local(self.graph, function).map_err(Halt::Fault)?;
+                let frame = match Frame::call(callable.slots, arguments, self.meter, self.live) {
+                    Outcome::Completed(frame) => frame,
+                    Outcome::Incomplete(stop) => return Err(stop.into()),
+                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
+                };
+                self.frames.push(frame);
+                self.tasks.push(Task::Return);
+                self.tasks.push(Task::Eval(callable.body));
+                Ok(())
+            }
+            Task::Restore(package) => {
+                self.graph = package.graph;
+                self.units = package.units;
+                self.imported.pop();
+                Ok(())
+            }
+            Task::Iterate(node, state) => self.iterate(node, state),
+            Task::Sequence(node, state) => self.sequence(node, state),
+        }
+    }
+
+    fn push_operand(&mut self, node: CheckedNode<'a>, position: Option<Position>) {
+        self.tasks.push(match position {
+            Some(position) => Task::At(node, position),
+            None => Task::Eval(node),
+        });
+    }
+
+    fn eval(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
+        let position = ordering::composition(node).then_some(Position::Ordering);
+        self.eval_at(node, position)
+    }
+
+    fn eval_at(&mut self, node: CheckedNode<'a>, position: Option<Position>) -> Result<(), Halt> {
+        match node.kind() {
+            NodeKind::Literal(literal) => {
+                self.values.push(literal.0.clone());
+                return Ok(());
+            }
+            NodeKind::Local(slot) => {
+                let value = self.frame()?.read(*slot).map_err(Halt::Fault)?.clone();
+                self.values.push(value);
+                return Ok(());
+            }
+            NodeKind::ReferenceLiteral { .. } => {
+                return Err(fault("reference-literal-subject-binding-exists"))
+            }
+            NodeKind::Let {
+                slot, value, body, ..
+            } => {
+                self.tasks.push(Task::Eval(node.at(*body)));
+                self.tasks.push(Task::Bind(*slot));
+                self.tasks.push(Task::Eval(node.at(*value)));
+                return Ok(());
+            }
+            NodeKind::If { condition, .. } => {
+                self.tasks.push(Task::Branch(node));
+                self.tasks.push(Task::Eval(node.at(*condition)));
+                return Ok(());
+            }
+            NodeKind::Connective(_, _, left, _) => {
+                self.tasks.push(Task::Short(node, position));
+                self.push_operand(node.at(*left), position.and_then(Position::left));
+                return Ok(());
+            }
+            NodeKind::Coerce(inner, domain)
+                if matches!(node.at(*inner).kind(), NodeKind::IntegerDivision { .. }) =>
+            {
+                let inner = node.at(*inner);
+                self.tasks.push(Task::Apply(
+                    inner,
+                    Application::Standalone,
+                    Some(domain.clone()),
+                ));
+                for child in inner.children_iter().rev() {
+                    self.tasks.push(Task::Eval(child));
+                }
+                return Ok(());
+            }
+            NodeKind::Collection { elements, .. } => {
+                self.tasks
+                    .push(Task::Apply(node, Application::Standalone, None));
+                for element in elements.iter().rev() {
+                    self.tasks.push(Task::Eval(node.at(*element)));
+                    self.tasks.push(Task::Element);
+                }
+                return Ok(());
+            }
+            NodeKind::Map { .. } => {
+                return Err(Halt::Family(FamilyResult::Refused(Box::new(
+                    fsl_eval::value::UnsupportedConstruct {
+                        what: "map construction",
+                    },
+                ))))
+            }
+            NodeKind::Query { source, .. } => {
+                self.tasks
+                    .push(Task::Apply(node, Application::Standalone, None));
+                self.tasks.push(Task::Eval(node.at(*source)));
+                return Ok(());
+            }
+            NodeKind::Fold {
+                source, identity, ..
+            } => {
+                self.tasks
+                    .push(Task::Apply(node, Application::Standalone, None));
+                if let Some(identity) = identity {
+                    self.tasks.push(Task::Eval(node.at(*identity)));
+                }
+                self.tasks.push(Task::Eval(node.at(*source)));
+                return Ok(());
+            }
+            NodeKind::Seq { low, high, .. } => {
+                self.tasks
+                    .push(Task::Apply(node, Application::Standalone, None));
+                self.tasks.push(Task::Eval(node.at(*high)));
+                self.tasks.push(Task::Eval(node.at(*low)));
+                return Ok(());
+            }
+            NodeKind::Case { scrutinee, .. } => {
+                self.tasks.push(Task::Select(node));
+                self.tasks.push(Task::Eval(node.at(*scrutinee)));
+                return Ok(());
+            }
+            NodeKind::AllInstances { population }
+                if matches!(
+                    node.at(*population).kind(),
+                    NodeKind::NamedPopulation { .. }
+                ) =>
+            {
+                self.tasks
+                    .push(Task::Apply(node, Application::Standalone, None));
+                return Ok(());
+            }
+            NodeKind::Lookup {
+                population,
+                reference,
+                ..
+            } if matches!(
+                node.at(*population).kind(),
+                NodeKind::NamedPopulation { .. }
+            ) =>
+            {
+                self.tasks
+                    .push(Task::Apply(node, Application::Standalone, None));
+                self.tasks.push(Task::Eval(node.at(*reference)));
+                return Ok(());
+            }
+            NodeKind::Pre(inner) => {
+                // Checked value entries have no pre observation. A root pre is
+                // rejected at admission; reusable checked bodies cannot capture it.
+                self.tasks.push(Task::Eval(node.at(*inner)));
+                return Ok(());
+            }
+            _ => {}
+        }
+        self.tasks
+            .push(Task::Apply(node, Application::Standalone, None));
+        for child in node.children_iter().rev() {
+            self.tasks.push(Task::Eval(child));
+        }
+        Ok(())
+    }
+
+    fn apply(
+        &mut self,
+        node: CheckedNode<'a>,
+        application: Application,
+        domain: Option<IntegerInterval>,
+    ) -> Result<(), Halt> {
+        if let Some(value) = (Scalar {
+            scope: self.graph.evaluator_scope(),
+            units: &mut self.units,
+            values: &mut self.values,
+            losses: &mut self.losses,
+            meter: self.meter,
+        })
+        .apply(node, domain)?
+        {
+            self.values.push(value);
+            return Ok(());
+        }
+        if let Some(value) = (Values {
+            scope: self.graph.evaluator_scope(),
+            units: &mut self.units,
+            values: &mut self.values,
+            losses: &mut self.losses,
+            meter: self.meter,
+        })
+        .apply(node, application)?
+        {
+            self.values.push(value);
+            return Ok(());
+        }
+        match node.kind() {
+            NodeKind::Call {
+                function,
+                arguments,
+            } => {
+                let callable = calls::local(self.graph, *function).map_err(Halt::Fault)?;
+                let arguments = self.arguments(arguments.len())?;
+                let frame = match Frame::call(callable.slots, arguments, self.meter, self.live) {
+                    Outcome::Completed(frame) => frame,
+                    Outcome::Incomplete(stop) => return Err(stop.into()),
+                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
+                };
+                self.frames.push(frame);
+                self.tasks.push(Task::Return);
+                self.tasks.push(Task::Eval(callable.body));
+                Ok(())
+            }
+            NodeKind::ImportedCall {
+                callee,
+                function,
+                arguments,
+            } => {
+                let (graph, callable) =
+                    calls::imported(self.graph, callee, *function).map_err(Halt::Fault)?;
+                let arguments = self.arguments(arguments.len())?;
+                let frame = match Frame::call(callable.slots, arguments, self.meter, self.live) {
+                    Outcome::Completed(frame) => frame,
+                    Outcome::Incomplete(stop) => return Err(stop.into()),
+                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
+                };
+                self.frames.push(frame);
+                let old = Package {
+                    graph: self.graph,
+                    units: mem::replace(
+                        &mut self.units,
+                        UnitScope::new(graph.evaluator_scope().types().units()),
+                    ),
+                };
+                self.graph = graph;
+                self.imported.push(node);
+                self.tasks.push(Task::Restore(Box::new(old)));
+                self.tasks.push(Task::Return);
+                self.tasks.push(Task::Eval(callable.body));
+                Ok(())
+            }
+            NodeKind::Query { .. } | NodeKind::Fold { .. } => self.start_iteration(node),
+            NodeKind::Seq { .. } => {
+                let (Value::Integer(high), Value::Integer(low)) = (self.pop()?, self.pop()?) else {
+                    return Err(fault("seq-integer-bounds-expected"));
+                };
+                self.sequence(node, Box::new(collections::sequence_new(low, high)))
+            }
+            NodeKind::Attribute { .. }
+            | NodeKind::Navigate { .. }
+            | NodeKind::PlaceReference { .. }
+            | NodeKind::PlacePresence { .. }
+            | NodeKind::SlotPresence { .. }
+            | NodeKind::AllInstances { .. }
+            | NodeKind::Lookup { .. }
+            | NodeKind::Dispatch { .. }
+            | NodeKind::Reaches { .. }
+            | NodeKind::ReachesEnd { .. }
+            | NodeKind::ProtocolReference { .. }
+            | NodeKind::PopulationObjects { .. }
+            | NodeKind::NamedPopulation { .. }
+            | NodeKind::History { .. } => self.model(node),
+            NodeKind::Literal(..)
+            | NodeKind::ReferenceLiteral { .. }
+            | NodeKind::Coerce(..)
+            | NodeKind::Local(..)
+            | NodeKind::Let { .. }
+            | NodeKind::If { .. }
+            | NodeKind::Arithmetic(..)
+            | NodeKind::IntegerDivision { .. }
+            | NodeKind::Negate(..)
+            | NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)
+            | NodeKind::Decimal { .. }
+            | NodeKind::DecimalNegate(..)
+            | NodeKind::Ieee(..)
+            | NodeKind::IeeeSquareRoot(..)
+            | NodeKind::IeeeFloat32Fma(..)
+            | NodeKind::IeeeFloat64Fma(..)
+            | NodeKind::Quantity(..)
+            | NodeKind::QuantityScale { .. }
+            | NodeKind::QuantityScaleDiv { .. }
+            | NodeKind::QuantityNegate(..)
+            | NodeKind::QuantityPower(..)
+            | NodeKind::ConvertDecimal(..)
+            | NodeKind::Order(..)
+            | NodeKind::Equality(..)
+            | NodeKind::IeeeNumericEquality(..)
+            | NodeKind::IeeeTotalOrder(..)
+            | NodeKind::IeeeBitIdentical(..)
+            | NodeKind::Connective(..)
+            | NodeKind::Not(..)
+            | NodeKind::Field { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Index { .. }
+            | NodeKind::Present(..)
+            | NodeKind::Value(..)
+            | NodeKind::OptionSome(..)
+            | NodeKind::Tuple { .. }
+            | NodeKind::Record { .. }
+            | NodeKind::Collection { .. }
+            | NodeKind::Map { .. }
+            | NodeKind::ConvertCollection { .. }
+            | NodeKind::ConvertScalar(..)
+            | NodeKind::ConvertText(..)
+            | NodeKind::IeeeToRational(..)
+            | NodeKind::Flatten(..)
+            | NodeKind::Size(..)
+            | NodeKind::Contains(..)
+            | NodeKind::BytesLength(..)
+            | NodeKind::BytesConcat(..)
+            | NodeKind::DropFirst(..)
+            | NodeKind::RemoveOne(..)
+            | NodeKind::Pre(..)
+            | NodeKind::Case { .. }
+            | NodeKind::UnionValue { .. } => Err(fault("evaluation-apply-node-invalid")),
+            #[cfg(seam_probe_eval_downstream)]
+            NodeKind::__SeamProbe => Err(fault("compile-only-seam-probe")),
+        }
+    }
+
+    fn frame(&mut self) -> Result<&mut Frame, Halt> {
+        self.frames
+            .last_mut()
+            .ok_or_else(|| fault("evaluation-local-slot-unresolved"))
+    }
+    fn pop(&mut self) -> Result<Value, Halt> {
+        self.values
+            .pop()
+            .ok_or_else(|| fault("evaluation-value-stack-underflow"))
+    }
+    fn boolean(&mut self) -> Result<bool, Halt> {
+        let Value::Boolean(value) = self.pop()? else {
+            return Err(fault("boolean-value-expected"));
+        };
+        Ok(value)
+    }
+    fn arguments(&mut self, count: usize) -> Result<Vec<Value>, Halt> {
+        let begin = self
+            .values
+            .len()
+            .checked_sub(count)
+            .ok_or_else(|| fault("evaluation-value-stack-underflow"))?;
+        Ok(self.values.split_off(begin))
+    }
+
+    fn spec(node: CheckedNode<'a>) -> Result<Spec<'a>, Halt> {
+        let shape = match node.kind() {
+            NodeKind::Query { visit, .. } => Shape::Query(*visit),
+            NodeKind::Fold { .. } => Shape::Fold,
+            _ => return Err(fault("iteration-node-invalid")),
+        };
+        let only_over_filter = matches!(node.kind(),NodeKind::Query{visit:Visit::Only,source,..} if matches!(node.at(*source).kind(),NodeKind::Query{visit:Visit::Filter,..}));
+        Ok(Spec {
+            shape,
+            value_type: node.value_type(),
+            only_over_filter,
+        })
+    }
+
+    fn start_iteration(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
+        let (identity, reduce) = match node.kind() {
+            NodeKind::Fold { identity, .. } => (
+                if identity.is_some() {
+                    Some(self.pop()?)
+                } else {
+                    None
+                },
+                identity.is_none(),
+            ),
+            NodeKind::Query { .. } => (None, false),
+            _ => return Err(fault("iteration-node-invalid")),
+        };
+        let Value::Collection(source) = self.pop()? else {
+            return Err(fault("collection-value-expected"));
+        };
+        let state = match collections::iteration_start(
+            &Self::spec(node)?,
+            source,
+            identity,
+            reduce,
+            self.meter,
+        ) {
+            Ok(state) => state,
+            Err(CollectionHalt::OnlyNotOne { .. }) => {
+                let NodeKind::Query { source, .. } = node.kind() else {
+                    return Err(fault("iteration-node-invalid"));
+                };
+                return Err(Halt::Family(FamilyResult::Undefined(Box::new(
+                    fsl_eval::value::OnlyNotOneCause {
+                        population: only_source_name(node.at(*source))?.to_owned(),
+                        location: node.location().cloned(),
+                        enclosing_row: None,
+                    },
+                ))));
+            }
+            Err(other) => return Err(other.into()),
+        };
+        self.iterate(node, Box::new(state))
+    }
+
+    fn iterate(&mut self, node: CheckedNode<'a>, mut state: Box<Iteration>) -> Result<(), Halt> {
+        let spec = Self::spec(node)?;
+        if state.awaiting {
+            let result = self.pop()?;
+            let body = match node.kind() {
+                NodeKind::Query { body, .. } => node.at(*body),
+                _ => node,
+            };
+            match collections::iteration_absorb(&mut state, &spec, result, |total, summand| {
+                self.sum(node, body, total, summand)
+            })? {
+                Absorbed::Continue => {}
+                Absorbed::Exit { found } => {
+                    self.values.push(collections::retain_scalar(
+                        Value::Boolean(found),
+                        self.meter,
+                    )?);
+                    return Ok(());
+                }
+            }
+        }
+        match collections::iteration_next(&mut state, &spec, self.meter)? {
+            Flow::Exhausted => {
+                if spec.shape == Shape::Query(Visit::Sum)
+                    && state.accumulator.is_none()
+                    && !collections::is_exact_sum(spec.value_type)
+                {
+                    let zero = sum_zero(spec.value_type)?;
+                    if !sum_admits(spec.value_type, &zero) {
+                        return Err(Stop::Undefined(Undefined::SumOutOfDomain).into());
+                    }
+                    state.accumulator = Some(zero);
+                }
+                self.values
+                    .push(collections::iteration_finish(*state, &spec, false, self.meter)?.value);
+            }
+            Flow::Visit { element, .. } => {
+                let body = match node.kind() {
+                    NodeKind::Query { slot, body, .. } => {
+                        self.frame()?.bind(*slot, element).map_err(Halt::Fault)?;
+                        *body
+                    }
+                    NodeKind::Fold {
+                        accumulator,
+                        binder,
+                        step,
+                        ..
+                    } => {
+                        let total = collections::iteration_accumulator(&state)
+                            .cloned()
+                            .ok_or_else(|| fault("fold-accumulator-missing"))?;
+                        self.frame()?
+                            .bind(*accumulator, total)
+                            .map_err(Halt::Fault)?;
+                        self.frame()?.bind(*binder, element).map_err(Halt::Fault)?;
+                        *step
+                    }
+                    _ => return Err(fault("iteration-node-invalid")),
+                };
+                self.tasks.push(Task::Iterate(node, state));
+                self.tasks.push(Task::Eval(node.at(body)));
+            }
+        }
+        Ok(())
+    }
+
+    fn sequence(&mut self, node: CheckedNode<'a>, mut state: Box<Sequence>) -> Result<(), Halt> {
+        let NodeKind::Seq { slot, body, .. } = node.kind() else {
+            return Err(fault("seq-node-expected"));
+        };
+        let result = if state.awaiting {
+            Some(self.pop()?)
+        } else {
+            None
+        };
+        if let Some(bound) = collections::sequence_step(&mut state, result, self.meter)? {
+            self.frame()?
+                .bind(*slot, Value::Integer(bound))
+                .map_err(Halt::Fault)?;
+            self.tasks.push(Task::Sequence(node, state));
+            self.tasks.push(Task::Eval(node.at(*body)));
+        } else {
+            self.values.push(collections::sequence_finish(
+                *state,
+                node.value_type(),
+                self.meter,
+            )?);
+        }
+        Ok(())
+    }
+    fn record(&mut self, node: CheckedNode<'a>, loss: ValueLoss) -> Result<(), Halt> {
+        let location = node
+            .location()
+            .ok_or_else(|| fault("value-loss-site-is-located"))?;
+        self.losses.push(LocatedLoss {
+            location: location.clone(),
+            loss,
+        });
+        Ok(())
+    }
+
+    fn model(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
+        if let NodeKind::Dispatch {
+            table,
+            operation,
+            arguments,
+            ..
+        } = node.kind()
+        {
+            let arguments = self.arguments(arguments.len())?;
+            let Value::Reference(receiver) = self.pop()? else {
+                return Err(fault("dispatch-reference-value-expected"));
+            };
+            let operation = self
+                .graph
+                .evaluator_scope()
+                .dispatch_operations()
+                .get(*operation)
+                .ok_or_else(|| fault("dispatch-operation-unresolved"))?;
+            let table = self
+                .graph
+                .evaluator_dispatch_tables()
+                .get(*table)
+                .ok_or_else(|| fault("dispatch-table-unresolved"))?;
+            self.meter.charge(
+                filament_exact::Charge::new(filament_exact::ChargePoint::DispatchSelect)
+                    .size(
+                        filament_exact::LimitKind::ValueOccurrences,
+                        table.candidate_count(),
+                    )
+                    .work(filament_exact::Integer::from(table.candidate_count())),
+            )?;
+            let selected = table
+                .linked_for(receiver.object_type())
+                .ok_or_else(|| fault("dispatch-candidate-unresolved"))?
+                .clone();
+            let mut full = Vec::with_capacity(arguments.len() + 1);
+            full.push(Value::Reference(receiver.clone()));
+            full.extend(arguments);
+            if let Some(guard) = selected.precondition() {
+                let callable = calls::local(self.graph, guard).map_err(Halt::Fault)?;
+                let body = calls::local(self.graph, selected.body()).map_err(Halt::Fault)?;
+                let failure = filament_eval::PreconditionFailure::new(
+                    operation.member.clone(),
+                    body.name.to_owned(),
+                    receiver,
+                );
+                let frame = match Frame::guard(callable.slots, full.clone(), self.live) {
+                    Outcome::Completed(frame) => frame,
+                    Outcome::Incomplete(stop) => return Err(stop.into()),
+                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
+                };
+                self.frames.push(frame);
+                self.tasks.push(Task::Guard {
+                    node,
+                    function: selected.body(),
+                    arguments: full,
+                    failure,
+                });
+                self.tasks.push(Task::Eval(callable.body));
+            } else {
+                let callable = calls::local(self.graph, selected.body()).map_err(Halt::Fault)?;
+                let frame = match Frame::call(callable.slots, full, self.meter, self.live) {
+                    Outcome::Completed(frame) => frame,
+                    Outcome::Incomplete(stop) => return Err(stop.into()),
+                    _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
+                };
+                self.frames.push(frame);
+                self.tasks.push(Task::Return);
+                self.tasks.push(Task::Eval(callable.body));
+            }
+            return Ok(());
+        }
+        let value = super::model::Model {
+            graph: self.graph,
+            objects: self.objects,
+            meter: self.meter,
+            values: &mut self.values,
+        }
+        .apply(node)?;
+        self.values.push(value);
+        Ok(())
+    }
+
+    fn sum(
+        &mut self,
+        node: CheckedNode<'a>,
+        body: CheckedNode<'a>,
+        total: Option<Value>,
+        summand: Value,
+    ) -> Result<Value, Halt> {
+        let value_type = node.value_type();
+        // Exact families retain the first summand without an addition.
+        if collections::is_exact_sum(value_type) {
+            let stepped = collections::sum_exact(value_type, total, summand, self.meter)
+                .ok_or_else(|| invariant("sum-family-invalid"))?;
+            let (value, loss) = stepped.map_err(|halt| match halt {
+                CollectionHalt::SumSeedOutOfDomain => Halt::Located {
+                    stop: Stop::Undefined(Undefined::SumOutOfDomain),
+                    location: body.location().cloned(),
+                },
+                other => other.into(),
+            })?;
+            if let Some(loss) = loss {
+                self.record(node, ValueLoss::Decimal(loss))?;
+            }
+            return Ok(value);
+        }
+        let Some(total) = total else {
+            if !sum_admits(value_type, &summand) {
+                return Err(Halt::Located {
+                    stop: Stop::Undefined(Undefined::SumOutOfDomain),
+                    location: body.location().cloned(),
+                });
+            }
+            return Ok(summand);
+        };
+        match (value_type, total, summand) {
+            (ValueType::Float(float), Value::Float(total), Value::Float(summand)) => {
+                if !self.graph.evaluator_scope().has_ieee_profile() {
+                    return Err(invariant("ieee-profile-unresolved"));
+                }
+                let result = outcome_into_stop(
+                    evaluate_ieee(
+                        IeeeOperation::Add(total, summand),
+                        float.rounding(),
+                        self.meter,
+                    )
+                    .map_err(|_| invariant("ieee-operation-rejected"))?,
+                )?;
+                if result.flags() != IeeeFlags::EMPTY {
+                    self.record(node, ValueLoss::IeeeFlags(result.flags()))?;
+                }
+                Ok(Value::Float(result.value()))
+            }
+            (ValueType::Quantity(_), Value::Quantity(total), Value::Quantity(summand)) => {
+                let (Some(left), Some(right)) =
+                    (self.units.resolve(&total), self.units.resolve(&summand))
+                else {
+                    return Err(unresolved_unit());
+                };
+                let (outcome, unit) =
+                    evaluate_quantity_unit(QuantityOperation::Add(left, right), self.meter)
+                        .map_err(|_| invariant("quantity-operation-rejected"))?;
+                let quantity = outcome_into_stop(outcome)?;
+                self.units.form(unit);
+                Ok(Value::Quantity(quantity))
+            }
+            (
+                ValueType::CarriedQuantity(carried),
+                Value::Quantity(total),
+                Value::Quantity(summand),
+            ) => {
+                // FR-142: no unit edge, no rounding and no loss record; the
+                // bound is decided after every addition.
+                let quantity =
+                    carried_sum::add(carried, &total, &summand, self.meter).map_err(Halt::from)?;
+                Ok(Value::Quantity(quantity))
+            }
+            _ => Err(invariant("sum-accumulator-value-invalid")),
+        }
+    }
+}
+
+fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
+    match (value_type, value) {
+        (ValueType::CarriedQuantity(carried), Value::Quantity(quantity)) => {
+            quantity.unit() == carried.unit()
+                && carried_sum::carrier_admits(carried, quantity.magnitude())
+        }
+        _ => value_type.admits(value),
+    }
+}
+
+fn declared_population<'a>(node: CheckedNode<'a>) -> Option<&'a str> {
+    match node.kind() {
+        NodeKind::PopulationObjects { population } => Some(&population.node),
+        NodeKind::AllInstances { population }
+            if let NodeKind::NamedPopulation { population, .. } = node.at(*population).kind() =>
+        {
+            Some(&population.node)
+        }
+        _ => None,
+    }
+}
+fn only_source_name<'a>(mut node: CheckedNode<'a>) -> Result<&'a str, Halt> {
+    loop {
+        if let Some(name) = declared_population(node) {
+            return Ok(name);
+        }
+        match node.kind() {
+            NodeKind::Query {
+                visit: Visit::Filter,
+                source,
+                ..
+            } => node = node.at(*source),
+            _ if matches!(node.value_type(), ValueType::Collection(_)) => return Ok("collection"),
+            _ => return Err(invariant("only-source-is-a-collection")),
+        }
+    }
+}
+fn invariant(id: &'static str) -> Halt {
+    fault(id)
+}
+fn unresolved_unit() -> Halt {
+    fault("quantity-unit-unresolved-past-admission")
+}
+
+fn sum_zero(value_type: &ValueType) -> Result<Value, Halt> {
+    if let Some(zero) = collections::exact_zero(value_type) {
+        return Ok(zero);
+    }
+    Ok(match value_type {
+        ValueType::Float(float) => Value::Float(match float.width() {
+            IeeeWidth::Binary32 => IeeeValue::binary32(0),
+            IeeeWidth::Binary64 => IeeeValue::binary64(0),
+        }),
+        ValueType::Quantity(unit) => Value::Quantity(filament_exact::Quantity::new(
+            Rational::from_integer(Integer::zero()),
+            unit.clone(),
+        )),
+        // Zero is not a member of every carrier; the caller decides that.
+        ValueType::CarriedQuantity(carried) => Value::Quantity(filament_exact::Quantity::new(
+            Rational::from_integer(Integer::zero()),
+            carried.unit().clone(),
+        )),
+        _ => return Err(invariant("sum-family-invalid")),
+    })
+}

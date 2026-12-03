@@ -6,7 +6,6 @@ use filament_exact::{Cancel, FieldValue, Integer, Meter, Outcome, Value, ValueTy
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::hyper::FiniteFalseTuple;
-use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_semantics::check::{CheckedFiniteHyperClause, QuantifierKind};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::DocumentRef;
@@ -18,6 +17,7 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::replay::ModelTraceRefusal;
 
 mod data;
+mod checked_body;
 pub use data::{PopulationDocument, PopulationTrace};
 
 /// Original inputs of one finite hyper claim. Semantic readings come only
@@ -204,11 +204,13 @@ pub fn replay_finite_hyper_refutation(
                 };
                 arguments.extend(record.iter().cloned());
             }
-            let evaluation = request.source.evaluate(
+            let evaluation = checked_body::evaluate(
+                request.source,
                 &expression,
                 arguments,
                 &ObjectEnvironment::default(),
                 &mut meter,
+                request.cancel,
             );
             poll(request)?;
             let evaluation = match evaluation {
