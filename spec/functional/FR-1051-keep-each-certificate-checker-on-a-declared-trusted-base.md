@@ -256,6 +256,8 @@ interface data definition:
 - `fsl_eval::fairness::graph::Vertex`
 - `fsl_eval::fairness::lasso::LassoFairness`
 - `fsl_eval::fairness::lasso::LoopStep`
+- `fsl_eval::hyper::closed::ClosedVerdict`
+- `fsl_eval::hyper::finite::FiniteFalseTuple`
 - `fsl_eval::hyper::product::Property`
 - `fsl_eval::hyper::product::HyperState`
 - `fsl_eval::hyper::product::HyperReconstruction`
@@ -279,6 +281,9 @@ interface data definition:
 - `fsl_eval::hyper::witness::WitnessSet`
 - `fsl_eval::temporal::letters::AtomReading`
 - `fsl_eval::temporal::letters::UndefinedCause`
+- `fsl_eval::temporal::outcome::TemporalOutcome`
+- `fsl_eval::simulation::reduction::ConstraintValue`
+- `fsl_eval::simulation::protocol::ProtocolLoopProofFailure`
 
 - `fsl_eval::smt::kind::SmtQueryKind`
 - `fsl_eval::smt::limits::SmtEncodingLimits`
@@ -388,6 +393,10 @@ and rule judgement remain outside this data extent.
 The hyper entries retain only component, property, witness and reconstruction
 storage and typed atom/match outcomes. They admit no product or matcher engine,
 letter evaluation, witness search, key derivation or reconstruction operation.
+The temporal, reduction and protocol outcome entries admit only stored variants
+and payloads, not category derivation, constraint evaluation or loop-proof
+validation. Finite false tuples retain only supplied trace identities and position;
+they admit no quantification or replay operation.
 Any shared field-only wire encoding must be separately recorded as C-1;
 producer and checker derive the encoded fields independently.
 A stored-member
