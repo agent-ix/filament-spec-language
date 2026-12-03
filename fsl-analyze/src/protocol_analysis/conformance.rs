@@ -19,6 +19,7 @@ use ix_trace_rs::implements;
 
 type AccountingCapture = Result<ItemAccounting, AccountingError>;
 
+#[implements("FR-621-AC-37")]
 fn replay_accounting(accounting: &mut AccountingCapture, limits: ReplayLimits, reached: bool) {
     crate::analyze::accounting::update(accounting, |record| {
         record.set_limit("input_bytes", limits.input_bytes)?;
