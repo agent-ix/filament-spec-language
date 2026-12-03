@@ -744,6 +744,10 @@ impl SettledRun {
             *item = super::item_document(
                 written,
                 super::ItemMembers {
+                    accounting: fsl_replay::outcome::accounting::ItemAccounting::from_terminal(
+                        record,
+                    )
+                    .map_err(|_| super::AnalyzeDocumentError::Fault)?,
                     claim_name,
                     request: Some(request),
                     identity: None,
@@ -755,7 +759,7 @@ impl SettledRun {
                     disposed: true,
                     smt_cross_check_disagreement: None,
                 },
-            );
+            )?;
         }
         self.document["items"] = Value::Array(self.items.clone());
         let diagnostics = self.document["diagnostics"]

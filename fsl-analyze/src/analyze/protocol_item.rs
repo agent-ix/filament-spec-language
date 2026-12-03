@@ -351,6 +351,7 @@ pub(super) fn protocol_clause_item<'a>(
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 settle_protocol_item(
+                    index,
                     ProtocolItem {
                         request: ProtocolCheckRequest {
                             fingerprint: limits.model_check_search.fingerprint,

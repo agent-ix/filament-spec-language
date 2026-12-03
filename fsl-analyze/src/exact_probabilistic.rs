@@ -269,8 +269,7 @@ pub fn decide_reset_process_for_test(
 pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{
-    every_delay_free, every_delay_given, region_product, region_product_with_limits, timed_route,
-    timed_route_with_limits, TimedRoute,
+    every_delay_free, every_delay_given, region_product, timed_route, TimedRoute,
 };
 pub use rows::free_delays_choice;
 pub use settle::settle_product_refusal;
@@ -295,7 +294,8 @@ pub use witness::{
 pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 pub(crate) use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
+    WitnessWork,
 };
 
 pub(crate) fn timed_region_route(

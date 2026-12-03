@@ -181,7 +181,7 @@ pub(super) fn run_model_item(
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel, claim| settle_model_item_inner(item, cancel, Some(claim)),
+        move |cancel, claim| settle_model_item_inner(index, item, cancel, Some(claim)),
     )
 }
 
@@ -200,13 +200,18 @@ fn bound_over(
 }
 
 /// The EN-1 run of `item` and its layer-6 settlement (FR-127).
-pub(super) fn settle_model_item(item: ModelItem<'_>, cancel: &Cancel) -> EngineReport {
-    settle_model_item_inner(item, cancel, None)
+pub(super) fn settle_model_item(
+    index: RequestIndex,
+    item: ModelItem<'_>,
+    cancel: &Cancel,
+) -> EngineReport {
+    settle_model_item_inner(index, item, cancel, None)
 }
 
 #[implements("FR-940-AC-61")]
 #[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn settle_model_item_inner(
+    index: RequestIndex,
     item: ModelItem<'_>,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
@@ -220,6 +225,16 @@ fn settle_model_item_inner(
     } = item;
     let retained = engines.item_budget(request.subject.simulation.meter, cancel);
     let limits = request.limits;
+    let spill = request.spill_memory_ceiling_bytes;
+    let constraint = request
+        .reductions
+        .constraint
+        .as_deref()
+        .and_then(|name| request.subject.simulation.input.constraint_node(name));
+    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
     let method = request.reductions.constraint.as_ref().map_or_else(
         || fsl_replay::EXPLICIT_STATE.to_owned(),
         |constraint| format!("{} (constraint: {constraint})", fsl_replay::EXPLICIT_STATE),
@@ -235,7 +250,7 @@ fn settle_model_item_inner(
         check_model_with_stutter_closure(request, cancel, stutter_closure, &retained)
             .map(|outcome| (outcome, None))
     };
-    match checked {
+    let report = (|| match checked {
         Ok((outcome, system)) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
             let replay = |payload: &TemporalCounterexample| allocation.capture(replay(payload));
@@ -254,6 +269,16 @@ fn settle_model_item_inner(
                 return EngineReport::Refused(Refusal::Identity(error));
             }
             record.method = method;
+            super::accounting::update(&mut accounting, |core| {
+                super::accounting::model_parameters(core, &record)?;
+                if let Some(constraint) = &constraint {
+                    core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
+                }
+                if let Some(bytes) = spill {
+                    core.set_spill_memory_ceiling(bytes)?;
+                }
+                Ok(())
+            });
             if let Some(report) = allocation.report() {
                 return report;
             }
@@ -288,7 +313,8 @@ fn settle_model_item_inner(
             EngineReport::Clause(Box::new(record), over, None, output)
         }
         Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
-    }
+    })();
+    report.with_accounting(accounting)
 }
 
 /// An EN-1 item over a protocol subject (FR-215): the run, the certificate
@@ -349,7 +375,12 @@ pub(super) fn run_protocol_item(
         Mode::Bounded,
         en1::BACKEND_ID,
         move |cancel| {
-            settle_protocol_item(item, &fsl_route::reductions::Reductions::default(), cancel)
+            settle_protocol_item(
+                index,
+                item,
+                &fsl_route::reductions::Reductions::default(),
+                cancel,
+            )
         },
     )
 }
@@ -360,6 +391,7 @@ pub(super) fn run_protocol_item(
 #[implements("FR-1048-AC-5")]
 #[implements("FR-259-AC-7")]
 pub(super) fn settle_protocol_item(
+    index: RequestIndex,
     item: ProtocolItem<'_>,
     reductions: &fsl_route::reductions::Reductions,
     cancel: &Cancel,
@@ -372,6 +404,14 @@ pub(super) fn settle_protocol_item(
     } = item;
     let retained = engines.item_budget(request.subject.model.simulation.meter, cancel);
     let limits = request.limits;
+    let spill = request.spill_memory_ceiling_bytes;
+    let constraint = request
+        .constraint
+        .and_then(|name| request.subject.model.simulation.input.constraint_node(name));
+    let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
+        index,
+        fsl_replay::outcome::accounting::AccountingSettlement::Result,
+    );
     let protocol = request.subject.protocol.clone();
     let input = &request.subject.model.simulation.input;
     let on_each = input
@@ -393,42 +433,57 @@ pub(super) fn settle_protocol_item(
         .collect();
     let over = request.subject.over.clone();
     let simulation = request.subject.model.simulation.clone();
-    match check_protocol_retaining(request, reductions, cancel, &retained) {
-        Ok(outcome) => {
-            let allocation = super::document::effect_decision::ReplayAllocation::default();
-            let mut record = fsl_replay::settle_protocol_check(
-                &outcome,
-                &limits,
-                &certificate,
-                cancel,
-                |payload| allocation.capture(replay(payload)),
-            );
-            if let Some(report) = allocation.report() {
-                return report;
-            }
-            if let Some(error) = record.canonical_refusal.take() {
-                return EngineReport::Refused(Refusal::Identity(error));
-            }
-            // The model system is rebuilt only for a counterexample.
-            let subject = record
-                .counterexample
-                .as_ref()
-                .and_then(|_| {
-                    fsl_eval::simulation::protocol::over_reference(simulation, &protocol, &over)
-                })
-                .map(|over| {
-                    Box::new(fsl_replay::ProtocolWire {
-                        protocol,
-                        over,
-                        roles,
-                        capacities,
-                        max_live_instances: on_each.then_some(max_live_instances),
-                    })
+    let report = (|| {
+        match check_protocol_retaining(request, reductions, cancel, &retained) {
+            Ok(outcome) => {
+                let allocation = super::document::effect_decision::ReplayAllocation::default();
+                let mut record = fsl_replay::settle_protocol_check(
+                    &outcome,
+                    &limits,
+                    &certificate,
+                    cancel,
+                    |payload| allocation.capture(replay(payload)),
+                );
+                super::accounting::update(&mut accounting, |core| {
+                    super::accounting::model_parameters(core, &record)?;
+                    if let Some(constraint) = &constraint {
+                        core.set_constraint(fsl_semantics::check::wire_id::structural_id(
+                            constraint,
+                        ))?;
+                    }
+                    if let Some(bytes) = spill {
+                        core.set_spill_memory_ceiling(bytes)?;
+                    }
+                    Ok(())
                 });
-            EngineReport::Protocol(Box::new(record), subject)
+                if let Some(report) = allocation.report() {
+                    return report;
+                }
+                if let Some(error) = record.canonical_refusal.take() {
+                    return EngineReport::Refused(Refusal::Identity(error));
+                }
+                // The model system is rebuilt only for a counterexample.
+                let subject = record
+                    .counterexample
+                    .as_ref()
+                    .and_then(|_| {
+                        fsl_eval::simulation::protocol::over_reference(simulation, &protocol, &over)
+                    })
+                    .map(|over| {
+                        Box::new(fsl_replay::ProtocolWire {
+                            protocol,
+                            over,
+                            roles,
+                            capacities,
+                            max_live_instances: on_each.then_some(max_live_instances),
+                        })
+                    });
+                EngineReport::Protocol(Box::new(record), subject)
+            }
+            Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
         }
-        Err(refusal) => EngineReport::Refused(model_refusal(&refusal)),
-    }
+    })();
+    report.with_accounting(accounting)
 }
 
 /// The `probabilistic-satisfaction` item that runs `request` on EN-4 and
@@ -613,7 +668,7 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
         ZoneCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
-    match check_timed_model(request, cancel) {
+    let report = (|| match check_timed_model(request, cancel) {
         Ok(outcome) => {
             let allocation = super::document::effect_decision::ReplayAllocation::default();
             let record = settle_zone_check(
@@ -657,15 +712,16 @@ pub(super) fn settle_zone_item_with_claim<S: Clone + Eq>(
                 }
                 _ => None,
             };
-            if checked.get() {
-                super::accounting::update(&mut accounting, |record| {
-                    super::accounting::zone_checker(record, certificate_limits)
-                });
-            }
-            EngineReport::Zone(Box::new(record), over, output).with_accounting(accounting)
+            EngineReport::Zone(Box::new(record), over, output)
         }
-        Err(refusal) => EngineReport::Refused(zone_refusal(&refusal)).with_accounting(accounting),
+        Err(refusal) => EngineReport::Refused(zone_refusal(&refusal)),
+    })();
+    if checked.get() {
+        super::accounting::update(&mut accounting, |record| {
+            super::accounting::zone_checker(record, certificate_limits)
+        });
     }
+    report.with_accounting(accounting)
 }
 
 /// Why a derived item adapter built no item: the engine run is not the
@@ -1221,55 +1277,57 @@ pub fn timed_refinement_item<'a, S: Clone + Eq + 'a>(
                 super::accounting::zone_limits(record, request.limits)
             });
             let checked = std::cell::Cell::new(false);
-            let run = match check_timed_refinement_retaining_systems(request, cancel) {
-                Ok(run) => run,
-                Err(refusal) => {
-                    return EngineReport::Refused(timed_refinement_refusal(&refusal))
-                        .with_accounting(accounting)
+            let report = (|| {
+                let run = match check_timed_refinement_retaining_systems(request, cancel) {
+                    Ok(run) => run,
+                    Err(refusal) => {
+                        return EngineReport::Refused(timed_refinement_refusal(&refusal))
+                    }
+                };
+                if let TimedRefinementOutcome {
+                    safety: TimedSafetyOutcome::Holds { .. },
+                    liveness: Some(TimedLivenessHalf::Refused(refusal)),
+                } = &run.outcome
+                {
+                    return EngineReport::Refused(zone_refusal(refusal));
                 }
-            };
-            if let TimedRefinementOutcome {
-                safety: TimedSafetyOutcome::Holds { .. },
-                liveness: Some(TimedLivenessHalf::Refused(refusal)),
-            } = &run.outcome
-            {
-                return EngineReport::Refused(zone_refusal(refusal));
-            }
-            let record = settle_timed_refinement(
-                &run.outcome,
-                cancel,
-                |proof| {
-                    checked.set(true);
-                    check_zone_certificate(
-                        certificate,
-                        &obligation,
-                        proof,
-                        certificate_limits,
-                        cancel,
-                    )
-                },
-                replay,
-            );
-            let output = match record.counterexample.as_ref() {
-                Some(found) => match super::reference_output::refinement_for_systems(
-                    &run.concrete,
-                    &run.abstract_system,
-                    found,
-                    None,
-                    claim,
+                let record = settle_timed_refinement(
+                    &run.outcome,
                     cancel,
-                ) {
-                    Ok(output) => output,
-                    Err(refusal) => return EngineReport::Refused(refusal),
-                },
-                None => None,
-            };
+                    |proof| {
+                        checked.set(true);
+                        check_zone_certificate(
+                            certificate,
+                            &obligation,
+                            proof,
+                            certificate_limits,
+                            cancel,
+                        )
+                    },
+                    replay,
+                );
+                let output = match record.counterexample.as_ref() {
+                    Some(found) => match super::reference_output::refinement_for_systems(
+                        &run.concrete,
+                        &run.abstract_system,
+                        found,
+                        None,
+                        claim,
+                        cancel,
+                    ) {
+                        Ok(output) => output,
+                        Err(refusal) => return EngineReport::Refused(refusal),
+                    },
+                    None => None,
+                };
+                EngineReport::Zone(Box::new(record), None, output)
+            })();
             if checked.get() {
                 super::accounting::update(&mut accounting, |record| {
                     super::accounting::zone_checker(record, certificate_limits)
                 });
             }
-            EngineReport::Zone(Box::new(record), None, output).with_accounting(accounting)
+            report.with_accounting(accounting)
         },
     )
 }
