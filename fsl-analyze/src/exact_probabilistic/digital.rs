@@ -6513,6 +6513,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(planned)
     }
 
+    #[implements("FR-204-AC-35", "FR-877-AC-12", "FR-877-AC-17")]
     #[implements("FR-877-AC-14", "FR-877-AC-16", "FR-877-AC-17")]
     #[implements("FR-204-AC-45")]
     fn moves(&mut self, at: usize) -> Step<Vec<Planned>> {
