@@ -796,7 +796,7 @@ pub(super) fn progressed(
 
 /// Settle the existing window evaluator's report and shared progress ledger.
 #[allow(clippy::too_many_arguments)]
-#[implements("FR-531-AC-70")]
+#[implements("FR-531-AC-70", "FR-531-AC-78")]
 pub(super) fn run(
     context: &Context<'_, '_>,
     positions: PackagePositions<'_>,
