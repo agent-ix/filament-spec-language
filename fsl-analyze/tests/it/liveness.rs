@@ -255,11 +255,12 @@ fn positions_past_a_dead_automaton_are_still_read() {
 /// naming 20 and the products together hold at most 20 states, and a run
 /// with no such limit reports more. The negation automaton of both
 /// instances is one automaton: two states, not two per instance.
+#[trace("TC-521", "FR-126-AC-5", "FR-126-AC-8")]
 #[test]
 fn the_state_budget_is_shared_by_every_instance() {
     // `p` holds everywhere, so the negation has no run and nothing is
     // violated: each instance's product is the whole model.
-    let formula = "always eventually holds(c.value = 3)";
+    let formula = "always eventually holds(c.value >= 0)";
     let always = |_: i64| Some(true);
     let one = fixture(document(false), CONTRACT, "", formula, &[("a", 0)]);
     let alone = one.certified(always).1;

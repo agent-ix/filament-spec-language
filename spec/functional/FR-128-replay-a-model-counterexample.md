@@ -19,6 +19,8 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-098
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-071
+    type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-101
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-120
@@ -67,6 +69,19 @@ Replay SHALL derive the clause's atom and activation readings from its own
 admitted checked package, or its retained checked source declaration on the
 source-backed route. A producer's letters or opened system SHALL NOT supply
 the replay's judgement (FR-1051, "No producer objects").
+
+For a model-derived temporal counterexample, FSL SHALL replay against the
+selected model subject through a typed `ModelSubject` target. The target is
+resolved with FR-098's request and the `ModelTraceSubject` inputs; the
+`WitnessEnvelope<TemporalCounterexample>` retains the actual model-derived
+item's FR-070 `ObligationIdentity` and occurrence key, including its model
+identity. This route SHALL NOT require an invocation or
+represent the model item as a function or state clause. It returns the same
+FR-072 `ModelTrace` result arm as other FR-128 replays and does not add a
+result variant or an FSpec FR-323 wire target. FSL constructs and dispatches
+this route through its typed internal request API; it does not decode or
+round-trip a serialized FR-323 request. The external request decoder's
+existing target requirements remain unchanged.
 
 For FR-621's automatic replay inside source analysis, an untimed EN-1
 counterexample whose declaration is available in the complete retained
@@ -118,8 +133,10 @@ member of its own.
   `prefix`, `loop` (whose steps are transition identities with post-state
   keys, FR-364's `terminal-stutter` step, or, for an item that selects
   `stutter_closure`, FR-364's `closure-stutter` step), `over_binding`,
-  `fairness`, `interval` and `trace_position` (ADR-018 CX-2). The envelope names the clause, or the
-  deadlock-freedom item, by its clause node and occurrence key (FR-070).
+  `fairness`, `interval` and `trace_position` (ADR-018 CX-2). The envelope
+  names an authored clause or model-derived claim by its actual node and
+  occurrence key (FR-070). For a model-subject target, these identify the
+  selected model claim; they are not a synthetic `state_clause` target.
   The envelope's remaining identity members, and the request's, are fixed
   for an authored clause as follows (EN-1, FR-281): `replay_target` is the
   `state_clause` member naming the clause by its declared name, as one
@@ -160,6 +177,10 @@ member of its own.
   evaluation that completes no value (refused, incomplete, or undefined at
   a position of a `Formula` counterexample) is FR-072's no-value case and
   settles `inconclusive`, `NoValue`.
+- A model-derived temporal counterexample uses the same `ModelTrace` result
+  arm and the evaluated result of replaying the actual model-subject item;
+  it SHALL NOT require or fabricate a function invocation, function target or
+  state-clause target.
 
 ## Behavior
 
@@ -176,6 +197,10 @@ member of its own.
   FR-098's order.
 - The executor SHALL resolve the clause by its `clause_node` and
   `occurrence_key`.
+- When the typed target is `ModelSubject`, the executor SHALL use the
+  supplied model-subject inputs and the envelope's actual claim identity;
+  it SHALL NOT resolve a state-clause declaration or require a function
+  invocation for that model-derived claim.
 - The executor SHALL read the fairness set from the recompiled clause.
 - A payload whose `trace` is `"observed"` SHALL refuse
   `invalid_runtime_input`/`invalid-value` before recompiling. Its replay,
@@ -428,6 +453,7 @@ member of its own.
 | FR-128-AC-16 | Over FR-205-AC-10's `Echo` with `scheduling adversarial`, the clause `on each (q: M::Cell)` with `holds(k.v = 0) implies eventually[1,2] holds(k.v = 0)` is false only from the activation after the counted `send`, since the `send` discharges the origin's debt. The engine's lasso, prefix `send` and loop `duplicate`, `lose`, replays to `reproduced-with-evaluated-witness` with `Truth(false)` and `trace_position` 1, not 0. The counterexample record of that lasso keeps `trace_position` 0. | Test (TC-523) |
 | FR-128-AC-17 | Over FR-125-AC-14's subject, a lasso envelope for `always holds(x.value = 0)` whose `over_binding` names `z`, a universe key no initial state admits, refuses `invalid_runtime_input`/`invalid-value` before any step is re-executed; the same envelope naming `c` is not refused for its binding. | Test (TC-3219) |
 | FR-128-AC-18 | A verification plan selects EN-1 for two untimed temporal clauses over a closed initial-state ConfigVersion subject: `Never` is `always holds(false)` and `Ready` is `always holds(true)`. Its `safe` step is `refuted` with reproduced witness, its independent `ready` step is `proved`, and `timely`, which requires `safe`, is `blocked`. An unused event-position clause over a separate record lacks its configured clock selection. The plan with that selection absent has exactly the same step dispositions and process exit as with the explicit selection; no step becomes an internal failure or loses its proof or replay. | Test |
+| FR-128-AC-19 | FSL constructs and dispatches the model-derived deadlock counterexample of a `Counter` model whose `inc` transition reaches terminal value 3 through its typed internal API, without external FR-323 JSON decode or round trip. Replay uses the subject's initial state, universe and expansion bound. The envelope retains the actual deadlock item's FR-070 `ObligationIdentity` and occurrence key, including its model identity, and uses `ReplaySource::ModelTrace`; no invocation, function target or state-clause target is present. The counterexample reproduces through `ModelSystem` as FR-072's existing `ModelTrace` result; the same payload with an enabled transition at its terminal state settles `inconclusive`, `ReplayParity`. | Test (TC-523) |
 
 | FR-128-AC-19 | Source, admitted-package and retained-source model replay receive the caller’s same Cancel. Requested and deadline cancellation before entry return the original typed cancellation and no result; a cancellation observed while replaying positions or timed endpoint components likewise returns that cause. Automatic item replay forwards the invocation handle. Uncancelled honest and forged-step controls retain their original outcomes. | Test |
 

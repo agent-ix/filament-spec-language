@@ -385,6 +385,7 @@ pub(crate) struct Compiler<'a, 'm> {
 struct Emitter<'a, 'b, 'm> {
     builder: FunctionBuilder<'b>,
     module: &'a mut JITModule,
+    graph: &'a CheckedGraph,
     shim: FuncId,
     context: Clif,
     exit: Block,
@@ -634,6 +635,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx_value,
                 exit,
@@ -688,7 +690,18 @@ impl Emitter<'_, '_, '_> {
         Failure::Unsupported(untranslated(node))
     }
 
+    fn unsupported_operation(&self, node: CheckedNode<'_>) -> Failure {
+        let Some(key) = self.graph.node_key(node) else {
+            return fault("jit-unsupported-operation-has-node-key");
+        };
+        Failure::Unsupported(Outside {
+            construct: filament_eval::UntranslatableConstruct::Operation(key.clone()),
+            location: node.location().clone(),
+        })
+    }
+
     #[implements("FR-560-AC-2")]
+    #[implements("FR-560-AC-3")]
     fn emit(&mut self, node: CheckedNode<'_>, depth: usize) -> Result<(Clif, Ty), Failure> {
         if depth > MAX_DEPTH {
             return Err(self.unsupported(node));
@@ -1255,6 +1268,9 @@ impl Emitter<'_, '_, '_> {
                 body,
                 ..
             } => {
+                if matches!(visit, Visit::Only) {
+                    return Err(self.unsupported_operation(node));
+                }
                 if matches!(visit, Visit::Forall | Visit::Exists) {
                     return Err(self.unsupported(node));
                 }

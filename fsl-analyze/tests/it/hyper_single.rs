@@ -520,7 +520,7 @@ fn sampled_witnesses_name_their_walk_by_seed_and_trace_index() {
 
 /// FR-169-AC-13 (TC-1198): `settle_existential` independently checks the
 /// product-closure certificate and replays each lasso before proving HP-5.
-#[trace("TC-1198", "FR-169-AC-13")]
+#[trace("TC-1198", "FR-169-AC-13", "FR-126-AC-33")]
 #[test]
 fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
     let world = World::new(Vault::Secure, false, &STARTS, &clause("", SETTLES));
@@ -562,6 +562,30 @@ fn hp5_witnesses_settle_through_the_product_certificate_and_replay() {
         }
     );
     assert!(settled.evidence.is_some());
+
+    let seed = FingerprintSeed::from_hex(&"22".repeat(32)).expect("valid seed");
+    let fingerprinted = world
+        .run_single_fingerprinted(
+            limits,
+            FingerprintOptions {
+                bits: FingerprintBits::Bits64,
+                seed,
+            },
+            None,
+        )
+        .expect("the fingerprint run is not refused");
+    let [fingerprinted_instance] = fingerprinted.instances.as_slice() else {
+        panic!("one instance");
+    };
+    assert_eq!(
+        fingerprinted_instance.stats.product_states,
+        instance.stats.product_states
+    );
+    let fingerprinted_settled = settle_instance(&world, fingerprinted_instance, limits);
+    assert_eq!(fingerprinted_settled.record.label, settled.record.label);
+    assert_eq!(fingerprinted_settled.record.basis, settled.record.basis);
+    assert_eq!(fingerprinted_settled.record.value, settled.record.value);
+    assert!(fingerprinted_settled.evidence.is_some());
 
     let mut missing_successor = instance.clone();
     let certificate = missing_successor.certificate.as_mut().expect("certificate");

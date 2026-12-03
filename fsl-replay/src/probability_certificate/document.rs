@@ -1263,38 +1263,66 @@ fn decode_key_with(
     decode_key_admitting(text, limits, |parts| key::admit_parts(parts, on_each))
 }
 
+#[derive(Clone, Copy)]
+enum KeyParts<T> {
+    Legacy([T; 8]),
+    Rooted([T; 9]),
+}
+
+impl<T> KeyParts<T> {
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn map<U>(self, map: impl FnMut(T) -> U) -> KeyParts<U> {
+        match self {
+            Self::Legacy(parts) => KeyParts::Legacy(parts.map(map)),
+            Self::Rooted(parts) => KeyParts::Rooted(parts.map(map)),
+        }
+    }
+
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn as_slice(&self) -> &[T] {
+        match self {
+            Self::Legacy(parts) => parts,
+            Self::Rooted(parts) => parts,
+        }
+    }
+}
+
 struct KeyTransport {
     bytes: Vec<u8>,
     document: quire_canonical::Document,
-    parts: [quire_canonical::NodeId; 8],
+    parts: KeyParts<quire_canonical::NodeId>,
 }
 
 impl KeyTransport {
-    fn parts(&self) -> [quire_canonical::NodeRef<'_>; 8] {
-        std::array::from_fn(|index| {
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
+    fn parts(&self) -> KeyParts<quire_canonical::NodeRef<'_>> {
+        self.parts.map(|id| {
             self.document
-                .node(self.parts[index])
+                .node(id)
                 .expect("transport parts name nodes in their own document")
         })
     }
 
+    #[implements("FR-196-AC-9", "FR-196-AC-18")]
     fn into_key(self) -> ProbabilityProductKey {
         ProbabilityProductKey::from_canonical_bytes(self.bytes)
     }
 }
 
 #[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn decode_key_admitting(
     text: &str,
     limits: ProbabilityDocumentLimits,
     admit: impl FnOnce(&[quire_canonical::NodeRef<'_>]) -> Result<(), ProbabilityDocumentError>,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let transport = read_key_transport(text, limits)?;
-    admit(&transport.parts())?;
+    admit(transport.parts().as_slice())?;
     Ok(transport.into_key())
 }
 
 #[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn read_key_transport(
     text: &str,
     limits: ProbabilityDocumentLimits,
@@ -1305,18 +1333,10 @@ fn read_key_transport(
     if URL_SAFE_NO_PAD.encode(&bytes) != text {
         return Err(ProbabilityDocumentError::Malformed);
     }
-    let key = quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes).map_err(
-        |error| match error {
-            quire_canonical::ReadError::Limit(limit) => exceeded(
-                ProbabilityDocumentLimit::StorageBytes,
-                limit.bound,
-                limit.required,
-            ),
-            _ => ProbabilityDocumentError::Malformed,
-        },
-    )?;
+    let key = quire_canonical::read_bounded(&bytes, limits.bytes, limits.storage_bytes)
+        .map_err(key_transport_read_error)?;
     if quire_canonical::to_vec(&key, quire_canonical::Limits::new(limits.bytes))
-        .map_err(|_| ProbabilityDocumentError::Malformed)?
+        .map_err(key_transport_write_error)?
         != bytes
     {
         return Err(ProbabilityDocumentError::Noncanonical);
@@ -1324,27 +1344,68 @@ fn read_key_transport(
     let quire_canonical::Node::Array(parts) = key.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    if parts.len() != 8 && parts.len() != 9 {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let parts = parts.collect::<Vec<_>>();
-    if (parts.len() != 8 && parts.len() != 9)
-        || !parts.first().is_some_and(|part| {
-            matches!(
-                part.node(),
-                quire_canonical::Node::String("filament.probability-product-key/v1")
-            )
-        })
-    {
-        return Err(ProbabilityDocumentError::Unsupported);
-    }
-    let part_ids = std::array::from_fn(|index| parts[index].id());
-    drop(parts);
+    let part_ids = {
+        let count = parts.len();
+        if count != 8 && count != 9 {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let mut parts = parts;
+        let first = parts
+            .next()
+            .expect("the checked transport has at least eight parts");
+        if !matches!(
+            first.node(),
+            quire_canonical::Node::String("filament.probability-product-key/v1")
+        ) {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        let mut parts = std::iter::once(first).chain(parts);
+        let mut next = || parts.next().expect("the transport arity was checked").id();
+        if count == 8 {
+            KeyParts::Legacy(std::array::from_fn(|_| next()))
+        } else {
+            KeyParts::Rooted(std::array::from_fn(|_| next()))
+        }
+    };
     Ok(KeyTransport {
         bytes,
         document: key,
         parts: part_ids,
     })
+}
+
+#[implements("FR-259-AC-8", "FR-259-AC-7")]
+fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDocumentError {
+    match error {
+        quire_canonical::ReadError::Limit(limit) => exceeded(
+            if limit.kind == quire_canonical::LimitKind::InputBytes {
+                ProbabilityDocumentLimit::Bytes
+            } else {
+                ProbabilityDocumentLimit::StorageBytes
+            },
+            limit.bound,
+            limit.required,
+        ),
+        quire_canonical::ReadError::Allocation { requested } => {
+            ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            )
+        }
+        _ => ProbabilityDocumentError::Malformed,
+    }
+}
+
+#[implements("FR-259-AC-8", "FR-259-AC-7")]
+fn key_transport_write_error(error: quire_canonical::Error) -> ProbabilityDocumentError {
+    match error {
+        quire_canonical::Error::Limit(limit) => {
+            exceeded(ProbabilityDocumentLimit::Bytes, limit.bound, limit.required)
+        }
+        quire_canonical::Error::Allocation { requested } => ProbabilityDocumentError::KeyEncoding(
+            fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+        ),
+        _ => ProbabilityDocumentError::Malformed,
+    }
 }
 
 fn ordered(
@@ -2911,13 +2972,7 @@ fn check_document_bytes(
             control,
         );
     }
-    if matches!(
-        &claim.form,
-        ProbForm::Probability {
-            event: fsl_semantics::check::Event::Formula { .. },
-            ..
-        }
-    ) && !timed::formula_keys_admitted(
+    if !timed::formula_keys_admitted(
         &graph,
         &document.values,
         limits,
@@ -3258,6 +3313,10 @@ fn check_dtmc_expected_reward_exact(
     meter: &mut filament_exact::Meter,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
+    {
+        return Ok(malformed_ranking());
+    }
     let keys = graph.states.keys().cloned().collect::<Vec<_>>();
     let indices = keys
         .iter()
@@ -3366,17 +3425,15 @@ fn check_dtmc_expected_reward_exact(
         return Err(ProbabilityDocumentError::MalformedMember("values"));
     }
 
-    if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
-    {
-        return Ok(malformed_ranking());
-    }
     for (key, state) in &graph.states {
-        poll(cancel)?;
+        control.phase(super::reward::RewardProbabilityPhase::Ranks)?;
+        super::reward::visit(cancel, meter)?;
+        let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
         if infinite.contains(key) {
             continue;
         }
         control.phase(super::reward::RewardProbabilityPhase::Progress)?;
-        let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        super::reward::visit(cancel, meter)?;
         if !reward_rank_progress(state, *rank, ranks, None, Some(&infinite), meter, cancel)? {
             return Ok(rejected(
                 ProbabilityCertificateRule::RankBroken,
@@ -3963,6 +4020,125 @@ mod tests {
     }
     pub(super) fn fixture_key(index: usize) -> ProbabilityProductKey {
         ProbabilityProductKey::for_model_state(None, model_bytes(index)).unwrap()
+    }
+
+    #[trace("FR-196-AC-9", "FR-196-AC-18", "FR-259-AC-7")]
+    #[test]
+    fn key_transport_preserves_legacy_and_rooted_parts_before_admission() {
+        let legacy = fixture_key(0);
+        let text = URL_SAFE_NO_PAD.encode(legacy.as_bytes());
+        assert_eq!(
+            read_key_transport(&text, limits())
+                .unwrap()
+                .parts()
+                .as_slice()
+                .len(),
+            8
+        );
+        assert_eq!(decode_key(&text, limits()).unwrap(), legacy);
+        let exact = legacy.as_bytes().len() as u64;
+        assert_eq!(
+            decode_key(
+                &text,
+                ProbabilityDocumentLimits {
+                    bytes: exact,
+                    ..limits()
+                }
+            )
+            .unwrap(),
+            legacy
+        );
+        assert_eq!(
+            decode_key(
+                &text,
+                ProbabilityDocumentLimits {
+                    bytes: exact - 1,
+                    ..limits()
+                }
+            ),
+            Err(exceeded(ProbabilityDocumentLimit::Bytes, exact - 1, exact))
+        );
+        for root in [0, 7] {
+            let rooted = key::with_root_index(
+                &legacy,
+                root,
+                ProbabilityDocumentIoLimits {
+                    bytes: limits().bytes,
+                    storage_bytes: limits().storage_bytes,
+                },
+                &Cancel::new(),
+                &mut 0,
+            )
+            .unwrap();
+            let text = URL_SAFE_NO_PAD.encode(rooted.as_bytes());
+            let transport = read_key_transport(&text, limits()).unwrap();
+            let parts = transport.parts();
+            assert_eq!(parts.as_slice().len(), 9);
+            assert!(
+                matches!(parts.as_slice()[8].node(), quire_canonical::Node::Number(number) if number.text() == root.to_string())
+            );
+            assert_eq!(decode_key(&text, limits()).unwrap(), rooted);
+        }
+        let mut raw: Value = serde_json::from_slice(legacy.as_bytes()).unwrap();
+        for invalid in [
+            json!("not-an-integer-root"),
+            json!(null),
+            json!(-1),
+            json!(0.5),
+        ] {
+            raw.as_array_mut().unwrap().truncate(8);
+            raw.as_array_mut().unwrap().push(invalid);
+            let bytes = canonical(&raw, limits().bytes).unwrap();
+            assert_eq!(
+                decode_key(&URL_SAFE_NO_PAD.encode(bytes), limits()),
+                Err(ProbabilityDocumentError::Malformed)
+            );
+        }
+    }
+
+    #[trace("FR-259-AC-8", "FR-259-AC-7")]
+    #[test]
+    fn key_transport_retains_original_allocation_and_limit_payloads() {
+        for requested in [0, 4096] {
+            let expected = ProbabilityDocumentError::KeyEncoding(
+                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+            );
+            assert_eq!(
+                key_transport_read_error(quire_canonical::ReadError::Allocation { requested }),
+                expected
+            );
+            assert_eq!(
+                key_transport_write_error(quire_canonical::Error::Allocation { requested }),
+                expected
+            );
+        }
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::WorkingBytes,
+            bound: 33,
+            required: 34,
+        };
+        assert_eq!(
+            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::StorageBytes, 33, 34)
+        );
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::InputBytes,
+            bound: 17,
+            required: 18,
+        };
+        assert_eq!(
+            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::Bytes, 17, 18)
+        );
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::CanonicalBytes,
+            bound: 42,
+            required: 43,
+        };
+        assert_eq!(
+            key_transport_write_error(quire_canonical::Error::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::Bytes, 42, 43)
+        );
     }
     pub(super) fn large_key(size: usize) -> ProbabilityProductKey {
         let mut model: Value = serde_json::from_slice(model_bytes(0)).unwrap();
