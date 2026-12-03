@@ -24,8 +24,8 @@ use super::instance_records::{single_existential_item, undecided};
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::model_check::{
-    alias_provisions, alias_system, check_hyper, manifest, HyperCheckRequest, ModelRelationOutcome,
-    ModelRelationRefusal, ModelRelationStats,
+    alias_provisions, alias_system, check_hyper_capturing_reductions, manifest, HyperCheckRequest,
+    ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 
 pub(super) type AccountingCapture = Result<ItemAccounting, AccountingError>;
@@ -166,7 +166,8 @@ pub(super) fn hyper_item<'a>(
                         &simulation,
                         form.reductions.constraint.as_deref(),
                     );
-                    let outcome = match check_hyper(
+                    let used_reductions = std::cell::Cell::new(false);
+                    let outcome = match check_hyper_capturing_reductions(
                         HyperCheckRequest {
                             fingerprint: limits.model_check_search.fingerprint,
                             spill_memory_ceiling_bytes: limits
@@ -191,6 +192,7 @@ pub(super) fn hyper_item<'a>(
                             retained: Some(&retained),
                         },
                         cancel,
+                        &used_reductions,
                     ) {
                         Ok(outcome) => outcome,
                         Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
@@ -258,7 +260,12 @@ pub(super) fn hyper_item<'a>(
                     match settled {
                         Ok(record) => {
                             super::accounting::update(&mut accounting, |core| {
-                                super::accounting::hyper_parameters(core, &record, clause.form())
+                                super::accounting::hyper_parameters(
+                                    core,
+                                    &record,
+                                    clause.form(),
+                                    used_reductions.get(),
+                                )
                             });
                             match super::reference_output::hyper(
                                 &record,

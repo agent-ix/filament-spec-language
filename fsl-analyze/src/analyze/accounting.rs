@@ -84,9 +84,12 @@ pub(crate) fn hyper_parameters(
     accounting: &mut ItemAccounting,
     hyper: &fsl_replay::HyperRecord,
     form: Option<&fsl_semantics::check::HyperForm>,
+    used_reductions: bool,
 ) -> Result<(), AccountingError> {
     let method = if hyper.method == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
+    } else if used_reductions {
+        AccountingMethod::ReducedExploration
     } else {
         exploration_method(&hyper.value)
     };

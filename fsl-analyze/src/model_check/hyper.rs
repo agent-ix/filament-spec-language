@@ -335,6 +335,22 @@ pub fn check_hyper(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    check_hyper_inner(request, cancel, None)
+}
+
+pub(crate) fn check_hyper_capturing_reductions(
+    request: HyperCheckRequest<'_>,
+    cancel: &Cancel,
+    used: &std::cell::Cell<bool>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
+    check_hyper_inner(request, cancel, Some(used))
+}
+
+fn check_hyper_inner(
+    request: HyperCheckRequest<'_>,
+    cancel: &Cancel,
+    used_reductions: Option<&std::cell::Cell<bool>>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
     super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(
@@ -416,6 +432,7 @@ pub fn check_hyper(
     let evaluator_clause = clause.evaluator_view();
     let copy = fsl_eval::hyper::fairness_preserving_copy_group(&evaluator_clause);
     let run = Run {
+        used_reductions,
         request: &request,
         systems,
         group: copy_symmetry(&copy),
@@ -1075,6 +1092,7 @@ struct PartnerPath<'p> {
 }
 
 struct Run<'r, 'a> {
+    used_reductions: Option<&'r std::cell::Cell<bool>>,
     request: &'r HyperCheckRequest<'a>,
     systems: Vec<ModelSystem<'a>>,
     /// The group the products are reduced by: the clause's copy group
@@ -2039,6 +2057,11 @@ impl<'a> Run<'_, 'a> {
         let spent = self.request.limits.limits;
         let reduced = product.swaps_copies() && !self.group.is_trivial();
         let group = self.reduced_by(&product, instance);
+        if !group.is_trivial() {
+            if let Some(used) = self.used_reductions {
+                used.set(true);
+            }
+        }
         let exploration = match &product {
             Built::Universal(product) => {
                 self.retained(product, &group, cap, totals, || product.take_halt())?

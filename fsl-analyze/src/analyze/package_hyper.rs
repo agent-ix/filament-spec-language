@@ -21,7 +21,7 @@ use ix_trace_rs::implements;
 
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
-use crate::model_check::{check_hyper, manifest, HyperCheckRequest};
+use crate::model_check::{check_hyper_capturing_reductions, manifest, HyperCheckRequest};
 
 /// A package-only universal hyper subject. The selected clause is authenticated
 /// again by the independent checker before its proof can settle.
@@ -196,7 +196,8 @@ impl<'a> PackageHyperSubject<'a> {
                 &simulation,
                 form.reductions.constraint.as_deref(),
             );
-            let outcome = match check_hyper(
+            let used_reductions = std::cell::Cell::new(false);
+            let outcome = match check_hyper_capturing_reductions(
                 HyperCheckRequest {
                     fingerprint: self.limits.model_check_search.fingerprint,
                     spill_memory_ceiling_bytes: self
@@ -221,6 +222,7 @@ impl<'a> PackageHyperSubject<'a> {
                     retained: Some(&retained),
                 },
                 cancel,
+                &used_reductions,
             ) {
                 Ok(outcome) => outcome,
                 Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
@@ -268,7 +270,12 @@ impl<'a> PackageHyperSubject<'a> {
             match settled {
                 Ok(record) => {
                     super::accounting::update(&mut accounting, |core| {
-                        super::accounting::hyper_parameters(core, &record, source_clause.form())
+                        super::accounting::hyper_parameters(
+                            core,
+                            &record,
+                            source_clause.form(),
+                            used_reductions.get(),
+                        )
                     });
                     match super::reference_output::hyper(
                         &record,
