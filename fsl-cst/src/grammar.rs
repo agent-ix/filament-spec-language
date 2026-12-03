@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{ExtensionForms, ExtensionProduction, Production as P};
 
-#[cfg(feature = "test-support")]
+#[cfg(feature = "grammar-generator")]
 pub mod generate;
 
 /// The built-in time type's spelling (FR-393).

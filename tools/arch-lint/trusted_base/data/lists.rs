@@ -56,6 +56,7 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
 pub(super) const B12: &[&str] = &[
+    "fsl_replay::not_digitisable::digital_closed_constraint",
     "fsl_replay::model_check::counterexample::UndefinedEvaluation::of_contract",
     "fsl_replay::model_check::hyper_counterexample::HyperUndefined::of_closed",
     "fsl_replay::not_digitisable::NotDigitisable::of_state_graph",

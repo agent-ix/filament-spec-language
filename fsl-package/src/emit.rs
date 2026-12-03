@@ -2720,7 +2720,7 @@ fn guarantee_term(
 /// FSpec FR-491: the `component_composition` term. A component's subject and
 /// clauses are nodes of a dependency; [`write_index_segments`] names an
 /// operand of theirs by its dependency position.
-#[implements("FR-530-AC-11")]
+#[implements("FR-530-AC-1", "FR-530-AC-11")]
 fn composition_term(
     ids: &StructuralIds,
     composition: &fsl_semantics::check::CompositionTerm,

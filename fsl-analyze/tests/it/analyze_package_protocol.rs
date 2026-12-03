@@ -2691,6 +2691,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
 /// bytes. The payload is the bounded protocol's deadlock, whose steps stop
 /// before the finish binder that the second unit widens to `Integer`.
 #[trace("TC-662", "FR-217-AC-10")]
+#[trace("FR-1051-AC-20", "FR-1051-AC-21")]
 #[test]
 fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
     use fsl_eval::model_subject::CapacityBinding;

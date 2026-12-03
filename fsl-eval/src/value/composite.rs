@@ -9,10 +9,10 @@
 //! decides where the operand values come from and wraps the fault
 //! identifier in its own fault type.
 
-use std::sync::Arc;
-
 use filament_checked::node::{RecordField, RecordSlot};
-use filament_exact::{CompositeValue, FieldValue, NodeKey, OptionValue, Value, ValueType};
+use filament_exact::{
+    CompositeValue, FieldValue, NodeKey, OptionValue, Value, ValueArc, ValueType,
+};
 use filament_semantic_value::declaration::{
     CompositeShape, ConstructionCause, ConstructionRefusal, EnvironmentFailure, TypeEnvironment,
 };
@@ -117,7 +117,7 @@ pub fn construct_record<C>(
 /// gives.
 pub struct FieldRead {
     /// The record the field was read from.
-    pub composite: Arc<CompositeValue>,
+    pub composite: ValueArc<CompositeValue>,
     /// The position of the field among the record's own fields.
     pub index: usize,
     /// The value the read gives.

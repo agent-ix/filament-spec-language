@@ -1125,6 +1125,18 @@ pub enum DependencySelectionsCause {
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
 ///     replay_target: RequestTargetWire::function("small", key),
+///     invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
+///     source_invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
 /// #   profile_selections: vec![],
 /// #   package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap(),
 /// #   dependencies: Vec::new(),
@@ -1183,6 +1195,18 @@ pub enum DependencySelectionsCause {
 /// let wire = ReplayRequestWire {
 ///     certificate: None,
 ///     replay_target: RequestTargetWire::function(small, key),
+///     invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
+///     source_invocation: Some(InvocationDocumentRef {
+///         authority: "test".to_owned(),
+///         identity: "ix://test/invocation".to_owned(),
+///         revision_namespace: "test-revisions".to_owned(),
+///         revision: "test-revision-1".to_owned(),
+///     }),
 /// #   profile_selections: vec![],
 /// #   package: ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap(),
 /// #   dependencies: Vec::new(),

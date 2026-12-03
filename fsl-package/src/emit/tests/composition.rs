@@ -733,6 +733,7 @@ fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
 /// actual source, including canonical sorting of every member array.
 #[trace(
     "FR-530-AC-1",
+    "IR-FR-038-AC-661",
     "FSpec-FR-322-AC-514",
     "FSpec-FR-491-AC-7",
     "FSpec-FR-491-AC-8"
@@ -1055,9 +1056,18 @@ fn composition_declaration_and_canonical_members_keep_their_authored_regions() {
             .structural_key_at(expected_position)
             .expect("the foreign clause exists in its own graph");
         assert!(owner.term(clause_held_id).is_some());
-        let clause_dependency_held_id = admitted
-            .resolve_node_held(position, &guarantee.clause)
-            .expect("resolve the composition's foreign operand slots");
+        let clause_dependency_held_id = filament_contract_model::resolve_held_id(
+            &guarantee.clause,
+            filament_contract_model::HeldIn::NodeKey {
+                row: admitted
+                    .resolved_graph()
+                    .operand_rows
+                    .get(position)
+                    .expect("the composition's actual holder row"),
+                keys: admitted.structural_keys(),
+            },
+        )
+        .expect("resolve the composition's foreign operand slots");
         assert_eq!(clause_dependency_held_id.package.as_ref(), *identity);
         assert_eq!(
             owner.structural_key(&clause_dependency_held_id),

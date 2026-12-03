@@ -209,7 +209,6 @@ struct CapabilityApplicability {
 struct Vector {
     id: String,
     capability_id: String,
-    #[allow(dead_code)]
     class: String,
     mutation_of: Option<String>,
     subject: Subject,
@@ -392,6 +391,70 @@ struct CapabilityReport {
     deciding_vector_ids: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     vectors: Vec<VectorReport>,
+    vector_counts: BTreeMap<String, ClassVectorCounts>,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct ClassVectorCounts {
+    selected: usize,
+    executed: usize,
+    unexecuted: usize,
+    outcomes: VectorOutcomeCounts,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct VectorOutcomeCounts {
+    passed: usize,
+    failed: usize,
+    unsupported: usize,
+    incomplete: usize,
+    #[serde(rename = "tool-failure")]
+    tool_failure: usize,
+}
+
+impl ClassVectorCounts {
+    #[implements("FR-352-AC-4", "FR-352-AC-6")]
+    fn record(&mut self, outcome: VectorOutcome) {
+        self.selected += 1;
+        match outcome {
+            VectorOutcome::Passed => {
+                self.executed += 1;
+                self.outcomes.passed += 1;
+            }
+            VectorOutcome::Failed => {
+                self.executed += 1;
+                self.outcomes.failed += 1;
+            }
+            VectorOutcome::Unsupported => {
+                self.executed += 1;
+                self.outcomes.unsupported += 1;
+            }
+            VectorOutcome::Incomplete => {
+                self.unexecuted += 1;
+                self.outcomes.incomplete += 1;
+            }
+            VectorOutcome::ToolFailure => {
+                self.unexecuted += 1;
+                self.outcomes.tool_failure += 1;
+            }
+        }
+    }
+}
+
+#[implements("FR-352-AC-4", "FR-352-AC-5")]
+fn empty_vector_counts() -> BTreeMap<String, ClassVectorCounts> {
+    [
+        "positive",
+        "lower-boundary",
+        "upper-boundary",
+        "just-outside",
+        "refusal",
+        "incomplete",
+        "metamorphic",
+    ]
+    .into_iter()
+    .map(|class| (class.to_owned(), ClassVectorCounts::default()))
+    .collect()
 }
 
 #[derive(Debug, Serialize)]
@@ -628,7 +691,14 @@ pub(crate) fn execute_with_parts_and_parity(
     execute_with_host(fspec, operands, matrix, parity_runner, None)
 }
 
-#[implements("FR-567-AC-9", "FR-567-AC-10", "FR-353-AC-6")]
+#[implements(
+    "FR-567-AC-9",
+    "FR-567-AC-10",
+    "FR-353-AC-6",
+    "FR-352-AC-4",
+    "FR-352-AC-5",
+    "FR-352-AC-6"
+)]
 pub(crate) fn execute_with_host(
     fspec: &Path,
     operands: &[OsString],
@@ -669,6 +739,7 @@ pub(crate) fn execute_with_host(
         .collect::<Vec<_>>();
     let mut vector_reports = BTreeMap::<String, Vec<VectorReport>>::new();
     let mut vector_outcomes = BTreeMap::<String, Vec<(String, VectorOutcome)>>::new();
+    let mut vector_counts = BTreeMap::<String, BTreeMap<String, ClassVectorCounts>>::new();
     let mut outputs = BTreeMap::new();
     for vector in &corpus.vectors {
         if !scope_ids.iter().any(|id| id == &vector.capability_id)
@@ -688,6 +759,12 @@ pub(crate) fn execute_with_host(
             &adapters,
             analysis,
         );
+        vector_counts
+            .entry(vector.capability_id.clone())
+            .or_insert_with(empty_vector_counts)
+            .get_mut(&vector.class)
+            .expect("preflight validates the closed FR-336 vector class")
+            .record(report.outcome);
         if report.outcome == VectorOutcome::Passed {
             if let Some(bytes) = bytes {
                 outputs.insert(vector.id.clone(), bytes);
@@ -728,6 +805,9 @@ pub(crate) fn execute_with_host(
             outcome,
             deciding_vector_ids,
             vectors: details,
+            vector_counts: vector_counts
+                .remove(&cap.capability_id)
+                .unwrap_or_else(empty_vector_counts),
         });
     }
     capability_reports.sort_by(|left, right| left.capability_id.cmp(&right.capability_id));
@@ -1153,6 +1233,7 @@ fn count_outcomes(capabilities: &[CapabilityReport]) -> Counts {
     counts
 }
 
+#[implements("FR-352-AC-4", "FR-352-AC-5", "FR-352-AC-6")]
 fn render_text(report: &Report) -> String {
     let label = if report.default_scope {
         "complete-v1"
@@ -1189,6 +1270,19 @@ fn render_text(report: &Report) -> String {
             capability.outcome,
             capability.deciding_vector_ids.join(", ")
         ));
+        for (class, counts) in &capability.vector_counts {
+            output.push_str(&format!(
+                "  class {class}: selected={} executed={} unexecuted={} passed={} failed={} unsupported={} incomplete={} tool-failure={}\n",
+                counts.selected,
+                counts.executed,
+                counts.unexecuted,
+                counts.outcomes.passed,
+                counts.outcomes.failed,
+                counts.outcomes.unsupported,
+                counts.outcomes.incomplete,
+                counts.outcomes.tool_failure,
+            ));
+        }
     }
     output
 }

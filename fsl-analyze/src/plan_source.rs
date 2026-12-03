@@ -660,6 +660,7 @@ impl<'a> SourcePlan<'a> {
         "FSpec-FR-809-AC-1",
         "FSpec-FR-809-AC-2"
     )]
+    #[implements("FR-1036-AC-2", "FSpec-FR-322-AC-467")]
     fn build_plan(&self, view: &PlanView<'_>, first: usize) -> Option<Value> {
         let shape = self.plan.shape();
         let states = view
@@ -700,11 +701,13 @@ impl<'a> SourcePlan<'a> {
                 ),
             )));
         }
-        fields.push(FieldValue::Present(Value::Rational(
-            view.probability
-                .cloned()
-                .unwrap_or_else(|| Rational::from_integer(Integer::one())),
-        )));
+        if shape.probability.is_some() {
+            fields.push(FieldValue::Present(Value::Rational(
+                view.probability
+                    .cloned()
+                    .unwrap_or_else(|| Rational::from_integer(Integer::one())),
+            )));
+        }
         Some(from_admitted_slots(
             shape.plan.clone(),
             fields.into_boxed_slice(),
@@ -1767,11 +1770,7 @@ impl PlanRules for SourcePlan<'_> {
 
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn probabilistic(&self) -> bool {
-        self.plan
-            .shape()
-            .operations
-            .iter()
-            .any(|operation| !operation.random_parameters.is_empty())
+        self.plan.shape().probability.is_some()
     }
 
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2")]

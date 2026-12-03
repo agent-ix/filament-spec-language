@@ -682,7 +682,7 @@ mod dense_time {
             );
             std::fs::write(unit_path, unit).unwrap();
             let (exit, value) = run_lamp(&path);
-            assert_eq!(exit, 0, "{}", value["export"]["refusal"]["detail"]);
+            assert_eq!(exit, 0, "{value}");
             let text = value["export"]["target_text"].as_str().unwrap();
             let read = "v_Lamp[k].fld_on";
             let predicate = format!(
@@ -3332,7 +3332,7 @@ fn a_deep_tableau_conjunction_reaches_the_closure_limit_refusal() {
         );
         let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
         let (exit, value) = run_tableau(&path);
-        assert_eq!(exit, 21, "{}", value["export"]["refusal"]["detail"]);
+        assert_eq!(exit, 21, "{value}");
         let refusal = &value["export"]["refusal"];
         assert_eq!(refusal["code"], "unimplemented_capability");
         assert_eq!(refusal["construct"], "temporal/formula");

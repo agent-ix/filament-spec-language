@@ -3,7 +3,8 @@
 //! synthesis's `satisfies` block and objective read.
 //!
 //! The declaration's name denotes a record with `length`, `final`, `initial`
-//! and `steps`, plus `elapsed` for a timed model. A model state (`final`, `initial`, a step's `before` and
+//! and `steps`, plus `elapsed` for a timed model and `probability` for a
+//! probabilistic model. A model state (`final`, `initial`, a step's `before` and
 //! `after`) is a record of one collection per population of the model, each
 //! element a record of that object type's attributes, and the attributes of
 //! the grammar's object type itself, which read like the model object of the
@@ -71,8 +72,8 @@ pub struct PlanPopulation {
 pub struct PlanShape {
     /// The plan record: `length`, `final`, `initial`, `steps`.
     pub plan: NodeKey,
-    /// The plan's exact goal probability.
-    pub probability: NodeKey,
+    /// The exact goal probability field, present only for a probabilistic model.
+    pub probability: Option<NodeKey>,
     /// The model state record.
     pub state: NodeKey,
     /// The step record: index, operation, receiver, optional outcome ordinal,
@@ -204,6 +205,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
 /// [`CheckCause::UnsupportedFeature`] at `location` when the unit's type
 /// environment cannot take the declarations.
 #[implements("FR-663-AC-4")]
+#[implements("FR-1036-AC-2", "FSpec-FR-322-AC-467")]
 #[ix_trace_rs::string_edge]
 #[implements(
     "FSpec-FR-808-AC-1",
@@ -557,8 +559,14 @@ pub(crate) fn declare(
         CompositeShape::Record(step_fields),
     ));
     let plan = key(&[synthesis, "plan"]).ok_or_else(|| unsupported(location))?;
-    let probability =
-        key(&[synthesis, "plan", "probability"]).ok_or_else(|| unsupported(location))?;
+    let probability = if operations
+        .iter()
+        .any(|operation| !operation.random_parameters.is_empty())
+    {
+        Some(key(&[synthesis, "plan", "probability"]).ok_or_else(|| unsupported(location))?)
+    } else {
+        None
+    };
     let mut plan_fields = vec![
         FieldDeclaration::new("length", ValueType::Integer, Presence::Required),
         FieldDeclaration::new(
@@ -590,26 +598,28 @@ pub(crate) fn declare(
             Presence::Required,
         ));
     }
-    let probability_type = ValueType::Rational(
-        filament_exact::RationalDomain::new(
-            filament_exact::IntegerInterval::new(
-                filament_exact::Integer::zero(),
-                filament_exact::Integer::one(),
+    if probability.is_some() {
+        let probability_type = ValueType::Rational(
+            filament_exact::RationalDomain::new(
+                filament_exact::IntegerInterval::new(
+                    filament_exact::Integer::zero(),
+                    filament_exact::Integer::one(),
+                )
+                .map_err(|_| unsupported(location))?,
+                filament_exact::IntegerInterval::new(
+                    filament_exact::Integer::one(),
+                    filament_exact::Integer::from(u64::MAX),
+                )
+                .map_err(|_| unsupported(location))?,
             )
             .map_err(|_| unsupported(location))?,
-            filament_exact::IntegerInterval::new(
-                filament_exact::Integer::one(),
-                filament_exact::Integer::from(u64::MAX),
-            )
-            .map_err(|_| unsupported(location))?,
-        )
-        .map_err(|_| unsupported(location))?,
-    );
-    plan_fields.push(FieldDeclaration::new(
-        "probability",
-        probability_type,
-        Presence::Required,
-    ));
+        );
+        plan_fields.push(FieldDeclaration::new(
+            "probability",
+            probability_type,
+            Presence::Required,
+        ));
+    }
     composites.push(CompositeDeclaration::new(
         plan.clone(),
         "plan",
@@ -660,6 +670,7 @@ pub(crate) struct PlanValueContext<'a> {
 /// transition; they do not have the object populations or operation records
 /// of a state-model plan.
 #[implements("FR-1021-AC-3")]
+#[implements("FR-1036-AC-2", "FSpec-FR-322-AC-467")]
 pub(crate) fn declare_hybrid(
     scope: &Scope,
     form: &fsl_forms::SynthesisForm,
@@ -683,8 +694,6 @@ pub(crate) fn declare_hybrid(
     let state = key(&[synthesis, "hybrid", "state"]).ok_or_else(|| unsupported(location))?;
     let step = key(&[synthesis, "hybrid", "step"]).ok_or_else(|| unsupported(location))?;
     let plan = key(&[synthesis, "hybrid", "plan"]).ok_or_else(|| unsupported(location))?;
-    let probability =
-        key(&[synthesis, "hybrid", "plan", "probability"]).ok_or_else(|| unsupported(location))?;
     let composites = vec![
         CompositeDeclaration::new(
             state.clone(),
@@ -743,19 +752,6 @@ pub(crate) fn declare_hybrid(
                     )),
                     Presence::Required,
                 ),
-                FieldDeclaration::new(
-                    "probability",
-                    ValueType::Rational(
-                        RationalDomain::new(
-                            IntegerInterval::new(Integer::zero(), Integer::one())
-                                .map_err(|_| unsupported(location))?,
-                            IntegerInterval::new(Integer::one(), Integer::from(u64::MAX))
-                                .map_err(|_| unsupported(location))?,
-                        )
-                        .map_err(|_| unsupported(location))?,
-                    ),
-                    Presence::Required,
-                ),
             ]),
         ),
     ];
@@ -765,7 +761,7 @@ pub(crate) fn declare_hybrid(
     Ok(CheckedPlan {
         shape: PlanShape {
             plan,
-            probability,
+            probability: None,
             state,
             step,
             arguments: key(&[synthesis, "hybrid", "arguments"])

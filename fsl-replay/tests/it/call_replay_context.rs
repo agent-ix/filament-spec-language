@@ -89,7 +89,7 @@ fn run(
         &DependencyInput::default(),
         limits,
         invocation_ref("source"),
-        invocation_ref("product"),
+        invocation_ref("source"),
         call,
         &ObjectEnvironment::default(),
         cancel,
@@ -157,7 +157,7 @@ fn oracle(source: &str, limits: CallerLimits) -> PluginReplayContext {
         &models,
         limits,
         invocation_ref("source"),
-        invocation_ref("product"),
+        invocation_ref("source"),
     )
 }
 

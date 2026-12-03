@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Grammar-derived source inputs for downstream property tests.
 //!
-//! This module is available only with `test-support`. It derives complete
+//! This module is available with `grammar-generator`, which `test-support`
+//! also enables. It derives complete
 //! units directly from the parser's rule table; no parallel grammar is kept.
 
 use std::cmp::Reverse;
