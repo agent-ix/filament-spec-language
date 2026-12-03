@@ -811,8 +811,11 @@ pub enum PredicateRole {
 /// One model step of a path.
 #[derive(Clone, Debug)]
 pub struct PathStep {
-    /// The actual timed product choice when no semantic operation is taken.
-    /// Untimed paths and semantic tied hops retain their existing projection.
+    /// The original native scheduler decision that owns `choice`. Expanded
+    /// automatic race hops have no decision source of their own.
+    pub choice_source: Option<Box<ProbKey>>,
+    /// The original timed product choice, including automatic and forced
+    /// tied continuations. Untimed paths retain their existing projection.
     pub choice: Option<ProductAction>,
     /// The scheduled identity; none for a silent timed or terminal stutter step.
     pub action: Option<ScheduledIdentity>,

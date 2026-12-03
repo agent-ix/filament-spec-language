@@ -389,6 +389,7 @@ impl Builder<'_, '_, '_> {
                     // A winning draw after the objective's horizon is no
                     // completing observation of that elapsed objective.
                     let delayed = TraceStep {
+                        choice_source: self.scheduler_choice_source(at)?,
                         choice: Some(self.copy_source_action(&choice)?),
                         action: None,
                         draw: None,
@@ -442,6 +443,7 @@ impl Builder<'_, '_, '_> {
                                 },
                                 &probability,
                                 (mass, ticks == 0, ticks, &representative),
+                                Some(&choice),
                                 Edges {
                                     planned: &mut planned,
                                     scope: first,
@@ -459,6 +461,7 @@ impl Builder<'_, '_, '_> {
                         },
                         &probability,
                         (probability.clone(), ticks == 0, ticks, &representative),
+                        Some(&choice),
                         Edges {
                             planned: &mut planned,
                             scope: first,
@@ -466,6 +469,7 @@ impl Builder<'_, '_, '_> {
                     )?;
                 } else {
                     let delayed = TraceStep {
+                        choice_source: self.scheduler_choice_source(at)?,
                         choice: Some(self.copy_source_action(&choice)?),
                         action: None,
                         draw: None,

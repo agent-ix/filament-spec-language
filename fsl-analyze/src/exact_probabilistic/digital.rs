@@ -2327,6 +2327,7 @@ struct Target {
 
 #[derive(Clone)]
 struct TraceStep {
+    choice_source: Option<Box<ProbKey>>,
     choice: Option<ProductAction>,
     action: Option<ScheduledIdentity>,
     draw: Option<Vec<Value>>,
@@ -2337,6 +2338,8 @@ struct TraceStep {
 
 #[derive(Clone)]
 struct TraceHop {
+    choice_source: Option<Box<ProbKey>>,
+    choice: Option<ProductAction>,
     action: ScheduledIdentity,
     draw: Vec<Value>,
     probability: Rational,
@@ -3610,13 +3613,8 @@ impl<'c> Builder<'_, '_, 'c> {
 
     #[implements("FR-204-AC-45")]
     fn copy_source_trace(&self, trace: &TraceStep) -> Step<TraceStep> {
-        if self.caller_admission.is_none() {
-            return Ok(trace.clone());
-        }
-        if !trace.chain.is_empty() {
-            return Err(self.source_premise_refusal());
-        }
         Ok(TraceStep {
+            choice_source: self.copy_choice_source(trace.choice_source.as_deref())?,
             choice: trace
                 .choice
                 .as_ref()
@@ -3634,34 +3632,174 @@ impl<'c> Builder<'_, '_, 'c> {
                 .transpose()?,
             probability: self.copy_rational(&trace.probability)?,
             elapsed_ticks: trace.elapsed_ticks,
-            chain: Vec::new(),
+            chain: self.copy_source_hops(&trace.chain)?,
         })
+    }
+
+    fn copy_source_hops(&self, hops: &[TraceHop]) -> Step<Vec<TraceHop>> {
+        let mut chain = self.source_buffer(hops.len())?;
+        for hop in hops {
+            chain.push(TraceHop {
+                choice_source: self.copy_choice_source(hop.choice_source.as_deref())?,
+                choice: hop
+                    .choice
+                    .as_ref()
+                    .map(|choice| self.copy_source_action(choice))
+                    .transpose()?,
+                action: self.copy_schedule(&hop.action)?,
+                draw: self.copy_values(&hop.draw)?,
+                probability: self.copy_rational(&hop.probability)?,
+                elapsed_ticks: hop.elapsed_ticks,
+                reached: self.copy_state(&hop.reached)?,
+                target: hop
+                    .target
+                    .as_ref()
+                    .map(|key| self.copy_source_key(key))
+                    .transpose()?,
+            });
+        }
+        Ok(chain)
+    }
+
+    fn copy_source_bytes(&self, bytes: &[u8]) -> Step<Vec<u8>> {
+        let mut copied = self.source_buffer(bytes.len())?;
+        copied.extend_from_slice(bytes);
+        Ok(copied)
+    }
+
+    fn copy_source_schedules(
+        &self,
+        identities: &[ScheduledIdentity],
+    ) -> Step<Vec<ScheduledIdentity>> {
+        let mut copied = self.source_buffer(identities.len())?;
+        for identity in identities {
+            copied.push(self.copy_schedule(identity)?);
+        }
+        Ok(copied)
+    }
+
+    fn copy_source_text(&self, text: &str) -> Step<String> {
+        String::from_utf8(self.copy_source_bytes(text.as_bytes())?)
+            .map_err(|_| fault("copied-native-text-is-utf8").into())
+    }
+
+    fn copy_source_instance(&self, instance: &ModelInstance) -> Step<ModelInstance> {
+        Ok(ModelInstance {
+            population: filament_checked::key::DeclarationKey {
+                package: self.copy_source_text(&instance.population.package)?,
+                node: self.copy_source_text(&instance.population.node)?,
+            },
+            key: self.copy_source_text(&instance.key)?,
+        })
+    }
+
+    fn copy_source_key(&self, key: &ProbKey) -> Step<ProbKey> {
+        use super::{Accumulator, Amount};
+        let amount = |amount: &Amount| -> Step<Amount> {
+            Ok(match amount {
+                Amount::Exact(value) => Amount::Exact(self.copy_rational(value)?),
+                Amount::AboveBound => Amount::AboveBound,
+                Amount::Censored => Amount::Censored,
+            })
+        };
+        let accumulator = key
+            .accumulator
+            .as_ref()
+            .map(|accumulator| -> Step<Accumulator> {
+                Ok(match accumulator {
+                    Accumulator::Steps {
+                        activated,
+                        amount: value,
+                    } => Accumulator::Steps {
+                        activated: *activated,
+                        amount: amount(value)?,
+                    },
+                    Accumulator::Reward {
+                        activated,
+                        amount: value,
+                    } => Accumulator::Reward {
+                        activated: *activated,
+                        amount: amount(value)?,
+                    },
+                    Accumulator::CountFraction {
+                        true_count,
+                        position_count,
+                    } => Accumulator::CountFraction {
+                        true_count: *true_count,
+                        position_count: *position_count,
+                    },
+                    Accumulator::WeightedFraction {
+                        true_sum,
+                        total_sum,
+                    } => Accumulator::WeightedFraction {
+                        true_sum: self.copy_rational(true_sum)?,
+                        total_sum: self.copy_rational(total_sum)?,
+                    },
+                })
+            })
+            .transpose()?;
+        Ok(ProbKey {
+            binding: key
+                .binding
+                .as_ref()
+                .map(|binding| self.copy_source_instance(binding))
+                .transpose()?,
+            activation_binding: key
+                .activation_binding
+                .as_ref()
+                .map(|binding| self.copy_source_instance(binding))
+                .transpose()?,
+            model: self.copy_source_bytes(&key.model)?,
+            monitor: key.monitor,
+            accumulator,
+            pending: key
+                .pending
+                .as_ref()
+                .map(|pending| -> Step<Pending> {
+                    Ok(Pending {
+                        identity: self.copy_schedule(&pending.identity)?,
+                        random: self.copy_values(&pending.random)?,
+                        identity_bytes: self.copy_source_bytes(&pending.identity_bytes)?,
+                    })
+                })
+                .transpose()?,
+            certificate_state: key
+                .certificate_state
+                .as_ref()
+                .map(|key| {
+                    self.copy_source_bytes(key.as_bytes())
+                        .map(ProbabilityProductKey::from_canonical_bytes)
+                })
+                .transpose()?,
+        })
+    }
+
+    fn copy_choice_source(&self, source: Option<&ProbKey>) -> Step<Option<Box<ProbKey>>> {
+        source
+            .map(|key| self.copy_boxed_source_key(key))
+            .transpose()
+    }
+
+    fn copy_boxed_source_key(&self, key: &ProbKey) -> Step<Box<ProbKey>> {
+        self.admit_source_buffer::<ProbKey>(1)?;
+        self.copy_source_key(key).map(Box::new)
+    }
+
+    fn scheduler_choice_source(&self, at: usize) -> Step<Option<Box<ProbKey>>> {
+        self.copy_choice_source(Some(&self.nodes[at].key))
     }
 
     #[implements("FR-204-AC-45")]
     fn copy_source_action(&self, action: &ProductAction) -> Step<ProductAction> {
-        if self.caller_admission.is_none() {
-            return Ok(action.clone());
-        }
         match action {
             ProductAction::Identity(identity) => {
                 Ok(ProductAction::Identity(self.copy_schedule(identity)?))
             }
             ProductAction::PostState(key) => {
-                if key.binding.is_some()
-                    || key.activation_binding.is_some()
-                    || key.monitor.is_some()
-                    || key.accumulator.is_some()
-                    || key.pending.is_some()
-                {
-                    return Err(self.source_premise_refusal());
-                }
                 self.admit_source_buffer::<ProbKey>(1)?;
-                self.admit_source_buffer::<u8>(key.model.len())?;
-                if let Some(certificate) = &key.certificate_state {
-                    self.admit_source_buffer::<u8>(certificate.as_bytes().len())?;
-                }
-                Ok(ProductAction::PostState(Box::new((**key).clone())))
+                Ok(ProductAction::PostState(Box::new(
+                    self.copy_source_key(key)?,
+                )))
             }
             ProductAction::TerminalStutter
             | ProductAction::UnitDelay
@@ -3669,9 +3807,28 @@ impl<'c> Builder<'_, '_, 'c> {
             | ProductAction::EnterIdleTail
             | ProductAction::IdleDelay
             | ProductAction::IdleObserve => Ok(action.clone()),
-            ProductAction::Reset
-            | ProductAction::WorkloadResolve { .. }
-            | ProductAction::FreeDelays(_) => Err(self.source_premise_refusal()),
+            ProductAction::Reset => Ok(ProductAction::Reset),
+            ProductAction::WorkloadResolve { identity, delay } => {
+                Ok(ProductAction::WorkloadResolve {
+                    identity: self.copy_schedule(identity)?,
+                    delay: *delay,
+                })
+            }
+            ProductAction::FreeDelays(rows) => {
+                let mut copied = self.source_buffer(rows.len())?;
+                for row in rows {
+                    let mut given = self.source_buffer(row.given.len())?;
+                    for (identity, delay) in &row.given {
+                        given.push((self.copy_schedule(identity)?, *delay));
+                    }
+                    let mut free = self.source_buffer(row.free.len())?;
+                    for (identity, delay) in &row.free {
+                        free.push((self.copy_schedule(identity)?, *delay));
+                    }
+                    copied.push(FreeDelayRow { given, free });
+                }
+                Ok(ProductAction::FreeDelays(copied))
+            }
         }
     }
 
@@ -3810,22 +3967,30 @@ impl<'c> Builder<'_, '_, 'c> {
         if self.caller_admission.is_none() {
             return Ok(state.clone());
         }
-        if !self.source_mode
-            || state.corner.is_some()
-            || !state.tied.is_empty()
-            || state.residual.is_some()
-            || state.window.is_some()
-        {
+        if state.residual.is_some() || state.window.is_some() {
             return Err(self.source_premise_refusal());
         }
         self.admit_source_buffer::<u64>(state.clocks.len())?;
+        let corner = state
+            .corner
+            .as_ref()
+            .map(|corner| -> Step<Vec<u64>> {
+                let mut copied = self.source_buffer(corner.len())?;
+                copied.extend_from_slice(corner);
+                Ok(copied)
+            })
+            .transpose()?;
+        let mut tied = self.source_buffer(state.tied.len())?;
+        for identity in &state.tied {
+            tied.push(self.copy_schedule(identity)?);
+        }
         Ok(DState {
             model: self.copy_model(&state.model)?,
             clocks: state.clocks.clone(),
-            corner: None,
+            corner,
             deadline: state.deadline,
             tail: state.tail,
-            tied: Vec::new(),
+            tied,
             residual: None,
             window: None,
         })
@@ -5634,10 +5799,25 @@ impl<'c> Builder<'_, '_, 'c> {
         key: ProbKey,
         hit: Hit,
     ) -> Halt {
-        let mut steps = match step.map(|step| self.path_steps(step, &key)).transpose() {
-            Ok(steps) => steps.unwrap_or_default(),
-            Err(stop) => return stop,
-        };
+        match self.undefined_path(parent, step, resolved, initial, key, hit) {
+            Ok(path) => Halt::Undefined(Box::new(path)),
+            Err(stop) => stop,
+        }
+    }
+
+    fn undefined_path(
+        &self,
+        parent: Option<usize>,
+        step: Option<&TraceStep>,
+        resolved: Option<ProbKey>,
+        initial: u32,
+        key: ProbKey,
+        hit: Hit,
+    ) -> Step<UndefinedPath> {
+        let mut steps = step
+            .map(|step| self.path_steps(step, &key))
+            .transpose()?
+            .unwrap_or_default();
         let mut chosen = resolved;
         let mut cursor = parent;
         let mut initial = initial;
@@ -5645,33 +5825,51 @@ impl<'c> Builder<'_, '_, 'c> {
         while let Some(at) = cursor {
             initial = self.nodes[at].initial;
             let Some((before, taken)) = &self.nodes[at].parent else {
-                initial_key = Some(self.nodes[at].key.clone());
+                initial_key = Some(self.copy_source_key(&self.nodes[at].key)?);
                 break;
             };
             match taken {
                 Some(taken) => {
                     let resolution = chosen.take();
-                    let target = resolution
-                        .clone()
-                        .unwrap_or_else(|| self.nodes[at].key.clone());
-                    match self.path_steps(taken, &target) {
-                        Ok(prefix) => steps.extend(prefix),
-                        Err(stop) => return stop,
+                    let target = resolution.as_ref().unwrap_or(&self.nodes[at].key);
+                    let mut prefix = self.path_steps(taken, target)?;
+                    if let Some(resolution) = resolution.as_ref() {
+                        if let Some(last) = prefix.first_mut() {
+                            last.resolved = Some(self.copy_boxed_source_key(resolution)?);
+                        }
                     }
+                    Self::reserve_source_capacity(
+                        self.caller_admission.as_ref(),
+                        &mut steps,
+                        prefix.len(),
+                    )?;
+                    steps.extend(prefix);
                 }
-                None => chosen = Some(self.nodes[at].key.clone()),
+                None => chosen = Some(self.copy_source_key(&self.nodes[at].key)?),
             }
             cursor = Some(*before);
         }
         steps.reverse();
-        let initial_key = initial_key.unwrap_or_else(|| key.clone());
-        let probability = steps
-            .iter()
-            .fold(one(), |total, step| total.mul(&step.probability));
-        Halt::Undefined(Box::new(UndefinedPath {
+        let initial_key = match initial_key {
+            Some(key) => key,
+            None => self.copy_source_key(&key)?,
+        };
+        let mut probability = one();
+        for step in &steps {
+            probability = self.source_arithmetic(filament_exact::RationalArithmetic::Multiply(
+                &probability,
+                &step.probability,
+            ))?;
+        }
+        self.admit_source_buffer::<ProbKey>(2)?;
+        Ok(UndefinedPath {
             initial,
             initial_key: Box::new(initial_key),
-            binding: key.binding.clone(),
+            binding: key
+                .binding
+                .as_ref()
+                .map(|binding| self.copy_source_instance(binding))
+                .transpose()?,
             position: u64::try_from(steps.len()).unwrap_or(u64::MAX),
             steps,
             probability,
@@ -5679,7 +5877,7 @@ impl<'c> Builder<'_, '_, 'c> {
             key: Box::new(key),
             read: hit.read,
             cause: hit.cause,
-        }))
+        })
     }
 
     #[implements("FR-196-AC-13", "FR-204-AC-45")]
@@ -5691,20 +5889,29 @@ impl<'c> Builder<'_, '_, 'c> {
         })?;
         if step.chain.is_empty() {
             return Ok(vec![PathStep {
+                choice_source: self.copy_choice_source(step.choice_source.as_deref())?,
                 choice: step
                     .choice
                     .as_ref()
                     .map(|choice| self.copy_source_action(choice))
                     .transpose()?,
-                action: step.action.clone(),
-                draw: step.draw.clone(),
-                probability: step.probability.clone(),
+                action: step
+                    .action
+                    .as_ref()
+                    .map(|action| self.copy_schedule(action))
+                    .transpose()?,
+                draw: step
+                    .draw
+                    .as_ref()
+                    .map(|draw| self.copy_values(draw))
+                    .transpose()?,
+                probability: self.copy_rational(&step.probability)?,
                 elapsed: Rational::new(
                     Integer::from(step.elapsed_ticks),
                     Integer::from(self.scale),
                 )
                 .expect("the digital time scale is positive"),
-                target: Box::new(final_target.clone()),
+                target: self.copy_boxed_source_key(final_target)?,
                 resolved: None,
             }]);
         }
@@ -5713,16 +5920,22 @@ impl<'c> Builder<'_, '_, 'c> {
             .rev()
             .map(|hop| {
                 Ok(PathStep {
-                    choice: None,
-                    action: Some(hop.action.clone()),
-                    draw: Some(hop.draw.clone()),
-                    probability: hop.probability.clone(),
+                    choice_source: self.copy_choice_source(hop.choice_source.as_deref())?,
+                    choice: hop
+                        .choice
+                        .as_ref()
+                        .map(|choice| self.copy_source_action(choice))
+                        .transpose()?,
+                    action: Some(self.copy_schedule(&hop.action)?),
+                    draw: Some(self.copy_values(&hop.draw)?),
+                    probability: self.copy_rational(&hop.probability)?,
                     elapsed: Rational::new(
                         Integer::from(hop.elapsed_ticks),
                         Integer::from(self.scale),
                     )
                     .expect("the digital time scale is positive"),
-                    target: Box::new(hop.target.clone().unwrap_or_else(|| final_target.clone())),
+                    target: self
+                        .copy_boxed_source_key(hop.target.as_ref().unwrap_or(final_target))?,
                     resolved: None,
                 })
             })
@@ -5752,12 +5965,12 @@ impl<'c> Builder<'_, '_, 'c> {
     ) -> Step<Target> {
         let binding = self.binding_of(at)?;
         if let Some(taken) = taken.filter(|taken| !taken.chain.is_empty()) {
-            let mut taken = taken.clone();
+            let mut taken = self.copy_source_trace(taken)?;
             let mut source = self.nodes[at].key.monitor;
             // A window measure's control lives in the state, and each step of
             // the chain is weighed by its own reward (FR-204).
             let weights = self.step_weights.take();
-            let mut previous = self.nodes[at].state.clone();
+            let mut previous = self.copy_state(&self.nodes[at].state)?;
             let mut letters = Vec::with_capacity(taken.chain.len());
             let elapsed_measure = matches!(self.form, Form::Elapsed { .. });
             let mut elapsed_clock = taken.chain.first().and_then(|hop| hop.reached.deadline);
@@ -5777,7 +5990,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     Err(hit) => {
                         let key =
                             self.key_of(&taken.chain[hop_index].reached, binding, source, None)?;
-                        taken.chain[hop_index].target = Some(key.clone());
+                        taken.chain[hop_index].target = Some(self.copy_source_key(&key)?);
                         taken.probability = taken
                             .chain
                             .iter()
@@ -5794,7 +6007,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         ));
                     }
                 };
-                let mut state = taken.chain[hop_index].reached.clone();
+                let mut state = self.copy_state(&taken.chain[hop_index].reached)?;
                 if elapsed_measure {
                     state.deadline = elapsed_clock;
                 }
@@ -5812,7 +6025,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         Some(std::slice::from_ref(weight)),
                         binding,
                     )?;
-                    previous = state.clone();
+                    previous = self.copy_state(&state)?;
                     monitor
                 } else {
                     self.control_after(source, &mut state, letter)?
@@ -5828,11 +6041,13 @@ impl<'c> Builder<'_, '_, 'c> {
                     break;
                 }
             }
-            reached = taken
-                .chain
-                .last()
-                .map(|hop| hop.reached.clone())
-                .ok_or_else(|| fault("chain-has-a-state"))?;
+            reached = self.copy_state(
+                &taken
+                    .chain
+                    .last()
+                    .ok_or_else(|| fault("chain-has-a-state"))?
+                    .reached,
+            )?;
             let truths = letters
                 .last()
                 .cloned()
@@ -6029,8 +6244,13 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|trace| self.copy_source_trace(trace))
                 .transpose()?
                 .or(edge.step);
-            if let Some(trace) = step.as_mut().filter(|trace| trace.action.is_none()) {
-                trace.choice = Some(self.copy_source_action(&edge.choice)?);
+            if let Some(trace) = step.as_mut() {
+                if !matches!(trace.choice.as_ref(), Some(ProductAction::FreeDelays(_))) {
+                    trace.choice = Some(self.copy_source_action(&edge.choice)?);
+                    if let Some(first) = trace.chain.first_mut() {
+                        first.choice = Some(self.copy_source_action(&edge.choice)?);
+                    }
+                }
             }
             if matches!(self.form, Form::MeanTime { .. })
                 && edge.target.truths.first() == Some(&true)
@@ -6185,6 +6405,11 @@ impl<'c> Builder<'_, '_, 'c> {
             window: state.window.clone(),
         };
         let taken = TraceStep {
+            choice_source: if matches!(choice, ProductAction::Identity(_)) {
+                None
+            } else {
+                self.scheduler_choice_source(at)?
+            },
             choice: Some(self.copy_source_action(&choice)?),
             action: None,
             draw: None,
@@ -6552,6 +6777,7 @@ impl<'c> Builder<'_, '_, 'c> {
             ..self.copy_state(state)?
         };
         let taken = TraceStep {
+            choice_source: self.scheduler_choice_source(at)?,
             choice: Some(ProductAction::EnterIdleTail),
             action: None,
             draw: None,
@@ -6781,6 +7007,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 ..state.clone()
             };
             let taken = TraceStep {
+                choice_source: self.scheduler_choice_source(at)?,
                 choice: Some(ProductAction::IdleObserve),
                 action: None,
                 draw: None,
@@ -6991,6 +7218,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 .cloned()
                 .ok_or_else(|| fault("race-delay-is-reachable"))?;
             let delayed = TraceStep {
+                choice_source: None,
                 choice: Some(ProductAction::Identity(
                     self.copy_schedule(&representative)?,
                 )),
@@ -7071,6 +7299,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     },
                     &probability,
                     (probability.clone(), least == 0, least, &representative),
+                    None,
                     Edges { planned, scope: 0 },
                 )?;
                 continue;
@@ -7114,7 +7343,17 @@ impl<'c> Builder<'_, '_, 'c> {
         share: Rational,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
-        self.picked_edges_scaled(at, state, action, share, &[], planned)
+        let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
+        self.picked_edges_scaled(
+            at,
+            state,
+            action,
+            share,
+            &[],
+            &choice,
+            self.workload.is_none(),
+            planned,
+        )
     }
 
     /// The edges of a tie decision state's pick of `action` at `state`:
@@ -7128,29 +7367,8 @@ impl<'c> Builder<'_, '_, 'c> {
         rest: &[ScheduledIdentity],
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
-        self.picked_edges_scaled(at, state, action, one(), rest, planned)
-    }
-
-    /// The identities of `rest` enabled at `state`, in order.
-    fn still_enabled(
-        &mut self,
-        state: &DState,
-        rest: &[ScheduledIdentity],
-    ) -> Step<Vec<ScheduledIdentity>> {
-        if rest.is_empty() {
-            return Ok(Vec::new());
-        }
-        let local = self.local(&state.model)?;
-        let enabled = self.enabled(&local, &state.model, &state.clocks)?;
-        Ok(rest
-            .iter()
-            .filter(|identity| {
-                enabled
-                    .iter()
-                    .any(|candidate| candidate.identity == **identity)
-            })
-            .cloned()
-            .collect())
+        let choice = ProductAction::Identity(self.copy_schedule(&action.identity)?);
+        self.picked_edges_scaled(at, state, action, one(), rest, &choice, true, planned)
     }
 
     #[implements("FR-922-AC-5")]
@@ -7204,6 +7422,8 @@ impl<'c> Builder<'_, '_, 'c> {
         action: &Enabled<'_>,
         share: Rational,
         rest: &[ScheduledIdentity],
+        choice: &ProductAction,
+        scheduler_owned: bool,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
         let compare_rewards = if self.caller_admission.is_some() {
@@ -7214,7 +7434,12 @@ impl<'c> Builder<'_, '_, 'c> {
         let first = planned.len();
         for draw in &action.draws {
             let taken = TraceStep {
-                choice: None,
+                choice_source: if scheduler_owned {
+                    self.scheduler_choice_source(at)?
+                } else {
+                    None
+                },
+                choice: Some(self.copy_source_action(choice)?),
                 action: Some(self.copy_schedule(&action.identity)?),
                 draw: Some(self.copy_values(&draw.random)?),
                 probability: self.source_arithmetic(
@@ -7239,7 +7464,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     residual: state.residual.clone(),
                     window: state.window.clone(),
                 };
-                reached.tied = self.still_enabled(&reached, rest)?;
+                reached.tied = self.copy_source_schedules(rest)?;
                 if let Some(weight) = self.window_weight(&draw.rewards)? {
                     self.step_weights = Some(vec![weight]);
                 }
@@ -7264,7 +7489,8 @@ impl<'c> Builder<'_, '_, 'c> {
                     )?;
                     merged.draw = None;
                     merged.step = Some(TraceStep {
-                        choice: None,
+                        choice_source: self.copy_choice_source(taken.choice_source.as_deref())?,
+                        choice: Some(self.copy_source_action(choice)?),
                         action: taken.action,
                         draw: None,
                         probability: self.copy_rational(&merged.probability)?,
@@ -7608,6 +7834,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 &trajectory,
                 (*delay, identities, probability.clone()),
                 &representative,
+                None,
                 Edges {
                     planned: &mut planned,
                     scope: 0,
@@ -7729,7 +7956,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 })
                 .ok_or_else(|| fault("workload-share"))?;
             let first = planned.len();
-            self.identity_edges(at, state, action, share, &mut planned)?;
+            let choice = resolve_choice(representative.as_ref(), action, 0);
+            self.picked_edges_scaled(at, state, action, share, &[], &choice, true, &mut planned)?;
             for edge in &mut planned[first..] {
                 edge.choice = resolve_choice(representative.as_ref(), action, 0);
             }
@@ -7821,6 +8049,53 @@ impl<'c> Builder<'_, '_, 'c> {
                     .filter(|(_, delay)| *delay == least)
                     .map(|(identity, _)| identity.clone())
                     .collect();
+                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
+                    given: drawn
+                        .iter()
+                        .map(|(identity, ticks)| {
+                            self.copy_schedule(identity)
+                                .map(|identity| (identity, *ticks))
+                        })
+                        .collect::<Step<Vec<_>>>()?,
+                    free: chosen
+                        .iter()
+                        .map(|(identity, ticks)| {
+                            self.copy_schedule(identity)
+                                .map(|identity| (identity, fsl_replay::FreeDelay::Tick(*ticks)))
+                        })
+                        .collect::<Step<Vec<_>>>()?,
+                }]);
+                let mut receipt_rows = self.source_buffer(0)?;
+                for row_draw in Odometer::new(given.iter().map(|(_, _, support)| support.len())) {
+                    let mut row_given = self.source_buffer(given.len())?;
+                    for ((_, identity, support), index) in given.iter().zip(&row_draw) {
+                        let (ticks, _) = support
+                            .get(*index)
+                            .ok_or_else(|| fault("receipt-row-is-in-original-support"))?;
+                        row_given.push((self.copy_schedule(identity)?, *ticks));
+                    }
+                    let mut row_free = self.source_buffer(free.len())?;
+                    for ((_, identity, delays), selected) in free.iter().zip(&assignment) {
+                        let index = if row_draw == draw { *selected } else { 0 };
+                        let ticks = delays.get(index).ok_or_else(|| {
+                            fault("receipt-free-assignment-is-in-original-window")
+                        })?;
+                        row_free.push((
+                            self.copy_schedule(identity)?,
+                            fsl_replay::FreeDelay::Tick(*ticks),
+                        ));
+                    }
+                    Self::reserve_source_capacity(
+                        self.caller_admission.as_ref(),
+                        &mut receipt_rows,
+                        1,
+                    )?;
+                    receipt_rows.push(FreeDelayRow {
+                        given: row_given,
+                        free: row_free,
+                    });
+                }
+                let receipt = ProductAction::FreeDelays(receipt_rows);
                 let first = planned.len();
                 self.race_edges(
                     at,
@@ -7828,18 +8103,12 @@ impl<'c> Builder<'_, '_, 'c> {
                     trajectory,
                     (least, tied, probability.clone()),
                     &representative,
+                    Some(&receipt),
                     Edges {
                         planned: &mut planned,
                         scope: first,
                     },
                 )?;
-                let choice = ProductAction::FreeDelays(vec![FreeDelayRow {
-                    given: drawn.clone(),
-                    free: chosen
-                        .into_iter()
-                        .map(|(id, ticks)| (id, fsl_replay::FreeDelay::Tick(ticks)))
-                        .collect(),
-                }]);
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
                 }
@@ -7921,6 +8190,7 @@ impl<'c> Builder<'_, '_, 'c> {
         trajectory: &Trajectory,
         outcome: (u64, Vec<ScheduledIdentity>, Rational),
         representative: &ScheduledIdentity,
+        outer_choice: Option<&ProductAction>,
         out: Edges<'_>,
     ) -> Step<()> {
         let (delay, identities, probability) = outcome;
@@ -7956,6 +8226,7 @@ impl<'c> Builder<'_, '_, 'c> {
                     },
                     &race_probability,
                     (order, delay == 0, delay, representative),
+                    outer_choice,
                     Edges {
                         planned: &mut *planned,
                         scope,
@@ -7977,6 +8248,7 @@ impl<'c> Builder<'_, '_, 'c> {
         order: TieOrder<'_>,
         race_probability: &Rational,
         outcome: (Rational, bool, u64, &ScheduledIdentity),
+        outer_choice: Option<&ProductAction>,
         out: Edges<'_>,
     ) -> Step<()> {
         let TieOrder {
@@ -8070,7 +8342,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         corner: self.mean_time_post_corner(&current, post)?,
                         deadline: current.deadline,
                         tail: Tail::Running,
-                        tied: Vec::new(),
+                        tied: self.copy_source_schedules(&ordered[order_index + 1..])?,
                         residual: current.residual.clone(),
                         window: current.window.clone(),
                     };
@@ -8081,13 +8353,32 @@ impl<'c> Builder<'_, '_, 'c> {
                     };
                     // Each draw extends its own copy of the chain's hops: a
                     // sibling draw's post-state is no position of this run.
-                    let mut drawn = hops.clone();
+                    let mut drawn = self.copy_source_hops(&hops)?;
                     drawn.push(TraceHop {
-                        action: identity.clone(),
-                        draw: draw.random.clone(),
+                        choice_source: if hops.is_empty() && outer_choice.is_some() {
+                            self.scheduler_choice_source(at)?
+                        } else {
+                            None
+                        },
+                        choice: Some(if hops.is_empty() {
+                            match outer_choice {
+                                Some(choice) => self.copy_source_action(choice)?,
+                                None => {
+                                    ProductAction::Identity(self.copy_schedule(representative)?)
+                                }
+                            }
+                        } else {
+                            let representative = available
+                                .iter()
+                                .find(|choice| ordered[order_index..].contains(&choice.identity))
+                                .ok_or_else(|| fault("due-dispatch-has-a-representative"))?;
+                            ProductAction::Identity(self.copy_schedule(&representative.identity)?)
+                        }),
+                        action: self.copy_schedule(identity)?,
+                        draw: self.copy_values(&draw.random)?,
                         probability: hop_probability,
                         elapsed_ticks: if hops.is_empty() { elapsed_ticks } else { 0 },
-                        reached: reached_state.clone(),
+                        reached: self.copy_state(&reached_state)?,
                         target: None,
                     });
                     let mut reached = states.clone();
@@ -8129,7 +8420,15 @@ impl<'c> Builder<'_, '_, 'c> {
                 .map(|state| state.model.clone())
                 .collect();
             let taken = TraceStep {
-                choice: None,
+                choice_source: if outer_choice.is_some() {
+                    self.scheduler_choice_source(at)?
+                } else {
+                    None
+                },
+                choice: Some(match outer_choice {
+                    Some(choice) => self.copy_source_action(choice)?,
+                    None => ProductAction::Identity(self.copy_schedule(representative)?),
+                }),
                 action: Some(first.clone()),
                 draw: draw.clone(),
                 probability: chain_probability.clone(),
@@ -8165,7 +8464,8 @@ impl<'c> Builder<'_, '_, 'c> {
                 merged.probability = merged.probability.add(&chain_probability);
                 merged.draw = None;
                 merged.step = Some(TraceStep {
-                    choice: None,
+                    choice_source: self.copy_choice_source(taken.choice_source.as_deref())?,
+                    choice: taken.choice,
                     action: taken.action,
                     draw: taken.draw,
                     probability: taken.probability,
@@ -8680,3 +8980,247 @@ mod window_shape_tests;
 
 #[cfg(test)]
 mod source_prefix_tests;
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn world() -> crate::timed_world::World {
+        crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &format!(
+                "{}\n\
+                 pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+                 post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+                 pre B using v on M::Call::b {{ self.phase = 0 }}\n\
+                 delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+                 delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+                 workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+                 probabilistic Q using inf on M over (c: M::Call) under W on origin {{ \
+                 long_run_fraction holds(1 div (1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
+                crate::timed_world::DENSE,
+            ),
+        )
+    }
+
+    #[trace("FR-196-AC-14", "FR-196-AC-31", "FR-203-AC-33")]
+    #[test]
+    fn undefined_digital_mixed_receipt_names_every_positive_original_row_before_reading_the_post() {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
+            "profile timed = \"filament.temporal.timed/v1\";\n",
+            &format!("{}\n\
+                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+                pre B using v on M::Call::b {{ self.phase = 0 and self.x >= 1 ms and self.x <= 2 ms }}\n\
+                delay M::Call::a ~ discrete {{ 1 ms: 1, 3 ms: 1 }};\n\
+                workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+                probabilistic Q using timed on M over (c: M::Call) under W on origin {{ \
+                expected elapsed until holds(1 div (1 - c.phase) < 0) <= 4 ms }}", crate::timed_world::DENSE),
+        );
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = Cancel::new();
+        let limits = ExactProbLimits::default();
+        let mut builder = configured(&system, timed, claim, &limits, &cancel, Some(false)).unwrap();
+        let Err(Halt::Undefined(path)) = builder.explore() else {
+            panic!("A at the first original tie makes the target undefined");
+        };
+        let ProductAction::FreeDelays(rows) = path.steps[0]
+            .choice
+            .as_ref()
+            .expect("actual full mixed choice")
+        else {
+            panic!("mixed action, not Identity(selected)");
+        };
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows.iter().map(|row| row.given[0].1).collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert!(rows
+            .iter()
+            .all(|row| row.given.len() == 1 && row.free.len() == 1));
+        assert!(rows
+            .iter()
+            .all(|row| row.free[0].1 == fsl_replay::FreeDelay::Tick(1)));
+        assert_eq!(
+            path.steps[0].choice_source.as_deref(),
+            Some(path.initial_key.as_ref())
+        );
+        assert_eq!(
+            path.position, 1,
+            "off-row policy completion must not read a later hypothetical post"
+        );
+        assert_eq!(path.probability, Rational::new(Integer::one(), Integer::from(4_u64)).unwrap(), "G=1 has mass one half, then A wins the two-operation tie with one half; no other G gives this first-A prefix");
+        let product = path
+            .steps
+            .iter()
+            .fold(one(), |mass, step| mass.mul(&step.probability));
+        assert_eq!(product, path.probability);
+    }
+
+    #[trace("FR-196-AC-8", "FR-196-AC-13", "FR-203-AC-33")]
+    #[test]
+    fn first_undefined_tied_post_keeps_due_key_and_automatic_choice_receipt() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = Cancel::new();
+        let limits = ExactProbLimits::default();
+        let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
+        let Err(Halt::Undefined(path)) = builder.explore() else {
+            panic!("the actual first A post must make P undefined");
+        };
+        assert_eq!(path.position, 1);
+        assert_eq!(path.steps.len(), 1);
+        assert_eq!(path.steps[0].draw.as_ref().unwrap().len(), 0);
+        assert!(
+            path.steps[0].choice_source.is_none(),
+            "the workload draw is automatic"
+        );
+        assert!(
+            matches!(&path.steps[0].choice, Some(ProductAction::Identity(identity)) if identity.operation.ends_with("/a\",\"package\":\"test/timed\"}"))
+        );
+        let key: JsonValue =
+            serde_json::from_slice(path.key.certificate_state.as_ref().unwrap().as_bytes())
+                .unwrap();
+        assert_eq!(key[7][0], "tied");
+        assert_eq!(
+            key[7][1].as_array().unwrap().len(),
+            1,
+            "disabled B is retained at the failing read before neutral discharge"
+        );
+        assert_eq!(
+            path.steps[0].target.certificate_state,
+            path.key.certificate_state
+        );
+        assert_eq!(
+            path.probability,
+            Rational::new(Integer::one(), Integer::from(2_u64)).unwrap()
+        );
+        assert!(matches!(
+            path.read,
+            UndefinedRead::Predicate(super::super::PredicateRole::Target)
+        ));
+    }
+
+    #[trace("FR-196-AC-13", "FR-196-AC-14", "FR-196-AC-28", "FR-204-AC-45")]
+    #[test]
+    fn original_trace_copy_keeps_context_full_policy_decision_source_and_nonempty_chain() {
+        let world = world();
+        let system = world.system();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let cancel = Cancel::new();
+        let limits = ExactProbLimits::default();
+        let mut builder = configured(&system, timed, claim, &limits, &cancel, None).unwrap();
+        let Err(Halt::Undefined(path)) = builder.explore() else {
+            panic!("actual undefined source prefix");
+        };
+        let state = &builder.nodes[0].state;
+        let identities = system
+            .actions_with_cancel(&state.model, &cancel)
+            .unwrap()
+            .unwrap();
+        let a = identities
+            .iter()
+            .find(|action| action.identity.operation.contains("/a\""))
+            .unwrap()
+            .identity
+            .clone();
+        let b = identities
+            .iter()
+            .find(|action| action.identity.operation.contains("/b\""))
+            .unwrap()
+            .identity
+            .clone();
+        let policy = ProductAction::FreeDelays(vec![
+            FreeDelayRow {
+                given: vec![(a.clone(), 1)],
+                free: vec![(b.clone(), fsl_replay::FreeDelay::Tick(2))],
+            },
+            FreeDelayRow {
+                given: vec![(a.clone(), 3)],
+                free: vec![(b.clone(), fsl_replay::FreeDelay::Tick(1))],
+            },
+        ]);
+        let mut reached = builder
+            .copy_state(state)
+            .unwrap_or_else(|_| panic!("legacy state copy"));
+        reached.tied = vec![b];
+        let trace = TraceStep {
+            choice_source: Some(Box::new((*path.initial_key).clone())),
+            choice: Some(policy.clone()),
+            action: Some(a.clone()),
+            draw: Some(Vec::new()),
+            probability: path.probability.clone(),
+            elapsed_ticks: 1,
+            chain: vec![TraceHop {
+                choice_source: Some(Box::new((*path.initial_key).clone())),
+                choice: Some(policy.clone()),
+                action: a,
+                draw: Vec::new(),
+                probability: path.probability.clone(),
+                elapsed_ticks: 1,
+                reached,
+                target: Some((*path.key).clone()),
+            }],
+        };
+        let work = filament_exact::WorkScope::new(system.meter_limits());
+        let mut meter = work.meter();
+        let mut storage = 31;
+        builder.caller_admission = Some(Rc::new(RefCell::new(ProbabilityKeyAdmission::new(
+            &mut meter,
+            &mut storage,
+            1 << 24,
+            &cancel,
+        ))));
+        let copied = builder
+            .copy_source_trace(&trace)
+            .unwrap_or_else(|_| panic!("contextual original trace copy"));
+        assert_eq!(copied.choice, Some(policy.clone()));
+        assert_eq!(
+            copied.choice_source.as_deref(),
+            trace.choice_source.as_deref()
+        );
+        assert_eq!(copied.chain.len(), 1);
+        assert_eq!(copied.chain[0].choice, Some(policy));
+        assert_eq!(copied.chain[0].reached.tied, trace.chain[0].reached.tied);
+        assert_eq!(copied.chain[0].target, trace.chain[0].target);
+        assert!(copied.choice_source.as_ref().unwrap().binding.is_some());
+        let steps = builder
+            .path_steps(&copied, &path.key)
+            .unwrap_or_else(|_| panic!("the same admitted path projection"));
+        assert_eq!(steps[0].choice, copied.chain[0].choice);
+        assert_eq!(
+            steps[0].choice_source.as_deref(),
+            trace.choice_source.as_deref()
+        );
+        assert_eq!(steps[0].draw, Some(Vec::new()));
+        drop(builder);
+        assert!(
+            storage > 31,
+            "new receipt copies retain the original consumed storage prefix"
+        );
+    }
+}

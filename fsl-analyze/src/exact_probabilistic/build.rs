@@ -1202,6 +1202,11 @@ impl Builder<'_, '_, '_, '_> {
     ) -> Halt {
         let mut steps: Vec<PathStep> = step
             .map(|step| PathStep {
+                choice_source: if self.workload.is_none() {
+                    parent.map(|before| Box::new(self.nodes[before].key.clone()))
+                } else {
+                    None
+                },
                 choice: None,
                 action: step.action.clone(),
                 draw: step.draw.clone(),
@@ -1226,6 +1231,11 @@ impl Builder<'_, '_, '_, '_> {
                 Some(taken) => {
                     let resolution = chosen.take();
                     steps.push(PathStep {
+                        choice_source: if self.workload.is_none() {
+                            Some(Box::new(self.nodes[*before].key.clone()))
+                        } else {
+                            None
+                        },
                         choice: None,
                         action: taken.action.clone(),
                         draw: taken.draw.clone(),
@@ -1527,7 +1537,16 @@ impl Builder<'_, '_, '_, '_> {
             let Some(target) = swept[cursor].key.clone() else {
                 return fault("a-swept-path-has-keys").into();
             };
+            let choice_source = if self.workload.is_none() {
+                let Some(source) = swept[parent].key.clone() else {
+                    return fault("a-swept-choice-has-its-original-source-key").into();
+                };
+                Some(Box::new(source))
+            } else {
+                None
+            };
             trail.push(PathStep {
+                choice_source,
                 choice: None,
                 action: taken.action,
                 draw: taken.draw,

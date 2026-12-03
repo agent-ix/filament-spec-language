@@ -1354,6 +1354,7 @@ impl<'r, 'a, 'c> Builder<'r, 'a, 'c> {
         let region = self.region_of(state)?.reset(self.caps.len(), 0);
         let target = self.state_in(&region, state)?;
         let taken = TraceStep {
+            choice_source: None,
             choice: Some(ProductAction::TerminalStutter),
             action: None,
             draw: None,

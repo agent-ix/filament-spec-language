@@ -1326,7 +1326,7 @@ impl LawCell {
     }
 
     #[implements("FR-204-AC-45")]
-    fn fork_ages(ages: &[Age], budget: &mut Budget<'_>) -> Result<Vec<Age>, Error> {
+    pub(super) fn fork_ages(ages: &[Age], budget: &mut Budget<'_>) -> Result<Vec<Age>, Error> {
         let mut copied = budget.vector(ages.len())?;
         for age in ages {
             copied.push(age.fork(budget)?);
