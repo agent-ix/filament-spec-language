@@ -1902,22 +1902,27 @@ fn obligation_outputs(
 ) -> Vec<fsl_replay::ConformanceObligationOutput> {
     obligations
         .into_iter()
-        .map(|obligation| fsl_replay::ConformanceObligationOutput {
-            obligation: serde_json::to_value(obligation.obligation)
-                .expect("recording obligation IDs serialize"),
-            verdict: match obligation.verdict {
-                super::recording::RecordingVerdict::Satisfied => "satisfied",
-                super::recording::RecordingVerdict::Violated => "violated",
-                super::recording::RecordingVerdict::Pending => "pending",
+        .map(|mut obligation| {
+            if obligation.obligation.kind == "causal-edge" {
+                obligation.obligation.kind = "causal-order".to_owned();
             }
-            .to_owned(),
-            cause: obligation
-                .cause
-                .map(|cause| serde_json::to_value(cause).expect("recording causes serialize"))
-                .and_then(|cause| cause.as_str().map(str::to_owned)),
-            basis: "recording".to_owned(),
-            witness: (!obligation.witness.is_empty())
-                .then(|| serde_json::json!(obligation.witness)),
+            fsl_replay::ConformanceObligationOutput {
+                obligation: serde_json::to_value(obligation.obligation)
+                    .expect("recording obligation IDs serialize"),
+                verdict: match obligation.verdict {
+                    super::recording::RecordingVerdict::Satisfied => "satisfied",
+                    super::recording::RecordingVerdict::Violated => "violated",
+                    super::recording::RecordingVerdict::Pending => "pending",
+                }
+                .to_owned(),
+                cause: obligation
+                    .cause
+                    .map(|cause| serde_json::to_value(cause).expect("recording causes serialize"))
+                    .and_then(|cause| cause.as_str().map(str::to_owned)),
+                basis: "observed".to_owned(),
+                witness: (!obligation.witness.is_empty())
+                    .then(|| serde_json::json!(obligation.witness)),
+            }
         })
         .collect()
 }

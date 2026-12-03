@@ -70,7 +70,9 @@ impl<'de> Deserialize<'de> for AccountingSeed {
             || !value.bytes().all(|digit| digit.is_ascii_digit())
             || (value.len() > 1 && value.starts_with('0'))
         {
-            return Err(serde::de::Error::custom("a seed is a canonical nonnegative decimal string"));
+            return Err(serde::de::Error::custom(
+                "a seed is a canonical nonnegative decimal string",
+            ));
         }
         Ok(Self(value))
     }
@@ -106,13 +108,29 @@ pub struct BackendTool {
     name: String,
     #[serde(deserialize_with = "nonempty")]
     version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_nonempty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nonempty"
+    )]
     target: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_nonempty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_nonempty"
+    )]
     solver: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     bounds: Option<BTreeMap<String, AccountingCount>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     options: Option<BTreeMap<String, String>>,
 }
 
@@ -126,18 +144,32 @@ impl BackendTool {
     ///
     /// # Errors
     /// Returns `EmptyToolMember` when either member is empty.
-    pub fn new(name: impl Into<String>, version: impl Into<String>) -> Result<Self, EmptyToolMember> {
+    pub fn new(
+        name: impl Into<String>,
+        version: impl Into<String>,
+    ) -> Result<Self, EmptyToolMember> {
         let (name, version) = (name.into(), version.into());
         if name.is_empty() || version.is_empty() {
             return Err(EmptyToolMember);
         }
-        Ok(Self { name, version, target: None, solver: None, bounds: None, options: None })
+        Ok(Self {
+            name,
+            version,
+            target: None,
+            solver: None,
+            bounds: None,
+            options: None,
+        })
     }
 
     /// The actual tool name.
-    pub fn name(&self) -> &str { &self.name }
+    pub fn name(&self) -> &str {
+        &self.name
+    }
     /// The actual tool version.
-    pub fn version(&self) -> &str { &self.version }
+    pub fn version(&self) -> &str {
+        &self.version
+    }
 }
 
 /// One fingerprint run's actual parameters and input occurrence count.
@@ -157,29 +189,77 @@ pub struct FingerprintAccounting {
 pub struct AccountingRecord<W, D> {
     request_index: AccountingCount,
     settled_by: AccountingSettlement,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     method: Option<AccountingMethod>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     max_depth: Option<AccountingCount>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     seed: Option<AccountingSeed>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     fingerprint: Option<FingerprintAccounting>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     spill_memory_ceiling_bytes: Option<AccountingCount>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     witness_samples: Option<AccountingCount>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     limits: Option<BTreeMap<String, AccountingCount>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     reached: Option<Vec<String>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     constraint: Option<CheckedNodeId>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     warnings: Option<Vec<W>>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     load_buffering_diagnostics: Option<D>,
-    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
     tool: Option<BackendTool>,
 }
 
@@ -211,19 +291,38 @@ impl<W, D> AccountingRecord<W, D> {
     ///
     /// # Errors
     /// Returns `UnsafeCount` for an index outside the exact JSON domain.
-    pub fn new(index: RequestIndex, settled_by: AccountingSettlement) -> Result<Self, AccountingError> {
+    pub fn new(
+        index: RequestIndex,
+        settled_by: AccountingSettlement,
+    ) -> Result<Self, AccountingError> {
         Ok(Self {
-            request_index: AccountingCount::new(u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?)?,
-            settled_by, method: None, max_depth: None, seed: None, fingerprint: None,
-            spill_memory_ceiling_bytes: None, witness_samples: None, limits: None, reached: None,
-            constraint: None, warnings: None, load_buffering_diagnostics: None, tool: None,
+            request_index: AccountingCount::new(
+                u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?,
+            )?,
+            settled_by,
+            method: None,
+            max_depth: None,
+            seed: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            witness_samples: None,
+            limits: None,
+            reached: None,
+            constraint: None,
+            warnings: None,
+            load_buffering_diagnostics: None,
+            tool: None,
         })
     }
 
     /// The local or enclosing request index, according to the current boundary.
-    pub const fn request_index(&self) -> u64 { self.request_index.get() }
+    pub const fn request_index(&self) -> u64 {
+        self.request_index.get()
+    }
     /// The actual settlement source.
-    pub const fn settled_by(&self) -> AccountingSettlement { self.settled_by }
+    pub const fn settled_by(&self) -> AccountingSettlement {
+        self.settled_by
+    }
 
     fn result_only(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition {
@@ -236,7 +335,11 @@ impl<W, D> AccountingRecord<W, D> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
-    pub fn set_method(&mut self, method: AccountingMethod, max_depth: Option<u64>) -> Result<(), AccountingError> {
+    pub fn set_method(
+        &mut self,
+        method: AccountingMethod,
+        max_depth: Option<u64>,
+    ) -> Result<(), AccountingError> {
         self.result_only()?;
         let depth = max_depth.map(AccountingCount::new).transpose()?;
         self.method = Some(method);
@@ -248,7 +351,11 @@ impl<W, D> AccountingRecord<W, D> {
     ///
     /// # Errors
     /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
-    pub fn set_sampling(&mut self, seed: u64, witness_samples: Option<u64>) -> Result<(), AccountingError> {
+    pub fn set_sampling(
+        &mut self,
+        seed: u64,
+        witness_samples: Option<u64>,
+    ) -> Result<(), AccountingError> {
         self.result_only()?;
         let samples = witness_samples.map(AccountingCount::new).transpose()?;
         self.seed = Some(AccountingSeed::native(seed));
@@ -260,12 +367,20 @@ impl<W, D> AccountingRecord<W, D> {
     ///
     /// # Errors
     /// Returns an applicability, name or exact-count violation without modifying it.
-    pub fn set_limit(&mut self, name: impl Into<String>, value: u64) -> Result<(), AccountingError> {
+    pub fn set_limit(
+        &mut self,
+        name: impl Into<String>,
+        value: u64,
+    ) -> Result<(), AccountingError> {
         self.result_only()?;
         let name = name.into();
-        if !limit_name(&name) { return Err(AccountingError::Collection); }
+        if !limit_name(&name) {
+            return Err(AccountingError::Collection);
+        }
         let value = AccountingCount::new(value)?;
-        self.limits.get_or_insert_with(BTreeMap::new).insert(name, value);
+        self.limits
+            .get_or_insert_with(BTreeMap::new)
+            .insert(name, value);
         Ok(())
     }
 
@@ -276,9 +391,13 @@ impl<W, D> AccountingRecord<W, D> {
     pub fn mark_reached(&mut self, name: impl Into<String>) -> Result<(), AccountingError> {
         self.result_only()?;
         let name = name.into();
-        if !limit_name(&name) { return Err(AccountingError::Collection); }
+        if !limit_name(&name) {
+            return Err(AccountingError::Collection);
+        }
         let reached = self.reached.get_or_insert_with(Vec::new);
-        if !reached.contains(&name) { reached.push(name); }
+        if !reached.contains(&name) {
+            reached.push(name);
+        }
         Ok(())
     }
 
@@ -326,8 +445,14 @@ impl<W, D> AccountingRecord<W, D> {
     ///
     /// # Errors
     /// Returns `Identity` for a different index or settlement.
-    pub fn validate_identity(&self, index: RequestIndex, settlement: AccountingSettlement) -> Result<(), AccountingError> {
-        if u64::try_from(index.get()).ok() != Some(self.request_index()) || self.settled_by != settlement {
+    pub fn validate_identity(
+        &self,
+        index: RequestIndex,
+        settlement: AccountingSettlement,
+    ) -> Result<(), AccountingError> {
+        if u64::try_from(index.get()).ok() != Some(self.request_index())
+            || self.settled_by != settlement
+        {
             return Err(AccountingError::Identity);
         }
         self.validate()
@@ -338,7 +463,9 @@ impl<W, D> AccountingRecord<W, D> {
     /// # Errors
     /// Returns `UnsafeCount` if the enclosing index cannot be written exactly.
     pub fn rebind(&mut self, index: RequestIndex) -> Result<(), AccountingError> {
-        self.request_index = AccountingCount::new(u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?)?;
+        self.request_index = AccountingCount::new(
+            u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?,
+        )?;
         Ok(())
     }
 
@@ -348,27 +475,50 @@ impl<W, D> AccountingRecord<W, D> {
     /// Returns the violated scalar, collection or settlement condition.
     pub fn validate(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition
-            && (self.method.is_some() || self.max_depth.is_some() || self.seed.is_some()
-                || self.fingerprint.is_some() || self.spill_memory_ceiling_bytes.is_some()
-                || self.witness_samples.is_some() || self.limits.is_some() || self.reached.is_some()
-                || self.constraint.is_some() || self.warnings.is_some()
-                || self.load_buffering_diagnostics.is_some() || self.tool.is_some()) {
+            && (self.method.is_some()
+                || self.max_depth.is_some()
+                || self.seed.is_some()
+                || self.fingerprint.is_some()
+                || self.spill_memory_ceiling_bytes.is_some()
+                || self.witness_samples.is_some()
+                || self.limits.is_some()
+                || self.reached.is_some()
+                || self.constraint.is_some()
+                || self.warnings.is_some()
+                || self.load_buffering_diagnostics.is_some()
+                || self.tool.is_some())
+        {
             return Err(AccountingError::DispositionExtras);
         }
-        if self.limits.as_ref().is_some_and(|limits| limits.is_empty() || limits.keys().any(|name| !limit_name(name)))
-            || self.reached.as_ref().is_some_and(|reached| reached.is_empty()
-                || reached.iter().any(|name| !limit_name(name))
-                || reached.iter().collect::<BTreeSet<_>>().len() != reached.len())
+        if self
+            .limits
+            .as_ref()
+            .is_some_and(|limits| limits.is_empty() || limits.keys().any(|name| !limit_name(name)))
+            || self.reached.as_ref().is_some_and(|reached| {
+                reached.is_empty()
+                    || reached.iter().any(|name| !limit_name(name))
+                    || reached.iter().collect::<BTreeSet<_>>().len() != reached.len()
+            })
             || self.warnings.as_ref().is_some_and(Vec::is_empty)
-            || self.spill_memory_ceiling_bytes.is_some_and(|bound| bound.get() == 0)
-            || self.tool.as_ref().is_some_and(|tool| tool.bounds.as_ref().is_some_and(BTreeMap::is_empty)
-                || tool.options.as_ref().is_some_and(BTreeMap::is_empty)) {
+            || self
+                .spill_memory_ceiling_bytes
+                .is_some_and(|bound| bound.get() == 0)
+            || self.tool.as_ref().is_some_and(|tool| {
+                tool.bounds.as_ref().is_some_and(BTreeMap::is_empty)
+                    || tool.options.as_ref().is_some_and(BTreeMap::is_empty)
+            })
+        {
             return Err(AccountingError::Collection);
         }
-        if self.fingerprint.as_ref().is_some_and(|fingerprint|
-            !matches!(fingerprint.bits.get(), 64 | 128) || fingerprint.seed.len() != 64
-                || !fingerprint.seed.bytes().all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
-                || fingerprint.key_inputs.native_value().is_err()) {
+        if self.fingerprint.as_ref().is_some_and(|fingerprint| {
+            !matches!(fingerprint.bits.get(), 64 | 128)
+                || fingerprint.seed.len() != 64
+                || !fingerprint
+                    .seed
+                    .bytes()
+                    .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
+                || fingerprint.key_inputs.native_value().is_err()
+        }) {
             return Err(AccountingError::Fingerprint);
         }
         Ok(())
@@ -381,7 +531,10 @@ impl<W, D> AccountingRecord<W, D> {
     /// Returns a common accounting violation or `SeedRange`.
     pub fn validate_native(&self) -> Result<(), AccountingError> {
         self.validate()?;
-        self.seed.as_ref().map(AccountingSeed::native_value).transpose()?;
+        self.seed
+            .as_ref()
+            .map(AccountingSeed::native_value)
+            .transpose()?;
         Ok(())
     }
 }
@@ -426,17 +579,23 @@ fn limit_name(name: &str) -> bool {
         && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
 }
 
-fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<T>, D::Error> {
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<T>, D::Error> {
     T::deserialize(decoder).map(Some)
 }
 
 fn nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
     let value = String::deserialize(decoder)?;
-    if value.is_empty() { return Err(serde::de::Error::custom("the member must be nonempty")); }
+    if value.is_empty() {
+        return Err(serde::de::Error::custom("the member must be nonempty"));
+    }
     Ok(value)
 }
 
-fn present_nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<String>, D::Error> {
+fn present_nonempty<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<String>, D::Error> {
     nonempty(decoder).map(Some)
 }
 
@@ -459,9 +618,16 @@ mod tests {
         }
         let above = json!({"request_index":3,"settled_by":"result","seed":"18446744073709551616"});
         assert!(Record::read_provider(above.clone()).is_ok());
-        assert!(matches!(Record::read_native(above), Err(AccountingReadError::Contract(AccountingError::SeedRange))));
+        assert!(matches!(
+            Record::read_native(above),
+            Err(AccountingReadError::Contract(AccountingError::SeedRange))
+        ));
         for seed in [json!(7), json!("-1"), json!("01"), json!(null)] {
-            assert!(Record::read_provider(json!({"request_index":3,"settled_by":"result","seed":seed})).is_err(), "{seed}");
+            assert!(
+                Record::read_provider(json!({"request_index":3,"settled_by":"result","seed":seed}))
+                    .is_err(),
+                "{seed}"
+            );
         }
     }
 
@@ -469,24 +635,62 @@ mod tests {
     #[test]
     fn strict_accounting_rejects_wrong_identity_and_disposition_metadata() {
         let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{"max_task_product_work":7},"reached":["max_task_product_work"]})).expect("actual limit vocabulary");
-        assert!(record.validate_identity(RequestIndex::new(3), AccountingSettlement::Result).is_ok());
-        assert_eq!(record.validate_identity(RequestIndex::new(0), AccountingSettlement::Result), Err(AccountingError::Identity));
-        assert_eq!(record.validate_identity(RequestIndex::new(3), AccountingSettlement::Disposition), Err(AccountingError::Identity));
-        for extra in [json!({"limits":{"max_states":7}}), json!({"method":"exploration"}), json!({"tool":{"name":"engine","version":"1"}}), json!({"seed":"7"})] {
+        assert!(record
+            .validate_identity(RequestIndex::new(3), AccountingSettlement::Result)
+            .is_ok());
+        assert_eq!(
+            record.validate_identity(RequestIndex::new(0), AccountingSettlement::Result),
+            Err(AccountingError::Identity)
+        );
+        assert_eq!(
+            record.validate_identity(RequestIndex::new(3), AccountingSettlement::Disposition),
+            Err(AccountingError::Identity)
+        );
+        for extra in [
+            json!({"limits":{"max_states":7}}),
+            json!({"method":"exploration"}),
+            json!({"tool":{"name":"engine","version":"1"}}),
+            json!({"seed":"7"}),
+        ] {
             let mut value = json!({"request_index":3,"settled_by":"disposition"});
-            value.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
-            assert!(matches!(Record::read_native(value), Err(AccountingReadError::Contract(AccountingError::DispositionExtras))));
+            value
+                .as_object_mut()
+                .expect("object")
+                .extend(extra.as_object().expect("object").clone());
+            assert!(matches!(
+                Record::read_native(value),
+                Err(AccountingReadError::Contract(
+                    AccountingError::DispositionExtras
+                ))
+            ));
         }
-        let disposition = Record::new(RequestIndex::new(3), AccountingSettlement::Disposition).expect("safe index");
-        assert_eq!(serde_json::to_value(disposition).expect("serialize"), json!({"request_index":3,"settled_by":"disposition"}));
+        let disposition = Record::new(RequestIndex::new(3), AccountingSettlement::Disposition)
+            .expect("safe index");
+        assert_eq!(
+            serde_json::to_value(disposition).expect("serialize"),
+            json!({"request_index":3,"settled_by":"disposition"})
+        );
     }
 
     #[trace("FR-286-AC-31", "FR-286-AC-32")]
     #[test]
     fn accounting_rejects_null_unknown_unsafe_and_empty_members() {
-        for extra in [json!({"max_depth":null}), json!({"max_depth":1.5}), json!({"max_depth":9007199254740992_u64}), json!({"limits":{}}), json!({"reached":[]}), json!({"warnings":[]}), json!({"reached":["max_states","max_states"]}), json!({"unknown":7}), json!({"limits":{"not.dotted":1}})] {
+        for extra in [
+            json!({"max_depth":null}),
+            json!({"max_depth":1.5}),
+            json!({"max_depth":9007199254740992_u64}),
+            json!({"limits":{}}),
+            json!({"reached":[]}),
+            json!({"warnings":[]}),
+            json!({"reached":["max_states","max_states"]}),
+            json!({"unknown":7}),
+            json!({"limits":{"not.dotted":1}}),
+        ] {
             let mut value = json!({"request_index":0,"settled_by":"result"});
-            value.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+            value
+                .as_object_mut()
+                .expect("object")
+                .extend(extra.as_object().expect("object").clone());
             assert!(Record::read_native(value).is_err(), "{extra}");
         }
         assert!(Record::read_native(json!({"request_index":0})).is_err());
