@@ -445,6 +445,7 @@ impl<'a> AnalyzeReadContext<'a> {
     #[ix_trace_rs::string_edge]
     #[implements("FR-621-AC-34")]
     #[implements("FR-621-AC-33", "FR-621-AC-36")]
+    #[implements("FR-621-AC-38")]
     fn validate(
         &self,
         bytes: &[u8],
