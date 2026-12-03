@@ -255,6 +255,7 @@ fn compile_model_unit_returns_its_identity_and_stable_document_bytes() {
     assert_eq!(clause("Paid")["language"], "filament");
     assert_eq!(clause("Paid")["text"], "self.total = pre(self.total) - 1");
     assert_eq!(clause("Nonnegative")["text"], "self.total >= 0");
+    assert_eq!(clause("Nonnegative")["language"], "filament");
     let populations = document["populations"].as_array().unwrap();
     assert_eq!(populations.len(), 1);
     assert_eq!(populations[0]["identity"], "ix://example/shop/orders");
