@@ -484,6 +484,36 @@ fn a_selected_cycle_converges_synchronously_with_exact_prior_round_keys() {
             assert_eq!(results[position]["result"]["result"], "proved");
         }
     }
+
+    let bytes = serde_json::to_vec(&request).expect("request bytes");
+    let admitted = read_declared_with_budget(
+        &declaration,
+        &bytes,
+        &ReadLimits::default(),
+        Budget { max_work: 16 },
+    )
+    .expect("four expected keys each compare the four-entry pool");
+    assert_eq!(admitted.fixed_point_comparisons, 16);
+    assert!(!admitted.fixed_point_exhausted);
+    let limited = settle_declared(&declaration, &admitted, Budget::default())
+        .expect("a larger settlement budget cannot enlarge the admission allowance");
+    assert_eq!(limited.value, PlannerValue::Incomplete);
+    assert!(limited.slots.is_empty());
+    assert_eq!(limited.to_wire().expect("wire")["cause"]["value"], 16);
+
+    let mut explicit = request;
+    explicit["limits"] = json!({"max_work": 100_000});
+    let zero_fallback = Budget { max_work: 0 };
+    let admitted = read_declared_with_budget(
+        &declaration,
+        &serde_json::to_vec(&explicit).expect("request bytes"),
+        &ReadLimits::default(),
+        zero_fallback,
+    )
+    .expect("an explicit request cap takes precedence during admission");
+    let explicit_result = settle_declared(&declaration, &admitted, zero_fallback)
+        .expect("an explicit request cap takes precedence during settlement");
+    assert_eq!(explicit_result.value, PlannerValue::Proved);
 }
 
 /// Pool-key admission stops at the caller's fallback budget when the request
@@ -525,18 +555,20 @@ fn a_selected_cycle_stops_pool_key_admission_at_caller_budget() {
         .and_then(|groups| groups.first())
         .is_some_and(|group| group.rounds.is_empty()));
 
-    let result = settle_declared(&declaration, &admitted, budget).expect("settles");
-    assert_eq!(result.value, PlannerValue::Incomplete);
-    assert!(result.slots.is_empty());
-    assert_eq!(
-        result.to_wire().expect("wire")["cause"],
-        json!({
-            "type": "limit-reached",
-            "limit": "max_work",
-            "value": 1,
-            "setting": "planner.max_work",
-        })
-    );
+    for settlement_budget in [budget, Budget::default()] {
+        let result = settle_declared(&declaration, &admitted, settlement_budget).expect("settles");
+        assert_eq!(result.value, PlannerValue::Incomplete);
+        assert!(result.slots.is_empty());
+        assert_eq!(
+            result.to_wire().expect("wire")["cause"],
+            json!({
+                "type": "limit-reached",
+                "limit": "max_work",
+                "value": 1,
+                "setting": "planner.max_work",
+            })
+        );
+    }
 }
 
 #[trace("TC-1330", "FR-530-AC-12")]

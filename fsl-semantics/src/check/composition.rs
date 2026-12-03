@@ -466,6 +466,7 @@ impl CheckedComposition {
     }
 
     /// The exact profile selected by the declaration's `using` alias.
+    #[implements("FR-530-AC-11")]
     pub fn composition_profile(&self) -> Option<&DefinitionRef> {
         self.composition_profile.as_ref()
     }
@@ -475,13 +476,10 @@ impl CheckedComposition {
     pub fn has_selected_fixed_point_profile(&self) -> bool {
         self.rule == CompositionRule::AssumeGuarantee
             && !self.cycles.is_empty()
-            && self
-                .composition_profile
-                .as_ref()
-                .is_some_and(|profile| {
-                    profile.authority() == "agent-ix"
-                        && profile.identity() == GUARANTEE_POWERSET_COMPOSITION_PROFILE
-                })
+            && self.composition_profile.as_ref().is_some_and(|profile| {
+                profile.authority() == "agent-ix"
+                    && profile.identity() == GUARANTEE_POWERSET_COMPOSITION_PROFILE
+            })
     }
 
     /// The spans of the declaration's members.
@@ -2114,6 +2112,7 @@ impl FslCheckedGraph {
     /// # Errors
     ///
     /// The first defect, in the reader's order.
+    #[implements("FR-530-AC-11")]
     pub fn read_composition<'g>(
         &self,
         dependency: &dyn Fn(&str) -> Option<&'g FslCheckedGraph>,

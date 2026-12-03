@@ -255,7 +255,7 @@ pub(super) fn settle_composition(
     // FSpec FR-492 "Interface mismatch" relaxes none of the limits: a declared
     // mismatch settles `refuted` with every slot only when the work limit
     // suffices, and `incomplete` with the slots read so far otherwise.
-    let max_work = request.max_work.unwrap_or(budget.max_work);
+    let max_work = request.effective_max_work(budget);
     let mut meter = Meter {
         spent: 0,
         max: max_work,
@@ -331,7 +331,7 @@ fn settle_fixed_point(
         request,
         supplies,
     };
-    let max_work = request.max_work.unwrap_or(budget.max_work);
+    let max_work = request.effective_max_work(budget);
     let mut meter = Meter {
         spent: 0,
         max: max_work,

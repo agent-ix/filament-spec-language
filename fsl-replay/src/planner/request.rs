@@ -255,6 +255,14 @@ pub struct SettlementRequest {
     pub(crate) admission_budget: u64,
 }
 
+impl SettlementRequest {
+    #[implements("FR-530-AC-13")]
+    pub(super) fn effective_max_work(&self, budget: Budget) -> u64 {
+        self.max_work
+            .unwrap_or(budget.max_work.min(self.admission_budget))
+    }
+}
+
 /// One SCC group in deterministic dependency-first order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct FixedPointGroup {
@@ -372,6 +380,7 @@ pub fn read_settlement_request(
 /// and settlement work share one `planner.max_work` cap. A request's explicit
 /// `limits.max_work` takes precedence over this fallback.
 #[ix_trace_rs::string_edge]
+#[implements("FR-530-AC-13")]
 pub fn read_settlement_request_with_budget(
     package: &CheckedPackage,
     dependencies: &DependencyGraphs,

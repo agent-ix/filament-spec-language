@@ -8,6 +8,7 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, ClaimNameRow, NativeJoinBudget, NativeJoinLocus,
     TemporalClauseName,
 };
+use ix_trace_rs::implements;
 
 use crate::native_row::{self, NativeRowError};
 use crate::occurrence_source::{self, OccurrenceSource, OccurrenceSourceRefusal};
@@ -229,9 +230,8 @@ impl<'p> CompositionView<'p> {
     }
 
     /// The exact profile reference retained by the admitted composition body.
-    pub fn composition_profile(
-        &self,
-    ) -> Option<&'p filament_contract_model::CheckedArtifactRef> {
+    #[implements("FR-530-AC-11")]
+    pub fn composition_profile(&self) -> Option<&'p filament_contract_model::CheckedArtifactRef> {
         self.composition_profile.as_ref()
     }
 
@@ -620,6 +620,7 @@ pub(crate) fn composition_view_with_budget<'p>(
     composition_view_with_work(package, selected, &mut ProjectionWork::metered(budget)?)
 }
 
+#[implements("FR-530-AC-11")]
 fn composition_view_with_work<'p>(
     package: &'p CheckedPackageV2,
     selected: &CheckedNodeId,

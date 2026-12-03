@@ -2720,6 +2720,7 @@ fn guarantee_term(
 /// FSpec FR-491: the `component_composition` term. A component's subject and
 /// clauses are nodes of a dependency; [`write_index_segments`] names an
 /// operand of theirs by its dependency position.
+#[implements("FR-530-AC-11")]
 fn composition_term(
     ids: &StructuralIds,
     composition: &fsl_semantics::check::CompositionTerm,
@@ -2738,12 +2739,12 @@ fn composition_term(
     };
     Ok(CheckedTerm::ComponentComposition {
         rule: composition.rule().as_str().into(),
-        composition_profile: composition.composition_profile().map(|profile| {
-            CheckedArtifactRef {
+        composition_profile: composition
+            .composition_profile()
+            .map(|profile| CheckedArtifactRef {
                 authority: profile.authority().into(),
                 identity: profile.identity().into(),
-            }
-        }),
+            }),
         components: composition
             .components()
             .iter()
@@ -9180,6 +9181,7 @@ pub(crate) fn emitted_document_nodes(
     "FR-531-AC-68",
     "NFR-141-AC-29"
 )]
+#[implements("FR-530-AC-11")]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
