@@ -2186,6 +2186,7 @@ impl PackageLetters<'_> {
         }
     }
 
+    #[implements("FR-531-AC-76", "FR-531-AC-78")]
     fn aggregate_valuation(
         &mut self,
         atom: FormulaNodeId,
@@ -2682,6 +2683,7 @@ pub fn evaluate_package_finite_window_for_use(
 /// Evaluate a package window with its admitted aggregate facts and the original
 /// consuming owner. Window visits and value limits use the caller's valuations.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-78")]
 pub fn evaluate_package_window_with_aggregates(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2708,7 +2710,7 @@ pub fn evaluate_package_window_with_aggregates(
     )
 }
 
-#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+#[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-78")]
 fn evaluate_package_finite_window_with_context(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     subject: PackageClause<'_>,
@@ -2764,6 +2766,7 @@ struct PackageWindowLetters<'a> {
 }
 
 impl TemporalLetters for PackageWindowLetters<'_> {
+    #[implements("FR-531-AC-78")]
     fn valuation_with_window_visits(
         &mut self,
         atom: FormulaNodeId,

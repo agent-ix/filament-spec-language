@@ -495,7 +495,7 @@ impl<'a, 'p> Context<'a, 'p> {
         }
     }
 
-    #[implements("FR-531-AC-65", "FR-531-AC-69", "FR-531-AC-70")]
+    #[implements("FR-531-AC-65", "FR-531-AC-69", "FR-531-AC-70", "FR-531-AC-78")]
     pub(super) fn evaluate(
         &self,
         positions: PackagePositions<'_>,
