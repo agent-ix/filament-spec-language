@@ -272,17 +272,17 @@ struct Part {
 }
 
 /// One instance's decision under way.
-struct Decision<'r, 'x, 'a> {
-    run: &'r Run<'r, 'a>,
-    product: &'r Product<'x, 'a>,
-    end: &'r RunEnd,
+struct Decision<'d, 'r, 'x, 'a, 'capture> {
+    run: &'d Run<'r, 'a, 'capture>,
+    product: &'d Product<'x, 'a>,
+    end: &'d RunEnd,
     /// The product states the run did not fully expand, with the reason.
     open: BTreeMap<ProductStateId, OpenCause>,
     /// The state key of each initial state of the subject, in subject order.
     initials: Vec<fsl_eval::simulation::StateKey>,
 }
 
-struct Run<'r, 'a> {
+struct Run<'r, 'a, 'capture> {
     request: &'r SingleExistentialRequest<'a>,
     system: ModelSystem<'a>,
     budgets: Budgets,
@@ -291,10 +291,10 @@ struct Run<'r, 'a> {
     /// The expansions phase 0's walks share: each state is expanded once.
     walks: WalkMemo,
     phase0_started: bool,
-    on_phase0: &'r mut dyn FnMut(u64, u64, u64),
+    on_phase0: &'capture mut dyn FnMut(u64, u64, u64),
 }
 
-impl<'a> Run<'_, 'a> {
+impl<'a> Run<'_, 'a, '_> {
     #[implements("FR-181-AC-1")]
     fn decide(
         &mut self,
@@ -933,7 +933,7 @@ impl<'a> Run<'_, 'a> {
     }
 }
 
-impl<'a> Decision<'_, '_, 'a> {
+impl<'a> Decision<'_, '_, '_, 'a, '_> {
     /// Decide the instance (FR-181 Outcomes).
     #[implements("FR-181-AC-13")]
     fn decide(
