@@ -283,6 +283,38 @@ fn evaluate_hyper_holds(
     components: &[&ObjectEnvironment],
     meter: &mut Meter,
 ) -> Result<Evaluation, CallFailure> {
+    evaluate_hyper_holds_inner(package, clause, atom, slots, components, None, meter)
+}
+
+pub(crate) fn evaluate_hyper_holds_with_component_bindings(
+    package: &BarePackage<'_>,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
+    slots: Vec<crate::hyper::HyperSlot>,
+    components: &[&ObjectEnvironment],
+    reference_bindings: &[&crate::simulation::model::ReferenceBindings],
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
+    evaluate_hyper_holds_inner(
+        package,
+        clause,
+        atom,
+        slots,
+        components,
+        Some(reference_bindings),
+        meter,
+    )
+}
+
+fn evaluate_hyper_holds_inner(
+    package: &BarePackage<'_>,
+    clause: &filament_checked::model::hyper::CheckedHyperClause,
+    atom: filament_checked::model::temporal::FormulaNodeId,
+    slots: Vec<crate::hyper::HyperSlot>,
+    components: &[&ObjectEnvironment],
+    reference_bindings: Option<&[&crate::simulation::model::ReferenceBindings]>,
+    meter: &mut Meter,
+) -> Result<Evaluation, CallFailure> {
     let fault = |invariant| CallFailure::Fault(InternalFault::new("S6a", invariant));
     clause
         .package_atoms()
@@ -320,6 +352,9 @@ fn evaluate_hyper_holds(
             observations: None,
         },
     );
+    if let Some(reference_bindings) = reference_bindings {
+        machine = machine.with_component_reference_bindings(reference_bindings);
+    }
     let mut values = Vec::with_capacity(slots.len());
     for (slot, binding) in slots.into_iter().enumerate() {
         match binding {

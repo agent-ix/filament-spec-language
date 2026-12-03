@@ -3584,23 +3584,34 @@ impl ModelEvaluator for BarePackage<'_> {
         CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
     }
 
+    #[implements("FR-487-AC-13", "FR-940-AC-70")]
     fn hyper_reference_bindings(
         &self,
         clause: &CheckedHyperClause,
         system: &super::ModelSystem<'_>,
     ) -> Result<super::ReferenceBindings, super::LettersRefusal> {
-        self.hyper_reference_literals(clause)?;
-        Ok(system.reference_bindings.clone())
+        super::ReferenceBindings::with_literals(
+            &system.reference_bindings,
+            self.hyper_reference_literals(clause)?,
+            &system.model,
+            system.types,
+            &system.populations,
+            &system.universes,
+            &system.initial_base,
+        )
+        .map_err(super::LettersRefusal::ReferenceBindingsAdmission)
     }
 
+    #[implements("FR-487-AC-13", "FR-940-AC-70")]
     fn hyper_reference_literals(
         &self,
         clause: &CheckedHyperClause,
     ) -> Result<Vec<(EffectiveId, Vec<u8>)>, super::LettersRefusal> {
         let claim = clause
             .occurrence()
-            .ok_or(super::LettersRefusal::PackageHyperReferences)?;
+            .ok_or(super::LettersRefusal::HyperClauseOccurrenceMissing)?;
         let claim = OccurrenceKey::new(claim.node().clone(), claim.origin().clone());
+        let mut literals = BTreeSet::new();
         for (index, formula) in clause.formula().nodes().iter().enumerate() {
             if !matches!(
                 formula,
@@ -3610,32 +3621,35 @@ impl ModelEvaluator for BarePackage<'_> {
             }
             let term = self
                 .project_hyper_holds(&claim, index)
-                .map_err(|_| super::LettersRefusal::PackageHyperReferences)?;
+                .map_err(super::LettersRefusal::PackageHyperReferenceProjection)?;
             let mut index = 0;
             while let Some(kind) = term.projection().kind(index) {
-                if matches!(
-                    kind,
-                    filament_checked::node::NodeKind::ReferenceLiteral { .. }
-                ) {
-                    return Err(super::LettersRefusal::PackageHyperReferences);
+                if let filament_checked::node::NodeKind::ReferenceLiteral {
+                    object_type,
+                    identity,
+                } = kind
+                {
+                    literals.insert((object_type.clone(), identity.clone()));
                 }
                 index += 1;
             }
         }
-        Ok(Vec::new())
+        Ok(literals.into_iter().collect())
     }
 
+    #[implements("FR-487-AC-13", "FR-940-AC-70")]
     fn evaluate_bound_hyper_holds(
         &self,
         clause: &CheckedHyperClause,
         atom: FormulaNodeId,
         slots: Vec<crate::hyper::HyperSlot>,
         components: &[&ObjectEnvironment],
-        _bindings: &[&super::ReferenceBindings],
+        bindings: &[&super::ReferenceBindings],
         meter: &mut Meter,
     ) -> Result<Evaluation, CallFailure> {
-        // Package hyper forms with literal bindings refuse during letter admission.
-        CheckedPackageEvaluation::evaluate_hyper_holds(self, clause, atom, slots, components, meter)
+        crate::value::evaluate_bare_hyper_holds_with_component_bindings(
+            self, clause, atom, slots, components, bindings, meter,
+        )
     }
 
     fn evaluate_hyper_match(

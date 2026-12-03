@@ -53,9 +53,12 @@ pub enum LettersRefusal {
     /// A package capture or holds projection has no readable footprint.
     #[error(transparent)]
     PackageCaptureReads(#[from] FootprintRefusal),
-    /// Package hyper reference literals need an authenticated binding projection.
-    #[error("package hyper reference literal bindings are not implemented")]
-    PackageHyperReferences,
+    /// A package hyper reference literal projection could not be admitted.
+    #[error("package hyper reference literal projection was refused: {0:?}")]
+    PackageHyperReferenceProjection(fsl_package::BareClauseRefusal),
+    /// The checked hyper clause has no package occurrence to authenticate.
+    #[error("the checked hyper clause has no package occurrence")]
+    HyperClauseOccurrenceMissing,
     /// The clause's `over` parameter is not an object reference, so the
     /// clause has no instance (FR-125 Instancing).
     #[error("the clause's `over` parameter is not an object reference")]
