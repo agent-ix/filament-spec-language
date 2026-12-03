@@ -34,7 +34,7 @@ use crate::zone_search::TIMED;
 /// with an explicit work allowance above the default. FR-239 permits that
 /// positive bound; the published 100000 default remains unchanged and is
 /// tested separately.
-const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
+pub(crate) const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
 
 /// Fixed bounds a test states; every other row keeps its default.
 struct Stated(Vec<(Setting, u64)>);
@@ -687,18 +687,33 @@ fn tampered(
     claim: &str,
     change: impl FnOnce(&mut Value),
 ) -> Result<ZoneCertificateVerdict, fsl_replay::ZoneCertificateRefusal<OccurrenceKey>> {
+    tampered_with_limits(world, claim, CertificateCheckLimits::default(), change)
+}
+
+fn tampered_with_limits(
+    world: &World,
+    claim: &str,
+    limits: CertificateCheckLimits,
+    change: impl FnOnce(&mut Value),
+) -> Result<ZoneCertificateVerdict, fsl_replay::ZoneCertificateRefusal<OccurrenceKey>> {
     let (_, certificate) = engine_graph(world, claim);
     let mut wire = certificate.to_wire(json!({})).expect("a wire");
     change(&mut wire);
     let (read, _) = ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation)
         .expect("the tampered wire still reads");
-    verdict(world, claim, &read, CertificateCheckLimits::default())
+    verdict(world, claim, &read, limits)
 }
 
 /// The rule `QFp`'s certificate is rejected with after `change` edits its
 /// wire.
 fn rule_after(change: impl FnOnce(&mut Value)) -> CertificateRule {
-    rejected(tampered(&preempting(), "QFp", change)).0
+    rejected(tampered_with_limits(
+        &preempting(),
+        "QFp",
+        super::task_product_certificate::correctness_limits(),
+        change,
+    ))
+    .0
 }
 
 /// An emitted certificate edited on the wire is rejected with the checker's

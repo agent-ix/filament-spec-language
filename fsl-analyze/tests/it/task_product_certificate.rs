@@ -605,19 +605,38 @@ fn the_recomputed_periodic_certificate_is_accepted() {
     }
 }
 
+pub(crate) fn correctness_limits() -> CertificateCheckLimits {
+    CertificateCheckLimits {
+        max_check_work: crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
+        ..CertificateCheckLimits::default()
+    }
+}
+
+fn edit_with_sufficient_work(
+    world: &World,
+    claim: &str,
+    change: impl FnOnce(&mut Certificate),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
+    edit_with_limits(world, claim, correctness_limits(), change)
+}
+
 fn edit(
     world: &World,
     claim: &str,
     change: impl FnOnce(&mut Certificate),
 ) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
+    edit_with_limits(world, claim, CertificateCheckLimits::default(), change)
+}
+
+fn edit_with_limits(
+    world: &World,
+    claim: &str,
+    limits: CertificateCheckLimits,
+    change: impl FnOnce(&mut Certificate),
+) -> Result<ZoneCertificateVerdict, ZoneCertificateRefusal<OccurrenceKey>> {
     let mut certificate = build(world, claim).certificate;
     change(&mut certificate);
-    verdict(
-        world,
-        claim,
-        &certificate,
-        CertificateCheckLimits::default(),
-    )
+    verdict(world, claim, &certificate, limits)
 }
 
 pub(crate) fn rejected(
@@ -712,14 +731,14 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
         "EDF over two tasks has diagonals"
     );
     assert_eq!(
-        rejected(edit(&preempting(), "QEdf", |c| {
+        rejected(edit_with_sufficient_work(&preempting(), "QEdf", |c| {
             c.task_product.as_mut().unwrap().diagonal_constraints.pop();
         })),
         malformed_member(),
         "a diagonal dropped"
     );
     assert_eq!(
-        rejected(edit(&preempting(), "QEdf", |c| {
+        rejected(edit_with_sufficient_work(&preempting(), "QEdf", |c| {
             c.task_product.as_mut().unwrap().diagonal_constraints[0].constant = big(9_999_999);
         })),
         malformed_member(),
@@ -730,14 +749,14 @@ fn a_member_that_differs_from_its_recomputation_is_malformed() {
     let rows = |c: &Certificate| c.task_product.as_ref().unwrap().subtractions.len();
     assert_eq!(rows(&build(&world, "QFp").certificate), 1);
     assert_eq!(
-        rejected(edit(&world, "QFp", |c| {
+        rejected(edit_with_sufficient_work(&world, "QFp", |c| {
             c.task_product.as_mut().unwrap().subtractions[0].constant = big(9_999_999);
         })),
         malformed_member(),
         "a subtraction changed"
     );
     assert_eq!(
-        rejected(edit(&world, "QFp", |c| {
+        rejected(edit_with_sufficient_work(&world, "QFp", |c| {
             c.task_product.as_mut().unwrap().subtractions.clear();
         })),
         malformed_member(),
@@ -894,7 +913,7 @@ fn one_interleaving_of_simultaneous_releases_cannot_be_removed() {
         "both tasks can release first at the initial node"
     );
     let last = *both.last().expect("two");
-    let result = edit(&world, "EEdf", |c| {
+    let result = edit_with_sufficient_work(&world, "EEdf", |c| {
         let admitted = c.admitted.as_mut().unwrap();
         for edge in &mut admitted.path {
             *edge -= usize::from(*edge > last);
@@ -983,7 +1002,7 @@ fn a_reversed_ready_order_is_not_the_recomputed_key() {
             String::from_utf8_lossy(node.state_key.as_bytes()).contains("|q:0.0:1.0l.")
         })
         .expect("a node with two ready jobs");
-    let result = edit(&world, "EEdf", |c| {
+    let result = edit_with_sufficient_work(&world, "EEdf", |c| {
         let text = String::from_utf8_lossy(c.nodes[target].state_key.as_bytes())
             .replace("|q:0.0:1.0l.", "|q:1.0:0.0l.");
         c.nodes[target].state_key = text.into_bytes().into();
@@ -1003,12 +1022,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
     let world = tied();
     let built = build(&world, "EEdf");
     assert_eq!(
-        verdict(
-            &world,
-            "EEdf",
-            &built.certificate,
-            CertificateCheckLimits::default()
-        ),
+        verdict(&world, "EEdf", &built.certificate, correctness_limits()),
         Ok(ZoneCertificateVerdict::Accepted)
     );
     let dispatches: Vec<&CertEdge> = built
@@ -1058,7 +1072,7 @@ fn an_edf_tie_dispatches_the_canonically_first_task() {
                     .is_some_and(|t| t.action == fsl_replay::TaskTransitionAction::Dispatch)
         })
         .expect("the tie dispatch");
-    let reversed = edit(&world, "EEdf", |c| {
+    let reversed = edit_with_sufficient_work(&world, "EEdf", |c| {
         c.edges[index].task_transition.as_mut().unwrap().task = "b".to_owned();
     });
     assert_eq!(
@@ -1522,18 +1536,13 @@ fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
          schedulable OFp on O under fixed_priority;\n",
     );
     let certificate = forged_deadline_miss_certificate(&world, "OFp");
-    let (rule, at) = rejected(verdict(
-        &world,
-        "OFp",
-        &certificate,
-        CertificateCheckLimits::default(),
-    ));
+    let (rule, at) = rejected(verdict(&world, "OFp", &certificate, correctness_limits()));
     assert_eq!(rule, CertificateRule::BadState);
     assert_eq!(at, node_at(3));
     let mut locked = certificate;
     locked.nodes[3].locked = true;
     assert_eq!(
-        verdict(&world, "OFp", &locked, CertificateCheckLimits::default()),
+        verdict(&world, "OFp", &locked, correctness_limits()),
         Ok(ZoneCertificateVerdict::Stopped(
             fsl_replay::IncompleteCause::CertificateUnchecked
         ))
@@ -1823,15 +1832,10 @@ fn a_union_of_two_regions_covers_a_successor_in_either_and_one_region_does_not()
         "the node is the union of its two regions"
     );
     assert_eq!(
-        verdict(
-            &world,
-            claim,
-            &built.certificate,
-            CertificateCheckLimits::default()
-        ),
+        verdict(&world, claim, &built.certificate, correctness_limits()),
         Ok(ZoneCertificateVerdict::Accepted)
     );
-    let reduced = edit(&world, claim, |c| {
+    let reduced = edit_with_sufficient_work(&world, claim, |c| {
         c.nodes[node].zone = first.clone();
     });
     let (rule, at) = rejected(reduced);
