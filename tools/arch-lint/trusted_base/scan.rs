@@ -900,6 +900,7 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
         if self.collect_calls {
             if let Some(scope) = self.blocks.last_mut() {
@@ -956,8 +957,9 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
     found
 }
 
-/// Actual free/associated calls, including local functions and import aliases.
-/// A function imported or mentioned without invocation contributes no edge.
+/// Actual free/associated calls, including invoked local closures and import aliases.
+/// Callback calls require a resolved callee's direct formal-parameter invocation;
+/// a function imported or mentioned without invocation contributes no edge.
 #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
 pub(super) fn calls(index: &Index) -> Vec<Reference> {
     let mut invoked_parameters = BTreeSet::new();
