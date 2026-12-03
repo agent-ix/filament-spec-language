@@ -185,6 +185,12 @@ tests (AC-8).
 | B-11 | Replay services | `request`, `bounds`, `limits`, `identity`, `execute`, `spine`, `application`, `model_check::identity`, `model_check::limits`, `outcome`, `spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `reference_codec`, `product_action`, `outcome`, `outcome::counterexample`, `probability_certificate::document`, `probability_certificate::document::value_bounds`, `result`, `result::wire`, `proof_result`, `witness`, `task_transition`, `exact_probabilistic`, `hybrid`, `protocol_analysis`, `model_check::counterexample`, `model_check::hyper_counterexample`, `model_check::graph_settle`, `model_check::outcome`, `model_check::state_graph`, `model_check::item`, `not_digitisable`, `written_operation`, `shared_wire`, `shared_wire::bound`, `shared_wire::dbm`, `shared_wire::graph_evidence`, `shared_wire::rational`, `shared_wire::state`, `shared_wire::transition` | type items |
 
+B-11's recorded `request::ReplayRequest::decode_model_subject` admits the
+same request members as the source/package request readers and checks only
+the supplied model selector against the supplied obligation identity. It
+does not resolve that selector in a package, derive a subject or evaluate a
+claim; those checks remain in the checker entry.
+
 Named exception (B-10): the producer and the checker read one declared route
 table and one locked-run value mapping. It is permanent and is not one of
 the recorded temporary exceptions. A wrong row or entry is a defect both
@@ -242,6 +248,8 @@ B-12 additionally admits only these exact native type items, so query,
 fairness, bounded-measure and hybrid-certificate producers and checkers retain one
 interface data definition:
 
+- `fsl_replay::target::ModelSubjectTarget`
+- `fsl_replay::target::ReplayTarget`
 - `fsl_replay::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay::hybrid_replay::certificate::wire::Body`
 - `fsl_replay::hybrid_replay::certificate::wire::WireStep`
@@ -394,6 +402,10 @@ outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.
 Producer and checker derive expression meaning and collection transitions
 independently; raw stored fields carry no evaluator or callback authority.
+The replay target entries retain only the supplied selector data.
+`ModelSubjectTarget::model_root` returns its stored root reference (C-3).
+`ModelSubjectTarget::from_occurrence`, target resolution and other selector
+derivation remain outside this type extent.
 The hybrid certificate entries retain the original stored form, step and
 box members. Their public aliases do not create another wire schema, and
 `HybridCertificate::body` returns only its stored body reference (C-3).
