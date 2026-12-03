@@ -3020,7 +3020,7 @@ where
 /// Derive the protocol-anchor reads of the checked atoms used by the model
 /// checker. Constants and `holds` expressions are model-state atoms; an
 /// aggregate or any other atom form has no anchor derivation here.
-#[implements("FR-162-AC-8")]
+#[implements("FR-162-AC-8", "FR-216-AC-5")]
 pub(super) fn protocol_anchor_reads(
     clause: &CheckedTemporalClause,
     atoms: &[FormulaNodeId],

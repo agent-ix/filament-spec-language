@@ -200,7 +200,7 @@ fn bounded(
 /// on `c` and `attempt(B)` applying `setTwo` to `d`, under receiver-scoped
 /// frames, are independent; for a claim over `d.v` only, `attempt(A)` is
 /// invisible and `attempt(B)` visible.
-#[trace("TC-661", "FR-216-AC-1")]
+#[trace("TC-661", "FR-216-AC-1", "FR-216-AC-5")]
 #[test]
 fn attempts_on_one_cell_are_dependent_and_on_two_cells_independent() {
     let fill = Cells::new(&fill_unit("self.v = 0", ""), &["c"]);
