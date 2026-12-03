@@ -276,7 +276,7 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or(ModelCheckLimits {
                                     limits: subject.run.limits,
                                     identity: super::reference_output::identity_limits(
-                                        subject.limits,
+                                        &subject.limits,
                                     ),
                                     ..ModelCheckLimits::default()
                                 }),
@@ -1105,7 +1105,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or(ModelCheckLimits {
                                     limits: subject.run.limits,
                                     identity: super::reference_output::identity_limits(
-                                        subject.limits,
+                                        &subject.limits,
                                     ),
                                     ..ModelCheckLimits::default()
                                 }),

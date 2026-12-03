@@ -205,6 +205,7 @@ pub(super) fn settle_model_item(item: ModelItem<'_>, cancel: &Cancel) -> EngineR
 }
 
 #[implements("FR-940-AC-61")]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn settle_model_item_inner(
     item: ModelItem<'_>,
     cancel: &Cancel,
@@ -249,6 +250,9 @@ fn settle_model_item_inner(
             } else {
                 fsl_replay::settle_model_check(&outcome, &limits, &certificate, cancel, replay)
             };
+            if let Some(error) = record.canonical_refusal.take() {
+                return EngineReport::Refused(Refusal::Identity(error));
+            }
             record.method = method;
             if let Some(report) = allocation.report() {
                 return report;
@@ -1373,6 +1377,7 @@ fn symmetry() -> Refusal {
 /// The FR-281 "Engine refusals" row of an EN-1 refusal: `unsupported` only
 /// for a refusal whose own FR-272 code is `unsupported_construct` or
 /// `unsupported_projection`, `failed` for every other one.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn model_refusal(refusal: &ModelCheckRefusal) -> Refusal {
     match refusal {
         ModelCheckRefusal::Encoding(error)
@@ -1941,5 +1946,32 @@ mod tests {
             ))),
             Some("invalid_runtime_input/wrong-role-mapping".to_owned())
         );
+    }
+    #[trace("FR-259-AC-7", "FR-259-AC-8")]
+    #[test]
+    fn identity_resource_refusals_survive_every_translation_wrapper() {
+        use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
+        use fsl_eval::simulation::EncodingRefusal;
+        for error in [
+            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                1000,
+                1001,
+            )),
+            EncodingRefusal::Allocation { requested: 4096 },
+        ] {
+            for refusal in [
+                ModelCheckRefusal::Encoding(error.clone()),
+                ModelCheckRefusal::Key(KeyRefusal::Canonical(error.clone())),
+                ModelCheckRefusal::Item(ItemRefusal::Translation(TranslationRefusal::Key(
+                    KeyRefusal::Canonical(error.clone()),
+                ))),
+            ] {
+                let Refusal::Identity(actual) = model_refusal(&refusal) else {
+                    panic!("typed identity resource refusal")
+                };
+                assert_eq!(actual, error);
+            }
+        }
     }
 }

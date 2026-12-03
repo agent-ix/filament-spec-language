@@ -2257,6 +2257,7 @@ impl<S: LiveSubject> LassoSystem<'_, S> {
     /// The initial product states: each initial model state paired with each
     /// property state its letter reads into.
     #[implements("FR-101-AC-9")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn start_states(
         &mut self,
         group: &SymmetryGroup,
@@ -2799,6 +2800,7 @@ struct Explored<'r, S: LiveSubject> {
 
 impl<S: LiveSubject> Explored<'_, S> {
     #[implements("FR-126-AC-32")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn state_at(&self, id: ProductStateId) -> Result<LState<S::State>, ModelCheckRefusal> {
         self.graph
             .state_at(&self.product, id)

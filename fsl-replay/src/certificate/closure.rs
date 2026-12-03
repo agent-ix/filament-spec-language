@@ -2001,6 +2001,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     }
 
     /// The certificate's reference to the bounded product state `key`.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn bounded_ref(&mut self, run: &BoundedRun<'_>, key: &BoundedKey) -> Step<ProductStateRef> {
         let automaton = run.translation.key(key.1).map_err(ClosureRefusal::from)?;
         self.product_of(key.0.clone(), automaton)
@@ -2318,6 +2319,7 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The product state of `state_key` and `state` under `instance`'s
     /// context, charging a newly materialized automaton key.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn product(
         &mut self,
         translation: &SafetyTranslation,

@@ -78,6 +78,7 @@ impl Default for ModelCheckLimits {
     /// FR-101's `Limits::default()`, `max_automaton_states` 1,048,576,
     /// `witness_samples` 64, `max_walk_steps` 4,096, `max_witness_set` 65,536
     /// and `max_relation_tuples` 16,777,216.
+    #[implements("FR-259-AC-6")]
     fn default() -> Self {
         Self {
             identity: IdentityLimits::default(),

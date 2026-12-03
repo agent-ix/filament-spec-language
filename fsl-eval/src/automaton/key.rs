@@ -239,6 +239,7 @@ impl StateContext {
     ///
     /// [`KeyRefusal::Encoding`] when the complete context exceeds `max_bytes`.
     #[implements("FR-338-AC-4")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn canonical_bytes(&self, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
         quire_canonical::to_vec(&self.enc(), Limits::new(max_bytes))
             .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
@@ -355,6 +356,7 @@ impl StateContext {
 
     /// The context's encoding tree and its canonical octets, which an
     /// admitted key's context must equal.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn encoded(&self, max_bytes: u64) -> Result<(Enc, Vec<u8>), KeyRefusal> {
         let context = self.enc();
         let octets = quire_canonical::to_vec(&context, Limits::new(max_bytes))
@@ -716,6 +718,8 @@ impl SafetyTranslation {
             .map_err(TranslationRefusal::Key)
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+
     fn new_with_limits(
         item: SafetyItem,
         context: &StateContext,
@@ -749,6 +753,7 @@ impl SafetyTranslation {
     ///
     /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
     /// budget; no truncated key is produced.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
         canonical_state_key(&self.context, state.enc(), self.max_bytes)
             .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))
@@ -760,6 +765,7 @@ impl SafetyTranslation {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
@@ -1026,15 +1032,28 @@ impl SafetyStates {
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
+        Self::clause_from_source_with_limits(node, context, subject, IdentityLimits::default())
+    }
+
+    /// Retain source classification under the caller canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn clause_from_source_with_limits(
+        node: &TemporalClauseNode,
+        context: &StateContext,
+        subject: SubjectKind,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
         let clause = node.clause().evaluator_view();
         Self::clause_with_property_form(
             &clause,
             context,
             subject,
             fsl_semantics::source::temporal_property_form(node),
-            IdentityLimits::default(),
+            identity,
         )
     }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
 
     fn clause_with_property_form(
         clause: &CheckedTemporalClause,
@@ -1078,6 +1097,7 @@ impl SafetyStates {
     /// facts, after the earliest-deadline, furthest-extent, offset-union and
     /// obligation-free-subsumption normalization, are a state this context
     /// would refuse.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
         let key = canonical_state_key(
             &self.context,
@@ -1096,6 +1116,7 @@ impl SafetyStates {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn admit(
         &self,
         octets: &[u8],
@@ -1164,6 +1185,7 @@ pub fn invariant_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
 }
 
 /// The canonical octets of `node`.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn canonical(node: NodeRef<'_>, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
     quire_canonical::to_vec(&node, Limits::new(max_bytes))
         .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))

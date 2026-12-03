@@ -1204,6 +1204,7 @@ impl EngineBounds {
     /// the item set is left as written: over a timed model it states a
     /// `zone_check.*` bound (FR-239 "Budget sources").
     #[implements("FR-255-AC-49")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn apply_to_temporal(&self, form: &mut TemporalItem) {
         if let Some(bound) = self.get(Setting::IdentityInputBytes) {
             form.limits.identity.input_bytes = bound;
@@ -4545,6 +4546,7 @@ fn settle(
             )
         }
         EngineReport::Refused(Refusal::Identity(error)) => {
+            use filament_semantic_value::catalog::CatalogCoded;
             use fsl_eval::simulation::EncodingRefusal;
             let terminal_record = match error {
                 EncodingRefusal::Limit(limit) => {
@@ -6266,7 +6268,7 @@ mod proof_value_tests {
 
 #[cfg(test)]
 mod host_allocation_tests {
-    use super::AnalyzeRefusal;
+    use super::{AnalyzeRefusal, EngineBounds, Setting};
     use filament_contract_model::{
         CheckedPackageHostAllocationFailed, NativeJoinLocus, NativeJoinLocusSource,
         PackageReadStage,
@@ -6296,5 +6298,18 @@ mod host_allocation_tests {
         assert!(diagnostic.message().contains("Envelope"));
         assert!(diagnostic.message().contains("32 bytes"));
         assert_eq!(diagnostic.locus(), None);
+    }
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    #[test]
+    fn provider_temporal_identity_setting_is_forwarded_without_clamping() {
+        let mut bounds = EngineBounds::default();
+        assert_eq!(
+            bounds.temporal_item().limits.identity.input_bytes,
+            16_777_216
+        );
+        for bound in [0, 1, 16_777_217, u64::MAX] {
+            assert!(bounds.set(Setting::IdentityInputBytes, bound));
+            assert_eq!(bounds.temporal_item().limits.identity.input_bytes, bound);
+        }
     }
 }

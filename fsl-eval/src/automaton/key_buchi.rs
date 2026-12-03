@@ -166,6 +166,7 @@ impl BuchiStates {
     /// context's; [`KeyRefusal::Encoding`] when the key exceeds the identity
     /// byte budget; any other [`KeyRefusal`] when the facts, normalized as
     /// for a safety branch, are a state this context would refuse.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, state: &BuchiState) -> Result<AutomatonStateKey, KeyRefusal> {
         let (form, phase, branch) = match state {
             BuchiState::Elementary(branch) => (BuchiForm::Origin, None, branch),
@@ -194,6 +195,7 @@ impl BuchiStates {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BuchiState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)

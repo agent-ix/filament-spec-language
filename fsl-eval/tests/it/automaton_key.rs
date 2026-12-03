@@ -2638,3 +2638,77 @@ fn caller_can_encode_full_context_above_default_without_changing_identity() {
         Err(KeyRefusal::Canonical(EncodingRefusal::Limit(_)))
     ));
 }
+
+fn assert_explicit_key_budget(
+    encode: impl Fn(u64) -> Result<fsl_eval::automaton::AutomatonStateKey, KeyRefusal>,
+) {
+    use fsl_eval::simulation::EncodingRefusal;
+    let expected = encode(u64::MAX).unwrap();
+    let size = u64::try_from(expected.as_bytes().len()).unwrap();
+    assert_eq!(encode(size).unwrap(), expected);
+    assert_eq!(encode(16_777_216).unwrap(), expected);
+    let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) = encode(size - 1).unwrap_err() else {
+        panic!("the full key must be refused by its exact byte allowance")
+    };
+    assert_eq!(limit.configured_bound(), size - 1);
+    assert_eq!(limit.actual(), u128::from(size));
+    assert!(matches!(
+        encode(0),
+        Err(KeyRefusal::Canonical(EncodingRefusal::Limit(_)))
+    ));
+}
+
+fn key_construction(error: TranslationRefusal) -> KeyRefusal {
+    match error {
+        TranslationRefusal::Key(error) => error,
+        error => panic!("the supported fixture must translate: {error:?}"),
+    }
+}
+
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-338-AC-4")]
+#[test]
+fn sibling_state_algebras_apply_the_same_explicit_identity_allowance() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::BoundedTranslation;
+
+    let safety = fixture(INFINITE, "c: Counter", "on origin", "always holds(p)");
+    let context = StateContext::clause(&safety.clause, occurrence(0), Vec::new());
+    assert_explicit_key_budget(|input_bytes| {
+        SafetyStates::clause_with_limits(
+            &safety.clause,
+            &context,
+            SubjectKind::Ordinary,
+            IdentityLimits { input_bytes },
+        )
+        .map_err(key_construction)?
+        .key(&[])
+    });
+    let bounded = fixture(EVENT, "c: Counter", "on origin", "eventually[0,2] holds(p)");
+    let context = StateContext::clause(&bounded.clause, occurrence(0), Vec::new());
+    assert_explicit_key_budget(|input_bytes| {
+        let keys = BoundedTranslation::clause_with_limits(
+            &bounded.clause,
+            &context,
+            IdentityLimits { input_bytes },
+        )
+        .map_err(key_construction)?;
+        keys.key(keys.start(true))
+    });
+    let live = fixture(INFINITE, "c: Counter", "on origin", "eventually holds(p)");
+    let context = StateContext::clause(&live.clause, occurrence(0), Vec::new());
+    let mut automaton = fsl_eval::automaton::translate(&live.clause, 256).unwrap();
+    let initial = automaton.initial().unwrap();
+    let structural = automaton.buchi_state(initial, 16_777_216).unwrap();
+    assert_explicit_key_budget(|input_bytes| {
+        let keys = BuchiStates::clause_with_limits(
+            &live.clause,
+            &context,
+            SubjectKind::Ordinary,
+            IdentityLimits { input_bytes },
+        )
+        .map_err(key_construction)?;
+        let key = keys.key(&structural)?;
+        assert_eq!(keys.admit(key.as_bytes()).unwrap().0, key);
+        Ok(key)
+    });
+}

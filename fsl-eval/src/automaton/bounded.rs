@@ -153,6 +153,7 @@ impl BoundedTranslation {
     /// The translation of a bounded operator under a bounded or the
     /// infinite-trace profile; [`Self::formula`] admits the bounded ones
     /// alone.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn in_profile(
         shape: Option<(BoundedKind, u64, FormulaNodeId)>,
         context: &StateContext,
@@ -354,6 +355,7 @@ impl BoundedTranslation {
     /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
     /// budget; no truncated key is produced. [`KeyRefusal::Unreachable`] for
     /// [`BoundedState::Idle`] of a clause that is not `on each`.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, state: BoundedState) -> Result<AutomatonStateKey, KeyRefusal> {
         if state == BoundedState::Idle && !self.each {
             return Err(KeyRefusal::Unreachable);

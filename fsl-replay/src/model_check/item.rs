@@ -374,6 +374,8 @@ impl ModelCheckItem<'_> {
         )
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+
     fn build_instances(
         &self,
         subject: &ModelSubject<'_>,

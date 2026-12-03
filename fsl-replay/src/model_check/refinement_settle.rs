@@ -238,6 +238,7 @@ fn record_of(
     counterexample: Option<TemporalCounterexample>,
 ) -> ModelCheckRecord {
     ModelCheckRecord {
+        canonical_refusal: None,
         value: row.value,
         label: row.label,
         basis: row.basis,
