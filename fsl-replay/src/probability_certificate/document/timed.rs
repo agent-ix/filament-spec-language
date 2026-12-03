@@ -4150,7 +4150,7 @@ fn enumerate_digital_deadline(
                         &caps,
                         key_scale,
                         deadline,
-                        Some(work),
+                        Some(&mut *work),
                     )
                 },
             )?;
@@ -4412,7 +4412,7 @@ fn enumerate_digital_deadline(
                         &caps,
                         key_scale,
                         deadline,
-                        Some(work),
+                        Some(&mut *work),
                     )
                 },
             )?;
@@ -6469,7 +6469,7 @@ fn next_digital_delay(
         caps,
         scale,
         deadline,
-        Some(work),
+        Some(&mut *work),
     )?;
     let delta = rational_units(1, scale)?;
     let mut state = current.clone();
@@ -6517,7 +6517,7 @@ fn next_digital_delay(
             caps,
             scale,
             deadline,
-            Some(work),
+            Some(&mut *work),
         )?;
         if key != current_key {
             return Ok(Some((key, reached)));
@@ -6569,7 +6569,7 @@ fn digital_idle_delay(
         caps,
         scale,
         deadline,
-        Some(work),
+        Some(&mut *work),
     )?;
     Ok(Some((key, state)))
 }
@@ -7739,7 +7739,7 @@ impl WorkloadRun<'_, '_> {
                 self.caps,
                 self.scale,
                 self.deadline,
-                Some(work),
+                Some(&mut *work),
             )? == digital_key(
                 self.system,
                 self.timed,
@@ -7748,7 +7748,7 @@ impl WorkloadRun<'_, '_> {
                 self.caps,
                 self.scale,
                 self.deadline,
-                Some(work),
+                Some(&mut *work),
             )?;
             if same {
                 forever = true;

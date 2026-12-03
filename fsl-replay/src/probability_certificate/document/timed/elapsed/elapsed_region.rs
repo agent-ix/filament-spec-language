@@ -1176,7 +1176,7 @@ impl Context<'_, '_, '_> {
                             &self.caps,
                             self.scale,
                             self.window,
-                            Some(work),
+                            Some(&mut *work),
                         )
                     },
                 )?;
@@ -1279,7 +1279,7 @@ impl Context<'_, '_, '_> {
                                 &self.caps,
                                 self.scale,
                                 self.window,
-                                Some(work),
+                                Some(&mut *work),
                             )
                         },
                     )?;
