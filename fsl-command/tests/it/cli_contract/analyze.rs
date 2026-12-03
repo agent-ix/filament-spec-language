@@ -177,6 +177,14 @@ fn admitted_analyze_meaning_binds_content_and_preserves_logical_identity_across_
     copied["request"]["program"]["source"]["identity"] = "different-logical-source".into();
     let logical_path = case.json("logical.json", &copied);
     assert_ne!(meaning(&logical_path).1, original.1);
+    let mut changed_options = input.clone();
+    changed_options["request"]["items"][0]["temporal"] = json!({"limits":{"max_states":1}});
+    let option_path = case.json("options.json", &changed_options);
+    assert_ne!(
+        meaning(&option_path).1,
+        original.1,
+        "effective engine limits belong to meaning"
+    );
 }
 
 #[test]
@@ -946,6 +954,55 @@ mod persisted_analyze {
                 calls.load(Ordering::SeqCst),
                 1,
                 "empty execution never calls provider"
+            );
+        }
+    }
+    #[test]
+    #[trace("FR-620-AC-20")]
+    fn admitted_analyze_caller_fault_remains_typed_before_and_after_actual_provider() {
+        let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
+        for path in paths {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let before = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |_execution| {
+                    Err::<(), _>(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+                },
+            )
+            .expect("original admission")
+            .expect_err("typed caller fault");
+            assert_eq!(before.kind(), std::io::ErrorKind::PermissionDenied);
+            assert_eq!(calls.load(Ordering::SeqCst), 0);
+            let after = command::with_analyze_execution(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::analyze(),
+                &crate::negotiation::Fr290,
+                vec![engine(&calls)],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+                |execution| {
+                    let fresh = execution.execute().expect("real provider settlement");
+                    assert_eq!(
+                        fresh.value.as_value()["items"][0]["record"]["result"],
+                        "proved"
+                    );
+                    Err::<(), _>(std::io::Error::from(std::io::ErrorKind::StorageFull))
+                },
+            )
+            .expect("original admission")
+            .expect_err("typed record fault");
+            assert_eq!(after.kind(), std::io::ErrorKind::StorageFull);
+            assert_eq!(
+                calls.load(Ordering::SeqCst),
+                1,
+                "caller recording fault never retries the provider"
             );
         }
     }
