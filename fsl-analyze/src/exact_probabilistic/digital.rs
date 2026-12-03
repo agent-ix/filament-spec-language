@@ -4492,6 +4492,7 @@ impl<'c> Builder<'_, '_, 'c> {
     /// post-states (ADR-026 TS-2 with integer clocks).
     #[implements("FR-877-AC-12", "FR-877-AC-17")]
     #[implements("FR-204-AC-45")]
+    #[implements("FR-187-AC-3")]
     fn enabled<'local>(
         &mut self,
         local: &'local Local,
@@ -4502,6 +4503,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Discover possible identities without selecting or discharging any draw.
+    #[implements("FR-187-AC-3", "FR-204-AC-43", "FR-204-AC-45")]
     fn potential_enabled<'local>(
         &mut self,
         local: &'local Local,
@@ -4511,6 +4513,13 @@ impl<'c> Builder<'_, '_, 'c> {
         self.enabled_with(local, model, clocks, true)
     }
 
+    #[implements(
+        "FR-187-AC-3",
+        "FR-877-AC-12",
+        "FR-877-AC-17",
+        "FR-204-AC-43",
+        "FR-204-AC-45"
+    )]
     fn enabled_with<'local>(
         &mut self,
         local: &'local Local,
@@ -4596,6 +4605,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Validate only a selected workload identity, after its positive PM2 choice.
+    #[implements("FR-187-AC-3", "FR-204-AC-20", "FR-204-AC-45")]
     fn validate_current_posts(&self, model: &ModelSimState, action: &Enabled<'_>) -> Step<()> {
         for draw in &action.draws {
             self.poll()?;
@@ -4609,6 +4619,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-187-AC-3", "FR-204-AC-45")]
     fn refuse_enabled_draw_posts(
         &self,
         model: &ModelSimState,
