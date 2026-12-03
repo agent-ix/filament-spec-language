@@ -625,7 +625,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn meter() -> Meter {
-        Meter::new(filament_exact::ScalarLimits::default())
+        Meter::new(fsl_replay::AccountingLimits::default().0)
     }
 
     #[trace("FR-196-AC-32", "FR-204-AC-59")]
@@ -705,7 +705,7 @@ mod tests {
         let measure = mean(FractionWeight::Delay);
         let original = measure.start(5, false, p(true));
         let mut state = original.clone();
-        let mut limits = filament_exact::ScalarLimits::default();
+        let mut limits = fsl_replay::AccountingLimits::default().0;
         limits.work_units = 0;
         let stopped = measure.delay(&mut state, 2, &mut Meter::new(limits));
         assert!(matches!(
