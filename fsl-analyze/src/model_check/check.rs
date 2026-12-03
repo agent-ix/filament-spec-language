@@ -871,14 +871,13 @@ fn reject_unsupported_search_options(
     item: ModelCheckItem<'_>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
-    allow_deadlock_fingerprint: bool,
 ) -> Result<(), ModelCheckRefusal> {
     let supports_clause_options = matches!(
         item,
         ModelCheckItem::Clause { .. } | ModelCheckItem::Invariant { .. }
     );
-    let supports_fingerprint = supports_clause_options
-        || (allow_deadlock_fingerprint && matches!(item, ModelCheckItem::DeadlockFreedom));
+    let supports_fingerprint =
+        supports_clause_options || matches!(item, ModelCheckItem::DeadlockFreedom);
     if (fingerprint.is_some() && !supports_fingerprint)
         || (spill_memory_ceiling_bytes.is_some() && !supports_clause_options)
     {
@@ -1032,7 +1031,6 @@ fn check_model_with_probe<'a>(
         request.item,
         request.fingerprint,
         request.spill_memory_ceiling_bytes,
-        true,
     )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
@@ -1597,7 +1595,6 @@ pub(crate) fn check_protocol_retaining(
         request.item,
         request.fingerprint,
         request.spill_memory_ceiling_bytes,
-        false,
     )?;
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
