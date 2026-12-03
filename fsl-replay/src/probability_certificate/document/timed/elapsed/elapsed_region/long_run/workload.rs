@@ -238,7 +238,7 @@ pub(super) fn qualify_post_effects(
 /// Equality cells are feasibility alternatives, never probability mass.
 /// Actual cells preserve saturated source origins; a legacy forgotten Above
 /// value remains an unavailable boundary rather than an equality witness.
-#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20", "FR-204-AC-45")]
 pub(super) fn qualify_post_effects_in_cell<
     Post: std::borrow::Borrow<GuardedStep>,
     ScheduleMetadata,
@@ -282,7 +282,7 @@ pub(super) fn qualify_post_effects_in_cell<
 /// Derive one native post-pair image before intersecting its existing cells.
 /// The cells retain distinct relations; native data/age facts depend only on
 /// this same original frame and post pair.
-#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
+#[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20", "FR-204-AC-45")]
 fn same_effect_in_cells(
     mut cells: Vec<law_cell::LawCell>,
     ages: &[law_cell::Age],

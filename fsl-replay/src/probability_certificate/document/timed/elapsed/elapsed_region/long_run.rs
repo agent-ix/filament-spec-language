@@ -2592,7 +2592,7 @@ fn physical_template_identities(
     Ok(result)
 }
 
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
 fn physical_expansion(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,

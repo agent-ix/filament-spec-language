@@ -1378,7 +1378,7 @@ fn fork_choices<'a>(
 
 /// Disjoint truth cases for one native conjunction, preserving a false
 /// prefix without constraining unread atoms after its first false atom.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
 fn split_conjunction(
     cell: LawCell,
     ages: &[law_cell::Age],
@@ -1409,7 +1409,12 @@ fn split_conjunction(
 
 /// The native post condition is its guard disjunction followed by the
 /// invariants on its simultaneous carry/reset image.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[implements(
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FR-204-AC-45"
+)]
 #[allow(
     clippy::too_many_arguments,
     reason = "Borrow one native post and its lazy query-scoped facts with the original caller."
@@ -1478,7 +1483,12 @@ fn split_post(
 
 /// Partition before deciding enabledness, so no conditional positive draw
 /// or PM2 identity disappears through an existential post selection.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+#[implements(
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-18",
+    "FR-204-AC-45"
+)]
 fn symbolic_choices<'a, Post: std::borrow::Borrow<GuardedStep>>(
     cell: LawCell,
     pre_live: &[bool],
@@ -1834,7 +1844,7 @@ fn symbolic_node_with_templates<Post: std::borrow::Borrow<GuardedStep>>(
     Ok(result)
 }
 
-#[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+#[implements("FR-196-AC-28", "FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
 fn queue_symbolic_post(
     frame: &Frame,
     post: Option<&fsl_eval::simulation::model::GuardedStep>,

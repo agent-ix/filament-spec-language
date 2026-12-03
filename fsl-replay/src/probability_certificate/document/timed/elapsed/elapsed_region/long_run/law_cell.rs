@@ -1157,7 +1157,7 @@ impl LawCell {
     /// Partition on one original guard/post atom. Equality's false side has
     /// two disjoint strict cells; no branch is relaxed to recover feasibility.
     /// The source tree supplies EVERY atom before it reads the resulting law.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FR-204-AC-45")]
     pub(super) fn split_atom(
         &self,
         racer: Option<usize>,
@@ -1180,6 +1180,7 @@ impl LawCell {
 
     /// Consume an original cell into its final partition; independent sibling
     /// relations still fork through the same native owner.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     pub(super) fn split_atom_owned(
         self,
         racer: Option<usize>,
@@ -1206,6 +1207,7 @@ impl LawCell {
         )
     }
 
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
     fn split_atom_with<C>(
         context: &mut C,
         racer: Option<usize>,
@@ -1242,7 +1244,8 @@ impl LawCell {
         "FR-204-AC-20",
         "FR-921-AC-33",
         "FSpec-FR-725-AC-18",
-        "FSpec-FR-725-AC-20"
+        "FSpec-FR-725-AC-20",
+        "FR-204-AC-45"
     )]
     pub(super) fn split_age_equality(
         &self,
@@ -1268,6 +1271,13 @@ impl LawCell {
 
     /// Intersect only the native equality side required by post equivalence.
     /// Enabledness partitions retain their complete false sides separately.
+    #[implements(
+        "FR-204-AC-45",
+        "FR-204-AC-20",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20"
+    )]
     pub(super) fn constrain_age_equality(
         &mut self,
         left: &Age,
@@ -1278,6 +1288,13 @@ impl LawCell {
         self.age_comparison(left, right, ClockOp::Equal, budget)
     }
 
+    #[implements(
+        "FR-204-AC-45",
+        "FR-204-AC-20",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-18",
+        "FSpec-FR-725-AC-20"
+    )]
     fn age_comparison(
         &mut self,
         left: &Age,
@@ -1627,7 +1644,12 @@ fn compare(left: &Integer, op: ClockOp, right: &Integer) -> bool {
 
 /// Apply authenticated old-age carries simultaneously, then integral reset
 /// overrides. No original operation or current draw is erased by this map.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-19")]
+#[implements(
+    "FR-921-AC-33",
+    "FSpec-FR-725-AC-16",
+    "FSpec-FR-725-AC-19",
+    "FR-204-AC-45"
+)]
 pub(super) fn post_ages(
     timed: &TimedSystem<'_, '_>,
     pre_live: &[bool],
