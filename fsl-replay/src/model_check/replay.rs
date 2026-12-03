@@ -1307,6 +1307,7 @@ mod host_allocation_admission_tests {
 ///
 /// [`ReplayRefusal`] as [`replay_model_trace`] refuses, and a fault when the
 /// bytes or supply the analysis admitted do not admit again.
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_from_package(
     wire: ReplayRequestWire,
     supply: HandoffSupply<'_>,
@@ -1552,12 +1553,7 @@ fn replay_model_trace_from_package_with_target(
             expected_key: Box::new(expected),
         }));
     }
-    if payload.fairness != clause.fairness() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: clause.fairness().to_vec(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, clause.fairness())?;
     let formula = Some(FormulaReplay {
         clause: &clause,
         letters,
@@ -1580,6 +1576,7 @@ fn replay_model_trace_from_package_with_target(
 }
 
 /// Replay a model trace while recompiling with explicit temporal clock selections.
+#[implements("FR-1051-AC-20")]
 pub fn replay_model_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ModelTraceSubject,
@@ -1651,14 +1648,7 @@ fn replay_model_trace_with_target(
                     .map(|settlement| (settlement, Vec::new()));
             }
             let clause = resolve_item(envelope, package.0, DerivedAnchors::Model, |clause| {
-                let payload = envelope.family_payload();
-                if payload.fairness == clause.fairness() {
-                    return Ok(());
-                }
-                Err(refused(ModelTraceRefusal::FairnessSet {
-                    payload: payload.fairness.clone(),
-                    recompiled: clause.fairness().to_vec(),
-                }))
+                admit_replay_fairness(&envelope.family_payload().fairness, clause.fairness())
             })?;
             let system = if resolved_deadlock(envelope.family_payload(), clause.is_none()) {
                 ModelSystem::new_over_read_identities(simulation(subject))
@@ -1811,6 +1801,7 @@ mod model_subject_selection_tests {
 ///
 /// [`ReplayRefusal`] when the envelope names another clause, its fairness
 /// differs, or witness re-execution refuses.
+#[implements("FR-1051-AC-20")]
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
 pub fn replay_checked_source_model_trace(
     package: &CheckedPackage,
@@ -1833,12 +1824,7 @@ pub fn replay_checked_source_model_trace(
     let clause = node.clause();
     let evaluator_clause = clause.evaluator_view();
     let payload = envelope.family_payload();
-    if payload.fairness != clause.fairness() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: clause.fairness().to_vec(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, clause.fairness())?;
     let formula = Some(FormulaReplay {
         clause: &evaluator_clause,
         letters,
@@ -1929,6 +1915,7 @@ pub fn replay_protocol_trace(
 }
 
 /// Replay a protocol trace while recompiling with explicit temporal clock selections.
+#[implements("FR-1051-AC-20")]
 pub fn replay_protocol_trace_with_temporal_selections(
     wire: ReplayRequestWire,
     subject: &ProtocolTraceSubject,
@@ -1995,7 +1982,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                 subject.max_store_buffer,
                 subject.max_messages,
             ) {
-                SubjectMemory::Sc => replayed.settle(
+                SubjectMemory::Sc => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2005,7 +1993,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .map_err(built)?
                     .with_max_live_instances(live_instances),
                 )?,
-                SubjectMemory::Tso(tso) => replayed.settle(
+                SubjectMemory::Tso(tso) => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2015,7 +2004,8 @@ pub fn replay_protocol_trace_with_temporal_selections(
                     .map_err(built)?
                     .with_max_live_instances(live_instances),
                 )?,
-                SubjectMemory::Ra(ra) => replayed.settle(
+                SubjectMemory::Ra(ra) => ProtocolReplay::settle(
+                    &replayed,
                     &ProtocolSystem::new_with_loop_proof(
                         model,
                         &protocol_subject,
@@ -2037,6 +2027,7 @@ pub fn replay_protocol_trace_with_temporal_selections(
 /// and its temporal clause are read from the package-native execution views.
 /// This follows the same protocol transition engine as source replay without
 /// rebuilding a source `CheckedProtocol`.
+#[implements("FR-1051-AC-20")]
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
 pub fn replay_protocol_trace_from_package(
     wire: ReplayRequestWire,
@@ -2248,7 +2239,8 @@ pub fn replay_protocol_trace_from_package(
         subject.max_store_buffer,
         subject.max_messages,
     ) {
-        SubjectMemory::Sc => replayed.settle(
+        SubjectMemory::Sc => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2258,7 +2250,8 @@ pub fn replay_protocol_trace_from_package(
             .map_err(built)?
             .with_max_live_instances(live_instances),
         )?,
-        SubjectMemory::Tso(tso) => replayed.settle(
+        SubjectMemory::Tso(tso) => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2268,7 +2261,8 @@ pub fn replay_protocol_trace_from_package(
             .map_err(built)?
             .with_max_live_instances(live_instances),
         )?,
-        SubjectMemory::Ra(ra) => replayed.settle(
+        SubjectMemory::Ra(ra) => ProtocolReplay::settle(
+            &replayed,
             &ProtocolSystem::new_package_with_loop_proof(
                 model,
                 &protocol_subject,
@@ -2287,6 +2281,21 @@ pub fn replay_protocol_trace_from_package(
 }
 
 /// What a protocol replay settles over its rebuilt system.
+/// The same authored fairness set must be authenticated on either route.
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
+fn admit_replay_fairness(
+    payload: &[FairnessConstraint],
+    declared: &[FairnessConstraint],
+) -> Result<(), ReplayRefusal> {
+    if payload != declared {
+        return Err(refused(ModelTraceRefusal::FairnessSet {
+            payload: payload.to_vec(),
+            recompiled: declared.to_vec(),
+        }));
+    }
+    Ok(())
+}
+
 struct ProtocolReplay<'r> {
     payload: &'r TemporalCounterexample<ProtocolTransition>,
     clause: Option<&'r CheckedTemporalClause>,
@@ -2627,6 +2636,7 @@ fn refuse_model_alphabet_for_a_task_item(task_item: bool) -> Result<(), ReplayRe
 /// its protocol names and satisfies every `requires` bound, whether the
 /// protocol was read from source or from package bytes.
 #[implements("FR-217-AC-10")]
+#[implements("FR-1051-AC-20", "FR-1051-AC-21")]
 fn admit_protocol_capacities(
     model: &ModelSystem<'_>,
     simulation: &ModelSimulationRequest<'_>,
@@ -2879,12 +2889,7 @@ fn invariant(
     {
         return Err(refused(ModelTraceRefusal::InvariantShape));
     }
-    if !payload.fairness.is_empty() {
-        return Err(refused(ModelTraceRefusal::FairnessSet {
-            payload: payload.fairness.clone(),
-            recompiled: Vec::new(),
-        }));
-    }
+    admit_replay_fairness(&payload.fairness, &[])?;
     let Some((positions, _)) = replay_prefix(system, payload, &MODEL_STEPS)? else {
         return Ok(no_value());
     };

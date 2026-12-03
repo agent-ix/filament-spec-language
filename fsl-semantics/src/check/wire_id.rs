@@ -1253,33 +1253,6 @@ enum IdentityView {
     Document,
 }
 
-/// `id` with each operand slot replaced by what `row` names: an index segment
-/// or a dependency position. The document view and
-/// [`WireGraph::with_operand_rows`] keep both forms, which the contract
-/// model's `resolve_held_id` refuses or never writes, so they stay on this
-/// reader until the contract-model resolver can keep dependency positions
-/// (QSL-3921); a key goes through `resolve_held_id`.
-fn resolve_slots(id: &mut CheckedNodeId, row: &[CheckedOperandEntry]) -> Result<(), WireIdError> {
-    for segment in &mut id.path {
-        if let CheckedNodePathSegment::Operand(slot) = segment {
-            let entry = usize::try_from(*slot)
-                .ok()
-                .and_then(|slot| row.get(slot))
-                .ok_or(WireIdError::OperandSlot { slot: *slot })?;
-            *segment = match entry {
-                CheckedOperandEntry::Node(index) => CheckedNodePathSegment::Index(*index),
-                CheckedOperandEntry::Dependency(CheckedDependencyOperand { package, node }) => {
-                    CheckedNodePathSegment::Dependency {
-                        package: package.clone(),
-                        node: *node,
-                    }
-                }
-            };
-        }
-    }
-    Ok(())
-}
-
 /// The keys in graph order; the index is derived from them, and a hash map's
 /// iteration order would make two equal graphs format differently.
 impl DebugWith for WireGraph {
@@ -1380,6 +1353,7 @@ impl WireGraph {
     /// # Errors
     ///
     /// Refuses missing rows, invalid slots, graph indices and cycles.
+    #[implements("IR-FR-038-AC-671")]
     pub fn with_operand_rows(
         ids: &[CheckedNodeId],
         rows: &[Vec<CheckedOperandEntry>],
@@ -1390,10 +1364,20 @@ impl WireGraph {
                 rows: rows.len(),
             });
         }
-        let mut resolved = ids.to_vec();
-        for (id, row) in resolved.iter_mut().zip(rows) {
-            resolve_slots(id, row)?;
-        }
+        let resolved = ids
+            .iter()
+            .zip(rows)
+            .map(|(id, row)| {
+                resolve_held_id(
+                    id,
+                    HeldIn::NodeIndex {
+                        row,
+                        nodes: ids.len(),
+                    },
+                )
+                .map_err(|refusal| held_error(id, refusal, ids.len(), Some(row)))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mut graph = Self::new(&resolved)?;
         graph.rows = rows.to_vec();
         for (position, id) in ids.iter().enumerate() {
@@ -1438,23 +1422,29 @@ impl WireGraph {
 
     /// `id`, held by the node at `holder`, with each operand slot replaced by
     /// what that node's row names: an index segment, or a dependency position.
-    /// The document view keeps the dependency position as written, which
-    /// `resolve_held_id` refuses (QSL-3921).
+    /// Local positions are range-checked against this graph, and dependency
+    /// positions stay in the shared resolver's index form.
+    #[implements("IR-FR-038-AC-671")]
     fn resolved_in_row(
         &self,
         holder: usize,
         id: &CheckedNodeId,
     ) -> Result<CheckedNodeId, WireIdError> {
-        let mut resolved = id.clone();
         if self.rows.is_empty() {
-            return Ok(resolved);
+            return Ok(id.clone());
         }
         let row = self.rows.get(holder).ok_or(WireIdError::IndexOutOfRange {
             index: holder as u64,
             len: self.rows.len(),
         })?;
-        resolve_slots(&mut resolved, row)?;
-        Ok(resolved)
+        resolve_held_id(
+            id,
+            HeldIn::NodeIndex {
+                row,
+                nodes: self.keys.len(),
+            },
+        )
+        .map_err(|refusal| held_error(id, refusal, self.keys.len(), Some(row)))
     }
 
     /// The graph of the checked-package document `bytes`, read from its
@@ -1768,6 +1758,7 @@ impl WireGraph {
 #[cfg(all(test, feature = "test-heavy"))]
 mod tests {
     use super::*;
+    use ix_trace_rs::trace;
 
     /// FR-322-AC-280: only a complete nested node identity is structural; a
     /// path segment with incidental identity-like fields remains ordinary
@@ -1826,6 +1817,210 @@ mod tests {
             WireGraph::with_operand_rows(&ids, &[]).unwrap_err(),
             WireIdError::OperandRowCount { nodes: 3, rows: 0 }
         );
+    }
+
+    fn index_holder_graph(row: Vec<CheckedOperandEntry>) -> WireGraph {
+        let ids = ["left", "right"].map(|name| CheckedNodeId {
+            package: "p".into(),
+            path: vec![CheckedNodePathSegment::Name(name.into())],
+            ordinal: 0,
+        });
+        WireGraph::with_operand_rows(&ids, &[row, vec![]]).expect("two independent graph nodes")
+    }
+
+    #[trace("IR-FR-038-AC-671")]
+    #[test]
+    fn node_index_views_follow_the_holder_table_and_preserve_wire_errors() {
+        use CheckedNodePathSegment::{Dependency, Index, Name, Node, Operand};
+
+        let graph = index_holder_graph(vec![
+            CheckedOperandEntry::Node(1),
+            CheckedOperandEntry::Dependency(CheckedDependencyOperand {
+                package: "lib".into(),
+                node: 7,
+            }),
+            CheckedOperandEntry::Node(2),
+            CheckedOperandEntry::Node(u64::MAX),
+        ]);
+        let nested = Arc::new(CheckedNodeId {
+            package: "p".into(),
+            path: vec![Name("nested".into())],
+            ordinal: 3,
+        });
+        let foreign = Dependency {
+            package: "lib".into(),
+            node: 7,
+        };
+        let cases = [
+            (
+                "name",
+                vec![Name("reference".into())],
+                Ok(vec![Name("reference".into())]),
+            ),
+            (
+                "structural",
+                vec![Node(Arc::clone(&nested))],
+                Ok(vec![Node(nested)]),
+            ),
+            ("index", vec![Index(1)], Ok(vec![Index(1)])),
+            ("local slot", vec![Operand(0)], Ok(vec![Index(1)])),
+            (
+                "dependency slot",
+                vec![Operand(1)],
+                Ok(vec![foreign.clone()]),
+            ),
+            ("dependency", vec![foreign.clone()], Ok(vec![foreign])),
+            (
+                "index at bound",
+                vec![Index(2)],
+                Err(WireIdError::IndexOutOfRange { index: 2, len: 2 }),
+            ),
+            (
+                "largest index",
+                vec![Index(u64::MAX)],
+                Err(WireIdError::IndexOutOfRange {
+                    index: u64::MAX,
+                    len: 2,
+                }),
+            ),
+            (
+                "row index at bound",
+                vec![Operand(2)],
+                Err(WireIdError::IndexOutOfRange { index: 2, len: 2 }),
+            ),
+            (
+                "largest row index",
+                vec![Operand(3)],
+                Err(WireIdError::IndexOutOfRange {
+                    index: u64::MAX,
+                    len: 2,
+                }),
+            ),
+            (
+                "slot at bound",
+                vec![Operand(4)],
+                Err(WireIdError::OperandSlot { slot: 4 }),
+            ),
+            (
+                "largest slot",
+                vec![Operand(u64::MAX)],
+                Err(WireIdError::OperandSlot { slot: u64::MAX }),
+            ),
+        ];
+        for (name, path, expected) in cases {
+            let id = CheckedNodeId {
+                package: "owner".into(),
+                path,
+                ordinal: 11,
+            };
+            let expected = expected.map(|path| CheckedNodeId {
+                package: "owner".into(),
+                path,
+                ordinal: 11,
+            });
+            assert_eq!(graph.resolved_in_row(0, &id), expected, "FSL: {name}");
+            let row = &graph.rows[0];
+            let provider = resolve_held_id(&id, HeldIn::NodeIndex { row, nodes: 2 })
+                .map_err(|refusal| held_error(&id, refusal, 2, Some(row)));
+            assert_eq!(provider, expected, "provider: {name}");
+        }
+
+        let empty = index_holder_graph(vec![]);
+        let id = CheckedNodeId {
+            package: "owner".into(),
+            path: vec![Operand(0)],
+            ordinal: 11,
+        };
+        assert_eq!(
+            empty.resolved_in_row(0, &id),
+            Err(WireIdError::OperandSlot { slot: 0 })
+        );
+        assert_eq!(
+            graph.resolved_in_row(2, &id),
+            Err(WireIdError::IndexOutOfRange { index: 2, len: 2 })
+        );
+    }
+
+    #[trace("IR-FR-038-AC-671")]
+    #[test]
+    fn a_dependency_document_view_refuses_its_out_of_range_local_position() {
+        let graph = index_holder_graph(vec![CheckedOperandEntry::Dependency(
+            CheckedDependencyOperand {
+                package: "lib".into(),
+                node: 7,
+            },
+        )]);
+        let mut id = CheckedNodeId {
+            package: "lib".into(),
+            path: vec![
+                CheckedNodePathSegment::Name("reference".into()),
+                CheckedNodePathSegment::Operand(0),
+                CheckedNodePathSegment::Index(1),
+            ],
+            ordinal: 9,
+        };
+        let expected = serde_json::json!({
+            "package": "lib",
+            "path": ["reference", {"package": "lib", "node": 7}, {"node": 1}],
+            "ordinal": 9,
+        });
+        assert_eq!(
+            graph
+                .document_value_in_row(0, &serde_json::to_value(&id).unwrap())
+                .unwrap(),
+            expected
+        );
+        *id.path.last_mut().unwrap() = CheckedNodePathSegment::Index(2);
+        let error = WireIdError::IndexOutOfRange { index: 2, len: 2 };
+        assert_eq!(graph.resolved_in_row(0, &id), Err(error.clone()));
+        assert_eq!(
+            graph.document_value_in_row(0, &serde_json::to_value(&id).unwrap()),
+            Err(error.to_string())
+        );
+    }
+
+    #[trace("IR-FR-038-AC-671")]
+    #[test]
+    fn several_holder_faults_are_reported_by_node_then_path_position() {
+        let id = |path| CheckedNodeId {
+            package: "p".into(),
+            path,
+            ordinal: 0,
+        };
+        let rows = vec![vec![], vec![]];
+        let ids = [
+            id(vec![CheckedNodePathSegment::Index(2)]),
+            id(vec![CheckedNodePathSegment::Operand(0)]),
+        ];
+        assert_eq!(
+            WireGraph::with_operand_rows(&ids, &rows).unwrap_err(),
+            WireIdError::IndexOutOfRange { index: 2, len: 2 }
+        );
+        for (path, expected) in [
+            (
+                vec![
+                    CheckedNodePathSegment::Index(2),
+                    CheckedNodePathSegment::Operand(0),
+                ],
+                WireIdError::IndexOutOfRange { index: 2, len: 2 },
+            ),
+            (
+                vec![
+                    CheckedNodePathSegment::Operand(0),
+                    CheckedNodePathSegment::Index(2),
+                ],
+                WireIdError::OperandSlot { slot: 0 },
+            ),
+        ] {
+            let ids = [
+                id(path),
+                id(vec![CheckedNodePathSegment::Name("valid".into())]),
+            ];
+            assert_eq!(
+                WireGraph::with_operand_rows(&ids, &rows).unwrap_err(),
+                expected
+            );
+        }
     }
 
     /// An index segment of a node-held id is refused as not held there

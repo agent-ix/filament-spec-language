@@ -9,7 +9,7 @@
 use ix_trace_rs::implements;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value};
+use filament_exact::{EffectiveId, Integer, NodeKey, ObjectReference, Value, ValueArc};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::Observation;
 use fsl_semantics::model::state::ModelState;
@@ -489,10 +489,10 @@ fn identical(left: &Value, right: &Value) -> bool {
         (Value::Integer(left), Value::Integer(right)) => left == right,
         (Value::String(left), Value::String(right)) => left == right,
         (Value::Reference(left), Value::Reference(right)) => left == right,
-        (Value::Option(left), Value::Option(right)) => Arc::ptr_eq(left, right),
-        (Value::Composite(left), Value::Composite(right)) => Arc::ptr_eq(left, right),
-        (Value::Union(left), Value::Union(right)) => Arc::ptr_eq(left, right),
-        (Value::Collection(left), Value::Collection(right)) => Arc::ptr_eq(left, right),
+        (Value::Option(left), Value::Option(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Composite(left), Value::Composite(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Union(left), Value::Union(right)) => ValueArc::ptr_eq(left, right),
+        (Value::Collection(left), Value::Collection(right)) => ValueArc::ptr_eq(left, right),
         _ => false,
     }
 }

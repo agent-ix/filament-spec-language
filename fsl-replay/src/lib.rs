@@ -518,7 +518,7 @@ pub use instance_records::{
     combine_instance_records, Combined, InstanceFold, InstanceRecord, InstanceVerdict, Step,
     UnfinishedFold,
 };
-pub use not_digitisable::{NotDigitisable, NotDigitisableRule};
+pub use not_digitisable::{digital_closed_constraint, NotDigitisable, NotDigitisableRule};
 pub use outcome::undefined_reason;
 pub use outcome::StateGraphInstance;
 pub use outcome::{
