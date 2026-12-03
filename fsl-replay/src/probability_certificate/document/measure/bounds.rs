@@ -288,7 +288,14 @@ pub(super) fn check(
     }
     let mut policy = BTreeMap::new();
     for row in wire.policy.unwrap_or_default() {
-        let key = decode_state(&row.state, limits, cancel, &mut storage)?;
+        let key = decode_state(
+            &row.state,
+            &selected.objective,
+            limits,
+            cancel,
+            &mut meter,
+            &mut storage,
+        )?;
         if policy
             .last_key_value()
             .is_some_and(|(last, _)| last >= &key)
