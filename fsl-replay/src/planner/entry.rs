@@ -22,11 +22,11 @@
 //! `unknown_required_feature`/`unsupported-feature` at the point in the
 //! reading order where it is read.
 
-use ix_trace_rs::implements;
 use crate::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
 use fsl_foundation::{BackendId, Code, RequestIndex};
+use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
