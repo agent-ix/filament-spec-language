@@ -208,13 +208,24 @@ fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_cho
         one()
     );
     let mut c_first = 0;
+    let mut native_a = Vec::new();
     for edge in &planned {
         let taken = edge.step.as_ref().unwrap();
+        assert_eq!(taken.probability, edge.probability);
+        assert_eq!(
+            taken
+                .chain
+                .iter()
+                .fold(one(), |mass, hop| mass.mul(&hop.probability)),
+            edge.probability,
+            "one retained native history carries exactly its own mass"
+        );
         if taken.chain[0].action.operation.contains("Call/b") {
             assert_eq!(taken.chain.len(), 1);
             assert_eq!(edge.probability, fraction(1, 2));
         } else {
             c_first += 1;
+            native_a.push(&taken.chain[1].action);
             assert_eq!(taken.chain.len(), 3);
             assert!(taken.chain[0].action.operation.contains("Call/c"));
             assert!(taken.chain[1].action.operation.contains("Call/a"));
@@ -226,4 +237,8 @@ fn dynamic_native_due_episode_rechecks_disable_reenable_before_each_positive_cho
         }
     }
     assert_eq!(c_first, 2);
+    assert_ne!(
+        native_a[0], native_a[1],
+        "both original A identities survive"
+    );
 }

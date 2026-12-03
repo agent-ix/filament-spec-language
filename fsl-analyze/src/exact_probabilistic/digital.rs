@@ -8462,7 +8462,7 @@ impl<'c> Builder<'_, '_, 'c> {
             identities,
             factors,
         } = order;
-        let Edges { planned, scope } = out;
+        let Edges { planned, scope: _ } = out;
         let (probability, zero_delay, elapsed_ticks, representative) = outcome;
         if self.given_censor(at, elapsed_ticks, &probability, representative, planned)? {
             return Ok(());
@@ -8570,38 +8570,23 @@ impl<'c> Builder<'_, '_, 'c> {
                     chain: hops,
                 };
                 target.trace_step = Some(self.copy_source_trace(&taken)?);
-                let target = self.retain_arrival(target, planned, |key| {
-                    planned[scope..].iter().any(|edge| {
-                        edge.target.key == *key
-                            && edge.action.as_ref() == Some(&first)
-                            && same_rewards(&edge.rewards, &rewards)
-                    })
-                })?;
-                if let Some(merged) = planned[scope..].iter_mut().find(|edge| {
-                    edge.target.key == target.key
-                        && edge.action.as_ref() == Some(&first)
-                        && same_rewards(&edge.rewards, &rewards)
-                }) {
-                    merged.probability = self.source_arithmetic(
-                        filament_exact::RationalArithmetic::Add(&merged.probability, &mass),
-                    )?;
-                    merged.draw = None;
-                    merged.step = Some(taken);
-                } else {
-                    Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
-                    super::observe_edge_construction();
-                    planned.push(Planned {
-                        choice: ProductAction::Identity(self.copy_schedule(representative)?),
-                        action: Some(first),
-                        draw: first_draw,
-                        target,
-                        probability: mass,
-                        rewards,
-                        elapsed_ticks,
-                        step: Some(taken),
-                        zero_delay,
-                    });
-                }
+                // Distinct native histories can reach the same final key.
+                // Keep each chain's own mass and observations together here;
+                // target equality alone does not identify a witnessed path.
+                let target = self.retain_arrival(target, planned, |_| false)?;
+                Self::reserve_source_capacity(self.caller_admission.as_ref(), planned, 1)?;
+                super::observe_edge_construction();
+                planned.push(Planned {
+                    choice: ProductAction::Identity(self.copy_schedule(representative)?),
+                    action: Some(first),
+                    draw: first_draw,
+                    target,
+                    probability: mass,
+                    rewards,
+                    elapsed_ticks,
+                    step: Some(taken),
+                    zero_delay,
+                });
                 continue;
             }
             if workload.is_none()
