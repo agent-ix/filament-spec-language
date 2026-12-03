@@ -119,7 +119,7 @@ fn check_summary(
 ) -> String {
     match result {
         Ok(ExactProbabilityCertificateCheck::Accepted(accepted)) => {
-            format!("Accepted(value={:?})", accepted.value)
+            format!("Accepted(value={:?})", accepted.value())
         }
         Ok(ExactProbabilityCertificateCheck::AcceptedVacuous(_)) => "AcceptedVacuous".to_owned(),
         Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_)) => "AcceptedInfinite".to_owned(),
