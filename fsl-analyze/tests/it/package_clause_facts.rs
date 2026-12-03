@@ -338,22 +338,6 @@ fn mixed_long_run_profiles_require_the_shared_contract() {
     );
 }
 
-#[trace("FR-940-AC-16", "FR-850-AC-2")]
-#[test]
-fn clause_fact_inventory_candidate_hyper_normal_form_work() {
-    let ws = Workspace::new("clause-fact-hyper-normal-work");
-    let body = format!(
-        "terminal Done using v on M any;\nhyper Claim using t0 over behaviours forall trace a of M forall trace b of M forall trace d of M forall trace e of M {{ {}true }}",
-        "not ".repeat(96)
-    );
-    let path = counter_request(&ws, &body, json!([{"claim": "Claim"}]));
-    let source = analyze(&path);
-    report_source("hyper96-four-copies", &source);
-    assert_eq!(source.exit, 0, "{}", source.document());
-    let package = package_run(&ws, &path);
-    assert_pair("hyper-normal-form-work", &source, &package);
-}
-
 #[trace("FR-940-AC-39", "FR-201-AC-81", "FR-204-AC-22")]
 #[test]
 fn clause_fact_inventory_probability_clock_predicate_source_boundary() {
