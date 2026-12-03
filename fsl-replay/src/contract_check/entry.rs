@@ -253,7 +253,7 @@ fn with_simulation<R>(
     simulation: &Simulation<'_>,
     read: impl FnOnce(&ContractTarget<'_, '_>) -> Result<R, InternalFault>,
 ) -> Result<R, ContractRefusal> {
-    let systems = crate::open_systems(
+    let systems = crate::refinement::open_systems(
         simulation.refinement,
         &request.subject.simulation(),
         simulation.world,

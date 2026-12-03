@@ -14,9 +14,10 @@ use fsl_analyze::zone_check::{
 };
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
 use fsl_eval::simulation::Limits;
+use fsl_replay::refinement::open_systems;
 use fsl_replay::{
-    open_systems, replay_free_delay_refinement_trace, replay_timed_refinement_trace,
-    RefinementFailure, RefinementTraceSettlement, TemporalCounterexample,
+    replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
+    RefinementTraceSettlement, TemporalCounterexample,
 };
 use fsl_replay::{CertifiedItem, ZoneCertificateRequest};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};

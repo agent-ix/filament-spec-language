@@ -6,9 +6,10 @@
 use filament_exact::Value;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState};
+use fsl_replay::refinement::{check_initial, check_step};
 use fsl_replay::{
-    check_initial, check_step, ConcreteStep, RefinementFailure, RefinementPosition, StepRejection,
-    StepVerdict, Taken, UndefinedLocus, Undetermined,
+    ConcreteStep, RefinementFailure, RefinementPosition, StepRejection, StepVerdict, Taken,
+    UndefinedLocus, Undetermined,
 };
 use ix_trace_rs::trace;
 

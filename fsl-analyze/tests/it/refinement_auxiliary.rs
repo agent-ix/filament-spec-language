@@ -9,8 +9,9 @@ use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
+use fsl_replay::refinement::open_systems;
 use fsl_replay::{
-    check_simulation_certificate, open_systems, replay_refinement_trace, settle_refinement_safety,
+    check_simulation_certificate, replay_refinement_trace, settle_refinement_safety,
     CounterexampleKind, InconclusiveCause, MappingRowRef, MappingSite, ModelCheckLimits,
     ModelCheckRecord, ObjectKey, RefinementFailure, RefinementOutcome, RefinementTraceSettlement,
     ResultLabel, SafetyOutcome, SafetyUndecided, SettlementBasis, SimulationCertificateRequest,

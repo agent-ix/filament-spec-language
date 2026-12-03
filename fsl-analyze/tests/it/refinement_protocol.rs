@@ -14,9 +14,9 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::protocol::StepKind;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay::refinement::{check_protocol_initial, check_protocol_step, open_protocol_systems};
 use fsl_replay::{
-    check_protocol_initial, check_protocol_step, check_simulation_certificate,
-    open_protocol_systems, replay_protocol_assumption_witness, replay_refinement_trace,
+    check_simulation_certificate, replay_protocol_assumption_witness, replay_refinement_trace,
     settle_refinement_safety, settle_refinement_safety_with_assumption_replay, Certification,
     ClosureRefusal, ConcreteStep, ModelCheckLimits, ProofBasis, ProtocolAssumptionReplaySettlement,
     RefinementPosition, RefinementTraceSettlement, SafetyOutcome, SettlementBasis,
@@ -638,7 +638,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         .successors
         .into_iter()
         .find(|(transition, _)| {
-            fsl_replay::protocol_transition_class(protocol, transition)
+            fsl_replay::refinement::protocol_transition_class(protocol, transition)
                 .is_some_and(|class| class.as_str() == "Twice::a1")
         })
         .expect("the root has the internal step a1");
@@ -3643,8 +3643,9 @@ fn compensated_run(listed: &[&str], names: &[&str]) -> Vec<Vec<(StepKind, String
                 path.transitions
                     .iter()
                     .map(|step| {
-                        let label = fsl_replay::protocol_observation_label(protocol, step)
-                            .expect("the step has an observation label");
+                        let label =
+                            fsl_replay::refinement::protocol_observation_label(protocol, step)
+                                .expect("the step has an observation label");
                         (step.kind(), label.step)
                     })
                     .collect()
@@ -3657,8 +3658,9 @@ fn compensated_run(listed: &[&str], names: &[&str]) -> Vec<Vec<(StepKind, String
                     .transitions
                     .iter()
                     .map(|step| {
-                        let label = fsl_replay::protocol_observation_label(protocol, step)
-                            .expect("the step has an observation label");
+                        let label =
+                            fsl_replay::refinement::protocol_observation_label(protocol, step)
+                                .expect("the step has an observation label");
                         (step.kind(), label.step)
                     })
                     .collect()
@@ -3827,8 +3829,9 @@ fn a_failed_compensation_attempt_takes_no_abstract_operation_class() {
         .abstract_operation_fairness()
         .cloned()
         .collect();
-    let classes = fsl_replay::abstract_classes(&systems.abstract_system, &fairness, &[])
-        .expect("both constraints name declared operations");
+    let classes =
+        fsl_replay::refinement::abstract_classes(&systems.abstract_system, &fairness, &[])
+            .expect("both constraints name declared operations");
     let takes: Vec<bool> = classes
         .iter()
         .map(|class| class.is_taken_by(&taken))
