@@ -2624,6 +2624,7 @@ impl Offer<'_> {
 )]
 #[implements("FR-1042-AC-34")]
 #[implements("FR-921-AC-33")]
+#[implements("FR-201-AC-36", "FR-201-AC-38", "FR-201-AC-91")]
 fn check_document_bytes(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -3074,6 +3075,7 @@ fn malformed_ranking() -> ExactProbabilityCertificateCheck {
     })
 }
 
+#[implements("FR-201-AC-36", "FR-201-AC-91")]
 fn reward_rank_progress(
     state: &CheckerState,
     rank: u64,
@@ -3212,6 +3214,7 @@ fn action_sum(
 
 #[allow(clippy::too_many_arguments)]
 #[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+#[implements("FR-201-AC-36", "FR-201-AC-37", "FR-201-AC-38", "FR-201-AC-91")]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
