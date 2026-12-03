@@ -89,6 +89,7 @@ enum Operation {
 
 impl<'de> Deserialize<'de> for Operation {
     /// Decode the corpus's open operation name once; dispatch uses Operation.
+    #[implements("FR-350-AC-27")]
     #[ix_trace_rs::string_edge]
     fn deserialize<D: serde::Deserializer<'de>>(
         deserializer: D,
@@ -104,6 +105,7 @@ impl<'de> Deserialize<'de> for Operation {
 }
 
 impl Serialize for Operation {
+    #[implements("FR-350-AC-27")]
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
@@ -880,6 +882,7 @@ fn fsl_consumer(value: ConsumerType) -> bool {
         ConsumerType::Language | ConsumerType::Runtime | ConsumerType::Tool
     )
 }
+#[implements("FR-350-AC-27")]
 fn is_fsl_subject(subject: &Subject) -> bool {
     matches!(
         (subject.consumer_type, &subject.operation),

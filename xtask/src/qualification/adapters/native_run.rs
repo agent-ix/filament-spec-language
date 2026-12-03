@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::{Execution, Failure, InputFile, InputKind, Inputs};
 
-#[implements("FR-350-AC-26")]
+#[implements("FR-350-AC-26", "FR-350-AC-27")]
 #[ix_trace_rs::string_edge]
 pub(super) fn request<'a>(
     inputs: &'a Inputs<'_>,
