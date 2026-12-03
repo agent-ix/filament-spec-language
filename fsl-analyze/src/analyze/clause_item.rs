@@ -1228,16 +1228,7 @@ impl<'a> PackageClauseSubject<'a> {
                         },
                         certificate_limits: certificate_limits(&subject.limits.engines),
                         replay: Box::new(|payload| {
-                            subject.replay_with_timing(
-                                payload,
-                                &letters,
-                                Some(fsl_replay::TimedReplay {
-                                    model: binding.model.clone(),
-                                    exploration: Limits::default(),
-                                    max_clocks,
-                                    digital: false,
-                                }),
-                            )
+                            subject.replay_with_timing(payload, &letters, subject.replay_timing())
                         }),
                     },
                     cancel,
@@ -1438,7 +1429,7 @@ impl<'a> PackageClauseSubject<'a> {
                 system.identity_limits(),
             )
             .map_err(|_| broken())?;
-        let original = self.replay(payload, &letters);
+        let original = self.replay_with_timing(payload, &letters, self.replay_timing());
         match letters.take_use_failure() {
             Some(failure) => Err(ReplayRefusal::ConsumingUse {
                 failure: Box::new(failure),
@@ -1446,6 +1437,21 @@ impl<'a> PackageClauseSubject<'a> {
             }),
             None => original,
         }
+    }
+
+    fn replay_timing(&self) -> Option<fsl_replay::TimedReplay> {
+        self.source_clause
+            .time_binding()
+            .map(|binding| fsl_replay::TimedReplay {
+                model: binding.model.clone(),
+                exploration: Limits::default(),
+                max_clocks: self
+                    .temporal
+                    .as_ref()
+                    .and_then(|form| form.max_clocks)
+                    .unwrap_or(fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS),
+                digital: false,
+            })
     }
 
     /// FR-128's replay of `payload` over the package bytes and the handoff

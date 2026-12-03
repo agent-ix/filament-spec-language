@@ -29,6 +29,7 @@ fn package_model_clause_retains_timed_binding_and_classification() {
 
     for formula in [
         "always holds(c.phase = 0)",
+        "always holds(c.phase = 1)",
         "eventually[0 ms, 1 ms] holds(c.phase = 0)",
         "eventually[1 ms, 1 ms] holds(c.phase = 0)",
         "always eventually holds(c.phase = 0)",
@@ -65,7 +66,11 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             .expect("authentic supply");
         let input =
             PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
-                .expect("input");
+                .expect("input")
+                .with_reference_budget(
+                    std::sync::Arc::new(std::sync::Mutex::new(budget)),
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                );
         let selected = bare.claim_name("Claim").expect("clause");
         let claim = filament_semantic_value::provenance::OccurrenceKey::new(
             bare.node_key(&selected.declaration).expect("key"),
@@ -84,7 +89,23 @@ fn package_model_clause_retains_timed_binding_and_classification() {
         let package_binding = package.time_binding().expect("package binding");
         assert_eq!(package_binding.source, source_binding.source, "{formula}");
         assert_eq!(package_binding.unit, source_binding.unit, "{formula}");
-        assert_eq!(package_binding.model, input.input().time_sources[0].model);
+        let filament_exact::ValueType::Reference(object) = &package.over().1 else {
+            panic!("the timed clause has a model subject");
+        };
+        let selected: Vec<_> = input
+            .input()
+            .time_sources
+            .iter()
+            .filter(|time| {
+                input
+                    .refinement_model()
+                    .direct_dense_model_context(&time.model_node)
+                    .as_ref()
+                    == Some(object)
+            })
+            .collect();
+        assert_eq!(selected.len(), 1, "one authenticated declaring model");
+        assert_eq!(package_binding.model, selected[0].model);
         assert_eq!(package.binding_unit(), source.binding_unit(), "{formula}");
         assert_eq!(package.timed_form(), source.timed_form(), "{formula}");
         for operator in source.operators() {
@@ -98,6 +119,91 @@ fn package_model_clause_retains_timed_binding_and_classification() {
             source.unsupported_punctual(),
             "{formula}"
         );
+        if formula == "always holds(c.phase = 1)" {
+            use fsl_analyze::analyze::{
+                AnalyzeLimits, ClauseLimits, DeadlineSupply, PackageClauseSubject,
+            };
+            use fsl_analyze::zone_check::{
+                check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome,
+                ZoneCheckRequest,
+            };
+            use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+            use fsl_route::deadlock::{ItemObligation, ObligationKind};
+            use fsl_route::reductions::{ObligationReductions, Reductions};
+            let mut simulation = request.clone();
+            simulation.input = input.input();
+            let system = ModelSystem::new(simulation.clone()).expect("package system");
+            let timed = TimedSystem::new(&system, &package_binding.model).expect("timed subject");
+            let letters = system
+                .package_clause_letters(&package, claim.node())
+                .expect("package letters");
+            let cancel = filament_exact::Cancel::new();
+            let outcome = check_timed_model(
+                ZoneCheckRequest {
+                    subject: &timed,
+                    item: ZoneCheckItem::Clause {
+                        clause: &package,
+                        letters: &letters,
+                    },
+                    obligation: ItemObligation {
+                        subject: (),
+                        kind: ObligationKind::Authored(claim.clone()),
+                        reductions: ObligationReductions::default(),
+                    },
+                    limits: ZoneCheckLimits::default(),
+                    reductions: &Reductions::default(),
+                },
+                &cancel,
+            )
+            .expect("zone search");
+            let ZoneCheckOutcome::Violated { counterexample, .. } = outcome else {
+                panic!("expected a genuine counterexample");
+            };
+            let identity_bytes = identities.to_bytes(&admitted).expect("identity bytes");
+            let equality_bytes = equality.to_bytes(&admitted).expect("equality bytes");
+            let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+            let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+            limits.accounting = request.meter;
+            limits.emit = request.emit;
+            let subject = PackageClauseSubject::new(
+                &input,
+                emission.package().bytes(),
+                fsl_replay::HandoffSupply {
+                    dependencies: &[],
+                    identities: &identity_bytes,
+                    equality: Some(&equality_bytes),
+                    definition_catalog: &catalog,
+                },
+                fsl_analyze::analyze::subject_binding(&simulation),
+                limits,
+                &claim,
+                ClauseLimits::default(),
+            )
+            .expect("package subject");
+            assert!(matches!(
+                subject
+                    .replay_counterexample(&counterexample)
+                    .expect("native timed package replay")
+                    .settlement,
+                fsl_replay::ModelTraceSettlement::Reproduced {
+                    value: fsl_replay::ModelTraceValue::Truth(false),
+                    ..
+                }
+            ));
+            let mut altered = *counterexample;
+            altered.final_delay = Some(filament_exact::Rational::from_integer(
+                filament_exact::Integer::zero(),
+            ));
+            let Err(fsl_replay::ReplayRefusal::ModelTrace(refusal)) =
+                subject.replay_counterexample(&altered)
+            else {
+                panic!("a formula witness cannot carry a final delay");
+            };
+            assert!(matches!(
+                *refusal,
+                fsl_replay::ModelTraceRefusal::StrayFinalDelay
+            ));
+        }
         if formula == "always holds(c.phase = 0)" {
             use fsl_semantics::check::{
                 CheckedTemporalClause, PackageClauseRefusal, TemporalProfile,
