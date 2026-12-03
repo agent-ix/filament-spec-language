@@ -100,6 +100,7 @@ impl Access for Plain<'_> {
     ) -> Result<bool, super::ClockDomainRefusal> {
         Ok(fsl_semantics::model::clock_reference::is_clock_type(value))
     }
+    #[implements("FR-1040-AC-13", "FR-226-AC-13")]
     fn clock_from_object(
         &mut self,
         value: &ObjectReference,

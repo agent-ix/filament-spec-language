@@ -167,6 +167,7 @@ impl ClauseHost for CheckedPackage {
         verdict(evaluation)
     }
 
+    #[implements("FR-262-AC-14", "FR-1040-AC-13")]
     fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
         allocation_failed(evaluation)
     }
@@ -217,6 +218,7 @@ pub(super) fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
     }
 }
 
+#[implements("FR-262-AC-14", "FR-1040-AC-13")]
 pub(super) fn allocation_failed(evaluation: &ClauseEvaluation) -> bool {
     matches!(
         &evaluation.evaluation.outcome,

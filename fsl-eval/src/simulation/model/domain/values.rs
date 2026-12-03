@@ -674,6 +674,7 @@ impl Values<'_> {
 
     /// Preserve the native constructor's semantic absence separately from
     /// its original funding, physical allocation and capacity failures.
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub(in crate::simulation::model) fn clock_from_object(
         &mut self,
         value: &filament_exact::ObjectReference,

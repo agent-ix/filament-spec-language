@@ -239,6 +239,7 @@ impl<'walk, 'state, 'tree, O: std::borrow::Borrow<Observation>> ClauseHost<O>
 {
     type Evaluation = Retained<'state>;
 
+    #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn allocation_failed(&self, evaluation: &Retained<'state>) -> bool {
         match evaluation.original() {
             DiagnosticEvaluation::FamilyRefused { cause, .. } => {
