@@ -434,7 +434,7 @@ mod tests {
 
     /// Assumption slots are preserved without consulting a peer graph, and
     /// a vector from another declaration cannot be written as this key.
-    #[trace("TC-3154", "FR-621-AC-17", "FR-621-AC-31", "FR-530-AC-10")]
+    #[trace("TC-3154", "FR-621-AC-17", "FR-530-AC-10")]
     #[test]
     fn assumption_slots_are_held_in_the_owning_declarations_context() {
         let components = components();

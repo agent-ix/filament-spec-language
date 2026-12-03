@@ -965,6 +965,7 @@ struct HeldScope<'a> {
 
 /// The scope of the composition `declaration` names in `package`, when it
 /// names one.
+#[implements("FR-530-AC-10")]
 fn held_scope<'a>(
     package: &CheckedPackage,
     declaration: &PlannerDeclaration,
