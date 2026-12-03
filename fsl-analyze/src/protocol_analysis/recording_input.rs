@@ -14,8 +14,8 @@ use fsl_semantics::check::{self, CheckedControl, CheckedControlTree, ProtocolNod
 use fsl_semantics::CheckedBody;
 
 use super::obligation_order::{Member, NodeSubject};
-use ix_trace_rs::implements;
 use super::recording::RecordingRefusal;
+use ix_trace_rs::implements;
 
 pub(super) enum Body<'a> {
     Source(&'a CheckedBody),
