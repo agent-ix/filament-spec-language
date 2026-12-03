@@ -2788,34 +2788,6 @@ impl EngineReport {
         }
     }
 
-    /// Add a performed stage's parameters to the same canonical capture.
-    #[implements("FR-621-AC-33")]
-    pub(crate) fn update_accounting(
-        self,
-        index: RequestIndex,
-        apply: impl FnOnce(
-            &mut fsl_replay::outcome::accounting::ItemAccounting,
-        ) -> Result<(), fsl_replay::outcome::accounting::AccountingError>,
-    ) -> Self {
-        let (original, mut accounting) = match self {
-            Self::Accounted {
-                original,
-                accounting,
-            } => (original, *accounting),
-            report => (
-                Box::new(report),
-                fsl_replay::outcome::accounting::ItemAccounting::new(
-                    index,
-                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
-                ),
-            ),
-        };
-        accounting::update(&mut accounting, apply);
-        Self::Accounted {
-            original,
-            accounting: Box::new(accounting),
-        }
-    }
     /// Retain a provisioned recording identity after its header was admitted.
     pub(crate) fn with_recording_identity(
         self,
