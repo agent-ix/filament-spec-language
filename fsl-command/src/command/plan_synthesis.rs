@@ -507,7 +507,7 @@ pub(super) fn run(
     Ok((plan_request::exit_code(result.status), document))
 }
 
-#[implements("FR-1021-AC-3")]
+#[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 fn run_hybrid_plan(
     context: HybridPlanContext<'_>,
     request: &PlanRequest,

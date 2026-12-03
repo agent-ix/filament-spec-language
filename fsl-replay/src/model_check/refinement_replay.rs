@@ -2864,6 +2864,7 @@ fn protocol_hidden_graph(
     Ok(ProtocolHiddenGraph::Built(positions, steps))
 }
 
+#[implements("FR-145-AC-2", "FR-899-AC-5", "FR-899-AC-7")]
 fn replay_candidate_constraints(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     fairness: &[filament_semantic_value::fairness::FairnessConstraint],

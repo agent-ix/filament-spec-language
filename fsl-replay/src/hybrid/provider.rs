@@ -144,6 +144,7 @@ impl HybridPlanAnswer {
     /// model, goal and schedule. A `Validated` result without this proof is
     /// never accepted by FSL.
     #[implements("FR-1021-AC-3")]
+    #[implements("FR-1021-AC-4")]
     pub fn check_exact_certificate(
         &self,
         request: &HybridPlanSolveRequest<'_>,
@@ -170,6 +171,7 @@ impl HybridPlanAnswer {
 /// The choice is admitted only when the independent model reader confirms the
 /// point satisfies the entry and its invariant.
 #[implements("FR-1021-AC-3")]
+#[implements("FR-1021-AC-4")]
 fn exact_hybrid_plan_initial_state(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,
@@ -303,6 +305,7 @@ fn check_plan_trace_bounds(trace: &Value) -> Result<(), CertificateRefusal> {
     Ok(())
 }
 
+#[implements("FR-1021-AC-4")]
 fn certificate_refusal(pointer: &str) -> CertificateRefusal {
     CertificateRefusal {
         pointer: pointer.to_owned(),
@@ -310,6 +313,7 @@ fn certificate_refusal(pointer: &str) -> CertificateRefusal {
     }
 }
 
+#[implements("FR-1021-AC-4")]
 fn point(value: &crate::hybrid_replay::Interval) -> Option<&Rational> {
     match (&value.lower, &value.upper) {
         (Some(lower), Some(upper)) if lower == upper => Some(lower),
@@ -317,6 +321,7 @@ fn point(value: &crate::hybrid_replay::Interval) -> Option<&Rational> {
     }
 }
 
+#[implements("FR-1021-AC-4")]
 fn mode_at_boundary(
     guard: &HybridTerm,
     before: &crate::hybrid_replay::HybridBox,
@@ -373,6 +378,7 @@ fn mode_at_boundary(
 }
 
 #[implements("FR-1021-AC-3")]
+#[implements("FR-1021-AC-4")]
 fn check_exact_plan_certificate(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,

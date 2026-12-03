@@ -151,7 +151,7 @@ pub enum ScheduleFailure {
 
 /// Derive an exact one-step candidate through the producer's own model kernel.
 /// Preparation retains its two separate reading budgets and starts no deadline.
-#[implements("FR-1021-AC-3")]
+#[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
 pub fn one_step_schedule(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,
@@ -273,6 +273,7 @@ pub fn one_step_schedule(
     })
 }
 
+#[implements("FR-1021-AC-4", "FR-276-AC-7")]
 fn schedule_read_failure(stop: model_kernel::Stop) -> ScheduleFailure {
     match stop {
         model_kernel::Stop::Cancelled(cause) => ScheduleFailure::Cancelled(cause),
@@ -284,6 +285,7 @@ fn schedule_read_failure(stop: model_kernel::Stop) -> ScheduleFailure {
     }
 }
 
+#[implements("FR-1021-AC-4", "FR-276-AC-7")]
 fn schedule_initial_point(
     graph: &CheckedGraph,
     model: &CheckedHybridModel,
