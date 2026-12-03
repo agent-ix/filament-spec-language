@@ -2799,7 +2799,7 @@ mod tests {
                 receiver: world.reference("c"),
                 arguments: Vec::new(),
             };
-            let laws = vec![Law {
+            let laws: Vec<Law> = vec![Law {
                 schedule: Schedule::of(&system, &identity).unwrap(),
                 identity,
                 selected: selected.clone(),
