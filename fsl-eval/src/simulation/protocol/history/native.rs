@@ -136,6 +136,7 @@ pub(super) fn prepare_precheck_observation(
                     Err(ExpansionStop {
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
+                        allocation_requested: None,
                     })
                 }
             };
@@ -280,6 +281,7 @@ impl Native<'_, '_, '_> {
                     Err(ExpansionStop {
                         cause: crate::simulation::model::EXHAUSTED,
                         limit: None,
+                        allocation_requested: None,
                     })
                 }
             };
@@ -775,6 +777,7 @@ impl Native<'_, '_, '_> {
                         Err(ExpansionStop {
                             cause: crate::simulation::model::EXHAUSTED,
                             limit: None,
+                            allocation_requested: None,
                         })
                     }
                 };

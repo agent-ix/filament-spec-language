@@ -30,6 +30,7 @@ fn unwind() -> ExpansionStop {
     ExpansionStop {
         cause: crate::simulation::model::BROKEN,
         limit: None,
+        allocation_requested: None,
     }
 }
 

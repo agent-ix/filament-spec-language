@@ -219,6 +219,7 @@ fn constructing<T>(
             Err(ExpansionStop {
                 cause: crate::simulation::model::EXHAUSTED,
                 limit: None,
+                allocation_requested: None,
             })
         }
         Err(ValueConstructionStop::Expansion(original)) => Err(original),
