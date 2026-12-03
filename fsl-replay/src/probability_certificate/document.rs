@@ -1373,7 +1373,11 @@ fn read_key_transport(
 fn key_transport_read_error(error: quire_canonical::ReadError) -> ProbabilityDocumentError {
     match error {
         quire_canonical::ReadError::Limit(limit) => exceeded(
-            ProbabilityDocumentLimit::StorageBytes,
+            if limit.kind == quire_canonical::LimitKind::InputBytes {
+                ProbabilityDocumentLimit::Bytes
+            } else {
+                ProbabilityDocumentLimit::StorageBytes
+            },
             limit.bound,
             limit.required,
         ),
@@ -3946,6 +3950,28 @@ mod tests {
             8
         );
         assert_eq!(decode_key(&text, limits()).unwrap(), legacy);
+        let exact = legacy.as_bytes().len() as u64;
+        assert_eq!(
+            decode_key(
+                &text,
+                ProbabilityDocumentLimits {
+                    bytes: exact,
+                    ..limits()
+                }
+            )
+            .unwrap(),
+            legacy
+        );
+        assert_eq!(
+            decode_key(
+                &text,
+                ProbabilityDocumentLimits {
+                    bytes: exact - 1,
+                    ..limits()
+                }
+            ),
+            Err(exceeded(ProbabilityDocumentLimit::Bytes, exact - 1, exact))
+        );
         for root in [0, 7] {
             let rooted = key::with_root_index(
                 &legacy,
@@ -4008,6 +4034,15 @@ mod tests {
         assert_eq!(
             key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
             exceeded(ProbabilityDocumentLimit::StorageBytes, 33, 34)
+        );
+        let denied = quire_canonical::LimitExceeded {
+            kind: quire_canonical::LimitKind::InputBytes,
+            bound: 17,
+            required: 18,
+        };
+        assert_eq!(
+            key_transport_read_error(quire_canonical::ReadError::Limit(denied)),
+            exceeded(ProbabilityDocumentLimit::Bytes, 17, 18)
         );
         let denied = quire_canonical::LimitExceeded {
             kind: quire_canonical::LimitKind::CanonicalBytes,

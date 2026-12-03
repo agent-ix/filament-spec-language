@@ -228,7 +228,7 @@ fn reset_key_controls_and_transport_limits_match_the_prior_body() {
     assert_eq!(
         compare(&key_text(&endpoint), below),
         Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
+            limit: ProbabilityDocumentLimit::Bytes,
             bound: bytes - 1,
             actual: bytes,
         })
