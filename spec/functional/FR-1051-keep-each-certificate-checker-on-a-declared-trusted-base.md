@@ -246,6 +246,29 @@ interface data definition:
 - `fsl_replay::hybrid_replay::certificate::wire::Body`
 - `fsl_replay::hybrid_replay::certificate::wire::WireStep`
 - `fsl_replay::hybrid_replay::certificate::wire::WireBox`
+- `fsl_eval::hyper::product::Property`
+- `fsl_eval::hyper::product::HyperState`
+- `fsl_eval::hyper::product::HyperReconstruction`
+- `fsl_eval::hyper::product::PropertyReconstruction`
+- `fsl_eval::hyper::product::WitnessMemberReconstruction`
+- `fsl_eval::hyper::product::ModelComponentReconstruction`
+- `fsl_eval::hyper::product::ComponentStep`
+- `fsl_eval::hyper::product::HyperTransition`
+- `fsl_eval::hyper::product::HyperKey`
+- `fsl_eval::hyper::product::PropertyKey`
+- `fsl_eval::hyper::product::HyperFinding`
+- `fsl_eval::hyper::product::Halt`
+- `fsl_eval::hyper::seam::ParameterBinding`
+- `fsl_eval::hyper::seam::StepLabel`
+- `fsl_eval::hyper::seam::MatchReading`
+- `fsl_eval::hyper::seam::MatchIncomplete`
+- `fsl_eval::hyper::seam::HyperSlot`
+- `fsl_eval::hyper::seam::MatchPart`
+- `fsl_eval::hyper::witness::Partner`
+- `fsl_eval::hyper::witness::WitnessMember`
+- `fsl_eval::hyper::witness::WitnessSet`
+- `fsl_eval::temporal::letters::AtomReading`
+- `fsl_eval::temporal::letters::UndefinedCause`
 
 - `fsl_eval::smt::kind::SmtQueryKind`
 - `fsl_eval::smt::limits::SmtEncodingLimits`
@@ -338,6 +361,11 @@ box members. Their public aliases do not create another wire schema, and
 `HybridCertificate::body` returns only its stored body reference (C-3).
 Certificate parsing, model reading, interval evaluation, flowpipe probing
 and rule judgement remain outside this data extent.
+The hyper entries retain only component, property, witness and reconstruction
+storage and typed atom/match outcomes. They admit no product or matcher engine,
+letter evaluation, witness search, key derivation or reconstruction operation.
+Any shared field-only wire encoding must be separately recorded as C-1;
+producer and checker derive the encoded fields independently.
 A stored-member
 accessor is shared only when separately recorded under its actual codec class.
 The checker constructs any semantic request fields from its own checked owner;
