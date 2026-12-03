@@ -2525,9 +2525,9 @@ mod family_incomplete_call_wire_tests {
             )))
             .expect("a resource refusal writes");
             let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
-            assert_eq!(value["refusal"]["code"], code);
-            assert_eq!(value["refusal"]["cause"], cause);
-            assert_eq!(value["refusal"]["fields"], fields);
+            assert_eq!(value["disposition"]["refusal"]["code"], code);
+            assert_eq!(value["disposition"]["refusal"]["cause"], cause);
+            assert_eq!(value["disposition"]["refusal"]["fields"], fields);
             assert!(
                 matches!(
                     read_native_run_result(&bytes),
