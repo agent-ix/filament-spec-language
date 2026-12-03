@@ -595,7 +595,7 @@ fn a_source_plan_candidate_emits_its_record_types_and_source_regions() {
             .members
             .iter()
             .map(|field| field.admitted_name.as_ref())
-            .eq(["length", "final", "initial", "steps", "probability"])),
+            .eq(["length", "final", "initial", "steps"])),
         "the plan record has a producer identity row"
     );
     assert!(
@@ -669,7 +669,7 @@ fn a_source_plan_candidate_emits_its_record_types_and_source_regions() {
     );
     assert_eq!(
         binding_names(plan_type),
-        ["length", "final", "initial", "steps", "probability"]
+        ["length", "final", "initial", "steps"]
     );
 }
 
