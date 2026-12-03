@@ -23,8 +23,8 @@
 //! violation; the label `undefined` appears only as the category of a
 //! non-proof evaluation outcome such as `execute`.
 
-mod counterexample;
 pub mod accounting;
+mod counterexample;
 pub(crate) use counterexample::{binding_wire, model_clause_wire};
 pub mod hint;
 pub use counterexample::{
