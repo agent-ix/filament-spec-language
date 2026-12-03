@@ -999,7 +999,7 @@ mod receipt_tests {
         );
         assert!(witness.path.scheduler.is_empty() && spelled.is_empty());
         let step = &witness.path.paths[0].steps[0];
-        assert_eq!(step.draw, Some(Vec::new()));
+        assert!(step.draw.as_ref().is_some_and(Vec::is_empty));
         let key: serde_json::Value =
             serde_json::from_slice(witness.product_state.as_bytes()).unwrap();
         assert_eq!(key[7][0], "tied");

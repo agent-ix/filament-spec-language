@@ -9411,7 +9411,7 @@ mod receipt_tests {
             steps[0].choice_source.as_deref(),
             trace.choice_source.as_deref()
         );
-        assert_eq!(steps[0].draw, Some(Vec::new()));
+        assert!(steps[0].draw.as_ref().is_some_and(Vec::is_empty));
         drop(builder);
         assert!(
             storage > 31,
