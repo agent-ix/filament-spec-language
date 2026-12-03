@@ -666,6 +666,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+    #[implements("FR-531-AC-76")]
     fn project_clause_term_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -715,6 +716,7 @@ impl<'p> BarePackage<'p> {
 
     #[ix_trace_rs::string_edge]
     #[implements("FR-531-AC-65")]
+    #[implements("FR-531-AC-76")]
     fn project_clause_term_inner(
         &self,
         clause: &NodeKey,

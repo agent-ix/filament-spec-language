@@ -1152,6 +1152,7 @@ const SOURCE_CHECKED_FORM: &str = "needs-source-checked-form";
 const OPERATION_TABLE: &str = "needs-operation-table";
 
 impl CheckedPackageEvaluation for BarePackage<'_> {
+    #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
         clause: &NodeKey,

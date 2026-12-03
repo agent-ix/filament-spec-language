@@ -555,6 +555,7 @@ struct EncodedBody {
     opaque: bool,
 }
 
+#[implements("FR-940-AC-16")]
 fn body(
     inputs: &Inputs<'_, '_>,
     formula: &[PackageFormulaNode],

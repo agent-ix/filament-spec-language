@@ -1796,6 +1796,7 @@ fn run_sampled(
     Ok(report)
 }
 
+#[implements("FR-531-AC-76")]
 fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,

@@ -3213,6 +3213,7 @@ fn evaluate_hyper_holds_inner(
 }
 
 impl CheckedPackageEvaluation for CheckedPackage {
+    #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
         key: &NodeKey,

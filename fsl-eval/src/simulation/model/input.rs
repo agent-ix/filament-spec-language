@@ -2438,6 +2438,7 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
         clause: &NodeKey,
@@ -3194,6 +3195,7 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
 };
 
 impl ModelEvaluator for BarePackage<'_> {
+    #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
         clause: &NodeKey,

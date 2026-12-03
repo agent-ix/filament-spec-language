@@ -1479,6 +1479,7 @@ impl<'wire> WireIndex<'wire> {
         self.project_slot_operand(request, None)
     }
 
+    #[implements("FR-531-AC-76")]
     fn project_slot_operand(
         &self,
         request: &SlotRequest,
@@ -1988,10 +1989,12 @@ impl<'wire> BareWalker<'wire> {
     /// FR-390-AC-67's order: an equality-witness refusal anywhere in the
     /// walk (a `Package` locus) is reported before a `Node` refusal the walk
     /// reached first.
+    #[implements("FR-390-AC-67")]
     fn slot(&self, request: &SlotRequest) -> Result<ReaderProtocolProjection, WalkFailure> {
         self.slot_operand(request, None)
     }
 
+    #[implements("FR-390-AC-67", "FR-531-AC-76")]
     fn slot_operand(
         &self,
         request: &SlotRequest,
@@ -2137,6 +2140,7 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// Read an admitted inline literal through the same operand projector.
+    #[implements("FR-531-AC-76")]
     pub(crate) fn project_inline_literal(
         &self,
         parent: &CheckedNodeId,

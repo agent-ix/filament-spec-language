@@ -2068,6 +2068,7 @@ impl NoteUndefined for PackageLetters<'_> {
 }
 
 impl PackageLetters<'_> {
+    #[implements("FR-531-AC-76")]
     fn aggregate_component(
         &mut self,
         slot: fsl_package::CheckedUseLocationSlot,
@@ -2136,6 +2137,7 @@ impl PackageLetters<'_> {
         reading.map(Some)
     }
 
+    #[implements("FR-531-AC-76")]
     fn aggregate(
         &mut self,
         atom: FormulaNodeId,
@@ -2220,6 +2222,7 @@ struct PackageAggregateSource<'a, 'p> {
 }
 
 impl PackageAggregateSource<'_, '_> {
+    #[implements("FR-531-AC-76")]
     fn boolean(
         &mut self,
         slot: fsl_package::CheckedUseLocationSlot,
@@ -2243,6 +2246,7 @@ impl PackageAggregateSource<'_, '_> {
 }
 
 impl WindowSource for PackageAggregateSource<'_, '_> {
+    #[implements("FR-531-AC-76")]
     fn admits(
         &mut self,
         position: TemporalPosition,
@@ -2258,6 +2262,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             )?
             .unwrap_or(WindowRead::Defined(true)))
     }
+    #[implements("FR-531-AC-76")]
     fn value(
         &mut self,
         position: TemporalPosition,
@@ -2280,6 +2285,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
             ))),
         }
     }
+    #[implements("FR-531-AC-76")]
     fn predicate(
         &mut self,
         position: TemporalPosition,
@@ -2302,6 +2308,7 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
 }
 
 impl TemporalLetters for PackageLetters<'_> {
+    #[implements("FR-531-AC-76")]
     fn atom(
         &mut self,
         atom: FormulaNodeId,
@@ -2816,6 +2823,7 @@ fn package_observed_valuation_with_context(
 /// through the package's own evaluator `evaluator` (FR-330). A clause with
 /// captures is not read.
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-531-AC-76")]
 pub fn evaluate_package_positions_with_aggregates(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2965,6 +2973,7 @@ fn evaluate_package_positions_decisive_with_context(
 }
 
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]
+#[implements("FR-531-AC-76")]
 fn package_positions_run(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     subject: PackageClause<'_>,

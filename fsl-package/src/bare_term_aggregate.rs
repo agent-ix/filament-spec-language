@@ -5,6 +5,7 @@ use super::*;
 use filament_contract_model::{CheckedLiteralValue, CheckedUseLocationSlot as Slot};
 use fsl_semantics::check::{AggregateKind, AggregateWindow, CheckedAggregate};
 
+#[implements("FR-531-AC-76")]
 pub(super) fn component(slot: &Slot) -> Option<(usize, &'static str)> {
     let (ordinal, name) = match slot {
         Slot::AggregateThreshold { formula_ordinal } => (*formula_ordinal, "threshold"),
@@ -16,6 +17,7 @@ pub(super) fn component(slot: &Slot) -> Option<(usize, &'static str)> {
     Some((usize::try_from(ordinal).ok()?, name))
 }
 
+#[implements("FR-531-AC-76")]
 fn member<'a, W: FormWork>(
     term: &'a CheckedTerm,
     name: &str,
@@ -39,6 +41,7 @@ fn member<'a, W: FormWork>(
     Err(malformed().into())
 }
 
+#[implements("FR-531-AC-76")]
 fn literal<'a, W: FormWork>(
     term: &'a CheckedTerm,
     work: &mut W,
@@ -66,6 +69,7 @@ fn literal<'a, W: FormWork>(
         .ok_or_else(|| malformed().into())
 }
 
+#[implements("FR-531-AC-76")]
 fn text<'a, W: FormWork>(term: &'a CheckedTerm, work: &mut W) -> Result<&'a str, W::Error> {
     match literal(term, work)? {
         CheckedLiteralValue::Text(value) => Ok(value),
@@ -73,6 +77,7 @@ fn text<'a, W: FormWork>(term: &'a CheckedTerm, work: &mut W) -> Result<&'a str,
     }
 }
 
+#[implements("FR-531-AC-76")]
 fn integer<W: FormWork>(term: &CheckedTerm, work: &mut W) -> Result<u64, W::Error> {
     match literal(term, work)? {
         CheckedLiteralValue::Integer(value) => value
@@ -82,6 +87,7 @@ fn integer<W: FormWork>(term: &CheckedTerm, work: &mut W) -> Result<u64, W::Erro
     }
 }
 
+#[implements("FR-531-AC-76")]
 pub(super) fn read<W: FormWork>(
     entry: &crate::checked_views::FormulaNodeUse<'_>,
     work: &mut W,
@@ -144,6 +150,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// A slot not owned by the selected aggregate or the existing expression refusal.
+    #[implements("FR-531-AC-76")]
     pub fn project_aggregate_component(
         &self,
         clause: &NodeKey,
@@ -159,6 +166,7 @@ impl BarePackage<'_> {
     ///
     /// # Errors
     /// The original expression projection, consuming-use attribution or native denial.
+    #[implements("FR-531-AC-76")]
     pub fn project_aggregate_component_for_use(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
