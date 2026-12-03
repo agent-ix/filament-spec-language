@@ -408,8 +408,33 @@ fn persistent_offset_general_refutes_both_interior_half_bounds() {
 #[test]
 fn timed_profile_persistent_offset_replays_both_directional_refutations() {
     let world = persistent_offset_profile("ev");
-    for (name, reading) in [("Lower", "liminf"), ("Upper", "limsup")] {
-        let proof = general_refutation(&world, name);
+    for (name, reading, expected) in [
+        ("Lower", "liminf", ratio(0, 1)),
+        ("Upper", "limsup", ratio(1, 1)),
+    ] {
+        let original = request(&world, name);
+        assert_eq!(
+            fsl_semantics::check::TemporalProfile::from_identity(original.claim.profile.identity()),
+            Some(fsl_semantics::check::TemporalProfile::Timed)
+        );
+        let (proof, initial_key) = general_refutation_with_initial_key(&world, name);
+        let limits = fsl_replay::ProbabilityDocumentLimits::for_exact(
+            &original.limits,
+            original.subject.simulation.meter,
+        );
+        let decoded = fsl_replay::read_general_long_run_probability_certificate(
+            &serde_json::to_vec(&proof).expect("retained General envelope"),
+            limits,
+            &Cancel::new(),
+        )
+        .expect("the shared General document owner");
+        let initial = decoded
+            .certificate
+            .values
+            .iter()
+            .find(|row| row.state == initial_key)
+            .expect("the original initial key remains covered");
+        assert_eq!(initial.value, expected);
         assert_eq!(proof["objective"]["timed"]["reading"], reading);
         rejects_changed_bound(&world, name, &proof);
     }

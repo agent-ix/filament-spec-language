@@ -57,7 +57,11 @@ pub(in crate::analyze::exact) fn run_in_scope(
         || !matches!(claim.scheduler, ProbScheduler::Every)
         || !matches!(
             TemporalProfile::from_identity(claim.profile.identity()),
-            Some(TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension)
+            Some(
+                TemporalProfile::InfiniteTrace
+                    | TemporalProfile::EventPositionFalseExtension
+                    | TemporalProfile::Timed
+            )
         )
     {
         return unavailable();
