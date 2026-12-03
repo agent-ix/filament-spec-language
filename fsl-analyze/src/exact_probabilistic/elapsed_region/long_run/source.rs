@@ -182,6 +182,7 @@ impl Source {
     }
 
     #[implements("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-44", "FSpec-FR-725-AC-15")]
+    #[implements("FR-204-AC-45")]
     pub(crate) fn waiting_end_position(
         &self,
         state: ProbStateId,
@@ -471,6 +472,7 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    #[implements("FR-196-AC-30", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn expand_pending(&mut self) -> Result<(), Error> {
         while let Some(at) = self.pending.pop_front() {
             self.work(1)?;
