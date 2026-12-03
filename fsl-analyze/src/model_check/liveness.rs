@@ -3328,7 +3328,9 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         };
         let permuter = self.system.permuter();
         let rename = |transition: &Tr<S>, permutation: &Permutation| match permuter {
-            Some(permuter) => permuter.permute_transition(transition, permutation),
+            Some(permuter) => {
+                permuter.permute_transition(transition, permutation, run.product.identity)
+            }
             None => Ok(transition.clone()),
         };
         let mut analyzer =
@@ -4705,10 +4707,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }),
             )),
             QuotientStop::Cancelled => self.cancelled(),
-            QuotientStop::Rename(stop) => match self.ending(Halt::Expansion(stop))? {
-                Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
-                Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
-            },
+            QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => {
+                match self.ending(Halt::Expansion(stop))? {
+                    Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
+                    Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
+                }
+            }
+            QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(error))) => {
+                Err(ModelCheckRefusal::Encoding(error))
+            }
+            QuotientStop::Rename(ModelKeyExpansionError::Key(other)) => {
+                Err(ModelCheckRefusal::KeyConstruction(other))
+            }
             QuotientStop::Fault(invariant) => Err(fault(invariant)),
         }
     }
@@ -4833,7 +4843,11 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             Err(stop) => return self.quotient_stop(stop),
         };
         let rename = |transition: &ModelTransition, permutation: &Permutation| {
-            self.system.permute_transition(transition, permutation)
+            self.system.permute_transition_with_identity(
+                transition,
+                permutation,
+                run.product.identity,
+            )
         };
         let mut analyzer =
             match Analyzer::new(&quotient, &constraints, &rename, &mut meter, self.cancel) {
@@ -4966,9 +4980,13 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
                         return Ok(Err(QuotientStop::Meter(incomplete.limit_kind)));
                     }
-                    let image = match self.system.permute_transition(&identity, generator) {
+                    let image = match self.system.permute_transition_with_identity(
+                        &identity,
+                        generator,
+                        run.product.identity,
+                    ) {
                         Ok(image) => image,
-                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),
+                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
                     };
                     if identities.insert(image.clone()) {
                         queue.push_back(image);
