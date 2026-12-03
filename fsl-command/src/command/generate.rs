@@ -208,6 +208,11 @@ impl GenerateSourceInputs {
     {
         self.parsed_program.as_ref().map(Result::as_ref)
     }
+    /// Consume the original admitted parse or its owned typed failure once.
+    /// This lets preparation retain non-Clone failures without reparsing.
+    pub fn take_parsed_program(&mut self) -> Option<Result<fsl_replay::spine::ParsedUnitSource, fsl_replay::spine::FrontEndFailure>> {
+        self.parsed_program.take()
+    }
     /// The selected domain model sources in request order.
     pub fn models(&self) -> &[GenerateModelSource] {
         &self.models
@@ -3967,6 +3972,8 @@ mod tests {
                 GenerateAdmittedInputs::Source(source) => {
                     assert_eq!(source.program().source().text(), UNIT);
                     assert!(matches!(source.parsed_program(), Some(Ok(_))));
+                    assert!(matches!(source.take_parsed_program(), Some(Ok(_))));
+                    assert!(source.take_parsed_program().is_none());
                     assert_eq!(
                         source.program().source().identity(),
                         &fsl_foundation::SourceIdentity::new("agent-ix", "test:requirements")
@@ -4222,7 +4229,9 @@ mod tests {
                 Ok(_) => panic!("the real parser must exhaust its one-token budget"),
                 Err(failure) => failure,
             };
-            self.diagnostics = fsl_replay::outcome::OutcomeDocument::from_check(&Err(failure.clone())).diagnostics().to_vec();
+            let failed = Err(failure);
+            self.diagnostics = fsl_replay::outcome::OutcomeDocument::from_check(&failed).diagnostics().to_vec();
+            let Err(failure) = failed else { unreachable!("the parser failed") };
             Err(GenerateSettlement::from_front_end_failure(fsl_replay::Operation::Check, failure).unwrap())
         }
         fn generate_item(&mut self, _prepared: &mut Self::Prepared, _index: usize, _item: &GenerateRequestItem,
