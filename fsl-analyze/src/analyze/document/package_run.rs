@@ -1130,6 +1130,7 @@ fn with_package_settlement<R>(
         item.disposition.target().map(|target| target.id().clone())
     }).collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let claim_names = echoes.values().map(|echo| echo.claim_name.clone()).collect();
     let execute = Box::new(|| {
     let mut analyzed = Vec::with_capacity(negotiated.len());
     if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
@@ -1266,7 +1267,7 @@ fn with_package_settlement<R>(
         operation,
     )?)
     });
-    Ok(visit(super::AdmittedAnalyze::new(&registry, selected, requests, execute)))
+    Ok(visit(super::AdmittedAnalyze::new(&registry, selected, requests, claim_names, execute)))
 }
 
 /// The model package owning a temporal clause: its `over` object type's

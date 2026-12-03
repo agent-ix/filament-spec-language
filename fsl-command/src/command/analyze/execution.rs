@@ -31,13 +31,13 @@ pub enum AnalyzeMeaningError {
 
 pub(super) enum Package<'a> {
     Source(&'a CheckedPackage),
-    Admitted(&'a CheckedPackageV2, &'a [u8], &'a [DependencyArtifact]),
+    Admitted(&'a CheckedPackageV2, &'a [u8], &'a [DependencyArtifact], &'a fsl_package::BarePackage<'a>),
 }
 
 pub(super) struct AnalyzeInputs<'a> {
-    package: Package<'a>,
+    pub(super) package: Package<'a>,
     documents: &'a DocumentProvision,
-    limits: AnalyzeLimits,
+    pub(super) limits: AnalyzeLimits,
     certification: Option<CertificationPolicy>,
     selections: &'a [ItemSelection],
     subject: &'a SubjectSelection,
@@ -54,6 +54,7 @@ impl<'a> AnalyzeInputs<'a> {
 
     pub(super) fn package(
         package: &'a CheckedPackageV2,
+        native: &'a fsl_package::BarePackage<'a>,
         bytes: &'a [u8],
         dependencies: &'a [DependencyArtifact],
         documents: &'a DocumentProvision,
@@ -63,15 +64,44 @@ impl<'a> AnalyzeInputs<'a> {
         subject: &'a SubjectSelection,
         invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Self {
-        Self { package: Package::Admitted(package, bytes, dependencies), documents,
+        Self { package: Package::Admitted(package, bytes, dependencies, native), documents,
             limits, certification, selections, subject, invocation }
+    }
+
+    pub(super) fn required(&self, index: u64) -> bool {
+        usize::try_from(index).ok().and_then(|index| self.selections.get(index))
+            .and_then(|selection| selection.required).unwrap_or(true)
+    }
+
+    pub(super) fn validate_reached_limit(
+        &self, request: &serde_json::Value, reached: &fsl_replay::planner::LimitFacts,
+        provider: &fsl_route::BackendDescriptor,
+    ) -> Result<(), super::persisted::AnalyzeReadError> {
+        let expected = ["check", "temporal", "hybrid", "probabilistic"].iter().find_map(|family| {
+            request.get(*family)?.get("limits")?.get(&reached.limit)?.as_u64()
+        }).or_else(|| meaning_settings(&self.limits).get(reached.setting.as_str()).copied())
+            .or_else(|| (reached.limit == "max_cases").then(|| provider.max_cases().map(std::num::NonZeroU64::get)).flatten());
+        if expected.is_some_and(|expected| expected != reached.value) {
+            return Err(super::persisted::AnalyzeReadError::Context("/items/record/cause/value"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn wire_graph(&self) -> Result<fsl_semantics::check::wire_id::WireGraph, String> {
+        match &self.package {
+            Package::Source(package) => {
+                let emission = package.remembered_emission().ok_or_else(|| "no complete emission".to_owned())?;
+                fsl_semantics::check::wire_id::WireGraph::of_package_bytes(emission.package().bytes())
+            }
+            Package::Admitted(_, bytes, _, _) => fsl_semantics::check::wire_id::WireGraph::of_package_bytes(bytes),
+        }
     }
 
     pub(super) fn package_identity(&self, max_bytes: u64) -> Result<String, AnalyzeMeaningError> {
         let identity = match &self.package {
             Package::Source(package) => package.remembered_emission()
                 .ok_or(AnalyzeMeaningError::Unavailable)?.package().identity().clone(),
-            Package::Admitted(package, _, _) => ContractSourceV1 {
+            Package::Admitted(package, _, _, _) => ContractSourceV1 {
                 name: package.name().into(), lock: package.lock().clone(),
             },
         };
@@ -90,7 +120,7 @@ impl<'a> AnalyzeInputs<'a> {
         }
         let emission = match self.package {
             Package::Source(package) => Some(package.remembered_emission().ok_or(AnalyzeMeaningError::Unavailable)?),
-            Package::Admitted(_, _, _) => None,
+            Package::Admitted(_, _, _, _) => None,
         };
         let (package, dependencies) = match &self.package {
             Package::Source(package) => (
@@ -100,13 +130,13 @@ impl<'a> AnalyzeInputs<'a> {
                     Ok((identity.as_str(), emission))
                 }).collect::<Result<Vec<_>, AnalyzeMeaningError>>()?,
             ),
-            Package::Admitted(_, bytes, _) => (*bytes, Vec::new()),
+            Package::Admitted(_, bytes, _, _) => (*bytes, Vec::new()),
         };
         let dependency_content = match &self.package {
             Package::Source(_) => dependencies.iter().map(|(identity, emission)| Content {
                 authority: "", identity, bytes: emission.package().bytes(),
             }).collect(),
-            Package::Admitted(_, _, dependencies) => dependencies.iter().map(|dependency| Content {
+            Package::Admitted(_, _, dependencies, _) => dependencies.iter().map(|dependency| Content {
                 authority: "", identity: &dependency.identity, bytes: &dependency.bytes,
             }).collect(),
         };

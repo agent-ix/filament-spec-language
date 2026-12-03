@@ -611,7 +611,7 @@ pub use product_action::{
     NotMixedRace, ProductAction, ProductActionError, ProductActionRefusal, Schedule,
 };
 pub use proof_result::{
-    read_backend_provider_envelope, read_first_party_solver_basis, read_plugin_assignments,
+    read_backend_provider_envelope, read_first_party_solver_basis, read_assignment_counterexample, read_plugin_assignments,
     read_plugin_basis, read_plugin_cause_kind, read_plugin_certification,
     read_plugin_hybrid_counterexample, read_plugin_hybrid_counterexample_over,
     read_plugin_inconclusive_cause, read_plugin_inconclusive_cause_over, AppliedReduction,

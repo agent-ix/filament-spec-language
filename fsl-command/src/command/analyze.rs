@@ -599,7 +599,7 @@ match failure {
             }),
             sources: crate::Sources::default(), cancel,
             inputs: execution::AnalyzeInputs::package(
-                &admitted, &package_bytes, &dependencies, &documents, limits,
+                &admitted, &package, &package_bytes, &dependencies, &documents, limits,
                 certification_override, items.as_deref().unwrap_or_default(),
                 &meaning_subject, meaning_invocation.as_ref(),
             ),
@@ -1358,9 +1358,11 @@ pub struct AnalyzeExecution<'a> {
 }
 
 mod execution;
+mod persisted;
 pub use execution::AnalyzeMeaningError;
+pub use persisted::{AnalyzeCompute, AnalyzeFacts, AnalyzeFinishError, AnalyzeReadContext, AnalyzeReadError, AnalyzeReadLimits, AnalyzeValue};
 
-impl AnalyzeExecution<'_> {
+impl<'a> AnalyzeExecution<'a> {
     /// The registry and selected effective request items of this operation.
     pub fn selection(&self) -> &AnalyzeSelection<'_> { self.admitted.selection() }
 
@@ -1381,6 +1383,14 @@ impl AnalyzeExecution<'_> {
 
     /// The caller's original cancellation handle.
     pub fn cancel(&self) -> &Cancel { self.cancel }
+
+    /// Separate the original one-shot execution from its retained reader/finish context.
+    pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
+        let (selection, execute) = self.admitted.into_parts();
+        let session = std::rc::Rc::new(());
+        (AnalyzeReadContext::new(selection, self.sources.clone(), self.cancel, self.inputs, session.clone()),
+            AnalyzeCompute::new(execute, self.sources, self.cancel, session))
+    }
 
     /// Canonical effective request meaning, including actual admitted content.
     /// Physical intake paths and tool inventory are absent; logical source labels remain.

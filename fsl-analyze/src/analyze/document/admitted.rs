@@ -12,6 +12,7 @@ pub struct AnalyzeSelection<'a> {
     registry: &'a Registry,
     selected: Vec<BackendId>,
     requests: Vec<Value>,
+    claim_names: Vec<String>,
 }
 
 impl AnalyzeSelection<'_> {
@@ -31,6 +32,11 @@ impl AnalyzeSelection<'_> {
     pub fn requests(&self) -> &[Value] {
         &self.requests
     }
+
+    /// The resolved names paired with the effective request items.
+    pub fn claim_names(&self) -> &[String] {
+        &self.claim_names
+    }
 }
 
 /// An admitted operation with its original one-shot execution continuation.
@@ -47,9 +53,10 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
         registry: &'a Registry,
         selected: Vec<BackendId>,
         requests: Vec<Value>,
+        claim_names: Vec<String>,
         execute: Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>,
     ) -> Self {
-        Self { selection: AnalyzeSelection { registry, selected, requests }, execute }
+        Self { selection: AnalyzeSelection { registry, selected, requests, claim_names }, execute }
     }
 
     /// Borrow admission facts before deciding whether to execute.
@@ -69,7 +76,12 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     /// Retain a settlement that an existing non-analyze command already completed.
     /// No engine is invoked by the returned continuation.
     pub fn completed(registry: &'a Registry, result: SettledRun) -> Self {
-        Self::new(registry, Vec::new(), Vec::new(), Box::new(move || Ok(result)))
+        Self::new(registry, Vec::new(), Vec::new(), Vec::new(), Box::new(move || Ok(result)))
+    }
+
+    /// Separate the retained admission facts from the original one-shot work.
+    pub fn into_parts(self) -> (AnalyzeSelection<'a>, Box<dyn FnOnce() -> Result<SettledRun, E> + 'a>) {
+        (self.selection, self.execute)
     }
 
     /// Adapt the settlement at a downstream ownership boundary.

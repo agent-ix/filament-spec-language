@@ -424,6 +424,45 @@ pub fn read_result_entry(
     })
 }
 
+/// Read an analyze item's nested accounting record through the native FR-331 reader.
+///
+/// Analyze carries the request index and kind at the item/request level and
+/// counterexample evidence beside its record. This adapter preserves the native
+/// record reader, while the caller must validate that evidence and bind the
+/// returned identity to its admitted operation.
+///
+/// # Errors
+/// Returns the original native record refusal, including unsupported native forms.
+pub fn read_analyze_record(
+    record: &Value,
+    request_index: u64,
+    kind: &str,
+    origin: EntryOrigin,
+    counterexample: bool,
+) -> Result<ResultEntry, ResultEntryRefusal> {
+    let index = usize::try_from(request_index).unwrap_or(usize::MAX);
+    let fault = |pointer: &str, cause| ResultEntryRefusal {
+        item_index: index, pointer: pointer.to_owned(), cause,
+    };
+    let Value::Object(record) = record else {
+        return Err(fault("", EntryCause::WrongValueKind));
+    };
+    if record.get("settled_by").and_then(Value::as_str) != Some("result") {
+        return Err(fault("/settled_by", EntryCause::UnsupportedFeature {
+            feature: "disposition accounting record".to_owned(),
+        }));
+    }
+    for name in ["request_index", "kind", "counterexample"] {
+        if record.contains_key(name) { return Err(fault(&format!("/{name}"), EntryCause::UnknownMember)); }
+    }
+    let mut entry = record.clone();
+    entry.remove("settled_by");
+    entry.insert("request_index".to_owned(), request_index.into());
+    entry.insert("kind".to_owned(), kind.into());
+    if counterexample { entry.insert("counterexample".to_owned(), 1.into()); }
+    read_result_entry(&Value::Object(entry), index, origin)
+}
+
 #[ix_trace_rs::string_edge]
 fn read_entry(entry: &Value, origin: EntryOrigin) -> Result<ResultEntry, Defect> {
     // Step 1.

@@ -917,6 +917,17 @@ pub fn read_plugin_assignments(
     if let Some(extra) = first_undefined(members, &["backend", "counterexample", "request_index"]) {
         return Err(unknown_member(child("", extra)));
     }
+    read_assignment_counterexample(counterexample)
+}
+
+/// Read the assignments body of a result counterexample through the native reader.
+///
+/// # Errors
+/// Preserves the same typed member/value refusal as [`read_plugin_assignments`].
+pub fn read_assignment_counterexample(
+    counterexample: &Value,
+) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {
+    const BASE: &str = "/counterexample";
     let not_assignments = |cause| PluginResultRefusal::MissingCounterexample {
         pointer: child(BASE, "type"),
         cause,
