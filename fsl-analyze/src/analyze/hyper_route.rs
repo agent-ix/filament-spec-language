@@ -156,8 +156,8 @@ pub(super) fn hyper_item<'a>(
                                 cancel,
                                 provision,
                                 binding: &binding,
+                                accounting: &mut accounting,
                             },
-                            &mut accounting,
                         );
                     }
                     let retained = limits.engines.item_budget(limits.accounting, cancel);
@@ -296,12 +296,13 @@ pub(super) fn hyper_item<'a>(
     )
 }
 
-struct SingleControl<'a> {
+struct SingleControl<'a, 'capture> {
     form: &'a TemporalItem,
     limits: AnalyzeLimits,
     cancel: &'a Cancel,
     provision: &'a super::SourceProvision,
     binding: &'a SubjectBinding<'a>,
+    accounting: &'capture mut AccountingCapture,
 }
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
@@ -315,8 +316,7 @@ fn single(
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
-    control: SingleControl<'_>,
-    accounting: &mut AccountingCapture,
+    control: SingleControl<'_, '_>,
 ) -> EngineReport {
     use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
     let SingleControl {
@@ -325,6 +325,7 @@ fn single(
         cancel,
         provision,
         binding,
+        accounting,
     } = control;
     let mut budgets = form.limits;
     if let Some(samples) = form.witness_samples {

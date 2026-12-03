@@ -1446,7 +1446,7 @@ fn check_safety<'a>(
             instances.truncate(cap);
         }
         let mut run = Run {
-            accounting: accounting.as_deref_mut(),
+            accounting,
             system: &system,
             fairness: item.fairness(),
             reducer: Some(&system),
@@ -1806,7 +1806,7 @@ fn check_protocol_retaining_inner(
     }
     refuse_capture_read(request.item)?;
     let mut protocol_run = ProtocolRun {
-        accounting: accounting.as_deref_mut(),
+        accounting,
         item: &item,
         instances: &instances,
         root_cancelled,
@@ -2087,7 +2087,7 @@ fn check_protocol_liveness(
                     retained,
                 },
                 cancel,
-                accounting.as_deref_mut(),
+                accounting,
             )
         }),
     };
