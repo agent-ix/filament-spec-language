@@ -82,6 +82,10 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay::spine::lifecycle::check_with_execution_points_and_source_inputs",
 ];
 pub(super) const B12_NATIVE_INTERFACE: &[&str] = &[
+    "fsl_replay::hybrid_replay::certificate::wire::HybridCertificate",
+    "fsl_replay::hybrid_replay::certificate::wire::Body",
+    "fsl_replay::hybrid_replay::certificate::wire::WireStep",
+    "fsl_replay::hybrid_replay::certificate::wire::WireBox",
     "fsl_eval::smt::kind::SmtQueryKind",
     "fsl_eval::smt::limits::SmtEncodingLimits",
     "fsl_eval::smt::query::SmtItem",
@@ -425,6 +429,7 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    ("fsl_replay::hybrid_replay::certificate::wire::HybridCertificate::body", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::name", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::ScheduleSubject::task_set", "C-3"),

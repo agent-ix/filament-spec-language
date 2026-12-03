@@ -95,24 +95,24 @@ impl From<CertificateRefusal> for crate::proof_result::PluginResultRefusal {
 /// A box as the wire writes it: one interval per key, the keys unchecked
 /// (`box-shape` examines them).
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WireBox(pub(crate) Vec<(String, ExactInterval)>);
+pub struct WireBox(pub Vec<(String, ExactInterval)>);
 
 /// One step of a flowpipe or a witness.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct WireStep {
+pub struct WireStep {
     /// The mode's position in the model.
-    pub(crate) mode: usize,
-    pub(crate) time: ExactInterval,
-    pub(crate) bx: WireBox,
-    pub(crate) apriori: WireBox,
-    pub(crate) step: Rational,
+    pub mode: usize,
+    pub time: ExactInterval,
+    pub bx: WireBox,
+    pub apriori: WireBox,
+    pub step: Rational,
     /// `{dwell, transition}` of a flowpipe jump step.
-    pub(crate) from: Option<(usize, usize)>,
+    pub from: Option<(usize, usize)>,
 }
 
 /// The certificate's content by form.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum Body {
+pub enum Body {
     /// One box per mode, in the model's mode order.
     Inductive(Vec<WireBox>),
     Flowpipe(Vec<WireStep>),
@@ -129,6 +129,11 @@ pub struct HybridCertificate {
 }
 
 impl HybridCertificate {
+    /// The stored native certificate body, without applying any rule.
+    pub const fn body(&self) -> &Body {
+        &self.body
+    }
+
     /// The certificate as the provider returned it (FR-621 `form`).
     pub const fn raw(&self) -> &Value {
         &self.raw

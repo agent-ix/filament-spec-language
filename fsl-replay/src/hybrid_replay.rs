@@ -45,7 +45,8 @@ use fsl_semantics::CheckedGraph;
 pub use certificate::{
     box_advance, box_hull, box_tube, box_within, check_certificate, probe_flowpipe_claim,
     read_certificate, Acceptance, CertificateOutcome, CertificateRefusal, Decisive, Expect, Fired,
-    HybridBox, HybridCertificate, InitialHull, ModelReader, ProbeOutcome, ProofCoverage, ReadStop,
+    HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
+    HybridCertificateStep, InitialHull, ModelReader, ProbeOutcome, ProofCoverage, ReadStop,
     RefusalCode, Rejection, Rule as HybridCertificateRule,
 };
 pub use class::polynomial_class_gap;

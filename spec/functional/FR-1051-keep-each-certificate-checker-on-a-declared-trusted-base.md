@@ -333,6 +333,11 @@ outcome payloads. They grant no collection transition, expression evaluator,
 field projection, admission, classification constructor or `From` method.
 Producer and checker derive expression meaning and collection transitions
 independently; raw stored fields carry no evaluator or callback authority.
+The hybrid certificate entries retain the original stored form, step and
+box members. Their public aliases do not create another wire schema, and
+`HybridCertificate::body` returns only its stored body reference (C-3).
+Certificate parsing, model reading, interval evaluation, flowpipe probing
+and rule judgement remain outside this data extent.
 A stored-member
 accessor is shared only when separately recorded under its actual codec class.
 The checker constructs any semantic request fields from its own checked owner;

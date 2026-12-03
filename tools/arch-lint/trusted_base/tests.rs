@@ -1597,6 +1597,55 @@ fn a_changed_native_value_type_extent_is_named() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
+fn a_changed_native_hybrid_certificate_type_extent_is_named() {
+    let changed = read(REQUIREMENT).replace(
+        "- `fsl_replay::hybrid_replay::certificate::wire::Body`",
+        "- `fsl_replay::hybrid_replay::certificate::wire::UndeclaredBody`",
+    );
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences,
+        "B-12 native interface type items: FR-1051 has fsl_replay::hybrid_replay::certificate::wire::UndeclaredBody, the data does not"));
+    assert!(has(&differences,
+        "B-12 native interface type items: the data has fsl_replay::hybrid_replay::certificate::wire::Body, FR-1051 does not"));
+}
+
+#[trace("FR-1051-AC-3", "FR-1051-AC-8")]
+#[test]
+fn native_hybrid_certificate_data_does_not_admit_flowpipe_judgement() {
+    const HYBRID_DATA: &[BaseRow] = &[BaseRow {
+        id: "B-12",
+        modules: &[],
+        prefix: "fsl_replay::",
+        extent: Extent::TypeItems,
+        except: &[],
+        recorded: &[],
+        type_items: &["fsl_replay::hybrid_replay::certificate::wire::Body"],
+    }];
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod hybrid_replay;");
+    fixture.write(
+        "fsl-replay/src/hybrid_replay.rs",
+        "pub mod certificate { pub mod wire {
+pub enum Body { Flowpipe }
+impl Body { pub fn probe_flowpipe() {} }
+} }",
+    );
+    fixture.analyze(
+        "use fsl_replay::hybrid_replay::certificate::wire::Body;
+pub fn probe() { Body::probe_flowpipe(); }",
+    );
+    let outcome = fixture.run(&Policy {
+        base: HYBRID_DATA,
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings, [
+        "producer code names checker item fsl_replay::hybrid_replay::certificate::wire::Body::probe_flowpipe, neither a check entry nor a codec function: fsl-analyze/src/lib.rs:2",
+    ]);
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
 fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
         .replace("`timed/explore.rs`", "`timed/search.rs`")
