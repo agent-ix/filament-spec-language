@@ -498,7 +498,7 @@ impl<'a> AnalyzeReadContext<'a> {
             .inputs
             .wire_graph(&self.selection)
             .map_err(AnalyzeReadError::Identity)?;
-        let providers: Vec<_> = self.selection.providers().collect();
+        let providers: Vec<_> = self.selection.indexed_providers().collect();
         let mut records = Vec::new();
         let mut origins = Vec::new();
         let mut counterexamples = Vec::new();
@@ -522,7 +522,11 @@ impl<'a> AnalyzeReadContext<'a> {
                 return Err(AnalyzeReadError::Context("/items/request"));
             }
             let provider = providers
-                .get(position)
+                .iter()
+                .find_map(|(index, provider)| {
+                    (Some(index.get()) == usize::try_from(read.request_index).ok())
+                        .then_some(*provider)
+                })
                 .ok_or(AnalyzeReadError::Unsupported("/items/provider"))?;
             let origin = provider.origin();
             if read.record["backend"].as_str() != Some(provider.id().as_str()) {

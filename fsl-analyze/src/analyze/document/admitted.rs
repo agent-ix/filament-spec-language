@@ -14,7 +14,7 @@ use super::SettledRun;
 pub struct AnalyzeSelection<'a> {
     registry: &'a Registry,
     emission: Option<&'a fsl_package::Emission>,
-    selected: Vec<BackendId>,
+    selected: Vec<(RequestIndex, BackendId)>,
     requests: Vec<Value>,
     claim_names: Vec<String>,
     routes: BTreeMap<RequestIndex, super::super::ItemRoute>,
@@ -36,10 +36,20 @@ impl<'a> AnalyzeSelection<'a> {
     /// The selected descriptors, in negotiated item order, preserving origins.
     #[implements("FR-620-AC-19")]
     pub fn providers(&self) -> impl Iterator<Item = &BackendDescriptor> {
-        self.selected.iter().filter_map(|id| {
+        self.selected.iter().filter_map(|(_, id)| {
             self.registry
                 .descriptors()
                 .find(|descriptor| descriptor.id() == id)
+        })
+    }
+
+    /// Selected providers paired with their original request indices, in item order.
+    pub fn indexed_providers(&self) -> impl Iterator<Item = (RequestIndex, &BackendDescriptor)> {
+        self.selected.iter().filter_map(|(index, id)| {
+            self.registry
+                .descriptors()
+                .find(|descriptor| descriptor.id() == id)
+                .map(|descriptor| (*index, descriptor))
         })
     }
 
@@ -76,7 +86,7 @@ impl<'a, E> AdmittedAnalyze<'a, E> {
     pub(super) fn new(
         registry: &'a Registry,
         emission: Option<&'a fsl_package::Emission>,
-        selected: Vec<BackendId>,
+        selected: Vec<(RequestIndex, BackendId)>,
         requests: Vec<Value>,
         claim_names: Vec<String>,
         routes: BTreeMap<RequestIndex, super::super::ItemRoute>,

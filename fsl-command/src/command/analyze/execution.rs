@@ -328,8 +328,9 @@ impl<'a> AnalyzeInputs<'a> {
             diagnostics,
             declared,
             selected: selected
-                .providers()
-                .map(|provider| ProviderMeaning {
+                .indexed_providers()
+                .map(|(index, provider)| ProviderMeaning {
+                    request_index: index.get().to_string(),
                     backend: provider.id().as_str(),
                     origin: match provider.origin() {
                         fsl_route::ProviderOrigin::Linked => "linked",
@@ -415,6 +416,7 @@ struct DiagnosticMeaning {
 
 #[derive(Serialize, FixedShape)]
 struct ProviderMeaning<'a> {
+    request_index: String,
     backend: &'a str,
     origin: &'static str,
     defaults: &'a BTreeMap<String, String>,

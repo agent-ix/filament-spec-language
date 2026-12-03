@@ -1147,7 +1147,11 @@ fn with_package_settlement<R>(
     }
     let selected = negotiated
         .iter()
-        .filter_map(|item| item.disposition.target().map(|target| target.id().clone()))
+        .filter_map(|item| {
+            item.disposition
+                .target()
+                .map(|target| (item.item.request_index, target.id().clone()))
+        })
         .collect();
     let requests = echoes.values().map(|echo| echo.request.clone()).collect();
     let claim_names = echoes

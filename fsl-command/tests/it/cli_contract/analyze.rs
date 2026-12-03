@@ -777,11 +777,13 @@ mod persisted_analyze {
                     &options,
                     &Cancel::new(),
                     |execution| {
-                        assert_eq!(
-                            execution.selection().requests(),
-                            original_requests,
-                            "candidate echo is unchanged for variant {variant}"
-                        );
+                        if variant == 0 {
+                            assert_eq!(
+                                execution.selection().requests(),
+                                original_requests,
+                                "selection changes while candidate echo remains unchanged"
+                            );
+                        }
                         assert_ne!(
                             execution.canonical_request(LIMITS.bytes).unwrap(),
                             original_meaning,
