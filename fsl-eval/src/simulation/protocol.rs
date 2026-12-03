@@ -1911,6 +1911,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// FR-730: build a proof-product protocol system for one repeat item.
     /// The target is installed before initial states settle, so decisions at
     /// the first reachable state participate in the obligation.
+    #[implements("FR-205-AC-1")]
     pub fn new_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &ProtocolSubject<'a>,
@@ -1925,6 +1926,24 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         })?;
         let mut roles = Vec::new();
         for role in protocol.roles.iter().filter(|role| !role.replicated) {
+            if role.context.is_none() {
+                if subject
+                    .roles
+                    .iter()
+                    .any(|binding| binding.role == role.name)
+                {
+                    return Err(ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    });
+                }
+                let Some(model) = role.model_selection.as_ref() else {
+                    return Err(ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    });
+                };
+                roles.push((role.name.clone(), model.clone()));
+                continue;
+            }
             let binding = subject
                 .roles
                 .iter()
@@ -2083,6 +2102,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     /// Refuses an unsupported proof form or a target without an admitted proof.
     #[implements("FR-125-AC-9", "FR-896-AC-7")]
     #[implements("FR-1048-AC-4", "FR-1048-AC-5", "FR-1048-AC-8")]
+    #[implements("FR-205-AC-1")]
     pub fn new_package_with_loop_proof(
         model: ModelSystem<'a>,
         subject: &'a ProtocolSubject<'a>,
@@ -2104,6 +2124,19 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .map_err(PackageProgramRefusal::into_protocol)?;
         let mut roles = Vec::new();
         for role in package.roles.iter().filter(|role| !role.replicated) {
+            if role.whole_model {
+                if subject
+                    .roles
+                    .iter()
+                    .any(|binding| binding.role == role.name)
+                {
+                    return Err(ProtocolRefusal::RoleMapping {
+                        role: role.name.clone(),
+                    });
+                }
+                roles.push((role.name.clone(), role.model_package.clone()));
+                continue;
+            }
             let binding = subject
                 .roles
                 .iter()
@@ -2111,8 +2144,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 .ok_or_else(|| ProtocolRefusal::RoleMapping {
                     role: role.name.clone(),
                 })?;
-            let admits = model
-                .declaring_package(role.model_identity.clone())
+            let admits = role
+                .model_identity
+                .as_ref()
+                .and_then(|identity| model.declaring_package(identity.clone()))
                 .is_some_and(|declaring| declaring == binding.model);
             if !admits {
                 return Err(ProtocolRefusal::RoleMapping {

@@ -851,10 +851,11 @@ fn missing_package_role(
         .roles
         .iter()
         .filter(|role| !role.replicated)
-        .find(|role| !selected.contains(role.model_identity.original().package()))
+        .find(|role| !selected.contains(role.model_package.as_str()))
         .map(|role| role.name.clone())
 }
 
+#[implements("FR-205-AC-1")]
 fn package_role_bindings(
     program: &fsl_eval::simulation::protocol::PackageProtocolProgram<'_>,
     binding: &crate::analyze::SubjectBinding<'_>,
@@ -871,9 +872,9 @@ fn package_role_bindings(
     program
         .roles
         .iter()
-        .filter(|role| !role.replicated)
+        .filter(|role| !role.replicated && !role.whole_model)
         .filter_map(|role| {
-            let package = role.model_identity.original().package();
+            let package = role.model_package.as_str();
             packages
                 .contains(package)
                 .then(|| fsl_eval::model_subject::RoleBinding {
