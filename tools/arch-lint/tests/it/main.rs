@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Integration checks for the repository architecture tool.
+
+mod layering;
