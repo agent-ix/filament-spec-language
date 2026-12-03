@@ -491,6 +491,7 @@ fn stack_safe_prove_provider_deep() {
         assert!(limits
             .engines
             .set(Setting::IdentityInputBytes, identity.input_bytes));
+        limits.emit.output_bytes = deep_read_limits().artifact_bytes;
         limits.emit.use_location_work_units = USE_LOCATION_WORK;
         limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
