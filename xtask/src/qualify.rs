@@ -161,6 +161,20 @@ pub trait NativeAnalysis {
         caller: &fsl_command::command::CommandLimits,
         cancel: &fsl_replay::Cancel,
     ) -> std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>;
+
+    /// Execute one staged specialized request through Driver's provider-aware
+    /// public run operation, retaining the original result, sources and error.
+    ///
+    /// # Errors
+    /// The operation's original typed error with its admitted sources.
+    #[implements("FR-567-AC-13")]
+    fn run_specialized(
+        &self,
+        path: &Path,
+        limits: fsl_command::command::RunLimits,
+        overrides: &fsl_command::command::RequestOverrides<'_>,
+        cancel: &fsl_replay::Cancel,
+    ) -> std::result::Result<fsl_command::command::RunResult, Box<fsl_command::command::RunError>>;
 }
 
 /// Test-only substitution for the parity oracle and supplied backends.

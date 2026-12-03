@@ -17,6 +17,8 @@ use crate::error::{Error, Result};
 use crate::Outcome;
 
 mod adapters;
+#[cfg(feature = "test-support")]
+pub mod specialized_test_fixture;
 
 #[path = "backend_agreement.rs"]
 pub mod backend_agreement;
@@ -653,7 +655,9 @@ pub(crate) fn execute_with_host(
                     .consumer_types
                     .contains(&vector.subject.consumer_type)
                 && vector.subject.consumer_type == ConsumerType::Runtime
-                && vector.subject.operation == Operation::Analyze
+                && (vector.subject.operation == Operation::Analyze
+                    || (vector.subject.operation == Operation::Run
+                        && adapters::requires_specialized_host(vector, &corpus_root)))
         })
     {
         return Err(Error::QualificationHostRefusal {

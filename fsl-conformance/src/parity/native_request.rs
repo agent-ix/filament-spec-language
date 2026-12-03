@@ -13,6 +13,7 @@ use super::{BuiltCase, CallSchemas, Cancel, CaseInputs, CompileStop, Unbuildable
 pub(super) enum NativeCase {
     Absent,
     Clause,
+    NotSelected,
     Function(Box<BuiltCase>),
 }
 
@@ -82,6 +83,9 @@ pub(super) fn build(
         return Err(UnbuildableCause::DuplicateFile);
     }
     let invalid = || UnbuildableCause::InvalidCall(path.to_owned());
+    if crate::specialized_run_input::admits_subset(&document) {
+        return Ok(NativeCase::NotSelected);
+    }
     if !crate::native_run_input::admits_subset(&document) {
         return Err(invalid());
     }

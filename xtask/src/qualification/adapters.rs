@@ -23,6 +23,9 @@ use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 mod native_analyze;
 mod native_run;
 mod replay;
+mod specialized_run;
+
+pub(super) use specialized_run::requires_host as requires_specialized_host;
 
 pub(super) struct Schemas {
     call: jsonschema::JSONSchema,
@@ -557,6 +560,11 @@ pub(super) fn execute(
             if let Some((file, bytes)) =
                 native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
             {
+                let document = fsl_command::unique_json::read(bytes)
+                    .map_err(|message| Failure::decode("/input/files", message))?;
+                if specialized_run::selects(&document) {
+                    return specialized_run::execute(&inputs, file, bytes, overrides, analysis);
+                }
                 native_run::execute(&inputs, file, bytes, overrides)
             } else {
                 run(&inputs, limits, overrides, &schemas.call)
