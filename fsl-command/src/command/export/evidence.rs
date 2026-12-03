@@ -25,6 +25,17 @@ const MEMBERS: [&str; 6] = [
     "export",
 ];
 
+struct SettleContext<'a> {
+    member: &'a Value,
+    assembled: &'a Assembled,
+    input: &'a std::collections::BTreeMap<String, Vec<u8>>,
+    tool: &'a super::tools::Probed,
+    sandbox: &'a super::tools::Sandbox,
+    budget: &'a mut super::tools::EvidenceBudget,
+    versions: &'a Value,
+    limits: fsl_replay::spine::EvidenceLimits,
+}
+
 fn refuse(member: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {
     RunCause::ExportRequest {
         path: format!("/export_evidence{member}"),
@@ -177,7 +188,7 @@ fn run_with_host(
     super::super::overrides::admit(super::super::overrides::RunRoute::ExportEvidence, overrides)?;
     let assembled = match binding::bind(directory, bytes, body, limits, overrides)? {
         binding::Binding::Unchanged(result) => return Ok(*result),
-        binding::Binding::Bound(assembled) => assembled,
+        binding::Binding::Bound(assembled) => *assembled,
     };
     let tool_name = body["tool"].as_str().unwrap_or_default();
     if matches!(tool_name, "apalache" | "tlaps") {
@@ -261,7 +272,7 @@ fn run_with_host(
         );
         let sandbox_tool = match super::tools::probe_with_budget(
             super::tools::Tool::Bubblewrap,
-            &host,
+            host,
             &sandbox,
             &mut budget,
         ) {
@@ -294,13 +305,15 @@ fn run_with_host(
             (&checker, checker.version.as_str(), "lean4checker"),
         ] {
             match super::tools::run_sandboxed(
-                &sandbox_tool,
-                runtime,
-                &version_args,
-                sandbox.path(),
-                &probe_dir,
-                &host,
-                &environment,
+                super::tools::SandboxInvocation {
+                    bubblewrap: &sandbox_tool,
+                    tool: runtime,
+                    args: &version_args,
+                    workspace: sandbox.path(),
+                    writable: &probe_dir,
+                    host,
+                    environment: &environment,
+                },
                 &mut budget,
             ) {
                 super::tools::SandboxRun::Run(super::tools::RunEnd::Exited {
@@ -377,28 +390,30 @@ fn run_with_host(
         }
     }
     match selected {
-        super::tools::Tool::Tlc => settle_tlc(
+        super::tools::Tool::Tlc => settle_tlc(SettleContext {
             member,
-            &assembled,
-            &inputs,
-            &probed,
-            &sandbox,
-            &mut budget,
-            &versions,
-            evidence_limits,
-        ),
+            assembled: &assembled,
+            input: &inputs,
+            tool: &probed,
+            sandbox: &sandbox,
+            budget: &mut budget,
+            versions: &versions,
+            limits: evidence_limits,
+        }),
         super::tools::Tool::Lean => settle_lean(
-            member,
-            &assembled,
-            &inputs,
-            &probed,
+            SettleContext {
+                member,
+                assembled: &assembled,
+                input: &inputs,
+                tool: &probed,
+                sandbox: &sandbox,
+                budget: &mut budget,
+                versions: &versions,
+                limits: evidence_limits,
+            },
             checker_probed.as_ref(),
             sandbox_probed.as_ref(),
-            &host,
-            &sandbox,
-            &mut budget,
-            &versions,
-            evidence_limits,
+            host,
         ),
         super::tools::Tool::Lean4Checker | super::tools::Tool::Bubblewrap => {
             unreachable!("only selected evidence backends are settled")
@@ -413,16 +428,17 @@ fn run_with_host(
     "FR-1022-AC-20",
     "FR-1022-AC-22"
 )]
-fn settle_tlc(
-    member: &Value,
-    assembled: &super::Assembled,
-    input: &std::collections::BTreeMap<String, Vec<u8>>,
-    tool: &super::tools::Probed,
-    sandbox: &super::tools::Sandbox,
-    budget: &mut super::tools::EvidenceBudget,
-    versions: &Value,
-    limits: fsl_replay::spine::EvidenceLimits,
-) -> Result<RunResult> {
+fn settle_tlc(context: SettleContext<'_>) -> Result<RunResult> {
+    let SettleContext {
+        member,
+        assembled,
+        input,
+        tool,
+        sandbox,
+        budget,
+        versions,
+        limits,
+    } = context;
     let artifact = input.get("artifact").cloned().ok_or_else(|| {
         refuse(
             "/artifact",
@@ -593,18 +609,21 @@ fn settle_tlc(
     "FR-1022-AC-22"
 )]
 fn settle_lean(
-    member: &Value,
-    assembled: &super::Assembled,
-    input: &std::collections::BTreeMap<String, Vec<u8>>,
-    tool: &super::tools::Probed,
+    context: SettleContext<'_>,
     checker_tool: Option<&super::tools::Probed>,
     sandbox_tool: Option<&super::tools::Probed>,
     host: &super::tools::HostTools,
-    sandbox: &super::tools::Sandbox,
-    budget: &mut super::tools::EvidenceBudget,
-    versions: &Value,
-    limits: fsl_replay::spine::EvidenceLimits,
 ) -> Result<RunResult> {
+    let SettleContext {
+        member,
+        assembled,
+        input,
+        tool,
+        sandbox,
+        budget,
+        versions,
+        limits,
+    } = context;
     let Some(checker_tool) = checker_tool else {
         return Err(RunCause::ExportMapper {
             construct: "export_evidence".to_owned(),
@@ -679,13 +698,15 @@ fn settle_lean(
         target_source.as_os_str().to_owned(),
     ];
     match super::tools::run_sandboxed(
-        sandbox_tool,
-        tool,
-        &compile_args,
-        base,
-        &phase0,
-        host,
-        &env,
+        super::tools::SandboxInvocation {
+            bubblewrap: sandbox_tool,
+            tool,
+            args: &compile_args,
+            workspace: base,
+            writable: &phase0,
+            host,
+            environment: &env,
+        },
         budget,
     ) {
         super::tools::SandboxRun::Unavailable(reason) => {
@@ -746,13 +767,15 @@ fn settle_lean(
         compile_source.as_os_str().to_owned(),
     ];
     match super::tools::run_sandboxed(
-        sandbox_tool,
-        tool,
-        &args,
-        base,
-        &compile,
-        host,
-        &env,
+        super::tools::SandboxInvocation {
+            bubblewrap: sandbox_tool,
+            tool,
+            args: &args,
+            workspace: base,
+            writable: &compile,
+            host,
+            environment: &env,
+        },
         budget,
     ) {
         super::tools::SandboxRun::Unavailable(reason) => {
@@ -814,13 +837,15 @@ fn settle_lean(
     }
     let replay_args = [std::ffi::OsString::from("FslArtifact")];
     match super::tools::run_sandboxed(
-        sandbox_tool,
-        checker_tool,
-        &replay_args,
-        base,
-        &checker,
-        host,
-        &env,
+        super::tools::SandboxInvocation {
+            bubblewrap: sandbox_tool,
+            tool: checker_tool,
+            args: &replay_args,
+            workspace: base,
+            writable: &checker,
+            host,
+            environment: &env,
+        },
         budget,
     ) {
         super::tools::SandboxRun::Unavailable(reason) => Ok(result::unavailable(
@@ -1081,7 +1106,7 @@ mod tests {
         )
         .unwrap()
         {
-            binding::Binding::Bound(assembled) => assembled,
+            binding::Binding::Bound(assembled) => *assembled,
             binding::Binding::Unchanged(result) => {
                 panic!("unexpected re-derivation: {}", result.value)
             }
@@ -1389,7 +1414,7 @@ mod tests {
         )
         .unwrap()
         {
-            super::super::Rederived::Assembled(assembled) => assembled,
+            super::super::Rederived::Assembled(assembled) => *assembled,
             super::super::Rederived::Outcome(result) => panic!("{}", result.value),
         };
         let ordinary = case.export(&tla());
