@@ -4387,23 +4387,7 @@ impl<'c> Builder<'_, '_, 'c> {
             })?
         };
         self.qualify_source_step_support(&steps, &actions)?;
-        let invariants = match &self.caller_admission {
-            Some(admission) => {
-                let mut admission = admission.borrow_mut();
-                let result = self
-                    .timed
-                    .invariants_with_budget(
-                        model,
-                        IdentityLimits::default(),
-                        &mut *admission,
-                        self.cancel,
-                    )
-                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
-                drop(admission);
-                result.map_err(|stop| self.source_timed_refusal(stop))?
-            }
-            None => self.timed.invariants(model).map_err(timed_refusal)?,
-        };
+        let invariants = self.invariants(model)?;
         let urgent = match &self.caller_admission {
             Some(admission) => {
                 let mut admission = admission.borrow_mut();
@@ -4442,6 +4426,27 @@ impl<'c> Builder<'_, '_, 'c> {
                 Self::source_bytes_compare(admission, left, right)
             })?;
         Ok(local)
+    }
+
+    /// Query physical post invariants without expanding its later kernels.
+    fn invariants(&self, model: &ModelSimState) -> Step<Vec<PlaceConstraint>> {
+        match &self.caller_admission {
+            Some(admission) => {
+                let mut admission = admission.borrow_mut();
+                let result = self
+                    .timed
+                    .invariants_with_budget(
+                        model,
+                        IdentityLimits::default(),
+                        &mut *admission,
+                        self.cancel,
+                    )
+                    .map_err(|error| Self::admission_error(admission.refusal(error)))?;
+                drop(admission);
+                result.map_err(|stop| self.source_timed_refusal(stop))
+            }
+            None => self.timed.invariants(model).map_err(timed_refusal),
+        }
     }
 
     /// The state after one more digital unit, or `None` when the delay is
@@ -4530,8 +4535,8 @@ impl<'c> Builder<'_, '_, 'c> {
                         self.admit_source_rational_copy(value)?;
                     }
                     let reset = step.reset(&valuation);
-                    let after = self.local(post)?;
-                    if !self.constraints_hold(&after.invariants, &reset)? {
+                    let invariants = self.invariants(post)?;
+                    if !self.constraints_hold(&invariants, &reset)? {
                         continue;
                     }
                     self.admit_source_buffer::<usize>(step.resets().len())?;

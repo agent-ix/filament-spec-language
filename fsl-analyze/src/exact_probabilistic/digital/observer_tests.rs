@@ -527,6 +527,79 @@ fn a_native_post_resolution_retains_its_actual_complete_drawn_invocation() {
     }
 }
 
+#[trace("FR-204-AC-21", "FR-196-AC-30")]
+#[test]
+fn a_legal_post_is_observed_before_its_later_undefined_kernel_is_expanded() {
+    let world = crate::timed_world::world_with_mode(
+        &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        &format!("{}\n\
+            function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+            pre B using v on M::Call::b {{ if self.phase = 0 then true else quotient(1 - self.phase) > 0 }}\n\
+            probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin {{\
+            long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
+            crate::timed_world::DENSE),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let system = world.system();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Q")
+        .unwrap();
+    let cancel = Cancel::new();
+    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &ExactProbLimits::default(),
+        &cancel,
+        Some(false),
+    )
+    .unwrap();
+    let state = initial(&mut builder, None);
+    let at = start(&mut builder, state.clone());
+    let local = builder
+        .local(&state.model)
+        .unwrap_or_else(|_| panic!("defined initial kernels"));
+    let choices = builder
+        .enabled(&local, &state.model, &state.clocks)
+        .unwrap_or_else(|_| {
+            panic!("physical post qualification reads its invariants, not later kernels")
+        });
+    let reached = choices
+        .iter()
+        .flat_map(|choice| &choice.draws)
+        .flat_map(|draw| &draw.posts)
+        .find(|post| {
+            matches!(
+                builder.local(&post.model),
+                Err(Halt::Refusal(ProductRefusal::UndecidedSuccessor(_)))
+            )
+        })
+        .expect("the actual A post has an independently undefined next kernel");
+    let reached = DState {
+        model: reached.model.clone(),
+        clocks: reached.clocks.clone(),
+        ..state.clone()
+    };
+    let Err((_, _, hit)) = builder
+        .observe_post(at, &state, reached, None, 0, None)
+        .unwrap_or_else(|_| panic!("the reached target predicate owns the first actual read"))
+    else {
+        panic!("P is undefined at the same actual post, before any next kernel");
+    };
+    assert!(matches!(
+        hit.read,
+        UndefinedRead::Predicate(super::super::PredicateRole::Target)
+    ));
+}
+
 #[trace("FR-204-AC-21")]
 #[test]
 fn native_tied_continuation_reads_the_updated_window_residual_and_restores_the_fire_cache() {
