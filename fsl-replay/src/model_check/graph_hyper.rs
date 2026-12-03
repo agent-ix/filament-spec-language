@@ -3,12 +3,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use crate::certificate::scc::{has_fair_cycle, ProductGraph};
 use filament_exact::{Cancel, LimitKind, Meter, ScalarLimits, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{analyze, Constraint, EdgeLabel, Graph, Identity, Strength, Vertex};
+use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_eval::hyper::{
     BodySense, CheckedHyperLetters, ComponentStep, HyperFinding, HyperInputs, HyperLetters,
     HyperProduct, HyperState, HyperTransition, ParameterBinding, Property,
@@ -701,12 +702,15 @@ fn replay_product_trap(
     }
     let (fair, constraints, vertices) = fairness_graph(system, clause, &product, &nodes)?;
     let within: BTreeSet<Vertex> = vertices.iter().copied().collect();
-    let analyses = analyze(&fair, &within, &constraints, cancel)
-        .map_err(|_| fault("the-HP-5-fairness-filter-completes"))?;
-    if analyses
-        .iter()
-        .any(|analysis| analysis.first_fair().is_some())
-    {
+    let fair =
+        has_fair_cycle(&fair, &within, &constraints, cancel).map_err(|error| match error {
+            fsl_eval::fairness::FairnessError::Cancelled => cancel
+                .tripped()
+                .map(ReplayRefusal::Cancelled)
+                .unwrap_or_else(|| fault("a-cancelled-fairness-filter-has-its-original-cause")),
+            _ => fault("the-HP-5-fairness-filter-completes"),
+        })?;
+    if fair {
         Ok(result(
             inconclusive(Category::Violation, Category::Success),
             Vec::new(),
@@ -759,7 +763,7 @@ fn fairness_graph(
     clause: &CheckedHyperClause,
     product: &HyperProduct<'_, '_>,
     nodes: &[ProductNode],
-) -> Result<(Graph, Vec<Constraint>, Vec<Vertex>), ReplayRefusal> {
+) -> Result<(ProductGraph<usize>, Vec<Constraint>, Vec<Vertex>), ReplayRefusal> {
     let transitions: BTreeSet<ModelTransition> = nodes
         .iter()
         .flat_map(|node| {
@@ -784,15 +788,19 @@ fn fairness_graph(
             )
         })
         .collect();
-    let mut graph = Graph::new();
+    let mut graph = ProductGraph::<usize>::new();
     let mut vertices = Vec::with_capacity(nodes.len());
-    for node in nodes {
+    for (index, node) in nodes.iter().enumerate() {
         let enabled = node
             .enabled
             .iter()
             .filter_map(|transition| identities.get(transition).copied())
             .collect::<Vec<_>>();
-        vertices.push(graph.add_vertex(enabled));
+        vertices.push(
+            graph
+                .add_state(index, enabled)
+                .map_err(|_| fault("HP-5-node-has-one-fairness-vertex"))?,
+        );
     }
     for (source, node) in nodes.iter().enumerate() {
         let source = *vertices
@@ -869,12 +877,16 @@ fn fairness_constraints(
                 (transition.operation() == text).then_some(*identity)
             })
             .collect();
-        let strength = Strength::from(constraint.kind());
         match constraint.granularity() {
-            FairnessGranularity::Whole => constraints.push(Constraint::new(strength, covered)),
+            FairnessGranularity::Whole => constraints.push(
+                crate::certificate::fairness::enablement_constraint(constraint.kind(), covered),
+            ),
             FairnessGranularity::Each => {
                 for identity in covered {
-                    constraints.push(Constraint::new(strength, [identity]));
+                    constraints.push(crate::certificate::fairness::enablement_constraint(
+                        constraint.kind(),
+                        [identity],
+                    ));
                 }
             }
         }

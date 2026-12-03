@@ -35,11 +35,12 @@
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::certificate::scc::{has_fair_cycle, ProductGraph};
 use filament_exact::{Integer, Meter, Rational};
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{Atom, AutomatonError, ClockedEdge, Letter, PositionAutomaton, StateId};
-use fsl_eval::fairness::{analyze, Analysis, EdgeLabel, Graph, Identity};
+use fsl_eval::fairness::{EdgeLabel, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{states_non_zeno, GuardedStep, ModelSimState, PlaceConstraint};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
@@ -787,11 +788,15 @@ impl<O> Checker<'_, '_, O> {
         let identities: Vec<_> = (0..transitions.len())
             .map(|index| Identity::new(u64::try_from(index).unwrap_or(u64::MAX)))
             .collect();
-        let mut graph = Graph::new();
+        let mut graph = ProductGraph::<usize>::new();
         let vertices: Vec<_> = enabled_by_node
             .iter()
-            .map(|enabled| graph.add_vertex(enabled.iter().map(|&index| identities[index])))
-            .collect();
+            .enumerate()
+            .map(|(node, enabled)| {
+                graph.add_state(node, enabled.iter().map(|&index| identities[index]))
+            })
+            .collect::<Result<_, _>>()
+            .map_err(|_| fault(CheckerFault::Graph))?;
         for (index, edge) in self.certificate.edges.iter().enumerate() {
             if self.covers[index].is_none() || self.admission(edge.from) {
                 continue;
@@ -872,19 +877,21 @@ impl<O> Checker<'_, '_, O> {
             .filter(|&node| self.states[node].is_some() && !self.admission(node))
             .map(|node| vertices[node])
             .collect();
-        let analyses =
-            analyze(&graph, &within, &constraints, self.cancel).map_err(|error| match error {
-                fsl_eval::fairness::FairnessError::Cancelled => match self.cancel.cause() {
-                    Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                        IncompleteCause::Cancelled { source },
-                    )),
-                    None => fault(CheckerFault::CancellationWithoutCause),
+        let fair =
+            has_fair_cycle(&graph, &within, &constraints, self.cancel).map_err(
+                |error| match error {
+                    fsl_eval::fairness::FairnessError::Cancelled => match self.cancel.cause() {
+                        Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                            IncompleteCause::Cancelled { source },
+                        )),
+                        None => fault(CheckerFault::CancellationWithoutCause),
+                    },
+                    _ => fault(CheckerFault::Graph),
                 },
-                _ => fault(CheckerFault::Graph),
-            })?;
+            )?;
         let expected = if !live.states_non_zeno {
             None
-        } else if Analysis::first_fair_in(&analyses).is_some() {
+        } else if fair {
             Some(crate::certificate::zone_certificate::NonZeno::Assumed)
         } else {
             Some(crate::certificate::zone_certificate::NonZeno::NotRequired)

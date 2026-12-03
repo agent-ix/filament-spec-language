@@ -855,7 +855,7 @@ pub fn replay_refinement_trace_accounted(
     with_replay_systems_accounted(
         request,
         RefinementTraceSettlement::Stopped,
-        |refinement, systems| refinement_trace_on(refinement, systems, payload),
+        |refinement, systems| refinement_trace_on(refinement, systems, payload, request.cancel),
     )
 }
 
@@ -943,6 +943,7 @@ fn refinement_trace_on(
     refinement: &dyn RefinementRead,
     systems: &RefinementSystems<'_>,
     payload: &TemporalCounterexample,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let Some(recorded) = payload.refinement.as_ref() else {
         return Err(refused(ModelTraceRefusal::NoRefinementFailure));
@@ -955,7 +956,9 @@ fn refinement_trace_on(
     if let Some(lasso) = payload.lasso.as_ref() {
         close_loop(&systems.concrete, &positions, lasso.clone())?;
     }
-    settle_positions(refinement, systems, payload, recorded, &positions, true)
+    settle_positions(
+        refinement, systems, payload, recorded, &positions, true, cancel,
+    )
 }
 
 /// FSpec FR-430: replay `payload`, a refinement counterexample of
@@ -1076,7 +1079,9 @@ fn replay_refinement_trace_with_time_source(
             _ => RefinementTraceSettlement::Inconclusive(disagreement(Category::Success)),
         });
     }
-    let settlement = settle_positions(refinement, systems, payload, recorded, &positions, false)?;
+    let settlement = settle_positions(
+        refinement, systems, payload, recorded, &positions, false, cancel,
+    )?;
     let RefinementTraceSettlement::Reproduced { failure, .. } = &settlement else {
         return Ok(settlement);
     };
@@ -1361,6 +1366,7 @@ fn settle_positions(
     recorded: &RefinementFailure,
     positions: &[Position],
     merge_candidate_states: bool,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     let mut mapped = Vec::new();
     let mut previous: Option<RefinementPosition> = None;
@@ -1603,6 +1609,7 @@ fn settle_positions(
             walk,
             found,
             merge_candidate_states,
+            cancel,
         );
     }
     Ok(match found {
@@ -1746,6 +1753,7 @@ fn replay_lasso(
     mut walk: Walk<'_>,
     found: Found,
     merge_candidate_states: bool,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RefinementTraceSettlement, ReplayRefusal> {
     match found {
         Found::Nothing => {}
@@ -2144,9 +2152,19 @@ fn replay_lasso(
                 &candidate_positions,
                 &candidate_steps,
                 &constraints,
-                &filament_exact::Cancel::new(),
+                cancel,
             )
-            .map_err(|_| fault("candidate-lasso-check-replays"))
+            .map_err(|error| match error {
+                crate::refinement::CandidateLivenessError::Fairness(
+                    fsl_eval::fairness::FairnessError::Cancelled,
+                ) => cancel
+                    .tripped()
+                    .map(ReplayRefusal::Cancelled)
+                    .unwrap_or_else(|| {
+                        fault("a-cancelled-candidate-filter-has-its-original-cause")
+                    }),
+                _ => fault("candidate-lasso-check-replays"),
+            })
         };
         // FR-899's naming rule: the first constraint every candidate cycle
         // violates on its own; when each is satisfiable alone, the least

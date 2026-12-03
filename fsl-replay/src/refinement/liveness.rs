@@ -13,12 +13,11 @@ use filament_exact::Cancel;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{
-    analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
-};
+use fsl_eval::fairness::{Constraint, EdgeLabel, FairnessError, Identity, Vertex};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 
+use crate::certificate::scc::{has_fair_cycle, ProductGraph};
 use crate::refinement::failure::Taken;
 
 /// One hidden abstract candidate at one position of a concrete lasso.
@@ -177,7 +176,7 @@ fn candidate_lasso_has_fair_run_inner(
         return Err(CandidateLivenessError::InvalidGraph);
     }
     let recurring_identity = Identity::new(u64::MAX);
-    let mut graph = Graph::new();
+    let mut graph = ProductGraph::<usize>::new();
     let mut vertices = BTreeMap::<(usize, usize), (Vec<u8>, Vertex)>::new();
     for (position, candidates) in positions.iter().enumerate() {
         for candidate in candidates {
@@ -186,7 +185,9 @@ fn candidate_lasso_has_fair_run_inner(
                 .iter()
                 .copied()
                 .chain(recurring.is_some().then_some(recurring_identity));
-            let vertex = graph.add_vertex(enabled);
+            let vertex = graph
+                .add_state(graph.len(), enabled)
+                .map_err(|_| CandidateLivenessError::InvalidGraph)?;
             if vertices
                 .insert(
                     (position, candidate.ordinal),
@@ -219,7 +220,9 @@ fn candidate_lasso_has_fair_run_inner(
             let mut source = from;
             let mut leaving = label(row.transition);
             for hop in &row.interior {
-                let middle = graph.add_vertex(hop.enabled.iter().copied());
+                let middle = graph
+                    .add_state(graph.len(), hop.enabled.iter().copied())
+                    .map_err(|_| CandidateLivenessError::InvalidGraph)?;
                 graph
                     .add_edge(source, middle, leaving)
                     .map_err(|_| CandidateLivenessError::InvalidGraph)?;
@@ -232,7 +235,9 @@ fn candidate_lasso_has_fair_run_inner(
                 .copied()
                 .unwrap_or(false);
             if recurring.is_some() {
-                let middle = graph.add_vertex([recurring_identity]);
+                let middle = graph
+                    .add_state(graph.len(), [recurring_identity])
+                    .map_err(|_| CandidateLivenessError::InvalidGraph)?;
                 graph
                     .add_edge(source, middle, leaving)
                     .map_err(|_| CandidateLivenessError::InvalidGraph)?;
@@ -267,11 +272,13 @@ fn candidate_lasso_has_fair_run_inner(
     }
     let mut constraints = constraints.to_vec();
     if recurring.is_some() {
-        constraints.push(Constraint::new(Strength::Strong, [recurring_identity]));
+        constraints.push(crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [recurring_identity],
+        ));
     }
-    let analyses = analyze(&graph, &reachable, &constraints, cancel)
-        .map_err(CandidateLivenessError::Fairness)?;
-    Ok(Analysis::first_fair_in(&analyses).is_some())
+    has_fair_cycle(&graph, &reachable, &constraints, cancel)
+        .map_err(CandidateLivenessError::Fairness)
 }
 
 /// One class of `F_A`: a `whole` constraint's operation, or one transition

@@ -93,6 +93,17 @@ pub(crate) fn component_assignment<E>(
     tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
     malformed: impl Fn() -> E,
 ) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
+    component_assignment_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
+}
+
+fn component_assignment_entered<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    entered: &mut impl FnMut(usize) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
     let count = edges.len();
     if selected.is_some_and(|mask| mask.len() != count) {
         return Err(malformed());
@@ -104,6 +115,7 @@ pub(crate) fn component_assignment<E>(
         if !included(start) || seen[start] {
             continue;
         }
+        entered(start)?;
         seen[start] = true;
         let mut stack = vec![(start, 0)];
         while let Some((state, offset)) = stack.last_mut() {
@@ -114,6 +126,7 @@ pub(crate) fn component_assignment<E>(
                     return Err(malformed());
                 }
                 if included(next) && !seen[next] {
+                    entered(next)?;
                     seen[next] = true;
                     stack.push((next, 0));
                 }
@@ -162,8 +175,20 @@ pub(crate) fn ordered_components<E>(
     tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
     malformed: impl Fn() -> E,
 ) -> Result<Vec<Vec<usize>>, E> {
+    ordered_components_entered(edges, reverse, selected, tick, &mut |_| Ok(()), malformed)
+}
+
+fn ordered_components_entered<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    entered: &mut impl FnMut(usize) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<Vec<Vec<usize>>, E> {
     tick(ComponentPass::Order)?;
-    let (assignment, groups) = component_assignment(edges, reverse, selected, tick, &malformed)?;
+    let (assignment, groups) =
+        component_assignment_entered(edges, reverse, selected, tick, entered, &malformed)?;
     let count = groups.len();
     drop(groups);
     let mut canonical = vec![usize::MAX; count];
@@ -651,6 +676,10 @@ impl<K: Clone + Ord> ProductGraph<K> {
         }
     }
 
+    pub(crate) fn len(&self) -> usize {
+        self.states.len()
+    }
+
     /// Add the reached product state `state`, at which exactly the
     /// transition identities in `enabled` are enabled (ADR-019 FS-1: its
     /// model state's enabled set).
@@ -716,9 +745,154 @@ impl<K: Clone + Ord> ProductGraph<K> {
         }
     }
 
-    fn edges_from(&self, vertex: Vertex) -> &[Edge] {
+    pub(crate) fn edges_from(&self, vertex: Vertex) -> &[Edge] {
         self.edges.get(vertex.index()).map_or(&[], Vec::as_slice)
     }
+}
+
+/// Whether the selected subgraph contains a fair accepting cycle. Every
+/// refinement is completed even after a fair component is found, so a later
+/// cancellation still denies the query rather than admitting partial evidence.
+pub(crate) fn has_fair_cycle<K: Clone + Ord>(
+    graph: &ProductGraph<K>,
+    within: &BTreeSet<Vertex>,
+    constraints: &[Constraint],
+    cancel: &Cancel,
+) -> Result<bool, FairnessError> {
+    struct Level {
+        components: std::vec::IntoIter<Vec<usize>>,
+        removed: BTreeSet<Identity>,
+    }
+
+    let poll = || {
+        if cancel.poll() {
+            Err(FairnessError::Cancelled)
+        } else {
+            Ok(())
+        }
+    };
+    let decompose = |within: &BTreeSet<Vertex>, removed: BTreeSet<Identity>| {
+        // Match the original fairness phase: one poll per decomposition and
+        // one before each first DFS entry, without adding an edge-work tariff.
+        poll()?;
+        let count = graph.states.len();
+        for vertex in within {
+            if vertex.index() >= count {
+                return Err(FairnessError::UnknownVertex { vertex: *vertex });
+            }
+        }
+        if within.is_empty() {
+            return Ok(Level {
+                components: Vec::new().into_iter(),
+                removed,
+            });
+        }
+        let mut selected = vec![false; count];
+        for vertex in within {
+            selected[vertex.index()] = true;
+        }
+        let mut edges = vec![Vec::new(); count];
+        let mut reverse = vec![Vec::new(); count];
+        for vertex in within {
+            let source = vertex.index();
+            for edge in graph.edges_from(*vertex) {
+                let target = edge.target.index();
+                if target >= count {
+                    return Err(FairnessError::UnknownVertex {
+                        vertex: edge.target,
+                    });
+                }
+                if selected[target] && edge_is_live(edge, &removed) {
+                    edges[source].push(target);
+                    reverse[target].push(source);
+                }
+            }
+        }
+        let components = ordered_components_entered(
+            &edges,
+            &reverse,
+            Some(&selected),
+            &mut |_| Ok(()),
+            &mut |_| poll(),
+            || FairnessError::UnknownVertex {
+                vertex: Vertex::new(count),
+            },
+        )?;
+        Ok(Level {
+            components: components.into_iter(),
+            removed,
+        })
+    };
+
+    let mut levels = vec![decompose(within, BTreeSet::new())?];
+    let mut fair = false;
+    while let Some(level) = levels.last_mut() {
+        let Some(component) = level.components.next() else {
+            levels.pop();
+            continue;
+        };
+        let members: BTreeSet<_> = component.iter().copied().map(Vertex::new).collect();
+        let removed = &level.removed;
+        let inside = |test: &dyn Fn(EdgeLabel) -> bool| {
+            members.iter().any(|vertex| {
+                graph.edges_from(*vertex).iter().any(|edge| {
+                    members.contains(&edge.target)
+                        && edge_is_live(edge, removed)
+                        && test(edge.label)
+                })
+            })
+        };
+        if !inside(&|_| true) || graph.acceptance.iter().any(|set| set.is_disjoint(&members)) {
+            continue;
+        }
+        let enabled = |vertex: Vertex, constraint: &Constraint| {
+            graph
+                .enabled
+                .get(vertex.index())
+                .and_then(|enabled| is_enabled_in(constraint, enabled))
+                .unwrap_or(false)
+        };
+        let taken = |constraint: &Constraint| inside(&|label| is_taken_by(constraint, label));
+        if constraints.iter().any(|constraint| {
+            constraint.obligation == Obligation::Enablement(Strength::Weak)
+                && members.iter().all(|vertex| enabled(*vertex, constraint))
+                && !taken(constraint)
+        }) {
+            continue;
+        }
+        let strong: Vec<_> = constraints
+            .iter()
+            .filter(|constraint| {
+                constraint.obligation == Obligation::Enablement(Strength::Strong)
+                    && members.iter().any(|vertex| enabled(*vertex, constraint))
+                    && !taken(constraint)
+            })
+            .collect();
+        let visibility: Vec<_> = constraints
+            .iter()
+            .filter(|constraint| {
+                matches!(constraint.obligation, Obligation::Visibility { .. })
+                    && inside(&|label| is_owed_by(constraint, label))
+                    && !taken(constraint)
+            })
+            .collect();
+        if strong.is_empty() && visibility.is_empty() {
+            fair = true;
+            continue;
+        }
+        let mut cut = removed.clone();
+        for constraint in visibility {
+            if let Obligation::Visibility { loads } = &constraint.obligation {
+                cut.extend(loads.iter().copied());
+            }
+        }
+        let remaining = members
+            .into_iter()
+            .filter(|vertex| !strong.iter().any(|constraint| enabled(*vertex, constraint)))
+            .collect();
+        levels.push(decompose(&remaining, cut)?);
+    }
+    Ok(fair)
 }
 
 /// A finished check: the rejection or stop to return.
@@ -1945,6 +2119,235 @@ mod tests {
         assert_eq!(
             check(&product, &certificate, &constraints),
             TemporalCertificateCheck::Accepted
+        );
+    }
+
+    fn literal_cycle_graph(
+        enabled: &[&[Identity]],
+        edges: &[(usize, usize, EdgeLabel)],
+        acceptance: &[&[usize]],
+    ) -> ProductGraph<usize> {
+        let mut graph = ProductGraph::new();
+        for (node, identities) in enabled.iter().enumerate() {
+            graph.add_state(node, identities.iter().copied()).unwrap();
+        }
+        for &(from, to, label) in edges {
+            graph
+                .add_edge(Vertex::new(from), Vertex::new(to), label)
+                .unwrap();
+        }
+        for members in acceptance {
+            graph
+                .add_acceptance_set(members.iter().copied().map(Vertex::new))
+                .unwrap();
+        }
+        graph
+    }
+
+    #[test]
+    #[trace("FR-130-AC-1", "FR-130-AC-2", "FR-130-AC-5")]
+    fn own_fair_cycle_refines_every_untaken_strong_constraint() {
+        let edge = EdgeLabel::Stutter;
+        let cycle = [(0, 1, edge), (1, 0, edge)];
+        let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        let weak = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Weak,
+            [UPD_A],
+        );
+        let strong = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_A],
+        );
+        let graph = literal_cycle_graph(&[&[UPD_A], &[]], &cycle, &[]);
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[weak], &Cancel::new()),
+            Ok(true)
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            Ok(false)
+        );
+        let graph = literal_cycle_graph(
+            &[&[UPD_A], &[]],
+            &[(0, 1, edge), (1, 0, edge), (1, 1, edge)],
+            &[],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong.clone()], &Cancel::new()),
+            Ok(true)
+        );
+        let second = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_B],
+        );
+        let graph = literal_cycle_graph(&[&[UPD_A], &[UPD_B]], &cycle, &[]);
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[strong, second], &Cancel::new()),
+            Ok(false)
+        );
+    }
+
+    #[test]
+    #[trace("FR-228-AC-3", "FR-339-AC-7")]
+    fn own_fair_cycle_removes_visibility_loads_and_retains_acceptance() {
+        let visibility = Constraint {
+            members: [UPD_B].into_iter().collect(),
+            obligation: Obligation::Visibility {
+                loads: [UPD_A].into_iter().collect(),
+            },
+        };
+        let selected = [Vertex::new(0)].into_iter().collect();
+        let graph = literal_cycle_graph(&[&[]], &[(0, 0, EdgeLabel::Transition(UPD_A))], &[]);
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[visibility.clone()], &Cancel::new()),
+            Ok(false)
+        );
+        let graph = literal_cycle_graph(
+            &[&[]],
+            &[
+                (0, 0, EdgeLabel::Transition(UPD_A)),
+                (0, 0, EdgeLabel::Stutter),
+            ],
+            &[],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[visibility], &Cancel::new()),
+            Ok(true)
+        );
+        let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        let graph = literal_cycle_graph(
+            &[&[], &[]],
+            &[(0, 0, EdgeLabel::Stutter), (1, 1, EdgeLabel::Stutter)],
+            &[&[0], &[1]],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[], &Cancel::new()),
+            Ok(false)
+        );
+        let graph = literal_cycle_graph(
+            &[&[], &[]],
+            &[(0, 1, EdgeLabel::Stutter), (1, 0, EdgeLabel::Stutter)],
+            &[&[0], &[1]],
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &selected, &[], &Cancel::new()),
+            Ok(true)
+        );
+    }
+
+    #[test]
+    #[trace("FR-339-AC-1", "FR-339-AC-2")]
+    fn own_fair_cycle_requires_an_edge_in_the_selected_scope() {
+        let graph = literal_cycle_graph(&[&[], &[]], &[(0, 0, EdgeLabel::Stutter)], &[]);
+        assert_eq!(
+            has_fair_cycle(
+                &graph,
+                &[Vertex::new(0)].into_iter().collect(),
+                &[],
+                &Cancel::new()
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            has_fair_cycle(
+                &graph,
+                &[Vertex::new(1)].into_iter().collect(),
+                &[],
+                &Cancel::new()
+            ),
+            Ok(false)
+        );
+        assert_eq!(
+            has_fair_cycle(&graph, &BTreeSet::new(), &[], &Cancel::new()),
+            Ok(false)
+        );
+        let foreign = [Vertex::new(2)].into_iter().collect();
+        assert_eq!(
+            has_fair_cycle(&graph, &foreign, &[], &Cancel::new()),
+            Err(FairnessError::UnknownVertex {
+                vertex: Vertex::new(2)
+            })
+        );
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            assert_eq!(
+                has_fair_cycle(&graph, &foreign, &[], &cancel),
+                Err(FairnessError::Cancelled)
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+        }
+    }
+
+    #[test]
+    #[trace("FR-130-AC-3", "FR-145-AC-9")]
+    fn own_fair_cycle_observes_late_original_cancellation_after_a_fair_component() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock};
+        let graph = literal_cycle_graph(
+            &[&[], &[UPD_A]],
+            &[(0, 0, EdgeLabel::Stutter), (1, 1, EdgeLabel::Stutter)],
+            &[],
+        );
+        let selected = [Vertex::new(0), Vertex::new(1)].into_iter().collect();
+        let strong = crate::certificate::fairness::enablement_constraint(
+            filament_semantic_value::fairness::FairnessKind::Strong,
+            [UPD_A],
+        );
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let original = Arc::new(OnceLock::<Cancel>::new());
+            let calls = Arc::new(AtomicUsize::new(0));
+            let watched = Arc::clone(&original);
+            let observed = Arc::clone(&calls);
+            let cancel = Cancel::observing(move || {
+                if observed.fetch_add(1, Ordering::SeqCst) == 3 {
+                    watched.get().unwrap().cancel(cause);
+                }
+            });
+            original
+                .set(cancel.clone())
+                .expect("one actual caller handle");
+            assert_eq!(
+                has_fair_cycle(&graph, &selected, &[strong.clone()], &cancel),
+                Err(FairnessError::Cancelled)
+            );
+            assert_eq!(cancel.tripped(), Some(cause));
+            assert_eq!(calls.load(Ordering::SeqCst), 4);
+        }
+    }
+
+    #[test]
+    #[trace("FR-921-AC-23")]
+    fn own_component_entry_observer_preserves_the_original_work_sequence() {
+        let edges = vec![vec![1, 1, 0], vec![1]];
+        let reverse = vec![vec![0], vec![0, 0, 1]];
+        let mut work = Vec::new();
+        let mut entered = Vec::new();
+        let (assignment, components) = component_assignment_entered(
+            &edges,
+            &reverse,
+            None,
+            &mut |pass| {
+                work.push(pass);
+                Ok::<_, ()>(())
+            },
+            &mut |node| {
+                entered.push(node);
+                Ok(())
+            },
+            || (),
+        )
+        .unwrap();
+        assert_eq!(assignment, vec![0, 1]);
+        assert_eq!(components, vec![vec![0], vec![1]]);
+        assert_eq!(entered, vec![0, 1]);
+        assert_eq!(
+            work,
+            [
+                vec![ComponentPass::Order; 6],
+                vec![ComponentPass::Assign; 6]
+            ]
+            .concat()
         );
     }
 }
