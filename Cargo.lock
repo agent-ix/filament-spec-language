@@ -874,10 +874,10 @@ dependencies = [
 [[package]]
 name = "filament-eval"
 version = "0.1.6"
-source = "git+https://github.com/agent-ix/filament-eval?rev=98c5db4717005dc2410724b796681c6e1e513dae#23fb108201bdbbb122e8b02e3a94e35a09eee577"
+source = "git+https://github.com/agent-ix/filament-eval?rev=98c5db4717005dc2410724b796681c6e1e513dae#98c5db4717005dc2410724b796681c6e1e513dae"
 dependencies = [
- "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=beecf0359b2d6c0d3abf2e3f9a50d711b5ab3f19)",
- "filament-semantic-value 0.1.5 (git+https://github.com/agent-ix/filament-semantic-value?rev=e625fe1cfe71a2a2046dcc067cbdb9d7eed1ab6a)",
+ "filament-exact 0.3.0 (git+https://github.com/agent-ix/filament-exact?rev=36ac251c28d5f67e2efce4e594fd331b974a6fc1)",
+ "filament-semantic-value 0.1.5 (git+https://github.com/agent-ix/filament-semantic-value?rev=9002b84ce8e551a04b7aef01c5a2d268ade7e25c)",
  "ix-trace-rs 0.1.2 (git+https://github.com/agent-ix/ix-trace-rs?tag=v0.1.2)",
  "thiserror",
 ]
