@@ -249,6 +249,73 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
     ));
 }
 
+#[trace("FR-204-AC-60", "FR-203-AC-37", "FR-125-AC-13")]
+#[test]
+fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
+    let mut world = overtake(&unbounded(
+        "Overtake",
+        "under W",
+        "probability <= 0.6 [ eventually holds(c.late) ]",
+    ));
+    let run = |simulation, cancel: &Cancel| {
+        analyze_items(
+            &Engines::fsl().expect("engines"),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation,
+                        proof_bounds: Vec::new(),
+                    },
+                    claim: world
+                        .package
+                        .graph()
+                        .probabilistic_model()
+                        .claim("Overtake")
+                        .expect("claim"),
+                    limits: ExactProbLimits::default(),
+                },
+            )],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0)
+    };
+    let mut empty_initial = world.request();
+    empty_initial.initial.clear();
+    let record = run(empty_initial, &Cancel::new());
+    assert_eq!(
+        record.terminal().expect("no initial record").value(),
+        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
+    );
+    assert_eq!(record.region_cause, None);
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let record = run(world.request(), &cancel);
+    assert_eq!(
+        record.terminal().expect("cancellation record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline
+        })
+    );
+    assert_eq!(record.region_cause, None);
+    // Keep a real initial snapshot but remove every instance of Call.
+    for bytes in world.snapshots.values_mut() {
+        let mut snapshot: Value = serde_json::from_slice(bytes).expect("snapshot");
+        snapshot["populations"][0]["objects"] = json!([]);
+        *bytes = serde_json::to_vec(&snapshot).expect("snapshot bytes");
+    }
+    let mut simulation = world.request();
+    simulation.universes[0].keys.clear();
+    let record = run(simulation, &Cancel::new());
+    assert_eq!(
+        record.terminal().expect("no instance record").value(),
+        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    );
+    assert_eq!(record.region_cause, None);
+    assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
+}
+
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]
 #[trace("FSpec-FR-331-AC-74")]
 #[test]
