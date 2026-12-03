@@ -17,7 +17,7 @@ pub(super) enum NativeCase {
     Function(Box<BuiltCase>),
 }
 
-#[implements("FR-563-AC-17", "FR-563-AC-18", "FR-1062-AC-4", "FR-1063-AC-4")]
+#[implements("FR-563-AC-17", "FR-563-AC-18", "FR-1061-AC-6", "FR-1062-AC-4", "FR-1063-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn build(
     root: &Path,
@@ -26,6 +26,9 @@ pub(super) fn build(
     inputs: &mut CaseInputs,
     cancel: &Cancel,
 ) -> Result<NativeCase, UnbuildableCause> {
+    if let Some(case) = named_i11(root, files)? {
+        return Ok(case);
+    }
     let mut selected = None;
     let mut listed = BTreeSet::new();
     let mut has_call = false;
@@ -279,4 +282,119 @@ pub(super) fn build(
     let values = mapped.iter().collect::<Vec<_>>();
     super::finish_call(compiled, function, &values, &observations)
         .map(|case| NativeCase::Function(Box::new(case)))
+}
+
+/// Named non-function input uses the same routing predicate as Runtime. Only
+/// the native caller may decode the original descriptor or admit its references.
+#[implements("FR-563-AC-9", "FR-563-AC-11", "FR-1061-AC-6")]
+fn named_i11(root: &Path, files: &[Value]) -> Result<Option<NativeCase>, UnbuildableCause> {
+    let selected = files.iter().any(|file| {
+        file.get("kind").and_then(Value::as_str) == Some("bytes")
+            && file.get("path").and_then(Value::as_str)
+                .and_then(|path| super::named_file(root, path).ok())
+                .is_some_and(|bytes| crate::runtime_owner_input::selects_i11_manifest(&bytes))
+    });
+    if !selected {
+        return Ok(None);
+    }
+    let mut listed = BTreeSet::new();
+    let mut input_count = 0;
+    for file in files {
+        let kind = file.get("kind").and_then(Value::as_str)
+            .ok_or(UnbuildableCause::MissingMember("/input/files/*/kind"))?;
+        let path = file.get("path").and_then(Value::as_str)
+            .ok_or(UnbuildableCause::MissingMember("/input/files/*/path"))?;
+        if !listed.insert(path) || kind == "call" {
+            return Err(UnbuildableCause::DuplicateFile);
+        }
+        super::named_file(root, path)?;
+        if kind == "input" {
+            input_count += 1;
+            if input_count > 1 {
+                return Err(UnbuildableCause::DuplicateFile);
+            }
+        }
+    }
+    if input_count == 0 {
+        return Err(UnbuildableCause::MissingMember("input"));
+    }
+    Ok(Some(NativeCase::NotSelected))
+}
+
+#[cfg(test)]
+mod i11_tests {
+    use ix_trace_rs::trace;
+
+    use super::*;
+
+    #[test]
+    #[trace("FR-1061-AC-6", "FR-563-AC-9")]
+    fn named_caller_parity_selection_does_not_decode_original_input() {
+        let root = tempfile::tempdir().unwrap();
+        std::fs::write(root.path().join("manifest"), b"refund-fixture/1\n").unwrap();
+        std::fs::write(root.path().join("descriptor"), b"opaque invalid native input").unwrap();
+        let files = [json!({"kind":"bytes","path":"manifest"}), json!({"kind":"input","path":"descriptor"})];
+        let mut inputs = CaseInputs::default();
+        assert!(matches!(build(root.path(), &files, None, &mut inputs, &Cancel::new()), Ok(NativeCase::NotSelected)));
+        assert!(!inputs.native_request);
+        assert!(inputs.entry.is_empty());
+        assert!(inputs.sources.is_empty());
+    }
+
+    #[test]
+    #[trace("FR-1061-AC-6", "FR-563-AC-11", "FR-563-AC-17")]
+    fn named_caller_ambiguous_missing_and_escaping_provisions_are_unbuildable() {
+        let root = tempfile::tempdir().unwrap();
+        for (name, bytes) in [("manifest", b"refund-fixture/1".as_slice()), ("descriptor", b"{}"), ("second", br#"{"format":"native-run/1","request":{"call":{}}}"#), ("call", b"{}") ] {
+            std::fs::write(root.path().join(name), bytes).unwrap();
+        }
+        let marker = json!({"kind":"bytes","path":"manifest"});
+        let descriptor = json!({"kind":"input","path":"descriptor"});
+        let mut cases = vec![
+            (vec![marker.clone()], UnbuildableCause::MissingMember("input")),
+            (vec![marker.clone(), descriptor.clone(), json!({"kind":"input","path":"second"})], UnbuildableCause::DuplicateFile),
+            (vec![marker.clone(), descriptor.clone(), descriptor.clone()], UnbuildableCause::DuplicateFile),
+            (vec![marker.clone(), descriptor.clone(), json!({"kind":"call","path":"call"})], UnbuildableCause::DuplicateFile),
+            (vec![marker.clone(), descriptor.clone(), json!({"kind":"bytes"})], UnbuildableCause::MissingMember("/input/files/*/path")),
+            (vec![marker.clone(), descriptor.clone(), json!({"kind":"bytes","path":"../escape"})], UnbuildableCause::UnsafePath("../escape".to_owned())),
+            (vec![marker, descriptor, json!({"kind":"bytes","path":"unreadable"})], UnbuildableCause::UnreadableFile("unreadable".to_owned())),
+        ];
+        for (files, expected) in cases.drain(..) {
+            let mut inputs = CaseInputs::default();
+            let cause = match build(root.path(), &files, None, &mut inputs, &Cancel::new()) {
+                Err(cause) => cause,
+                Ok(_) => panic!("invalid native caller provisions cannot become NotSelected"),
+            };
+            assert_eq!(cause, expected);
+        }
+    }
+
+    #[test]
+    #[trace("FR-563-AC-17")]
+    fn selected_function_defects_without_named_manifest_remain_unbuildable() {
+        let root = tempfile::tempdir().unwrap();
+        let request = json!({"format":"native-run/1","request":{"program":{"source":{"file":"unlisted.native"}},"models":[],"call":{"function":"inc","arguments":[]}}});
+        std::fs::write(root.path().join("function"), serde_json::to_vec(&request).unwrap()).unwrap();
+        std::fs::write(root.path().join("second"), serde_json::to_vec(&request).unwrap()).unwrap();
+        std::fs::write(root.path().join("call"), b"{}").unwrap();
+        let function = json!({"kind":"input","path":"function"});
+        for (files, expected) in [
+            (vec![function.clone()], UnbuildableCause::MissingMember("listed native dependency")),
+            (vec![function.clone(), json!({"kind":"input","path":"second"})], UnbuildableCause::DuplicateFile),
+            (vec![function.clone(), json!({"kind":"call","path":"call"})], UnbuildableCause::DuplicateFile),
+        ] {
+            let mut inputs = CaseInputs::default();
+            let cause = match build(root.path(), &files, None, &mut inputs, &Cancel::new()) {
+                Err(cause) => cause,
+                Ok(_) => panic!("selected function input cannot become NotSelected"),
+            };
+            assert_eq!(cause, expected);
+        }
+        let mut malformed = request;
+        malformed["request"]["unknown"] = json!(true);
+        std::fs::write(root.path().join("function"), serde_json::to_vec(&malformed).unwrap()).unwrap();
+        let mut inputs = CaseInputs::default();
+        assert!(matches!(build(root.path(), &[function], None, &mut inputs, &Cancel::new()), Err(UnbuildableCause::InvalidCall(path)) if path == "function"));
+    }
+
 }

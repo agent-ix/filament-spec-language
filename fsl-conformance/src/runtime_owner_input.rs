@@ -18,3 +18,11 @@ pub fn selects(document: &Value) -> bool {
         Some(PLAN_AUTHORITY | CLOSED_POPULATION_QUERY)
     )
 }
+
+/// Recognize only the named isolated-caller route, never descriptor admission.
+/// The native caller alone decodes original input and validates policy facts.
+#[implements("FR-1061-AC-6")]
+pub fn selects_i11_manifest(bytes: &[u8]) -> bool {
+    std::str::from_utf8(bytes)
+        .is_ok_and(|text| text.trim_end_matches('\n') == "refund-fixture/1")
+}
