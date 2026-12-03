@@ -2350,8 +2350,12 @@ fn run_compiling(
                 )));
             }
         };
-        match checked_admission::read(emitted.package().bytes(), &evidence, request.limits.imports)
-        {
+        match checked_admission::read(
+            emitted.package().bytes(),
+            &evidence,
+            request.limits.imports,
+            emitted.emission().artifact_identity(),
+        ) {
             Ok(package) => Some(package),
             Err(disposition) => return Ok(report(disposition)),
         }
@@ -2975,7 +2979,12 @@ fn compile_program_parts(
                 ))));
             }
         };
-        match checked_admission::read(emitted.package().bytes(), &evidence, limits.imports) {
+        match checked_admission::read(
+            emitted.package().bytes(),
+            &evidence,
+            limits.imports,
+            emitted.emission().artifact_identity(),
+        ) {
             Ok(package) => Some(package),
             Err(disposition) => return Err(Box::new(report(disposition))),
         }

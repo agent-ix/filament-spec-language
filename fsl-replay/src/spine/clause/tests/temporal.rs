@@ -665,19 +665,24 @@ fn request(
     request
 }
 
-#[trace("FR-255-AC-15", "FR-255-AC-16")]
+#[trace("FR-255-AC-15", "FR-255-AC-16", "FR-096-AC-10")]
 #[test]
 fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
     use crate::spine::{run_clause_batch, ClauseRunBatchOutcome, CompileRefusal};
     use fsl_foundation::setting::Setting;
 
     for batch in [false, true] {
-        for setting in [Setting::I2WorkUnits, Setting::I2ReadStorageBytes] {
+        for setting in [
+            Setting::I2WorkUnits,
+            Setting::I2ReadStorageBytes,
+            Setting::I2Nodes,
+        ] {
             let mut request = finite(Unit::Bounded, "Bounded", &[0, 2]);
             match setting {
                 Setting::I2WorkUnits => request.limits.imports.work = 0,
                 Setting::I2ReadStorageBytes => request.limits.imports.read_storage_bytes = 0,
-                _ => unreachable!("the test names only two I2 settings"),
+                Setting::I2Nodes => request.limits.imports.nodes = 0,
+                _ => unreachable!("the test names only three I2 settings"),
             }
             let report = if batch {
                 match run_clause_batch(vec![request]).expect("the batch has one compile input") {
@@ -701,6 +706,16 @@ fn temporal_single_and_batch_reads_honor_the_callers_i2_limits() {
             assert_eq!(limit.setting(), setting);
             assert_eq!(limit.configured_bound(), 0);
             assert!(limit.actual() > 0);
+            if setting == Setting::I2Nodes {
+                let Some(fsl_foundation::diagnostic::Locus::Artifact { identity, pointer }) =
+                    limit.locus()
+                else {
+                    panic!("the semantic-node limit must retain its artifact locus: {limit:?}");
+                };
+                assert_eq!(identity.authority(), "agent-ix");
+                assert_eq!(identity.identity(), "clause-run-fixture");
+                assert_eq!(pointer.as_str(), "/semantic_graph/nodes/0");
+            }
         }
         let request = finite(Unit::Bounded, "Bounded", &[0, 2]);
         let report = if batch {
