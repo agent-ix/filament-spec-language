@@ -404,6 +404,16 @@ fn ordinary_strict_package_clock_failure_preserves_admitted_point_and_usage() {
         .expect("the admitted Stored declaration");
     assert!(declaration.invariant);
     assert!(declaration.operation.is_none());
+    assert!(
+        input
+            .types
+            .attributes(declaration.context.clone())
+            .is_some(),
+        "the actual native Bare context {:?} has checked attributes in {:?}; selected {:?}",
+        declaration.context,
+        input.types.object_types().collect::<Vec<_>>(),
+        bare.model_selections(),
+    );
     let name = QualifiedName::unqualified("Stored").expect("declared clause name");
     let clause = bare
         .project_state_clause(&declaration.identity, "Stored")
