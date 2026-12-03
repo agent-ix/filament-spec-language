@@ -610,7 +610,7 @@ mod host_allocation_tests {
     use super::{map_dispatch_result, HybridProcessRequestRefusal};
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
-        NativeJoinLocusSource, PackageReadStage,
+        NativeJoinLocusSource,
     };
     use ix_trace_rs::trace;
 
@@ -639,7 +639,7 @@ mod host_allocation_tests {
             ),
         ] {
             let failure = CheckedPackageHostAllocationFailed {
-                stage: stage,
+                stage,
                 locus: NativeJoinLocus {
                     source: NativeJoinLocusSource::PackageRead(stage, ordinal),
                     form,

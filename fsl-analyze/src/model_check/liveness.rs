@@ -3339,7 +3339,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let permuter = self.system.permuter();
         let rename = |transition: &Tr<S>, permutation: &Permutation| match permuter {
             Some(permuter) => {
-                permuter.permute_transition(transition, permutation, self.request.limits.identity)
+                permuter.permute_transition(transition, permutation, run.product.identity)
             }
             None => Ok(transition.clone()),
         };
@@ -4724,17 +4724,17 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }),
             )),
             QuotientStop::Cancelled => self.cancelled(),
-            QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal))) => {
-                Err(refusal.into())
-            }
-            QuotientStop::Rename(ModelKeyExpansionError::Key(other)) => {
-                Err(ModelCheckRefusal::KeyConstruction(other))
-            }
             QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => {
                 match self.ending(Halt::Expansion(stop))? {
                     Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
                     Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
                 }
+            }
+            QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(error))) => {
+                Err(ModelCheckRefusal::Encoding(error))
+            }
+            QuotientStop::Rename(ModelKeyExpansionError::Key(other)) => {
+                Err(ModelCheckRefusal::KeyConstruction(other))
             }
             QuotientStop::Fault(invariant) => Err(fault(invariant)),
         }
@@ -4864,7 +4864,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
             self.system.permute_transition_with_identity(
                 transition,
                 permutation,
-                self.request.limits.identity,
+                run.product.identity,
             )
         };
         let mut analyzer =
@@ -5001,7 +5001,7 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     let image = match self.system.permute_transition_with_identity(
                         &identity,
                         generator,
-                        self.request.limits.identity,
+                        run.product.identity,
                     ) {
                         Ok(image) => image,
                         Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),

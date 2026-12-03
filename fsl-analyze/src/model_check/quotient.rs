@@ -1080,10 +1080,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use filament_checked::key::DeclarationKey;
-    use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_eval::simulation::{EncodingRefusal, ExpansionStop};
+    use fsl_eval::simulation::{model::ModelKeyError, EncodingRefusal};
     use fsl_foundation::diagnostic::LimitExceeded;
-    use fsl_foundation::Setting;
+    use fsl_foundation::setting::Setting;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1106,7 +1105,7 @@ mod tests {
     }
 
     /// A toy identity `op(k)`, renamed in its receiver `k`.
-    fn rename(identity: &str, permutation: &Permutation) -> Result<String, ExpansionStop> {
+    fn rename(identity: &str, permutation: &Permutation) -> Result<String, ModelKeyExpansionError> {
         let (operation, rest) = identity.split_once('(').expect("op(k)");
         let key = rest.trim_end_matches(')');
         Ok(format!(
@@ -1262,13 +1261,46 @@ mod tests {
         Analyzer::new(
             quotient,
             constraints,
-            &|identity: &String, permutation: &Permutation| {
-                rename(identity, permutation).map_err(ModelKeyExpansionError::Expansion)
-            },
+            &|identity: &String, permutation: &Permutation| rename(identity, permutation),
             meter,
             cancel,
         )
         .expect("the quotient is well formed")
+    }
+
+    #[trace("FR-152-AC-2")]
+    #[test]
+    fn rename_preserves_typed_identity_encoding_refusals() {
+        let quotient = Quotient::<String> {
+            enabled: Vec::new(),
+            edges: Vec::new(),
+            acceptance: Vec::new(),
+        };
+        let constraints = [];
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 9, 21);
+        let refusal = ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+            limit.clone(),
+        )));
+        let rename = |_: &String, _: &Permutation| Err(refusal.clone());
+        let cancel = Cancel::new();
+        let mut meter = Meter::new(limits(10));
+        let mut analyzer = Analyzer::new(&quotient, &constraints, &rename, &mut meter, &cancel)
+            .expect("the empty quotient is well formed");
+
+        let actual = analyzer
+            .apply(&"fire".to_owned(), &Permutation::of(&population(), []))
+            .expect_err("the typed refusal stops renaming");
+
+        let QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(
+            EncodingRefusal::Limit(actual),
+        ))) = actual
+        else {
+            panic!("the rename refusal remains typed");
+        };
+        assert_eq!(actual, limit);
+        assert_eq!(actual.setting(), Setting::IdentityInputBytes);
+        assert_eq!(actual.configured_bound(), 9);
+        assert_eq!(actual.actual(), 21);
     }
 
     fn id(states: &[Toy<u8>], values: (u8, u8, u8)) -> ProductStateId {

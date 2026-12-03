@@ -385,11 +385,11 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
     ));
 }
 
-/// FR-331-AC-75/76: spill and fingerprint options are refused for a
-/// protocol EN-1 item outside temporal satisfaction.
+/// FR-331-AC-75/76: spill-memory options are refused for a protocol EN-1
+/// item outside temporal satisfaction.
 #[trace("FSpec-FR-331-AC-75")]
 #[test]
-fn protocol_en1_rejects_search_options_for_non_temporal_items() {
+fn protocol_en1_rejects_spill_options_for_non_temporal_items() {
     let case = repaired_fill("eventually[0,1] holds(k.v = 3)");
     let refusal = check_protocol(
         ProtocolCheckRequest {

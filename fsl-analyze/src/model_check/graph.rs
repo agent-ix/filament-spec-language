@@ -1152,6 +1152,7 @@ mod worker_capacity_tests {
                     identity: IdentityLimits { input_bytes },
                     max_depth: None,
                     fingerprint: None,
+                    spill_memory_ceiling_bytes: None,
                 },
                 1,
                 RetainHooks::<OneState, _, _, _, _>::new(

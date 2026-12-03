@@ -166,6 +166,32 @@ fn offered(key: &ProbabilityProductKey, mutate: impl FnOnce(&mut Value)) -> Stri
     key_text(&from_raw(&value))
 }
 
+#[trace("FR-196-AC-9", "FR-196-AC-18", "FR-920-AC-7")]
+#[test]
+fn key_transport_reset_controls_admit_the_complete_optional_root() {
+    for endpoint in [false, true] {
+        let key = wrap(state(0), endpoint);
+        assert_eq!(decode_key(&key_text(&key), limits()).unwrap(), key);
+        let rooted = offered(&key, |value| value.as_array_mut().unwrap().push(json!(7)));
+        let decoded = decode_key(&rooted, limits()).unwrap();
+        assert_eq!(raw(&decoded).as_array().unwrap().len(), 9);
+        assert_eq!(raw(&decoded)[8], json!(7));
+        assert_eq!(key_text(&decoded), rooted);
+        for invalid in [
+            json!("not-an-integer-root"),
+            json!(null),
+            json!(-1),
+            json!(0.5),
+        ] {
+            let malformed = offered(&key, |value| value.as_array_mut().unwrap().push(invalid));
+            assert_eq!(
+                decode_key(&malformed, limits()),
+                Err(ProbabilityDocumentError::Malformed)
+            );
+        }
+    }
+}
+
 #[trace("FR-920-AC-7")]
 #[test]
 fn reset_key_controls_and_transport_limits_match_the_prior_body() {
@@ -202,7 +228,7 @@ fn reset_key_controls_and_transport_limits_match_the_prior_body() {
     assert_eq!(
         compare(&key_text(&endpoint), below),
         Err(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
+            limit: ProbabilityDocumentLimit::Bytes,
             bound: bytes - 1,
             actual: bytes,
         })

@@ -6768,7 +6768,7 @@ mod host_allocation_tests {
     use crate::checked_handoff;
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
-        NativeJoinLocusSource, PackageReadStage,
+        NativeJoinLocusSource,
     };
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
@@ -6800,7 +6800,7 @@ mod host_allocation_tests {
             ),
         ] {
             let failure = CheckedPackageHostAllocationFailed {
-                stage: stage,
+                stage,
                 locus: NativeJoinLocus {
                     source: NativeJoinLocusSource::PackageRead(stage, ordinal),
                     form,

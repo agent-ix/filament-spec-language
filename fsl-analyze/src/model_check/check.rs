@@ -867,16 +867,20 @@ pub(super) fn reject_zero_spill_ceiling(
 }
 
 #[implements("FR-331-AC-75", "FR-331-AC-76")]
+#[implements("FR-126-AC-33")]
 fn reject_unsupported_search_options(
     item: ModelCheckItem<'_>,
     fingerprint: Option<FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
 ) -> Result<(), ModelCheckRefusal> {
-    if (fingerprint.is_some() || spill_memory_ceiling_bytes.is_some())
-        && !matches!(
-            item,
-            ModelCheckItem::Clause { .. } | ModelCheckItem::Invariant { .. }
-        )
+    let supports_clause_options = matches!(
+        item,
+        ModelCheckItem::Clause { .. } | ModelCheckItem::Invariant { .. }
+    );
+    let supports_fingerprint =
+        supports_clause_options || matches!(item, ModelCheckItem::DeadlockFreedom);
+    if (fingerprint.is_some() && !supports_fingerprint)
+        || (spill_memory_ceiling_bytes.is_some() && !supports_clause_options)
     {
         return Err(ModelCheckRefusal::SearchOptionsUnsupported);
     }

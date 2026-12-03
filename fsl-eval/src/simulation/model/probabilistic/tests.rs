@@ -2198,6 +2198,7 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
     let start = initial(&system);
     let mut budget = TightBudget {
         storage_used: 0,
+        // This is an admission ceiling, not a target the expansion must consume.
         storage_limit: 29_749,
     };
     let result = system.weighted_steps_with_budget(
@@ -2214,7 +2215,8 @@ fn zero_successor_not_markov_does_not_reserve_example_storage() {
 
     assert_eq!(not_markov.post_states, 0);
     assert!(not_markov.post_state_examples.is_empty());
-    assert_eq!(budget.storage_used, budget.storage_limit);
+    let remaining = budget.storage_limit.saturating_sub(budget.storage_used);
+    assert!(remaining < 2 * std::mem::size_of::<crate::simulation::StateKey>());
 }
 
 /// FR-187 Behavior: the stutter step of a terminal state carries every

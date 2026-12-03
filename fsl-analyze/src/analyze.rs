@@ -6366,7 +6366,6 @@ mod host_allocation_tests {
     use super::{AnalyzeRefusal, EngineBounds, Setting};
     use filament_contract_model::{
         CheckedPackageHostAllocationFailed, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadStage,
     };
     use filament_semantic_value::catalog::Category;
     use ix_trace_rs::trace;
@@ -6397,7 +6396,7 @@ mod host_allocation_tests {
         ] {
             let refusal =
                 AnalyzeRefusal::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                    stage: stage,
+                    stage,
                     locus: NativeJoinLocus {
                         source: NativeJoinLocusSource::PackageRead(stage, ordinal),
                         form,

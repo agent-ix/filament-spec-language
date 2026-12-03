@@ -3205,6 +3205,7 @@ enum KeyFrame {
 /// Decode the same complete-key transport while keeping the new control
 /// grammar local to this joint family. Older families use their original admission.
 #[implements("FR-920-AC-7", "FR-920-AC-9")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn decode_key(
     text: &str,
     limits: ProbabilityDocumentLimits,
@@ -3214,15 +3215,15 @@ fn decode_key(
     loop {
         let transport = super::read_key_transport(&text, limits)?;
         let parts = transport.parts();
-        match read_key_control(&parts, limits)? {
+        match read_key_control(parts.as_slice(), limits)? {
             WireControl::Reset((tag, kind, _)) if tag == "delay-long-run" && kind == "reset" => {
-                admit_key_pending(&parts, false)?;
+                admit_key_pending(parts.as_slice(), false)?;
                 let mut key = transport.into_key();
                 while let Some(frame) = pending.pop() {
                     key = match frame {
                         KeyFrame::Stop(transport) => {
                             drop(key);
-                            admit_key_pending(&transport.parts(), false)?;
+                            admit_key_pending(transport.parts().as_slice(), false)?;
                             transport.into_key()
                         }
                         KeyFrame::Endpoint {
@@ -3233,7 +3234,7 @@ fn decode_key(
                             side,
                         } => {
                             admit_key_endpoint(held, key, identity, interval, side, limits)?;
-                            admit_key_pending(&transport.parts(), true)?;
+                            admit_key_pending(transport.parts().as_slice(), true)?;
                             transport.into_key()
                         }
                     };
@@ -3339,6 +3340,7 @@ fn admit_key_endpoint(
 }
 
 #[implements("FR-920-AC-7")]
+#[implements("FR-196-AC-9", "FR-196-AC-18")]
 fn admit_key_pending(
     parts: &[quire_canonical::NodeRef<'_>],
     endpoint: bool,
@@ -3362,7 +3364,7 @@ fn admit_key_pending(
             return Err(malformed("values"));
         }
     }
-    Ok(())
+    super::key::admit_root(parts)
 }
 
 #[cfg(test)]

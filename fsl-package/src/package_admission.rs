@@ -841,7 +841,7 @@ mod host_allocation_tests {
             ),
         ] {
             let failure = filament_contract_model::CheckedPackageHostAllocationFailed {
-                stage: stage,
+                stage,
                 locus: filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::PackageRead(
                         stage, ordinal,

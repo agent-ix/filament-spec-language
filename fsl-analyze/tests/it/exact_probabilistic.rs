@@ -4578,7 +4578,7 @@ fn each_over_binding_has_its_own_initial_for_every_subject_initial() {
     let model = prob_world::process(BINDINGS);
     let world = World::with_object_initials(
         &model,
-        &["p"],
+        &["p", "q"],
         &[
             serde_json::json!({"done": {"boolean": true}}),
             serde_json::json!({"done": {"boolean": true}}),
