@@ -178,24 +178,55 @@ mod selection_tests {
     #[trace("FR-400-AC-14")]
     #[test]
     fn indexed_selection_preserves_first_views_root_duplicates_and_unused_paths() {
-        let cases: &[(&[&str], &[&str])] = &[
-            (&[], &[]),
-            (&["unused"], &[]),
-            (&[], &["missing"]),
-            (&["a", "b"], &["b", "a"]),
-            (&["b", "a", "b"], &["a", "b", "a"]),
-            (&["a", "b", "unused"], &["a", "a"]),
-            (&["a"], &["a", "missing", "a"]),
+        struct Case {
+            roots: &'static [&'static str],
+            views: &'static [&'static str],
+            expected: Result<&'static [Option<usize>], fsl_foundation::Code>,
+        }
+        let refused = Err(EmitRefusal::SourceMapInvariant.code());
+        let cases = [
+            Case {
+                roots: &[],
+                views: &[],
+                expected: Ok(&[]),
+            },
+            Case {
+                roots: &["unused"],
+                views: &[],
+                expected: Ok(&[None]),
+            },
+            Case {
+                roots: &[],
+                views: &["missing"],
+                expected: refused,
+            },
+            Case {
+                roots: &["a", "b"],
+                views: &["b", "a"],
+                expected: Ok(&[Some(1), Some(0)]),
+            },
+            Case {
+                roots: &["b", "a", "b"],
+                views: &["a", "b", "a"],
+                expected: Ok(&[Some(1), Some(0), Some(1)]),
+            },
+            Case {
+                roots: &["a", "b", "unused"],
+                views: &["a", "a"],
+                expected: Ok(&[Some(0), None, None]),
+            },
+            Case {
+                roots: &["a"],
+                views: &["a", "missing", "a"],
+                expected: refused,
+            },
         ];
-        for &(roots, views) in cases {
-            let expected = if views.iter().any(|view| !roots.contains(view)) {
-                Err(EmitRefusal::SourceMapInvariant)
-            } else {
-                Ok(roots
-                    .iter()
-                    .map(|root| views.iter().position(|view| view == root))
-                    .collect::<Vec<_>>())
-            };
+        for Case {
+            roots,
+            views,
+            expected,
+        } in cases
+        {
             let actual = first_model_view_positions(roots.iter().copied(), views.iter().copied())
                 .map(|positions| {
                     roots
@@ -203,10 +234,7 @@ mod selection_tests {
                         .map(|root| positions.get(root).copied())
                         .collect::<Vec<_>>()
                 });
-            assert_eq!(
-                actual.map_err(|error| error.code()),
-                expected.map_err(|error| error.code())
-            );
+            assert_eq!(actual.as_deref().map_err(|error| error.code()), expected);
         }
     }
 }
