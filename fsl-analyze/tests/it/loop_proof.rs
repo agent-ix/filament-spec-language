@@ -113,9 +113,9 @@ fn sibling_loop_items_follow_tree_order_after_freedom_items() {
     }
 }
 
-/// FR-730 "Obligations": a repeat without a loop proof derives neither
+/// "Obligations": a repeat without a loop proof derives neither
 /// obligation.
-#[trace("TC-2022", "FR-730")]
+#[trace("TC-2022")]
 #[test]
 fn a_repeat_without_a_variant_derives_no_loop_proof_items() {
     let run = format!(
@@ -512,7 +512,7 @@ fn a_bounded_repeat_with_a_proof_derives_only_its_invariant() {
 
 /// Tuple order uses the first unequal component, and consults later
 /// components when the earlier ones are equal.
-#[trace("TC-2022", "FR-730", "FR-218-AC-43")]
+#[trace("TC-2022", "FR-218-AC-43")]
 #[test]
 fn tuple_variants_use_lexicographic_order_in_checker_and_replay() {
     for (variant, proved) in [
@@ -550,7 +550,7 @@ fn tuple_variants_use_lexicographic_order_in_checker_and_replay() {
 
 /// A strictly decreasing negative first value still violates the scalar or
 /// tuple-element floor on a completed back edge.
-#[trace("TC-2022", "FR-730")]
+#[trace("TC-2022")]
 #[test]
 fn negative_first_decision_variants_refute_the_floor() {
     for variant in ["got.left - 3", "Pair(got.left, got.left - 3)"] {
@@ -573,7 +573,7 @@ fn negative_first_decision_variants_refute_the_floor() {
 
 /// Undefined proof expressions refute their own obligations at a decision,
 /// independently of a true or false while guard.
-#[trace("TC-2022", "FR-730")]
+#[trace("TC-2022")]
 #[test]
 fn undefined_invariant_and_variant_refute_with_loop_proof_replay() {
     for (invariant, variant, wanted) in [
@@ -594,7 +594,7 @@ fn undefined_invariant_and_variant_refute_with_loop_proof_replay() {
 /// Entry and post-body decisions remain reachable proof failures when the
 /// same decision's guard is undefined. The post-body invariant becomes
 /// false only on the second completed body, when the guard becomes undefined.
-#[trace("TC-2022", "FR-730")]
+#[trace("TC-2022")]
 #[test]
 fn undecided_guards_preserve_initial_and_post_body_loop_proof_failures() {
     for (entry_invariant, post_invariant, variant, wanted, failure) in [
@@ -651,7 +651,7 @@ fn undecided_guards_preserve_initial_and_post_body_loop_proof_failures() {
 
 /// FR-730's source-backed request document resolves both loop kinds to
 /// the repeat and evaluates them through the source checker.
-#[trace("TC-2022", "FR-730-AC-5", "FR-730-AC-6", "FR-620")]
+#[trace("TC-2022", "FR-730-AC-5", "FR-730-AC-6")]
 #[test]
 fn source_loop_proof_documents_settle_both_item_kinds() {
     use crate::analyze_cli_support::{analyze, label, request_over, Run, Workspace};

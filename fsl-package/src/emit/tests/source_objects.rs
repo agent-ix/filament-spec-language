@@ -2916,7 +2916,7 @@ fn data_rows(
         .collect()
 }
 
-#[trace("FR-825-AC-11", "FSpec-FR-322")]
+#[trace("FSpec-FR-825-AC-11", "FSpec-FR-322")]
 #[test]
 fn fixture_s_regions_and_rows_follow_the_owner_walk_numbering() {
     use filament_contract_model::{

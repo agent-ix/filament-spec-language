@@ -686,7 +686,7 @@ fn a_trigger_nested_runs_roles_and_scheduling_emit_what_the_reader_admits() {
 /// FR-464 "Sets": the order of `roles` follows the node digests, not the
 /// source order, so swapping two roles' order in the source leaves the
 /// clause's `roles` argument unchanged.
-#[trace("FR-464-AC-3", "TC-1021")]
+#[trace("FSpec-FR-464-AC-3", "TC-1021")]
 #[test]
 fn the_roles_set_does_not_follow_source_order() {
     let source = |first: &str, second: &str| {
@@ -909,7 +909,7 @@ fn a_sequences_children_follow_the_source_order() {
 /// FR-464-AC-3: a protocol's `protocol_clause` key follows its own content
 /// and nothing else: two distinct protocols have distinct keys, and
 /// declaring them in the other order leaves each key unchanged.
-#[trace("FR-464-AC-3", "TC-1021")]
+#[trace("FSpec-FR-464-AC-3", "TC-1021")]
 #[test]
 fn a_clause_key_is_distinct_per_protocol_and_independent_of_declaration_order() {
     let keys_of = |declarations: &str| -> BTreeMap<String, String> {

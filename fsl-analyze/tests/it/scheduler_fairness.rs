@@ -771,9 +771,9 @@ fn protocol_targets_resolve_and_classes_hold_their_threads_steps() {
     );
 }
 
-/// FR-123: operation and protocol-target fairness members lower in the
+/// operation and protocol-target fairness members lower in the
 /// source order of their first occurrence when the forms are interleaved.
-#[trace("TC-657", "FR-123")]
+#[trace("TC-657")]
 #[test]
 fn interleaved_operation_and_protocol_fairness_preserves_source_order() {
     let chatter = Chatter::new(
@@ -904,12 +904,12 @@ fn objects_of_kind<'a>(value: &'a Value, kind: &str, found: &mut Vec<&'a Value>)
     }
 }
 
-/// QSL-1705, FR-212 (TC-657): an authored fairness constraint naming one
+/// QSL-1705 (TC-657): an authored fairness constraint naming one
 /// compensation template lowers to that template's own node. `Zeta` is
 /// declared before `Alpha`, so the declaration order is the reverse of the
 /// name order, and each constraint targets the node whose declaration
 /// carries its name.
-#[trace("TC-657", "FR-212")]
+#[trace("TC-657")]
 #[test]
 fn an_authored_constraint_targets_its_own_compensation_templates_node() {
     // Binder names are unique across the protocol's templates.

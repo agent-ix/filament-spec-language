@@ -1095,7 +1095,7 @@ fn deliver_backward_induction_matches_the_published_scheduler_vectors() {
 
 /// FR-200-AC-4 (TC-635): bounded decisions are unchanged by fairness, while
 /// the checked fairness set accompanies the output.
-#[trace("TC-635", "FR-200-AC-4", "FR-411-AC-11")]
+#[trace("TC-635", "FR-200-AC-4", "FSpec-FR-411-AC-11")]
 #[test]
 fn fair_deliver_keeps_the_24_over_25_minimum_and_records_weak_fairness() {
     let world = World::new(&prob_world::link(DELIVER));
@@ -2362,7 +2362,7 @@ fn fair_freedelays_multirow_interval_projects_bounds_and_policy() {
 
 /// FSpec FR-411-AC-10 and FR-412-AC-7: EN-5 emits a fair-MDP certificate
 /// for the fair Coin process and its independent checker accepts value one.
-#[trace("FR-411-AC-10", "FR-412-AC-7")]
+#[trace("FSpec-FR-411-AC-10", "FSpec-FR-412-AC-7")]
 #[test]
 fn fair_coin_analysis_emits_independently_checked_value_one() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -2801,7 +2801,7 @@ fn fair_eventual_w_exact_minimum_maximum_and_forgery_vectors() {
 /// FSL FR-1042-AC-22 / FSpec FR-412-AC-13: EN-5 encloses the exact fair
 /// minimum 1/2 under a one-bit rational budget and the independent reader
 /// accepts both emitted value-bound documents.
-#[trace("TC-3212", "FR-1042-AC-22", "FR-412-AC-13")]
+#[trace("TC-3212", "FR-1042-AC-22", "FSpec-FR-412-AC-13")]
 #[test]
 fn fair_eventual_value_bounds_are_independently_checked() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -2918,7 +2918,7 @@ fn fair_eventual_value_bounds_are_independently_checked() {
 /// FSL FR-1042-AC-4 / FSpec FR-412-AC-20: the upper fair bound's `go` hint
 /// selects a policy action with rank progress; a `wait` hint is rejected, and
 /// omitting the hint lets the checker find the satisfying action itself.
-#[trace("TC-3212", "FR-1042-AC-4", "FR-412-AC-20")]
+#[trace("TC-3212", "FR-1042-AC-4", "FSpec-FR-412-AC-20")]
 #[test]
 fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -3120,7 +3120,7 @@ fn fair_eventual_upper_policy_hint_is_optional_but_independently_checked() {
 /// FR-412-AC-7 and FR-1041-AC-1/5: a forged value-one certificate with a
 /// locally valid Bellman equation and progress rank must still be rejected
 /// when an independently reconstructed fair end component can avoid target.
-#[trace("FR-412-AC-7")]
+#[trace("FSpec-FR-412-AC-7")]
 #[test]
 fn fair_mdp_checker_rejects_a_fair_non_target_end_component() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
@@ -3564,7 +3564,7 @@ fn coin2_stall_is_a_fair_end_component_and_witness() {
 /// FR-1041-AC-3 (TC-2110 step 3): a fair minimum uses the exact values
 /// s=0/u=0/g=1/f=0. The refutation witness chooses `drift` into u's fair
 /// loop, while replay rejects a forged wait-only cycle at s.
-#[trace("TC-2110", "FR-1041-AC-3", "FR-411-AC-10", "FR-412-AC-13")]
+#[trace("FSpec-TC-2110", "FR-1041-AC-3", "FSpec-FR-411-AC-10", "FSpec-FR-412-AC-13")]
 #[test]
 fn fair_minimum_replays_drift_into_a_zero_value_fair_component() {
     use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};

@@ -3350,12 +3350,12 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
     assert!(check(binding(&[("K", 1)])).is_ok());
 }
 
-/// FR-630 "Request item", FR-147: with no abstract subject a protocol
+/// "Request item", FR-147: with no abstract subject a protocol
 /// abstract side starts from the model states the mapping gives the concrete
 /// initial states (its open fields ranging over the abstract constraint),
 /// beside the protocol's own initial control, so the refusal case of
 /// FR-148-AC-11 reaches the same verdict as with the abstract snapshot named.
-#[trace("TC-1590", "FR-630")]
+#[trace("TC-1590")]
 #[test]
 fn an_absent_abstract_subject_starts_a_protocol_abstract_side_at_the_mapped_states() {
     let source = cas_twice(false, false).replace(
@@ -3498,7 +3498,7 @@ fn forever_internals() -> serde_json::Value {
 /// enabled but never taken), the weak `other` requirement is refuted with
 /// `HiddenUnfair{other}`, and replay rebuilds the protocol candidate graph
 /// from the counterexample and reproduces it.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_replays() {
     use crate::refinement_aux::{Unit, UNLIMITED as AUX_UNLIMITED};
@@ -3560,7 +3560,7 @@ fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_r
 /// FR-899-AC-10 (TC-2536): the same protocol over a concrete subject whose
 /// `tick` and `tock` alternate, so every concrete run takes both `flip` and
 /// `other` forever, satisfies both weak requirements.
-#[trace("TC-2536", "FR-899")]
+#[trace("TC-2536")]
 #[test]
 fn a_protocol_whose_classes_every_concrete_run_takes_satisfies_their_fairness() {
     use crate::refinement_aux::Unit;
@@ -3818,7 +3818,7 @@ fn an_internal_cexpire_entry_closes_over_expiry_only() {
 
 /// A compensation step's observation label names its class, the protocol
 /// spelled once.
-#[trace("TC-553", "FR-148", "FSpec-FR-379")]
+#[trace("TC-553", "FSpec-FR-379")]
 #[test]
 fn each_compensation_step_is_labelled_with_its_class() {
     let traces = compensated_run(

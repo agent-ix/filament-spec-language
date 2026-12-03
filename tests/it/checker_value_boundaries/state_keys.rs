@@ -23,7 +23,7 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 #[test]
-#[trace("FR-120", "FR-262")]
+#[trace("FR-262")]
 fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let integer = "ix://filament/native/Integer";

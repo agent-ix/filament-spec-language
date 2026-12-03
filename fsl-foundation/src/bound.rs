@@ -399,10 +399,10 @@ impl TimedIntervalKey {
 
 #[cfg(test)]
 mod tests {
-    /// FR-501 / TC-1295: a tick interval's integral closed bounds are read
+ /// TC-1295: a tick interval's integral closed bounds are read
     /// from `[a, b]` (zero width included); an open end, a rational bound or a
     /// bound above `u64::MAX` is no tick interval.
-    #[trace("TC-1295", "FR-501")]
+    #[trace("TC-1295")]
     /// FR-097-AC-9: a proof bound exists only with the kind its variant
     /// pairs with; `None` is for a `Variants` bound alone.
     #[trace("TC-436", "FR-097-AC-9")]
@@ -584,11 +584,11 @@ mod tests {
         Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
     }
 
-    /// FR-234 "Behavior": a timed interval admits `0 <= a <= b`, refusing a
+ /// "Behavior": a timed interval admits `0 <= a <= b`, refusing a
     /// negative lower bound, `a > b` and an open end with `a = b`; `[a, a]`
     /// is punctual; membership and reach read each end's openness exactly;
     /// the FR-255 key tells `[a, b)` from `[a, b]`.
-    #[trace("TC-689", "FR-234")]
+    #[trace("TC-689")]
     #[test]
     fn a_timed_interval_validates_its_bounds_and_reads_each_end() {
         let (zero, two, three) = (ratio(0, 1), ratio(2, 1), ratio(3, 1));
@@ -635,10 +635,10 @@ mod tests {
         );
     }
 
-    /// FR-943: `[q, *)` has a least distance and no upper bound; it contains
+ /// `[q, *)` has a least distance and no upper bound; it contains
     /// every offset from `q` on and reaches every offset, `[0, *)` is the whole
     /// half line, and its key differs from a bounded interval's.
-    #[trace("TC-2623", "FR-943")]
+    #[trace("TC-2623")]
     #[test]
     fn a_timed_interval_may_have_no_upper_bound() {
         let (zero, five) = (ratio(0, 1), ratio(5, 1));

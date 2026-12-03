@@ -3471,7 +3471,7 @@ fn spelling(value: &filament_exact::Rational) -> String {
 /// body is located in a declared function. A scalar application it shares with
 /// a declared function must not refuse the package: the declared function's
 /// record names the ordinal its own visit takes.
-#[trace("FR-825-AC-11", "FR-740-AC-1")]
+#[trace("FSpec-FR-825-AC-11", "FR-740-AC-1")]
 #[test]
 fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
     let package = reward_package(
@@ -3484,7 +3484,7 @@ fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
     };
 }
 
-/// FSpec FR-322 "Expression occurrence ordinals": a use in a model operation
+/// FSpec "Expression occurrence ordinals": a use in a model operation
 /// clause (no function owner, so no walk reaches it) of an application a
 /// function also uses follows the walk's visits: the function's record names
 /// ordinal 0, the node's region at that ordinal is the function's use, and the
@@ -3492,7 +3492,7 @@ fn a_reward_body_sharing_an_application_with_a_function_still_emits() {
 /// function's use first here, so this pins the invariant the renumbering keeps
 /// (it also holds without it); `a_reward_body_sharing_...` is the case that
 /// needs the renumbering.
-#[trace("FR-825-AC-11", "FR-322")]
+#[trace("FSpec-FR-825-AC-11")]
 #[test]
 fn a_clause_use_of_a_shared_application_follows_the_functions_visit() {
     let package = reward_package(

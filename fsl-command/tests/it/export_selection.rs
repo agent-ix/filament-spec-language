@@ -40,7 +40,7 @@ fn request(source: &Path) -> Value {
 
 /// Required selection is checked before opening a program or producing a target.
 #[test]
-#[trace("FR-026", "FR-1015", "FR-1022", "TC-104")]
+#[trace("TC-104")]
 fn wrong_or_missing_required_selection_refuses_before_source_io() {
     let directory = tempfile::tempdir().unwrap();
     for (selection, body, required) in [
@@ -74,7 +74,7 @@ fn wrong_or_missing_required_selection_refuses_before_source_io() {
 
 /// Raw duplicate and closed-envelope defects precede both selection and source I/O.
 #[test]
-#[trace("FR-026", "TC-104")]
+#[trace("TC-104")]
 fn raw_admission_refuses_before_required_selection() {
     let directory = tempfile::tempdir().unwrap();
     for (bytes, expected) in [
@@ -98,7 +98,7 @@ fn raw_admission_refuses_before_required_selection() {
 
 /// A source with no selected obligation still reaches the ordinary export record.
 #[test]
-#[trace("FR-026", "FR-1015", "TC-104")]
+#[trace("TC-104")]
 fn a_regular_export_reaches_its_typed_obligation_record() {
     let directory = tempfile::tempdir().unwrap();
     let source = directory.path().join("unit.native");
@@ -277,7 +277,7 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
 /// An explicit streamed operand receives the same bounded, required-selection intake.
 #[cfg(unix)]
 #[test]
-#[trace("FR-026", "FR-1015", "TC-104")]
+#[trace("TC-104")]
 fn an_explicit_stdin_export_is_read_once_with_regular_file_parity() {
     use std::io::Write;
     use std::process::{Command, Stdio};

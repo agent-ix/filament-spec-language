@@ -565,7 +565,7 @@ fn a_population_name_outside_a_refinement_refuses() {
 
 /// FR-391-AC-10: `seq` outside a population position refuses the named
 /// `unsupported_construct`/`expression-form` outcome.
-#[trace("TC-544", "FR-391")]
+#[trace("TC-544")]
 #[test]
 fn a_population_call_in_a_function_body_still_refuses_expression_form() {
     let found = refused("function f using v(): Sequence<Integer> pure { seq(i in 0 .. 1: i) }");

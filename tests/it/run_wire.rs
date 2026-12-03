@@ -1542,14 +1542,13 @@ fn silent_provider(backend: &str) -> fsl_analyze::analyze::Engine {
     .expect("the descriptor is unbounded")
 }
 
-/// FR-635 "One rule for every provider-routing entry", FR-644: `command::monitor`
+/// "One rule for every provider-routing entry": `command::monitor`
 /// takes the started process providers and builds the registry from
 /// `Engines::fsl()` and them before the request is read. A configured
 /// provider leaves the events and summary of the stream with none, and a
 /// provider repeating a registered `BackendId` refuses `invalid-request`
 /// naming `providers`, exit 20, before any record is read.
 #[test]
-#[trace("FR-635", "FR-644")]
 fn command_monitor_takes_the_started_providers() {
     use fsl_command::command::{monitor, MonitorEvent, RunLimits};
 
@@ -1864,13 +1863,13 @@ fn end_with_a_closure_and_through_are_refused_as_events() {
     );
 }
 
-/// FR-643, FR-504 (TC-2321): a fixed-sample clause on a `Progressed` stream
+/// FR-643 (TC-2321): a fixed-sample clause on a `Progressed` stream
 /// reads under the session's latest assertion. After one sample, a
 /// watermark-only assertion W 3 complete through 3 settles `S`
 /// (`eventually[0,3]`) `violation` on its own, naming the horizon 3; W 2
 /// leaves it pending.
 #[test]
-#[trace("TC-2321", "FR-643-AC-7", "FR-504")]
+#[trace("TC-2321", "FR-643-AC-7")]
 fn a_watermark_assertion_alone_settles_a_fixed_sample_deadline() {
     let directory = tempfile::tempdir().unwrap();
     for (name, watermark, settles) in [("deadline", 3, true), ("short", 2, false)] {

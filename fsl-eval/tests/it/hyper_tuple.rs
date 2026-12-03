@@ -394,7 +394,7 @@ fn a_past_operator_gives_the_same_outcome_at_a_loop_position_and_its_unrolled_co
 /// FR-175 "Work": one unit per (node, joint position) visit, whether the
 /// tuple holds or is violated, so locating `trace_position` costs the caller
 /// nothing more; and each atom is read once per represented joint position.
-#[trace("TC-600", "FR-495")]
+#[trace("TC-600")]
 #[test]
 fn locating_the_false_position_costs_no_more_work_than_the_evaluation() {
     let fixture = fixture(ALWAYS_EQUAL);
@@ -696,7 +696,7 @@ fn every_component_reads_the_same_projected_position_without_stuttering() {
 /// FR-178 three-valued prefix evaluation, undefined: an atom with no value at a projected position makes
 /// the body undefined there, with its cause; the prefix is neither true nor
 /// false.
-#[trace("TC-603", "FR-495")]
+#[trace("TC-603")]
 #[test]
 fn a_projected_atom_with_an_unproved_divisor_is_refused_at_s3() {
     assert_division_refused_with(

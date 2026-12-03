@@ -124,7 +124,6 @@ fn model_subject_window_aggregates_refuse_at_the_aggregate() {
 }
 
 #[test]
-#[trace("FR-194", "FR-330")]
 fn record_window_count_has_true_false_and_insufficient_history_cases() {
     let directory = tempfile::tempdir().unwrap();
     for (values, exit, expected) in [
@@ -192,7 +191,6 @@ fn timed_model_declines_untimed_snapshots_with_trace_kind_evidence() {
 }
 
 #[test]
-#[trace("FR-504", "FR-641")]
 fn sampled_replay_settles_silent_positions_and_reports_incomplete_input() {
     let directory = tempfile::tempdir().unwrap();
     let parameters = json!({"kind":"fixed_sample", "epoch":{"kind":"integer","decimal":"10"},
@@ -230,7 +228,6 @@ fn sampled_replay_settles_silent_positions_and_reports_incomplete_input() {
 }
 
 #[test]
-#[trace("FR-501", "FR-641")]
 fn timestamped_replay_distinguishes_inclusive_deadlines_and_open_windows() {
     let directory = tempfile::tempdir().unwrap();
     for (stamp, ready, watermark, closure, exit, expected) in [
@@ -254,7 +251,6 @@ fn timestamped_replay_distinguishes_inclusive_deadlines_and_open_windows() {
 }
 
 #[test]
-#[trace("FR-644")]
 fn public_monitor_streams_settle_the_three_clock_families() {
     let root = rover_root();
     for (request_name, records_name, exit, category) in [
@@ -371,9 +367,9 @@ fn public_monitor_refuses_a_missing_clause_before_consuming_the_stream() {
     "FR-621-AC-20",
     "FR-621-AC-21",
     "FR-621-AC-22",
-    "FR-126-AC-26",
-    "FR-330"
+    "FR-126-AC-26"
 )]
+
 fn public_analyze_proves_fair_each_service_and_refutes_unfair_service() {
     let examples = rover_root().parent().unwrap().to_path_buf();
     let root = examples.join("lock");

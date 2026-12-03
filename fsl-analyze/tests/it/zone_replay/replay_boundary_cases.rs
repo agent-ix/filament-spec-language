@@ -7,7 +7,6 @@ fn returned(world: &World) -> TemporalCounterexample {
     violated(claim(world, ZoneCheckLimits::default(), &Cancel::new()))
 }
 
-#[trace("FR-237")]
 #[test]
 fn a_timed_witness_requires_a_delay_on_each_transition() {
     let world = rpc(3);
@@ -25,7 +24,6 @@ fn a_timed_witness_requires_a_delay_on_each_transition() {
     }
 }
 
-#[trace("FR-237")]
 #[test]
 fn a_legal_fractional_trace_without_a_violation_does_not_reproduce_the_claim() {
     let world = rpc(3);
@@ -67,7 +65,6 @@ fn rational_delays_on_opposite_sides_of_the_guard_name_distinct_refusals() {
     assert_eq!(code, Code::InvalidRuntimeInput);
 }
 
-#[trace("FR-237")]
 #[test]
 fn a_formula_witness_cannot_gain_a_final_delay_even_when_it_is_zero() {
     let world = rpc(3);

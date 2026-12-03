@@ -1179,7 +1179,7 @@ mod tests {
 
     /// Raw duplicates must refuse before a missing source can be opened.
     #[test]
-    #[trace("TC-104", "FR-026")]
+    #[trace("TC-104")]
     fn duplicate_envelope_members_refuse_before_source_io() {
         for bytes in [
             br#"{"format":"native-run/1","request":{"models":[],"models":[{}],"program":{"source":{"file":"absent.native"}},"export":{}}}"#.as_slice(),
@@ -1202,7 +1202,7 @@ mod tests {
 
     /// An unknown envelope member cannot disappear during export conversion.
     #[test]
-    #[trace("TC-104", "FR-026")]
+    #[trace("TC-104")]
     fn unknown_envelope_member_refuses_before_export_selection() {
         let cause =
             admitted_document(br#"{"format":"native-run/1","request":{"export":{}},"extra":true}"#)
@@ -1214,7 +1214,7 @@ mod tests {
     /// The ordinary mapper refusal and its lifecycle diagnostic carry the
     /// same catalog capability and validate against the closed schema.
     #[test]
-    #[trace("FR-286", "FR-1015")]
+    #[trace("FR-286")]
     fn ordinary_unlowered_refusals_retain_the_catalog_payload() {
         let schema_value: Value =
             serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();

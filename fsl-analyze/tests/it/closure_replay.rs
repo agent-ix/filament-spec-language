@@ -536,7 +536,7 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
 /// the written lasso, on which the stutter-sensitive clause is true, settles
 /// `inconclusive`, `ReplayParity` by `Verdicts`, never `reproduced`. The
 /// mixed form itself is no closure lasso and refuses placement.
-#[trace("TC-523", "FR-128-AC-13", "FR-364-AC-29")]
+#[trace("TC-523", "FR-128-AC-13", "FSpec-FR-364-AC-29")]
 #[test]
 fn a_mixed_loop_is_written_without_its_closure_stutter_and_never_refutes() {
     let clause = "(always (holds(c.value = 1) implies not once[1,1] holds(c.value = 1))) \

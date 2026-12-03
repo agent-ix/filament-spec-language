@@ -407,9 +407,8 @@ fn a_bounded_clause_over_a_bounded_type_is_bounded_and_keys_carry_the_profile() 
     assert_eq!(event, key(EVENT));
 }
 
-/// FR-326 "Requirement record": a type position with no finite bound in the
+/// "Requirement record": a type position with no finite bound in the
 /// `over` parameter's type is an unbounded domain beside the formula's.
-#[trace("FR-326")]
 #[test]
 fn the_over_parameters_unbounded_positions_join_the_record() {
     let text = source(&[INFINITE], "Loose", "eventually holds(c.n = 3)");
@@ -445,8 +444,7 @@ fn the_over_parameters_unbounded_positions_join_the_record() {
     assert_eq!(domains.len(), 1);
 }
 
-/// FR-326: an `over` type that names nothing refuses at its type form.
-#[trace("FR-326")]
+/// an `over` type that names nothing refuses at its type form.
 #[test]
 fn an_unresolved_over_type_refuses_at_the_type() {
     let text = source(&[EVENT], "Missing", "eventually[0,1] holds(true)");
@@ -479,10 +477,10 @@ fn package_refusal(text: &str) -> TemporalCause {
     (**cause).clone()
 }
 
-/// FR-326, FR-337: a clause that activates `on origin` or `on each`, with or
+/// FR-337: a clause that activates `on origin` or `on each`, with or
 /// without a capture, checks and compiles into the package, keeping its
 /// captures; a clause that does not check reports its own refusal.
-#[trace("FR-326", "FR-337-AC-7")]
+#[trace("FR-337-AC-7")]
 #[test]
 fn the_package_check_refuses_a_clause_no_emission_writes() {
     let origin = source(&[INFINITE], "Counter", "eventually holds(c.level = 3)");
@@ -1154,9 +1152,8 @@ fn an_on_each_guard_is_kept_with_the_emitted_clause() {
     }
 }
 
-/// FR-325 and FR-337: S2 preserves indexed-read syntax, while an ordinary
+/// and S2 preserves indexed-read syntax, while an ordinary
 /// temporal clause has no bound trace variable and refuses it at S3.
-#[trace("FR-325", "FR-337")]
 #[test]
 fn ordinary_temporal_hyper_read_refuses_outside_a_hyper_clause() {
     let text = source(&[INFINITE], "Counter", "holds(c.level @ a = 3)");
@@ -1178,10 +1175,9 @@ fn ordinary_temporal_hyper_read_refuses_outside_a_hyper_clause() {
     );
 }
 
-/// FR-337: a `holds` condition is typed over the clause's `over` parameter
+/// a `holds` condition is typed over the clause's `over` parameter
 /// as a Boolean: a condition naming no binding refuses at its own source,
 /// and a non-Boolean condition refuses as a non-Boolean root.
-#[trace("FR-337")]
 #[test]
 fn a_holds_condition_is_typed_over_the_over_parameter() {
     let text = source(&[INFINITE], "Counter", "eventually holds(d.level = 3)");

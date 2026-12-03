@@ -245,11 +245,11 @@ fn a_punctual_unbounded_claim_evaluates_on_a_timed_trace() {
     );
 }
 
-/// FR-234 "Pointwise meaning": `until`, `since` and the duals read their
+/// "Pointwise meaning": `until`, `since` and the duals read their
 /// left operand over the positions between; a future window still reaching
 /// past the last stamp leaves the prefix undecided, and one that closed
 /// before it decides.
-#[trace("TC-689", "FR-234")]
+#[trace("TC-689")]
 #[test]
 fn timed_until_since_and_the_duals_read_the_positions_between() {
     let (stamps, levels) = ([0, 1, 2, 4], [1, 1, 2, 0]);
@@ -295,7 +295,7 @@ fn timed_until_since_and_the_duals_read_the_positions_between() {
 /// A timed trace refuses an empty, negative or decreasing stamp sequence;
 /// the timed evaluator refuses a position past the trace, and the step
 /// evaluator refuses a timed clause.
-#[trace("TC-689", "FR-234")]
+#[trace("TC-689")]
 #[test]
 fn timed_traces_and_timed_clauses_are_read_by_the_timed_evaluator_only() {
     assert_eq!(
@@ -381,12 +381,12 @@ fn lasso_at(
     .expect("the lasso is readable")
 }
 
-/// FR-231 "Evaluation": a position past the represented trace is the loop
+/// "Evaluation": a position past the represented trace is the loop
 /// position it wraps to, with stamps growing by the loop's total delay. On
 /// stamps `0, 1` (levels `0, 2`) looping to 0 with delay 2, `c.level = 2`
 /// holds at 1, 3, 5, ... ms, so `eventually[5 ms, 5 ms]` of it holds at
 /// position 0 and not at 1, where the finite prefix decides neither.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_timed_lasso_grows_its_stamps_by_the_loops_delay() {
     let body = "eventually[5 ms, 5 ms] holds(c.level = 2)";
@@ -404,11 +404,11 @@ fn a_timed_lasso_grows_its_stamps_by_the_loops_delay() {
     );
 }
 
-/// FR-231 "Evaluation": an unbounded operator over a lasso is decided, not
+/// "Evaluation": an unbounded operator over a lasso is decided, not
 /// left to the prefix. `always eventually holds(c.level = 2)` holds when
 /// the loop contains the level and is violated when it does not, and a
 /// level seen only before the loop is no help.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn an_unbounded_claim_is_decided_on_a_timed_lasso() {
     let body = "always eventually holds(c.level = 2)";
@@ -429,11 +429,11 @@ fn an_unbounded_claim_is_decided_on_a_timed_lasso() {
     );
 }
 
-/// FR-231 "Evaluation": a past operator over a lasso reads the unrolled
+/// "Evaluation": a past operator over a lasso reads the unrolled
 /// history. On stamps `0, 1` (levels `0, 2`) looping to 0 with delay 2,
 /// `always once holds(c.level = 2)` fails at position 0, which has not seen
 /// the level yet, and holds from position 1 on, repetitions included.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_past_operator_reads_the_unrolled_loop() {
     let body = "always once holds(c.level = 2)";
@@ -451,7 +451,7 @@ fn a_past_operator_reads_the_unrolled_loop() {
 /// A timed lasso refuses a loop start that is not a represented position,
 /// a loop of no positive delay, and a delay that re-enters before the last
 /// represented stamp.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_timed_lasso_refuses_a_loop_that_is_not_time_divergent() {
     let stamps = || vec![ms(0), ms(3)];
@@ -506,7 +506,7 @@ fn lasso_run(
 /// `always eventually` of it holds at 0, `eventually` of it holds at 5, and
 /// `eventually (0 ms, 1 ms]` of it holds at 0 (the open lower end drops
 /// offset 0 and keeps the next repetition).
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_tail_scan_reads_every_position_that_shares_a_stamp() {
     let run = |body, position| lasso_at(body, &[0, 0, 0], &[0, 2, 0], 0, 1, position);
@@ -528,7 +528,7 @@ fn a_tail_scan_reads_every_position_that_shares_a_stamp() {
 /// its witness and its guard through the tail: on stamps `0, 1, 2` (levels
 /// `2, 0, 0`) looping with delay 3, the level is at 0, 3, 6, ... ms, so from
 /// position 1 its first occurrence is 2 ms ahead, past the last position.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_bounded_until_reads_its_window_in_the_tail() {
     let until = |body| lasso_at(body, &[0, 1, 2], &[2, 0, 0], 0, 3, 1);
@@ -544,7 +544,7 @@ fn a_bounded_until_reads_its_window_in_the_tail() {
 
 /// A work budget that runs out while a lasso is unrolled or scanned is
 /// `Incomplete`, not a truth value.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_timed_lasso_stops_when_the_meter_runs_out() {
     let limits = ScalarLimits {
@@ -569,7 +569,7 @@ fn a_timed_lasso_stops_when_the_meter_runs_out() {
 
 /// A loop delay so small that the unrolling count overflows `u64` refuses
 /// `TraceTooLong` instead of allocating.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
     let tiny = Rational::new(
@@ -593,7 +593,7 @@ fn a_timed_lasso_refuses_an_unrolling_that_overflows() {
 /// An atom undefined at a represented position leaves that position and
 /// every later one, repetitions included, without a value: the claim is
 /// `Undefined` there, not decided by the repeated earlier positions.
-#[trace("TC-686", "FR-231")]
+#[trace("TC-686")]
 #[test]
 fn an_undefined_atom_on_a_timed_lasso_is_reported_at_its_position() {
     let outcome = lasso_run(
@@ -611,14 +611,14 @@ fn an_undefined_atom_on_a_timed_lasso_is_reported_at_its_position() {
     );
 }
 
-/// FR-240's claim automaton, `translate_position_negation`, answers to the
+/// the requirement's claim automaton, `translate_position_negation`, answers to the
 /// timed evaluator: for each timed-profile body with no interval, over
 /// every lasso of 1 to 4 positions with `c.level` in `0..=2` and stamps
 /// one `ms` apart, its loop re-entered 1 `ms` after its last position, the
 /// automaton of the negation
 /// accepts the lasso exactly when the evaluator finds the clause violated
 /// at position 0.
-#[trace("TC-695", "FR-240")]
+#[trace("TC-695")]
 #[test]
 fn the_position_negation_answers_to_the_timed_evaluator() {
     let bodies = [
@@ -1015,7 +1015,7 @@ fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     components
 }
 
-/// FR-242 (TC-697): the timed claim automaton of the negation answers to
+/// (TC-697): the timed claim automaton of the negation answers to
 /// the evaluator. For random timed-profile formulas over `p` and `q` that
 /// nest `eventually`, `always`, `until`, `release` and past operators with
 /// intervals of every shape at every depth, on random timed lassos of
@@ -1024,7 +1024,7 @@ fn strongly_connected(edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
 /// the 200 formulas start an interval operator at many positions with an
 /// interval not from a closed 0, read by bounded copies; a formula refused
 /// is one with a punctual interval started at many positions.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
     let mut stream = Stream(0x9e37_79b9_7f4a_7c15);
@@ -1118,7 +1118,7 @@ fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
     assert!(refused > 0, "no repeated punctual interval drawn");
 }
 
-/// FR-242 (TC-697): MightyL's bounded copies, form by form. For an
+/// (TC-697): MightyL's bounded copies, form by form. For an
 /// interval operator the negation starts at many positions with an
 /// interval not from a closed 0 (`eventually` and `always` from a positive
 /// lower end, narrow and wide, and from an open 0; `once` read at every
@@ -1126,7 +1126,7 @@ fn the_timed_claim_automaton_agrees_with_the_evaluator_on_random_lassos() {
 /// `[2 ms, 3 ms)` and `always(1 ms, 2 ms)`) with stamps in steps of 1/4 ms and length at most 8, the automaton accepts exactly the lassos on which
 /// the evaluator returns `false`; each form needs more clocks than one per
 /// operator. A punctual interval started at many positions is refused.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn the_repeated_interval_forms_agree_with_the_evaluator() {
     let mut stream = Stream(0x0dd5_eed5_1234_5678);
@@ -1445,7 +1445,7 @@ fn agreement(
     (held, violated)
 }
 
-/// FR-242 (TC-697, SR-1650002 FND-001): the one-clock subsumption rules,
+/// (TC-697, SR-1650002 FND-001): the one-clock subsumption rules,
 /// read where they decide. The negation of `eventually (p and
 /// eventually[0 ms, 1 ms] q)` restarts `always[0, 1]` at every `p`, kept
 /// once by the newer start; that of `eventually (p and (p until[0 ms,
@@ -1454,7 +1454,7 @@ fn agreement(
 /// Under `on origin` and `on each`, on 1,000 random timed lassos each, the
 /// automaton accepts exactly where the evaluator refutes the clause.
 /// Keeping the older `release` instead fails the first two at once.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn the_subsumption_rules_answer_to_the_evaluator() {
     let mut stream = Stream(0x1650_5ab5_0000_0001);
@@ -1475,11 +1475,11 @@ fn the_subsumption_rules_answer_to_the_evaluator() {
     }
 }
 
-/// FR-242 (TC-697, SR-1650002 FND-004): the agreement test under `on
+/// (TC-697, SR-1650002 FND-004): the agreement test under `on
 /// each`, where every operator is read below the activating `until`. For
 /// 100 random formulas, on 40 random timed lassos each, the automaton
 /// accepts exactly where the evaluator refutes the clause at some position.
-#[trace("TC-697", "FR-242")]
+#[trace("TC-697")]
 #[test]
 fn the_timed_claim_automaton_agrees_under_each_activation() {
     let mut stream = Stream(0x1650_eac4_0000_0002);
@@ -1506,13 +1506,13 @@ fn the_timed_claim_automaton_agrees_under_each_activation() {
     );
 }
 
-/// FR-943 (FR-251-AC-34): a timed interval with a lower bound and no upper
+/// (FR-251-AC-34): a timed interval with a lower bound and no upper
 /// bound reads every stamp difference from the lower bound on. With `p`
 /// (`c.level = 1`) at stamp 0 only, `once[5 ms, *] holds(p)` is false at 4 ms,
 /// where the witness is too near, and true at 6 ms, the batch verdicts the
 /// monitor's `indeterminate` at 4000 us and `true` at 6000 us refine. An
 /// open lower end excludes the stamp at the bound itself.
-#[trace("TC-2623", "FR-943")]
+#[trace("TC-2623")]
 #[test]
 fn a_timed_interval_with_no_upper_bound_reads_every_difference_from_its_lower_bound() {
     let once = "once[5 ms, *] holds(c.level = 1)";

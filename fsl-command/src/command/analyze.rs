@@ -131,7 +131,7 @@ mod receipt_failure_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-259", "FR-1046-AC-7")]
+    #[trace("FR-1046-AC-7")]
     fn receipt_resource_and_invariant_errors_keep_public_command_categories() {
         use fsl_analyze::analyze::document::effect_decision::ReceiptError;
         // Typed failure-boundary projection; host allocator exhaustion is

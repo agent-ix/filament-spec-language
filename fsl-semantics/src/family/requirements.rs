@@ -677,7 +677,6 @@ mod tests {
     /// The budgeted population path retains ordinary requires-bound keys,
     /// order and deduplication, and returns the original denied storage charge.
     #[test]
-    #[trace("FR-1011", "FR-125")]
     fn budgeted_population_classification_preserves_domains_and_denial() {
         use filament_checked::key::DeclarationKey;
         use filament_exact::{Charge, ChargePoint, Meter, NodeKeyConstructionError};

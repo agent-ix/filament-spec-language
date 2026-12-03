@@ -192,8 +192,8 @@ mod tests {
         }
     }
 
+    // MP-012: normalize each configured size and expose the live ratio inputs.
     #[test]
-    #[trace("MP-012")]
     fn fresh_report_normalizes_each_configured_size_and_prints_live_ratio_inputs() {
         let target = TempTarget::new();
         target.write_all_estimates();
@@ -217,8 +217,8 @@ mod tests {
         assert_eq!(rows.len(), KernelKind::ALL.len() * SIZES.len());
     }
 
+    // MP-012: stale and incomplete backend pairs do not produce measurements.
     #[test]
-    #[trace("MP-012")]
     fn stale_and_incomplete_pairs_are_excluded() {
         let stale = TempTarget::new();
         stale.write_all_estimates();
@@ -236,8 +236,8 @@ mod tests {
         assert!(!rows.iter().any(|row| row.kernel == "sum" && row.size == 5));
     }
 
+    // MP-012: a partial filter reports only complete fresh pairs.
     #[test]
-    #[trace("MP-012")]
     fn partial_filter_results_report_only_complete_fresh_pairs() {
         let target = TempTarget::new();
         target.write_estimate("interpreter", KernelKind::ArithmeticRecursion, 5, 600.0);
@@ -248,8 +248,8 @@ mod tests {
         assert_eq!(rows[0].size, 5);
     }
 
+    // MP-012: malformed fresh measurements remain errors.
     #[test]
-    #[trace("MP-012")]
     fn malformed_fresh_estimates_remain_errors() {
         let target = TempTarget::new();
         let path = target
@@ -264,8 +264,8 @@ mod tests {
             .contains("Criterion estimate has no mean point estimate"));
     }
 
+    // MP-012: no measurement invocation yields an empty report.
     #[test]
-    #[trace("MP-012")]
     fn no_measurement_criterion_invocations_report_an_empty_result() {
         for arguments in [
             vec!["report", "--exact", "evaluator/kernel"],

@@ -2173,7 +2173,7 @@ mod tests {
     /// charges it admits, and its admission count counts every one. Built only
     /// without `test-support`, as `accounting`'s identical test.
     #[cfg(not(feature = "test-support"))]
-    #[trace("TC-434", "NFR-012")]
+    #[trace("TC-434")]
     #[test]
     fn a_production_admission_meter_owns_no_heap_memory_and_counts_every_charge() {
         assert!(!std::mem::needs_drop::<AdmissionMeter>());
@@ -2194,8 +2194,8 @@ mod tests {
         }
     }
 
-    /// The default admission limits are NFR-012's finite ceilings.
-    #[trace("TC-434", "NFR-012")]
+ /// The default admission limits are the requirement's finite ceilings.
+    #[trace("TC-434")]
     #[test]
     fn the_default_admission_limits_are_finite() {
         assert_eq!(
