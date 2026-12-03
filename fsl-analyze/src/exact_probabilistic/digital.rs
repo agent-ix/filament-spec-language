@@ -5071,6 +5071,7 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 
     /// Borrow the original key caller and retain its spent storage on failure.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
     fn with_key_budget<T>(
         &self,
         apply: impl FnOnce(&mut dyn ModelKeyBudget) -> Result<T, ModelKeyError>,
