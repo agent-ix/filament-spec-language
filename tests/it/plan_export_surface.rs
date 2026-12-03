@@ -1020,6 +1020,19 @@ fn the_reference_rollout_plans_with_its_published_request() {
     );
     let states = outcome["plan"]["states"].as_array().unwrap();
     assert_eq!(states.len(), 16);
+    let final_objects = states.last().unwrap()["populations"][0]["objects"]
+        .as_array()
+        .unwrap();
+    let mut final_keys: Vec<_> = final_objects
+        .iter()
+        .map(|object| object["key"].as_str().unwrap())
+        .collect();
+    final_keys.sort_unstable();
+    assert_eq!(final_keys, ["n1", "n2", "n3", "n4", "n5"]);
+    for object in final_objects {
+        assert_eq!(object["fields"]["state"]["member"], "serving", "{object}");
+        assert_eq!(object["fields"]["version"]["member"], "new", "{object}");
+    }
     for state in states {
         let objects = state["populations"][0]["objects"].as_array().unwrap();
         assert_eq!(objects.len(), 5);
