@@ -593,8 +593,8 @@ pub use probability_certificate::{
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{
-    product_key_membership_checks, reset_product_key_membership_checks,
-    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, RewardProbabilityPhase,
+    BoundedFairProbabilityPhase, CyclicMdpProbabilityPhase, ProductKeyMembershipProbe,
+    RewardProbabilityPhase,
 };
 #[cfg(feature = "test-support")]
 pub use probability_certificate::{LongRunProbabilityPhase, ProbabilityWitnessSemanticPhase};

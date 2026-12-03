@@ -14,16 +14,21 @@ thread_local! {
     static PRODUCT_KEY_MEMBERSHIP_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Reset the test-only count of product-key membership checks on this thread.
+/// Test-only access to the product-key membership count on the current thread.
 #[cfg(feature = "test-support")]
-pub fn reset_product_key_membership_checks() {
-    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
-}
+pub struct ProductKeyMembershipProbe;
 
-/// Return the test-only count of product-key membership checks on this thread.
 #[cfg(feature = "test-support")]
-pub fn product_key_membership_checks() -> usize {
-    PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
+impl ProductKeyMembershipProbe {
+    /// Reset this thread's count before exercising the actual checker entry.
+    pub fn reset() {
+        PRODUCT_KEY_MEMBERSHIP_CHECKS.with(|count| count.set(0));
+    }
+
+    /// Return this thread's count of checks performed by the actual checker.
+    pub fn checks() -> usize {
+        PRODUCT_KEY_MEMBERSHIP_CHECKS.with(std::cell::Cell::get)
+    }
 }
 
 #[cfg(feature = "test-support")]

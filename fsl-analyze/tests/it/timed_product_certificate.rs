@@ -2580,7 +2580,7 @@ fn wrong_timed_unit_and_clock_node_domains_refuse_before_membership() {
                         .unwrap(),
                 )
         });
-        fsl_replay::reset_product_key_membership_checks();
+        fsl_replay::ProductKeyMembershipProbe::reset();
         let result = check(&world, "Deadline", &changed);
         if [
             "unit domain",
@@ -2612,7 +2612,7 @@ fn wrong_timed_unit_and_clock_node_domains_refuse_before_membership() {
             }
         }
         assert_eq!(
-            fsl_replay::product_key_membership_checks(),
+            fsl_replay::ProductKeyMembershipProbe::checks(),
             0,
             "{name} refuses before certificate membership"
         );

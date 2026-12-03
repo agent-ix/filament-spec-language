@@ -462,7 +462,7 @@ fn a_draw_with_multiple_post_states_retains_its_full_pending_control() {
                         .unwrap(),
                 )
         });
-    fsl_replay::reset_product_key_membership_checks();
+    fsl_replay::ProductKeyMembershipProbe::reset();
     let impossible_result = check(&world, "Q", &impossible);
     assert!(
         matches!(
@@ -478,7 +478,7 @@ fn a_draw_with_multiple_post_states_retains_its_full_pending_control() {
         "a well-shaped but impossible pending draw is refused before membership: {impossible_result:?}"
     );
     assert_eq!(
-        fsl_replay::product_key_membership_checks(),
+        fsl_replay::ProductKeyMembershipProbe::checks(),
         0,
         "impossible pending draw refuses before certificate membership"
     );
@@ -548,7 +548,7 @@ fn reordered_random_support_vector_refuses_before_membership() {
                         .unwrap(),
                 )
         });
-    fsl_replay::reset_product_key_membership_checks();
+    fsl_replay::ProductKeyMembershipProbe::reset();
     let result = check(&world, "Q", &reordered);
     assert!(
         matches!(
@@ -565,7 +565,7 @@ fn reordered_random_support_vector_refuses_before_membership() {
         "reversing operation-parameter random values refuses at values: {result:?}"
     );
     assert_eq!(
-        fsl_replay::product_key_membership_checks(),
+        fsl_replay::ProductKeyMembershipProbe::checks(),
         0,
         "reordered random vector refuses before certificate membership"
     );
@@ -1909,7 +1909,7 @@ fn malformed_measure_key_rationals_phases_and_accumulators_refuse_at_values() {
     ));
 
     let reject_values = |name: &str, document: Value| {
-        fsl_replay::reset_product_key_membership_checks();
+        fsl_replay::ProductKeyMembershipProbe::reset();
         let result = check(&world, "Yes", &document);
         assert!(
             matches!(
@@ -1926,7 +1926,7 @@ fn malformed_measure_key_rationals_phases_and_accumulators_refuse_at_values() {
             "{name} must refuse at the key values member: {result:?}"
         );
         assert_eq!(
-            fsl_replay::product_key_membership_checks(),
+            fsl_replay::ProductKeyMembershipProbe::checks(),
             0,
             "{name} refuses before certificate membership"
         );
@@ -2018,7 +2018,7 @@ fn arbitrary_saturation_magnitude_is_not_a_product_key() {
                         .unwrap(),
                 )
         });
-    fsl_replay::reset_product_key_membership_checks();
+    fsl_replay::ProductKeyMembershipProbe::reset();
     let result = check(&world, "Q", &forged);
     assert!(
         matches!(
@@ -2035,7 +2035,7 @@ fn arbitrary_saturation_magnitude_is_not_a_product_key() {
         "the above-bound amount has no authored numeric magnitude: {result:?}"
     );
     assert_eq!(
-        fsl_replay::product_key_membership_checks(),
+        fsl_replay::ProductKeyMembershipProbe::checks(),
         0,
         "arbitrary saturation magnitude refuses before certificate membership"
     );
