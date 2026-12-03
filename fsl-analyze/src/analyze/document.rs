@@ -6169,11 +6169,17 @@ fn hold_item(
     // (FR-621 "Node ids in an item").
     let scope = echo
         .filter(|_| dependency.is_none() && item["request"]["kind"] == "composition")
-        .map(|echo| held_identity::ComponentScope {
-            components: &echo.components,
-            graphs: &graphs.dependencies,
-            unavailable: Some(&graphs.unavailable_nodes),
-        });
+        .map(|echo| -> Result<_, held_identity::HeldIdentityError> {
+            Ok(held_identity::ComponentScope {
+                components: &echo.components,
+                assumptions: serde_json::from_value(echo.request["assumptions"].clone()).map_err(
+                    |error| held_identity::HeldIdentityError::NotInGraph(error.to_string()),
+                )?,
+                graphs: &graphs.dependencies,
+                unavailable: Some(&graphs.unavailable_nodes),
+            })
+        })
+        .transpose()?;
     *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }

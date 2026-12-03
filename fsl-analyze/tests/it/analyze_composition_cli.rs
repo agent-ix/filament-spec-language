@@ -2056,3 +2056,84 @@ fn a_held_premise_key_resolves_in_its_components_graph() {
         "{item}"
     );
 }
+
+/// Restating an assumed guarantee preserves its declaration-owned slot
+/// vector; malformed vectors and another guarantee's slot are refused.
+#[trace("FR-1044-AC-15", "FR-530-AC-8", "FR-530-AC-10")]
+#[test]
+fn assumed_premise_slots_round_trip_and_reject_forged_vectors() {
+    let ws = Workspace::new("compose-held-assumptions");
+    let plain = analyze(&request(&ws, &system(), json!([composition("SysAGRely")])));
+    let listed = plain.item(0)["request"]["premises"].clone();
+    assert_eq!(
+        listed[1]["key"]["temporal"]["subject"]["assumptions"],
+        json!([0])
+    );
+    let restated = analyze(&request(
+        &ws,
+        &system(),
+        json!([with_premises("SysAGRely", &listed)]),
+    ));
+    assert_eq!(restated.document()["items"], plain.document()["items"]);
+    for forged in [
+        json!([1]),
+        json!([100_000]),
+        json!([0, 0]),
+        json!([1, 0]),
+        json!([-1]),
+        json!([0.5]),
+        json!(["0"]),
+        json!([true]),
+        json!([{"package": "test/part-a", "path": ["Bounded"], "ordinal": 0}]),
+        json!({"slot": 0}),
+        json!(null),
+        json!([]),
+    ] {
+        let mut changed = listed.clone();
+        changed[1]["key"]["temporal"]["subject"]["assumptions"] = forged.clone();
+        let run = analyze(&request(
+            &ws,
+            &system(),
+            json!([with_premises("SysAGRely", &changed)]),
+        ));
+        let document = run.document();
+        assert_eq!(
+            document["items"].as_array().expect("items").len(),
+            1,
+            "{forged}: {document}"
+        );
+        assert_eq!(
+            document["items"][0]["category"], "refusal",
+            "{forged}: {document}"
+        );
+        assert_eq!(
+            document["items"][0]["record"]["diagnostic"]["code"], "invalid_runtime_input",
+            "{forged}: {document}"
+        );
+    }
+    let mut extra = listed.clone();
+    extra[1]["key"]["temporal"]["subject"]["unknown"] = json!(0);
+    let run = analyze(&request(
+        &ws,
+        &system(),
+        json!([with_premises("SysAGRely", &extra)]),
+    ));
+    assert_eq!(run.document()["items"].as_array().expect("items").len(), 1);
+    assert_eq!(run.item(0)["category"], "refusal", "{}", run.document());
+    let raw = listed.to_string().replace(
+        "\"assumptions\":[0]",
+        "\"assumptions\":[0],\"assumptions\":[0]",
+    );
+    assert_ne!(
+        raw,
+        listed.to_string(),
+        "the duplicate member is actually written"
+    );
+    let path = request_with_raw_premises(&ws, "SysAGRely", &raw);
+    let duplicate = analyze(&path).document();
+    assert!(
+        duplicate["items"].as_array().expect("items").is_empty(),
+        "{duplicate}"
+    );
+    assert_eq!(duplicate["category"], "refusal", "{duplicate}");
+}

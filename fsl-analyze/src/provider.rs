@@ -670,6 +670,7 @@ fn request_item_wire(
                     components,
                     composition.components(),
                     composition.premises(),
+                    composition.assumptions(),
                 )?),
             );
             members.insert(
@@ -1823,19 +1824,18 @@ pub(crate) fn settle_record(
 
 /// FSpec FR-322 "Scope": `premises` with the ids of each `component-guarantee`
 /// key written against the graph of that slot's component package, which the
-/// request's `dependencies` carry. A peer clause id of the key's `assumptions`
-/// is written against the graph of the package of the component of the peer
-/// guarantee it names (`packages`), never the graph its own `package` member
-/// names.
+/// request's `dependencies` carry. Assumptions remain the slot indices
+/// derived from this composition's declaration.
 #[ix_trace_rs::string_edge]
 fn component_premises(
     graphs: &BTreeMap<String, WireGraph>,
     packages: &fsl_semantics::check::ComponentPackages,
     premises: &[serde_json::Value],
+    assumptions: &[Vec<usize>],
 ) -> Result<Vec<serde_json::Value>, serde_json::Error> {
-    use fsl_semantics::check::wire_id::{component_key_held, key_subject_package, peer_graphs};
+    use fsl_semantics::check::wire_id::{component_key_held, key_subject_package};
     use serde::ser::Error as _;
-    let peers = |clause: &NodeKey| graphs.get(packages.of_clause(clause)?);
+    let mut assumed = assumptions.iter();
     premises
         .iter()
         .map(|premise| {
@@ -1845,13 +1845,16 @@ fn component_premises(
             }
             let key = premise["key"].clone();
             let graph = key_subject_package(&key)
+                .filter(|package| packages.holds_package(package))
                 .and_then(|package| graphs.get(package))
                 .ok_or_else(|| {
                     serde_json::Error::custom("a component-guarantee key names no dependency")
                 })?;
-            premise["key"] = peer_graphs(&key, &peers)
-                .and_then(|peers| component_key_held(graph, &key, &peers))
-                .map_err(serde_json::Error::custom)?;
+            let expected = assumed.next().ok_or_else(|| {
+                serde_json::Error::custom("a component guarantee has no derived assumption vector")
+            })?;
+            premise["key"] =
+                component_key_held(graph, &key, expected).map_err(serde_json::Error::custom)?;
             Ok(premise)
         })
         .collect()
