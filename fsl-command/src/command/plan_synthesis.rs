@@ -76,6 +76,7 @@ struct HybridPlanContext<'r> {
 
 fn refusal(pointer: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {
     RunCause::SynthesisRequest {
+        last_stage: None,
         path: pointer.to_owned(),
         code: Code::InvalidRuntimeInput,
         cause,
@@ -85,6 +86,7 @@ fn refusal(pointer: &str, cause: &'static str, reason: impl Into<String>) -> Run
 
 fn request_refusal(refusal: PlanRequestRefusal) -> RunCause {
     RunCause::SynthesisRequest {
+        last_stage: None,
         reason: refusal.to_string(),
         path: refusal.pointer,
         code: Code::InvalidRuntimeInput,
@@ -193,6 +195,7 @@ fn quantity_value_form(
     )
     .map(|unit| ValueForm::Quantity { unit })
     .ok_or_else(|| RunCause::SynthesisRequest {
+        last_stage: None,
         path: "/request/synthesis".to_owned(),
         code: Code::RuntimeInvariant,
         cause: "objective-unit-unresolved",
@@ -400,6 +403,7 @@ pub(super) fn run(
             .iter()
             .find(|node| node.clause().name() == name)
             .ok_or_else(|| RunCause::SynthesisRequest {
+                last_stage: None,
                 path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
                 code: Code::MissingDeclaration,
                 cause: "missing-name",
@@ -417,6 +421,7 @@ pub(super) fn run(
         };
         if !same_model {
             return Err(RunCause::SynthesisRequest {
+                last_stage: None,
                 path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
                 code: Code::IllTyped,
                 cause: "type-mismatch",
@@ -427,6 +432,7 @@ pub(super) fn run(
         }
         if lengths.max() > 0 && !SourcePlan::supports_positive_policy(node) {
             return Err(RunCause::SynthesisRequest {
+                last_stage: None,
                 path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
                 code: Code::UnsupportedConstruct,
                 cause: "not-yet-implemented",
@@ -486,6 +492,7 @@ pub(super) fn run(
     });
     if let Some(fault) = rules.fault() {
         return Err(RunCause::SynthesisRequest {
+            last_stage: None,
             path: "/request/synthesis".to_owned(),
             code: Code::RuntimeInvariant,
             cause: "evaluation-fault",
@@ -895,6 +902,7 @@ fn source_failure(
         }
     };
     let broken = || RunCause::SynthesisRequest {
+        last_stage: None,
         path: "/request/synthesis/declaration".to_owned(),
         code: Code::RuntimeInvariant,
         cause: "evaluation-fault",
@@ -947,6 +955,7 @@ fn source_failure(
 /// method failure (FSpec FR-650), everything else an invariant fault.
 fn plan_failure(error: PlanSearchError) -> RunCause {
     RunCause::SynthesisRequest {
+        last_stage: None,
         path: "/request/synthesis".to_owned(),
         code: Code::RuntimeInvariant,
         cause: match error {
@@ -1061,6 +1070,7 @@ fn rendered_argument(text: &str) -> Result<Json, RunCause> {
 
 fn method_failure(reason: &str) -> RunCause {
     RunCause::SynthesisRequest {
+        last_stage: None,
         path: "/request/synthesis".to_owned(),
         code: Code::RuntimeInvariant,
         cause: "evaluation-fault",
@@ -1126,6 +1136,7 @@ mod tests {
             assert!(matches!(
                 failure,
                 RunCause::SynthesisRequest {
+                    last_stage: None,
                     code: Code::RuntimeInvariant,
                     cause: "evaluation-fault",
                     ..

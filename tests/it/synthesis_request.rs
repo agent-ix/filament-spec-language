@@ -323,6 +323,84 @@ fn run_with(unit: &str, members: Value) -> (u8, Value) {
     }
 }
 
+/// Read the public lifecycle refusal rather than the helper's legacy bare cause value.
+fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) -> (u8, Value) {
+    let directory = tempfile::tempdir().expect("request directory");
+    let mut request = json!({"format": "native-run/1", "request": {
+        "models": [], "synthesis": member,
+    }});
+    if package {
+        let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
+            .expect("no model documents");
+        let bytes = package_bytes(unit.expect("package source"), &packages);
+        std::fs::write(directory.path().join("package.json"), bytes).expect("package file");
+        request["request"]["package"] = json!({"file": "package.json"});
+    } else {
+        if let Some(unit) = unit {
+            std::fs::write(directory.path().join("unit.native"), unit).expect("program file");
+        }
+        request["request"]["program"] = json!({"source": source("unit.native")});
+    }
+    let path = directory.path().join("request.json");
+    std::fs::write(&path, serde_json::to_vec(&request).expect("request JSON"))
+        .expect("request file");
+    let error = fsl_command::command::run(&path, &crate::negotiation::Fr290)
+        .expect_err("the request is refused");
+    let document = error.outcome_document(fsl_replay::Operation::Execute);
+    (
+        error.category().exit_code(),
+        serde_json::from_slice(&document.to_bytes().expect("native outcome bytes"))
+            .expect("native outcome JSON"),
+    )
+}
+
+#[test]
+#[trace("FR-1037-AC-3")]
+fn native_synthesis_selection_refusal_retains_completed_package_stage() {
+    let unit = pick("Pick * Pick = 49", "");
+    let expected = json!({
+        "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+        "category": "refusal", "items": [], "artifacts": [], "result": null,
+        "diagnostics": [{
+            "cause": "missing-name", "code": "missing_declaration",
+            "details": {"path": "/request/synthesis/declaration"},
+            "hint": "Declare the name or import the package that declares it.",
+            "locus": null,
+            "message": "invalid synthesis request member /request/synthesis/declaration: missing-name: no synthesis declaration has this name"
+        }]
+    });
+    for package in [false, true] {
+        let (exit, document) =
+            synthesis_refusal_document(Some(&unit), json!({"declaration": "Nope"}), package);
+        assert_eq!(exit, 20, "package={package}: {document}");
+        assert_eq!(document, expected, "package={package}");
+    }
+}
+
+#[test]
+#[trace("FR-1037-AC-3")]
+fn early_synthesis_decoder_refusal_keeps_no_reached_stage() {
+    let (exit, document) = synthesis_refusal_document(
+        None,
+        json!({"declaration": "Nope", "limits": {"max_candidates": 0}}),
+        false,
+    );
+    assert_eq!(exit, 20, "{document}");
+    assert_eq!(document["last_stage"], Value::Null);
+    assert_eq!(document["operation"], "execute");
+    assert_eq!(document["category"], "refusal");
+    assert_eq!(document["items"], json!([]));
+    let diagnostic = &document["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid_runtime_input");
+    assert_eq!(diagnostic["cause"], "invalid-value");
+    assert_eq!(
+        diagnostic["details"]["path"],
+        "/request/synthesis/limits/max_candidates"
+    );
+    assert_eq!(diagnostic["message"], "invalid synthesis request member /request/synthesis/limits/max_candidates: invalid-value: expected a positive integer");
+    assert_eq!(diagnostic["locus"], Value::Null);
+}
+
 fn names(value: &Value, text: &str) {
     assert!(value.to_string().contains(text), "names {text}: {value}");
 }

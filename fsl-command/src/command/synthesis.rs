@@ -678,6 +678,7 @@ impl Requested {
         }
         super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
             |refusal| super::RunCause::SynthesisRequest {
+                last_stage: None,
                 reason: refusal.to_string(),
                 path: refusal.pointer,
                 code: Code::InvalidRuntimeInput,
@@ -1387,6 +1388,12 @@ fn select_claim<'p>(
             .filter(|row| declarations.contains(&row.declaration)),
         requested,
     )
+    .map_err(|mut refusal| {
+        if let super::RunCause::SynthesisRequest { last_stage, .. } = &mut refusal {
+            *last_stage = Some(fsl_replay::OutcomeStage::S5);
+        }
+        refusal
+    })
 }
 
 fn select_claim_rows<'p>(
@@ -1473,6 +1480,7 @@ fn request_refusal(
     reason: impl Into<String>,
 ) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         path: pointer.to_owned(),
         code,
         cause,
