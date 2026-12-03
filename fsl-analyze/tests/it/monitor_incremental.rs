@@ -2847,7 +2847,7 @@ fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
 }
 
 #[test]
-#[trace("FR-194-AC-3", "FR-194-AC-9")]
+#[trace("FR-194-AC-3", "FR-194-AC-9", "FR-501-AC-16")]
 fn aggregate_cache_work_keeps_an_already_undefined_reading() {
     for (profile, clock, ages, kind, binding, work_units) in [
         (
@@ -2921,16 +2921,46 @@ fn aggregate_cache_work_keeps_an_already_undefined_reading() {
             "{clock}: the ordinary undefined reading fits the allowance"
         );
         let limited = run(&open);
+        assert_eq!(
+            format!("{:?}", limited.report.disposition),
+            format!("{:?}", full.report.disposition),
+            "{clock}: the first undefined cause and locus remain unchanged"
+        );
         eprintln!(
             "{clock}: total work {}, limit {}, limited {:?}",
             work(&full.report.usage),
             open.limits.accounting.work_units,
             limited.report.disposition
         );
+        assert_ne!(
+            full.report.finite_window.as_ref().unwrap().identity,
+            limited.report.finite_window.as_ref().unwrap().identity,
+            "{clock}: the changed ceiling keeps its own result identity"
+        );
+        let trace = if kind == ClauseTraceKind::Timestamped {
+            stamped_levels(&[0, 1], progress(20))
+        } else {
+            progressed_under(&[0, 1], progress(20))
+        };
+        let expected = run_package_temporal(&PackageTemporalRequest {
+            package: world.unit.package(),
+            packages: &world.packages,
+            model_limits: open.limits.model,
+            snapshots: &DocumentProvision::new(),
+            observation_limits: open.limits.observation,
+            accounting: open.limits.accounting,
+            name: "Short",
+            trace: &trace,
+            over: None,
+            ledger: None,
+            sources: &world.sources,
+            authentication: None,
+            cancel: &Cancel::new(),
+        });
         assert_eq!(
             members(&limited.report),
-            members(&full.report),
-            "{clock}: cache work cannot replace the first undefined atom"
+            members(&expected),
+            "{clock}: the complete limited report equals batch under the same ceiling"
         );
     }
 }
