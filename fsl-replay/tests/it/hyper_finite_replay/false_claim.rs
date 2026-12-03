@@ -2,8 +2,7 @@
 //! FR-1051-AC-16 R-57: an admissible refutation of a true authored finite
 //! hyperproperty fails its semantic replay, after an honest false control.
 
-use filament_exact::ScalarLimits;
-use fsl_replay::replay_finite_hyper_refutation;
+use fsl_replay::{replay_finite_hyper_refutation, AccountingLimits};
 use ix_trace_rs::trace;
 
 use super::{deterministic_population, refutation, Native, DET};
@@ -20,7 +19,7 @@ fn r57_a_refutation_forged_for_a_deterministic_population_is_not_reproduced() {
     let counterexample = refutation();
     let false_native = Native::new(DET, deterministic_population((1, 2)));
     assert!(replay_finite_hyper_refutation(
-        &false_native.request(ScalarLimits::default()),
+        &false_native.request(AccountingLimits::default().0),
         &counterexample
     )
     .expect("the honest false clause evaluates over its actual population"));
@@ -37,6 +36,6 @@ fn r57_a_refutation_forged_for_a_deterministic_population_is_not_reproduced() {
             }
         }
     }
-    assert!(!replay_finite_hyper_refutation(&true_native.request(ScalarLimits::default()), &counterexample)
+    assert!(!replay_finite_hyper_refutation(&true_native.request(AccountingLimits::default().0), &counterexample)
         .expect("valid native identity, record, occurrence and position admit before semantic non-reproduction"));
 }

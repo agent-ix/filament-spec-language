@@ -10,9 +10,9 @@ use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
 use fsl_eval::hyper::FiniteFalseTuple;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    replay_finite_hyper_refutation, reproduce_finite_hyper_refutation, DependencyInput,
-    FiniteHyperReplayFailure, FiniteHyperReplayRequest, ReplayRefusal, RequestClocks,
-    SourceIdentity, SubjectBinding,
+    replay_finite_hyper_refutation, reproduce_finite_hyper_refutation, AccountingLimits,
+    DependencyInput, FiniteHyperReplayFailure, FiniteHyperReplayRequest, ReplayRefusal,
+    RequestClocks, SourceIdentity, SubjectBinding,
 };
 use fsl_semantics::model::intake::PackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
@@ -68,7 +68,7 @@ impl Native {
         let clocks = RequestClocks::new(BTreeMap::from([(
             "t".to_owned(),
             ClockConfiguration::EventPosition {
-                sequence_authority: "obs".to_owned(),
+                sequence_authority: "obs".into(),
             },
         )]))
         .expect("the event-position clock is well formed");
@@ -156,7 +156,7 @@ fn refutation() -> [FiniteFalseTuple; 1] {
 #[test]
 fn finite_hyper_refutation_replays_only_for_its_trace_tuple_and_position() {
     let native = Native::new(DET, deterministic_population((1, 2)));
-    let request = native.request(ScalarLimits::default());
+    let request = native.request(AccountingLimits::default().0);
     let counterexample = refutation();
     assert!(
         replay_finite_hyper_refutation(&request, &counterexample).expect("native replay evaluates")
@@ -183,8 +183,11 @@ fn native_open_population_reproduces_only_an_actual_refutation() {
         document["closure"] = json!("open");
         let native = Native::new(DET, document);
         assert_eq!(
-            replay_finite_hyper_refutation(&native.request(ScalarLimits::default()), &refutation())
-                .expect("open native populations remain admissible"),
+            replay_finite_hyper_refutation(
+                &native.request(AccountingLimits::default().0),
+                &refutation()
+            )
+            .expect("open native populations remain admissible"),
             expected
         );
     }
@@ -202,7 +205,7 @@ fn native_identical_and_conflicting_duplicates_refuse_the_second_identity_pointe
             ),
         );
         assert!(
-            matches!(replay_finite_hyper_refutation(&native.request(ScalarLimits::default()), &[]),
+            matches!(replay_finite_hyper_refutation(&native.request(AccountingLimits::default().0), &[]),
             Err(FiniteHyperReplayFailure::Population { pointer, trace })
                 if pointer == "/traces/1/identity" && trace.as_deref() == Some("a"))
         );
@@ -217,7 +220,7 @@ fn native_replay_keeps_one_original_accounting_meter_across_positions() {
     let clause = "hyper Det using ep over t in Obs bounded 3 forall trace a { a.res = 0 }";
     let accounting = ScalarLimits {
         work_units: 64,
-        ..ScalarLimits::default()
+        ..AccountingLimits::default().0
     };
     let short = Native::new(
         clause,
@@ -256,13 +259,13 @@ fn native_cancelled_empty_existential_preserves_its_cause_and_mints_no_evidence(
         population("closed", json!([])),
     );
     assert!(
-        reproduce_finite_hyper_refutation(&native.request(ScalarLimits::default()), &[])
+        reproduce_finite_hyper_refutation(&native.request(AccountingLimits::default().0), &[])
             .expect("the live empty existential evaluates")
             .is_some()
     );
     native.cancel.cancel(CancelCause::Requested);
     assert!(matches!(
-        reproduce_finite_hyper_refutation(&native.request(ScalarLimits::default()), &[]),
+        reproduce_finite_hyper_refutation(&native.request(AccountingLimits::default().0), &[]),
         Err(FiniteHyperReplayFailure::Refused(ReplayRefusal::Cancelled(
             CancelCause::Requested
         )))
