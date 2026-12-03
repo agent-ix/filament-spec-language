@@ -4,7 +4,7 @@
 use std::borrow::Cow;
 
 use filament_exact::{Cancel, ScalarLimits, ValueType};
-use fsl_eval::hyper::{CheckedStepMatch, ParameterBinding};
+use fsl_eval::hyper::ParameterBinding;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelSystem};
 use fsl_semantics::check::CheckedHyperClause;
 use ix_trace_rs::implements;
@@ -230,7 +230,8 @@ fn read_instance<T>(
     let letters =
         CheckedHyperLetters::for_evaluator(input.evaluator, &evaluator_clause, systems.clone())
             .map_err(|_| shape_error("checked hyper atom bindings do not admit"))?;
-    let matcher = CheckedStepMatch::for_evaluator(input.evaluator, &evaluator_clause);
+    let package = request.subject.subjects[0].package;
+    let matcher = super::matcher::MatchReader::new(&package, &evaluator_clause, request.cancel);
     read(&HyperReplay {
         clause: &clause,
         evaluator_clause: evaluator_clause.clone(),

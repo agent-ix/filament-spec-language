@@ -60,7 +60,7 @@ use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
     ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep, Halt,
     HyperFinding, HyperLetters, HyperState, HyperTransition, MatchReading, ParameterBinding,
-    PartnerSearch, Property, StepLabel, StepMatch, WitnessInputs, WitnessProduct,
+    PartnerSearch, Property, StepLabel, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{
@@ -92,6 +92,7 @@ use crate::model_check::replay::{
     LoopState, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue, Position,
 };
 
+pub(crate) mod matcher;
 pub(crate) mod subject;
 pub use subject::HyperReplayRequest;
 
@@ -112,8 +113,8 @@ pub(crate) struct HyperReplay<'a, 's> {
     pub instance: &'a [ParameterBinding],
     /// The seam to the body's `holds` atoms.
     pub letters: &'a dyn HyperLetters,
-    /// The seam to `μ_U`.
-    pub matcher: &'a dyn StepMatch,
+    /// The checker-owned reader of `μ_U` and `μ_E`.
+    pub matcher: &'a matcher::MatchReader<'a, 's>,
     /// The budget of each atom or `μ_U` evaluation.
     pub meter: ScalarLimits,
     /// The most members one witness set may reach (FR-184) when a

@@ -181,6 +181,46 @@ pub fn f(_: BTreeMap<StateKey, Integer>) -> Option<ModelSystem> { None }
 
 #[trace("FR-1051-AC-1", "FR-1051-AC-8")]
 #[test]
+fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
+    const CODEC: &str = "fsl_replay::product_action::Schedule::read_canonical";
+    assert!(data::FSL.codec.contains(CODEC));
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/product_action.rs", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
+    fixture.checker("use crate::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::of(); ProductAction::parse(); }");
+    let outcome = fixture.run(&Policy {
+        codec: &[(CODEC, "C-1")],
+        ..BARE
+    });
+    assert!(outcome.errors.is_empty(), "{}", outcome.report());
+    assert_eq!(outcome.findings.len(), 2, "{}", outcome.report());
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .any(|finding| finding.contains("Schedule::of")),
+        "{}",
+        outcome.report()
+    );
+    assert!(
+        outcome
+            .findings
+            .iter()
+            .any(|finding| finding.contains("ProductAction::parse")),
+        "{}",
+        outcome.report()
+    );
+    assert!(
+        !outcome
+            .findings
+            .iter()
+            .any(|finding| finding.contains("Schedule::read_canonical")),
+        "{}",
+        outcome.report()
+    );
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[test]
 fn native_query_data_admits_only_the_named_type() {
     const QUERY_DATA: &[BaseRow] = &[BaseRow {
         id: "B-12",
