@@ -2615,11 +2615,18 @@ fn transfer_run_over(
     supply_spec: bool,
     closure_unit: bool,
 ) -> (u8, Value) {
+    let limits = std::collections::BTreeMap::from([(
+        fsl_foundation::Setting::I2WorkUnits,
+        fsl_bench::package::read_limits().work,
+    )]);
     transfer_run_declaring(
         members,
         supply_spec,
         &transfer_declarations(closure_unit),
-        &Default::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
     )
 }
 
@@ -4901,6 +4908,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
 /// Native result-domain capability is checked before a search budget can
 /// produce an incomplete or infeasible verdict for a non-enumerable family.
 #[test]
+#[trace("FSpec-FR-806-AC-9")]
 fn unsupported_native_result_domains_refuse_before_plan_search() {
     // This is an authored SemanticIR source fixture, built from the real
     // spine document. Native model-unit aliases currently cannot declare
