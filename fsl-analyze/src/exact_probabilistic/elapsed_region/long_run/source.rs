@@ -1195,6 +1195,13 @@ where
     }
 
     /// Keep native physical effects inside their original query's lifetime.
+    #[implements(
+        "FR-187-AC-3",
+        "FR-196-AC-25",
+        "FR-196-AC-29",
+        "FR-204-AC-43",
+        "FR-204-AC-45"
+    )]
     fn potential_laws_in<R>(
         &mut self,
         model: &ModelSimState,
@@ -1236,6 +1243,7 @@ where
         })
     }
 
+    #[implements("FR-196-AC-25", "FR-196-AC-29", "FR-204-AC-45")]
     fn with_law_steps<R>(
         &mut self,
         model: &ModelSimState,
@@ -1290,6 +1298,15 @@ where
         consume(self, &physical, &expansion.steps, actions)
     }
 
+    #[implements(
+        "FR-187-AC-3",
+        "FR-196-AC-25",
+        "FR-196-AC-29",
+        "FR-196-AC-30",
+        "FR-204-AC-43",
+        "FR-204-AC-45",
+        "FSpec-FR-725-AC-20"
+    )]
     fn collect_laws_with_steps<'steps, E, R>(
         &mut self,
         physical: &TimedState,
@@ -1468,6 +1485,7 @@ where
         consume(self, laws)
     }
 
+    #[implements("FR-187-AC-3", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn physical_class_is_distinct(
         &mut self,
         geometry: &Geometry,
@@ -1489,6 +1507,7 @@ where
     }
 
     /// Enforce Current only for this selected law, retaining every positive draw.
+    #[implements("FR-187-AC-3", "FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-16")]
     fn validate_current_law(
         &mut self,
         physical: &TimedState,
@@ -1535,6 +1554,7 @@ where
         Ok(())
     }
 
+    #[implements("FR-187-AC-3", "FR-196-AC-25", "FR-204-AC-45")]
     fn refuse_law_posts(
         &mut self,
         physical: &TimedState,
