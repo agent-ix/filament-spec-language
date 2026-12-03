@@ -8490,26 +8490,37 @@ fn normalize_model_declaration_occurrences(
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<(), EmitRefusal> {
     let mut root_regions = BTreeMap::new();
-    for root in nodes.iter().filter(|node| {
-        node.node_tag.as_ref() == CheckedNodeTag::Model.as_wire()
-            && node.semantic_form.as_ref() == "model_root"
-            && matches!(
-                node.owner.as_ref(),
-                Some(CheckedNodeOwner::ModelRoot { .. })
-            )
-    }) {
+    let mut roots = nodes
+        .iter()
+        .filter(|node| {
+            node.node_tag.as_ref() == CheckedNodeTag::Model.as_wire()
+                && node.semantic_form.as_ref() == "model_root"
+                && matches!(
+                    node.owner.as_ref(),
+                    Some(CheckedNodeOwner::ModelRoot { .. })
+                )
+        })
+        .peekable();
+    let mut generated_entries = BTreeMap::new();
+    if roots.peek().is_some() {
+        for entry in source_map
+            .iter()
+            .filter(|entry| entry.role == CheckedOccurrenceRole::Generated && entry.ordinal == 0)
+        {
+            generated_entries
+                .entry(&entry.node_id)
+                .and_modify(|(_, duplicate)| *duplicate = true)
+                .or_insert((entry, false));
+        }
+    }
+    for root in roots {
         let Some(CheckedNodeOwner::ModelRoot { identity }) = root.owner.as_ref() else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
-        let mut entries = source_map.iter().filter(|entry| {
-            entry.node_id == root.node_id
-                && entry.role == CheckedOccurrenceRole::Generated
-                && entry.ordinal == 0
-        });
-        let Some(entry) = entries.next() else {
+        let Some((entry, duplicate)) = generated_entries.get(&root.node_id) else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
-        if entries.next().is_some()
+        if *duplicate
             || root_regions
                 .insert(identity.to_string(), entry.regions.clone())
                 .is_some()
@@ -8517,7 +8528,10 @@ fn normalize_model_declaration_occurrences(
             return Err(EmitRefusal::SourceMapInvariant);
         }
     }
+    drop(generated_entries);
 
+    let mut updates: Vec<ModelOccurrenceUpdate<'_>> = Vec::new();
+    let mut update_positions = BTreeMap::new();
     for node in nodes.iter_mut().filter(|node| {
         matches!(node.node_tag.as_ref(), "model" | "relation")
             && matches!(node.owner.as_ref(), Some(CheckedNodeOwner::Model { .. }))
@@ -8525,39 +8539,66 @@ fn normalize_model_declaration_occurrences(
         let Some(CheckedNodeOwner::Model { identity, .. }) = node.owner.as_ref() else {
             return Err(EmitRefusal::SourceMapInvariant);
         };
-        let regions = root_regions
-            .get(identity.as_ref())
-            .cloned()
-            .ok_or(EmitRefusal::SourceMapInvariant)?;
+        let Some(regions) = root_regions.get(identity.as_ref()).cloned() else {
+            apply_model_occurrence_updates(source_map, &mut updates, &update_positions);
+            return Err(EmitRefusal::SourceMapInvariant);
+        };
         node.occurrences = vec![CheckedOccurrence {
             role: CheckedOccurrenceRole::Generated,
             ordinal: 0,
         }];
-        let mut inserted = false;
-        source_map.retain_mut(|entry| {
-            if entry.node_id != node.node_id {
-                return true;
-            }
-            if inserted {
-                return false;
-            }
-            entry.role = CheckedOccurrenceRole::Generated;
-            entry.ordinal = 0;
-            entry.regions.clone_from(&regions);
-            inserted = true;
-            true
-        });
-        if !inserted {
-            source_map.push(CheckedSourceMapEntry {
-                temporal_intervals: None,
-                node_id: node.node_id.clone(),
-                role: CheckedOccurrenceRole::Generated,
-                ordinal: 0,
-                regions,
+        let position = *update_positions.entry(&node.node_id).or_insert_with(|| {
+            let position = updates.len();
+            updates.push(ModelOccurrenceUpdate {
+                node_id: &node.node_id,
+                regions: Vec::new(),
+                inserted: false,
             });
-        }
+            position
+        });
+        updates[position].regions = regions;
     }
+    apply_model_occurrence_updates(source_map, &mut updates, &update_positions);
     Ok(())
+}
+
+struct ModelOccurrenceUpdate<'a> {
+    node_id: &'a CheckedNodeId,
+    regions: Vec<CheckedSourceRegion>,
+    inserted: bool,
+}
+
+/// Keep the first original row and append missing rows in node encounter order.
+fn apply_model_occurrence_updates(
+    source_map: &mut Vec<CheckedSourceMapEntry>,
+    updates: &mut [ModelOccurrenceUpdate<'_>],
+    positions: &BTreeMap<&CheckedNodeId, usize>,
+) {
+    if updates.is_empty() {
+        return;
+    }
+    source_map.retain_mut(|entry| {
+        let Some(&position) = positions.get(&entry.node_id) else {
+            return true;
+        };
+        let update = &mut updates[position];
+        if update.inserted {
+            return false;
+        }
+        entry.role = CheckedOccurrenceRole::Generated;
+        entry.ordinal = 0;
+        entry.regions.clone_from(&update.regions);
+        update.inserted = true;
+        true
+    });
+    for update in updates.iter_mut().filter(|update| !update.inserted) {
+        source_map.push(CheckedSourceMapEntry {
+            node_id: update.node_id.clone(),
+            role: CheckedOccurrenceRole::Generated,
+            ordinal: 0,
+            regions: std::mem::take(&mut update.regions),
+        });
+    }
 }
 
 /// The `model_root` node for one selection row, under the key the check
@@ -13087,12 +13128,16 @@ fn claim_name_rows(
     Ok(rows)
 }
 
+type SourceOccurrenceIndex<'a> =
+    BTreeMap<(&'a CheckedNodeId, &'a CheckedOccurrenceRole, u64), &'a CheckedSourceMapEntry>;
+
 /// A name row's `declaration_region` (FSpec FR-322 "Clause declaration
 /// regions"): the whole declaration's span, under the source of the
 /// occurrence's own `source_map` region.
-fn declaration_region(
+fn declaration_region<'a>(
     graph: &CheckedGraph,
-    source_map: &[CheckedSourceMapEntry],
+    source_map: &'a [CheckedSourceMapEntry],
+    index: &mut Option<SourceOccurrenceIndex<'a>>,
     declaration: &CheckedNodeId,
     occurrence: &CheckedOccurrence,
     span: fsl_foundation::Span,
@@ -13106,13 +13151,17 @@ fn declaration_region(
             end: mapped.end(),
         });
     }
-    let source = source_map
-        .iter()
-        .find(|entry| {
-            entry.node_id == *declaration
-                && entry.role == occurrence.role
-                && entry.ordinal == occurrence.ordinal
-        })
+    let entries = index.get_or_insert_with(|| {
+        let mut entries = BTreeMap::new();
+        for entry in source_map {
+            entries
+                .entry((&entry.node_id, &entry.role, entry.ordinal))
+                .or_insert(entry);
+        }
+        entries
+    });
+    let source = entries
+        .get(&(declaration, &occurrence.role, occurrence.ordinal))
         .and_then(|entry| entry.regions.first())
         .map(|region| region.source.clone())
         .ok_or(EmitRefusal::SourceMapInvariant)?;
@@ -13174,6 +13223,7 @@ fn temporal_binding_rows(
         }
     }
 
+    let mut source_occurrences = None;
     let mut rows = Vec::new();
     let mut keyed = TemporalBindingRows::default();
     let mut keyed_names = Vec::new();
@@ -13203,6 +13253,7 @@ fn temporal_binding_rows(
                 declaration_region: declaration_region(
                     graph,
                     source_map,
+                    &mut source_occurrences,
                     &declaration,
                     &claim_occurrence(temporal.claim().ordinal()),
                     clause.span(),
@@ -13623,6 +13674,7 @@ fn temporal_binding_rows(
                 declaration_region: declaration_region(
                     graph,
                     source_map,
+                    &mut source_occurrences,
                     &declaration,
                     &claim_occurrence(site.claim.ordinal()),
                     site.span,

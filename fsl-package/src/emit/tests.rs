@@ -166,6 +166,7 @@ mod source_enum_carrier;
 mod source_enum_rows;
 mod source_map_debug;
 pub(in crate::emit) mod source_objects;
+mod source_occurrence_joins;
 mod source_record_rows;
 mod source_tuple_rows;
 mod source_union_rows;
