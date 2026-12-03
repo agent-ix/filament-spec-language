@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{Constraint, Identity, Strength};
+use fsl_eval::fairness::{Constraint, Identity};
 use fsl_eval::simulation::model::{ClockValuation, ModelFinding, TimedSystem};
 use fsl_eval::simulation::{Limits, TransitionSystem};
 use fsl_semantics::model::state::ModelState;
@@ -2889,14 +2889,13 @@ fn replay_candidate_constraints(
                 (transition.operation() == name).then_some(*identity)
             })
             .collect();
-        let strength = Strength::from(constraint.kind());
         match constraint.granularity() {
-            FairnessGranularity::Whole => constraints.push(Constraint::new(strength, covered)),
-            FairnessGranularity::Each => constraints.extend(
-                covered
-                    .into_iter()
-                    .map(|identity| Constraint::new(strength, [identity])),
+            FairnessGranularity::Whole => constraints.push(
+                crate::certificate::fairness::enablement_constraint(constraint.kind(), covered),
             ),
+            FairnessGranularity::Each => constraints.extend(covered.into_iter().map(|identity| {
+                crate::certificate::fairness::enablement_constraint(constraint.kind(), [identity])
+            })),
         }
     }
     Ok(constraints)

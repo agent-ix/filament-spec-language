@@ -37,6 +37,15 @@ const CLASSES: Classes = Classes {
     ],
     checker_items: &[
         (
+            "hybrid/provider.rs",
+            "HybridPlanAnswer::check_exact_certificate",
+        ),
+        ("hybrid/provider.rs", "check_exact_plan_certificate"),
+        ("hybrid/provider.rs", "exact_hybrid_plan_initial_state"),
+        ("hybrid/provider.rs", "certificate_refusal"),
+        ("hybrid/provider.rs", "point"),
+        ("hybrid/provider.rs", "mode_at_boundary"),
+        (
             "refinement_query.rs",
             "RefinementQueryRequest::check_smt_proof",
         ),
@@ -439,11 +448,6 @@ const EXCEPTIONS: &[ExceptionRow] = &[
             ("fsl_eval::automaton", &["fsl_eval::automaton"]),
             ("model_check::item", &["fsl_replay::model_check::item"]),
         ],
-    ),
-    row(
-        "S-4",
-        Rule::SharedSemantics,
-        &[("fsl_eval::fairness", &["fsl_eval::fairness"])],
     ),
     row(
         "S-5",

@@ -20,6 +20,7 @@ tempfile = "3.27.0"
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-replay = { path = "../fsl-replay" }
+fsl-hybrid-reference = { path = "../fsl-hybrid-reference" }
 fsl-eval = { path = "../fsl-eval" }
 filament-checked = { workspace = true }
 filament-eval = { workspace = true }

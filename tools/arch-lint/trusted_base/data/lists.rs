@@ -373,6 +373,10 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
         "fsl_replay::hybrid_replay::certificate::check_certificate",
         &["R-46"],
     ),
+    (
+        "fsl_replay::hybrid::provider::HybridPlanAnswer::check_exact_certificate",
+        &["R-46"],
+    ),
     ("fsl_replay::hybrid_replay::exact_replay", &["R-47"]),
     ("fsl_replay::hybrid_replay::static_replay", &["R-48"]),
     (
@@ -478,6 +482,8 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::contract_check::DocumentLocus::new", "C-2"),
     ("fsl_eval::fairness::graph::Vertex::new", "C-2"),
+    ("fsl_eval::fairness::graph::Identity::new", "C-2"),
+    ("fsl_eval::fairness::lasso::LoopStep::new", "C-2"),
     ("fsl_replay::hybrid_replay::certificate::wire::HybridCertificate::body", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::tasks", "C-3"),
     ("fsl_replay::certificate::closed_form::task_set::TaskSet::name", "C-3"),

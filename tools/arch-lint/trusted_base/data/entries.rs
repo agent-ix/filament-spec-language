@@ -29,10 +29,6 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_eval::automaton::translate::PropertyAutomaton",
         4,
     ),
-    shared("S-4", "fsl_eval::fairness::constraint::Constraint::new", 2),
-    shared("S-4", "fsl_eval::fairness::constraint::Strength::from", 1),
-    shared("S-4", "fsl_eval::fairness::graph::Identity::new", 9),
-    shared("S-4", "fsl_eval::fairness::lasso::LoopStep::new", 2),
     shared("S-5", "fsl_eval::hyper::checked::CheckedStepMatch", 3),
     shared(
         "S-5",
@@ -236,45 +232,10 @@ pub(super) const ENTRIES: &[Entry] = &[
         "fsl_replay::certificate::task_product::wire::source_transition",
         1,
     ),
-    call(
-        "P-11",
-        "fsl_replay::hybrid_replay::certificate::probe_flowpipe_claim",
-        1,
-    ),
-    call(
-        "P-11",
-        "fsl_replay::hybrid_replay::certificate::reader::box_advance",
-        2,
-    ),
-    call(
-        "P-11",
-        "fsl_replay::hybrid_replay::certificate::reader::box_hull",
-        1,
-    ),
-    call(
-        "P-11",
-        "fsl_replay::hybrid_replay::certificate::reader::box_tube",
-        3,
-    ),
     call("P-11", "fsl_replay::hybrid_replay::trace::admit", 6),
     call(
         "P-11",
-        "fsl_replay::hybrid_replay::certificate::reader::box_within",
-        1,
-    ),
-    call(
-        "P-11",
-        "fsl_replay::hybrid_replay::certificate::reader::ModelReader::new",
-        1,
-    ),
-    call(
-        "P-11",
         "fsl_replay::hybrid_replay::class::polynomial_class_gap",
-        1,
-    ),
-    call(
-        "P-11",
-        "fsl_replay::hybrid_replay::interval::Interval::point",
         1,
     ),
     call(

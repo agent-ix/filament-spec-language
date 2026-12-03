@@ -24,6 +24,7 @@ use fsl_eval::simulation::model::{
     ModelSimulationRequest, ModelSystem,
 };
 use fsl_foundation::Code;
+use fsl_hybrid_reference::ScheduleFailure;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
 use fsl_semantics::model::observation::DocumentProvision;
@@ -568,7 +569,13 @@ fn run_hybrid_plan(
             cause: super::plan_request::PlanRequestCause::MissingMember,
         }));
     };
-    let schedule = match one_step_schedule(package.graph(), model, goal_mode, grid) {
+    let schedule = match fsl_hybrid_reference::one_step_schedule(
+        package.graph(),
+        model,
+        goal_mode,
+        grid,
+        cancel,
+    ) {
         Ok(schedule) => schedule,
         Err(ScheduleFailure::GridExhausted) => {
             let result = PlanResult {
@@ -582,6 +589,21 @@ fn run_hybrid_plan(
                 cause: Some(fsl_analyze::plan_search::PlanStopCause::GridExhausted {
                     dwell_grid: grid.clone(),
                 }),
+                negative_step: None,
+            };
+            let outcome = plan_request::plan_outcome(header, &result, None);
+            return Ok((plan_request::exit_code(result.status), outcome));
+        }
+        Err(ScheduleFailure::Cancelled(cause)) => {
+            let result = PlanResult {
+                status: PlanStatus::Incomplete,
+                plan: None,
+                objective: None,
+                bound: None,
+                certificate: None,
+                certified: false,
+                explored: PlanExplored::default(),
+                cause: Some(fsl_analyze::plan_search::PlanStopCause::Cancelled(cause)),
                 negative_step: None,
             };
             let outcome = plan_request::plan_outcome(header, &result, None);
@@ -729,130 +751,6 @@ fn run_hybrid_plan(
     let _ = elapsed;
     let outcome = plan_request::plan_outcome(header, &result, Some(&rendered));
     Ok((plan_request::exit_code(result.status), outcome))
-}
-
-enum ScheduleFailure {
-    GridExhausted,
-    Unsupported,
-}
-
-#[implements("FR-1021-AC-3")]
-fn one_step_schedule(
-    graph: &fsl_semantics::CheckedGraph,
-    model: &fsl_semantics::check::CheckedHybridModel,
-    goal: fsl_semantics::check::ModeIndex,
-    grid: &filament_exact::Rational,
-) -> Result<fsl_replay::HybridPlanSchedule, ScheduleFailure> {
-    use fsl_semantics::check::{CompareOp, HybridTerm};
-
-    let mut meter = fsl_replay::HybridReplayMeter::new(100_000);
-    let mut reader = fsl_replay::HybridModelReader::new(graph, model, &mut meter)
-        .map_err(|_| ScheduleFailure::Unsupported)?;
-    if reader.initial_entries() != 1 {
-        return Err(ScheduleFailure::Unsupported);
-    }
-    let initial_mode = reader.initial_mode(0);
-    let state = fsl_replay::exact_hybrid_plan_initial_state(graph, model, 0)
-        .ok_or(ScheduleFailure::Unsupported)?;
-    let box_state = state
-        .iter()
-        .cloned()
-        .map(fsl_replay::HybridInterval::point)
-        .collect::<Vec<_>>();
-    let rates = reader
-        .rates(initial_mode, &box_state)
-        .map_err(|_| ScheduleFailure::Unsupported)?;
-    let rates = rates
-        .iter()
-        .map(|rate| match (&rate.lower, &rate.upper) {
-            (Some(lower), Some(upper)) if lower == upper => Some(lower.clone()),
-            _ => None,
-        })
-        .collect::<Option<Vec<_>>>()
-        .ok_or(ScheduleFailure::Unsupported)?;
-    let mode = model
-        .modes
-        .get(initial_mode)
-        .ok_or(ScheduleFailure::Unsupported)?;
-    let mut candidates = Vec::new();
-    let mut exhausted_grid = false;
-    let mut unsupported = false;
-    for (index, transition) in mode
-        .transitions
-        .iter()
-        .enumerate()
-        .filter(|(_, transition)| transition.target == goal)
-    {
-        let HybridTerm::Compare(operator, left, right) = &transition.guard else {
-            unsupported = true;
-            continue;
-        };
-        let (variable, threshold, operator) = match (left.as_ref(), right.as_ref()) {
-            (HybridTerm::Variable(variable), HybridTerm::Constant(value)) => {
-                (*variable, value, *operator)
-            }
-            (HybridTerm::Constant(value), HybridTerm::Variable(variable)) => {
-                let operator = match operator {
-                    CompareOp::Eq => CompareOp::Eq,
-                    CompareOp::Ne => CompareOp::Ne,
-                    CompareOp::Lt => CompareOp::Gt,
-                    CompareOp::Le => CompareOp::Ge,
-                    CompareOp::Ge => CompareOp::Le,
-                    CompareOp::Gt => CompareOp::Lt,
-                };
-                (*variable, value, operator)
-            }
-            _ => {
-                unsupported = true;
-                continue;
-            }
-        };
-        let slot = variable.get();
-        let (Some(start), Some(rate)) = (state.get(slot), rates.get(slot)) else {
-            unsupported = true;
-            continue;
-        };
-        let Some(dwell) = threshold.sub(start).div(rate) else {
-            unsupported = true;
-            continue;
-        };
-        if dwell.numerator().is_negative() {
-            unsupported = true;
-            continue;
-        }
-        let crosses = match operator {
-            CompareOp::Ge => {
-                !rate.numerator().is_negative() && !rate.numerator().is_zero() && start < threshold
-            }
-            CompareOp::Le => rate.numerator().is_negative() && start > threshold,
-            CompareOp::Eq => !rate.numerator().is_zero() && start != threshold,
-            CompareOp::Ne | CompareOp::Lt | CompareOp::Gt => false,
-        };
-        if !crosses {
-            unsupported = true;
-            continue;
-        }
-        let Some(grid_count) = dwell.div(grid) else {
-            unsupported = true;
-            continue;
-        };
-        if grid_count.denominator() != &Integer::from(1_i64) {
-            exhausted_grid = true;
-            continue;
-        }
-        candidates.push((index, dwell));
-    }
-    let [(_transition, dwell)] = candidates.as_slice() else {
-        return if candidates.is_empty() && exhausted_grid && !unsupported {
-            Err(ScheduleFailure::GridExhausted)
-        } else {
-            Err(ScheduleFailure::Unsupported)
-        };
-    };
-    Ok(fsl_replay::HybridPlanSchedule {
-        dwells: vec![dwell.clone()],
-        target_modes: vec![goal],
-    })
 }
 
 /// The evaluation meter's limits: the plan request's `accounting` over the

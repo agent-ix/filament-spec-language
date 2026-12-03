@@ -300,7 +300,78 @@ pub fn probe() {
     ]);
 }
 
-#[trace("FR-1051-AC-1", "FR-1051-AC-8")]
+#[trace("FR-1051-AC-1", "FR-1051-AC-7", "FR-1051-AC-8")]
+#[test]
+fn hybrid_plan_proof_items_do_not_reclassify_the_producer_schedule_writer() {
+    let fixture = Fixture::new();
+    fixture.write("fsl-replay/src/lib.rs", "pub mod hybrid;");
+    fixture.write("fsl-replay/src/hybrid.rs", "pub mod provider;");
+    fixture.write(
+        "fsl-replay/src/hybrid/provider.rs",
+        "pub struct HybridPlanAnswer;
+impl HybridPlanAnswer {
+    pub fn check_exact_certificate() {}
+    pub fn check_trace_bounds() {}
+}
+pub struct HybridPlanSchedule;
+impl HybridPlanSchedule { pub fn elapsed() {} pub fn to_wire() {} }
+fn check_exact_plan_certificate() {}
+fn exact_hybrid_plan_initial_state() {}
+fn certificate_refusal() {}
+fn point() {}
+fn mode_at_boundary() {}
+",
+    );
+    let index = Index::load(fixture.0.path(), |_| true).unwrap();
+    let checker = super::Check {
+        policy: &data::FSL,
+        index,
+        items: std::collections::HashMap::new(),
+        entries: std::collections::BTreeSet::new(),
+        codec: std::collections::BTreeSet::new(),
+    };
+    for name in [
+        "HybridPlanAnswer::check_exact_certificate",
+        "check_exact_plan_certificate",
+        "exact_hybrid_plan_initial_state",
+        "certificate_refusal",
+        "point",
+        "mode_at_boundary",
+    ] {
+        let path = format!("fsl_replay::hybrid::provider::{name}");
+        let item = checker
+            .index
+            .values
+            .iter()
+            .find(|value| value.item.path == path)
+            .expect("the actual registered checker item exists in the fixture");
+        assert_eq!(
+            checker.item_class(&item.item),
+            Some(super::Class::Checker),
+            "{path}"
+        );
+    }
+    for name in [
+        "HybridPlanAnswer::check_trace_bounds",
+        "HybridPlanSchedule::elapsed",
+        "HybridPlanSchedule::to_wire",
+    ] {
+        let path = format!("fsl_replay::hybrid::provider::{name}");
+        let item = checker
+            .index
+            .values
+            .iter()
+            .find(|value| value.item.path == path)
+            .expect("the nearby producer item exists in the fixture");
+        assert_eq!(
+            checker.item_class(&item.item),
+            Some(super::Class::Producer),
+            "{path}"
+        );
+    }
+}
+
+#[trace("FR-1051-AC-1", "FR-1051-AC-2", "FR-1051-AC-8")]
 #[test]
 fn native_fairness_data_does_not_admit_loop_or_graph_judgments() {
     const FAIRNESS_DATA: &[BaseRow] = &[BaseRow {
@@ -313,6 +384,8 @@ fn native_fairness_data_does_not_admit_loop_or_graph_judgments() {
         type_items: &[
             "fsl_eval::fairness::constraint::Constraint",
             "fsl_eval::fairness::lasso::LoopStep",
+            "fsl_eval::fairness::graph::Identity",
+            "fsl_eval::fairness::graph::EdgeLabel",
         ],
     }];
     let fixture = Fixture::new();
@@ -320,28 +393,51 @@ fn native_fairness_data_does_not_admit_loop_or_graph_judgments() {
         "fsl-eval/src/lib.rs",
         "pub mod fairness {
 pub mod constraint { pub struct Constraint; impl Constraint { pub fn is_taken_by() {} } }
-pub mod lasso { pub struct LoopStep; pub fn check_loop() {} }
+pub mod graph {
+    pub struct Identity(u64); impl Identity { pub const fn new(value: u64) -> Self { Self(value) } }
+    pub enum EdgeLabel { Stutter }
+}
+pub mod lasso {
+    use super::graph::{Identity, EdgeLabel};
+    pub struct LoopStep { pub enabled: std::collections::BTreeSet<Identity>, pub label: EdgeLabel }
+    impl LoopStep { pub fn new(enabled: impl IntoIterator<Item = Identity>, label: EdgeLabel) -> Self {
+        Self { enabled: enabled.into_iter().collect(), label }
+    } }
+    pub fn check_loop() {}
+}
 pub mod refine { pub fn analyze() {} }
 }",
     );
     fixture.checker(
         "use fsl_eval::fairness::constraint::Constraint;
 use fsl_eval::fairness::lasso::LoopStep;
+use fsl_eval::fairness::graph::{Identity, EdgeLabel};
 pub fn probe() {
+    let _ = LoopStep::new([Identity::new(7)], EdgeLabel::Stutter);
     Constraint::is_taken_by();
     fsl_eval::fairness::lasso::check_loop();
     fsl_eval::fairness::refine::analyze();
 }",
     );
+    const CONSTRUCTORS: &[(&str, &str)] = &[
+        ("fsl_eval::fairness::graph::Identity::new", "C-2"),
+        ("fsl_eval::fairness::lasso::LoopStep::new", "C-2"),
+    ];
+    for constructor in CONSTRUCTORS {
+        assert!(data::FSL.codec.contains(constructor));
+    }
+    fixture.analyze("pub fn supplied() { let _ = fsl_eval::fairness::lasso::LoopStep::new(
+        [fsl_eval::fairness::graph::Identity::new(7)], fsl_eval::fairness::graph::EdgeLabel::Stutter); }");
     let outcome = fixture.run(&Policy {
         base: FAIRNESS_DATA,
+        codec: CONSTRUCTORS,
         ..BARE
     });
     assert!(outcome.errors.is_empty(), "{}", outcome.report());
     assert_eq!(outcome.findings, [
-        "checker code names fsl_eval::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:4",
-        "checker code names fsl_eval::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:5",
-        "checker code names fsl_eval::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::fairness::constraint::Constraint::is_taken_by outside the trusted base: fsl-replay/src/certificate.rs:6",
+        "checker code names fsl_eval::fairness::lasso::check_loop outside the trusted base: fsl-replay/src/certificate.rs:7",
+        "checker code names fsl_eval::fairness::refine::analyze outside the trusted base: fsl-replay/src/certificate.rs:8",
     ]);
 }
 
