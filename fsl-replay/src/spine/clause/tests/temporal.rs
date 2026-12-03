@@ -653,12 +653,22 @@ fn request(
         })
         .collect();
     let labels: Vec<DocumentRef> = documents.iter().map(|(label, _)| label.clone()).collect();
-    let mut request = config_version_request_for(
-        text,
-        packages,
-        "counter-temporal.native",
-        selection(&labels),
-    );
+    let selection = selection(&labels);
+    if matches!(unit, Unit::DifferentialEvent | Unit::DifferentialWindow) {
+        let ClauseRunSelection::Temporal { name, .. } = &selection else {
+            panic!("a differential case selects one temporal clause");
+        };
+        text = text
+            .lines()
+            .filter(|line| {
+                let mut words = line.split_whitespace();
+                words.next() != Some("temporal") || words.next() == Some(name.as_str())
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+    }
+    let mut request =
+        config_version_request_for(text, packages, "counter-temporal.native", selection);
     for (label, bytes) in documents {
         request.snapshots.insert(label.clone(), bytes);
     }

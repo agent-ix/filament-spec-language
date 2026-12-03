@@ -16,7 +16,7 @@ pub(super) fn read(
     evidence: &CheckedPackageEvidence,
     limits: V2ReadLimits,
     identity: &RawSourceRef,
-) -> Result<Box<CheckedPackageV2>, ClauseDisposition> {
+) -> Result<Box<CheckedPackageV2>, Box<ClauseDisposition>> {
     let mut budget = limits.native_join_budget();
     fsl_package::admit_checked_package_with_evidence(bytes, evidence, limits, &mut budget)
         .map(Box::new)
@@ -29,21 +29,21 @@ pub(super) fn read(
                             pointer,
                         }),
                         Err(_) => {
-                            return ClauseDisposition::EvaluateFault(InternalFault::new(
+                            return Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
                                 "I2",
                                 "reader-limit-pointer-is-rfc6901",
-                            ));
+                            )));
                         }
                     },
                     None => None,
                 };
-                return ClauseDisposition::Compile(Box::new(CompileRefusal::Limit(
+                return Box::new(ClauseDisposition::Compile(Box::new(CompileRefusal::Limit(
                     limit.at(locus),
-                )));
+                ))));
             }
-            ClauseDisposition::EvaluateFault(InternalFault::new(
+            Box::new(ClauseDisposition::EvaluateFault(InternalFault::new(
                 "FR-050",
                 "emitted-checked-package-strict-read-admits",
-            ))
+            )))
         })
 }

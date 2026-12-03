@@ -2155,6 +2155,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-109-AC-1", "FR-109-AC-2", "FR-109-AC-3", "FR-109-AC-6")]
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 #[implements("FR-255-AC-16")]
+#[implements("FR-096-AC-10")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2357,7 +2358,7 @@ fn run_compiling(
             emitted.emission().artifact_identity(),
         ) {
             Ok(package) => Some(package),
-            Err(disposition) => return Ok(report(disposition)),
+            Err(disposition) => return Ok(report(*disposition)),
         }
     } else {
         None
@@ -2864,6 +2865,7 @@ fn run_compiled_value_invariants(
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 #[implements("FR-621-AC-31")]
 #[implements("FR-255-AC-16")]
+#[implements("FR-096-AC-10")]
 fn compile_program_parts(
     unit: Unit<'_>,
     package_name: String,
@@ -2986,7 +2988,7 @@ fn compile_program_parts(
             emitted.emission().artifact_identity(),
         ) {
             Ok(package) => Some(package),
-            Err(disposition) => return Err(Box::new(report(disposition))),
+            Err(disposition) => return Err(Box::new(report(*disposition))),
         }
     } else {
         None
