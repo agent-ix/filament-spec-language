@@ -979,7 +979,7 @@ pub(super) fn run_bytes(
             sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
         }));
     }
-    let selection = requested.value()?;
+    let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::ValueSynthesis,
         value_limits(&selection),
@@ -1164,7 +1164,7 @@ fn run_package_synthesis(
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         return Err(plan_not_routed());
     }
-    let selection = requested.value()?;
+    let selection = requested.value().map_err(after_package_read)?;
     let accounting = effective_limits(
         RunRoute::PackageSynthesis,
         value_limits(&selection),
@@ -1389,12 +1389,15 @@ fn select_claim<'p>(
             .filter(|row| declarations.contains(&row.declaration)),
         requested,
     )
-    .map_err(|mut refusal| {
-        if let super::RunCause::SynthesisRequest { last_stage, .. } = &mut refusal {
-            *last_stage = Some(fsl_replay::OutcomeStage::S5);
-        }
-        refusal
-    })
+    .map_err(after_package_read)
+}
+
+/// Attach the completed strict read to an immediate synthesis admission refusal.
+pub(super) fn after_package_read(mut refusal: super::RunCause) -> super::RunCause {
+    if let super::RunCause::SynthesisRequest { last_stage, .. } = &mut refusal {
+        *last_stage = Some(fsl_replay::OutcomeStage::S5);
+    }
+    refusal
 }
 
 fn select_claim_rows<'p>(
