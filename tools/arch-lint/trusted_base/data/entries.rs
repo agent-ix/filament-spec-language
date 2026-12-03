@@ -491,11 +491,6 @@ pub(super) const ENTRIES: &[Entry] = &[
     ),
     call(
         "P-9",
-        "fsl_replay::certificate::task_product::key::TaskProductKey::new",
-        1,
-    ),
-    call(
-        "P-9",
         "fsl_replay::certificate::task_product::TaskProductCertificate::closed_finite_product",
         1,
     ),

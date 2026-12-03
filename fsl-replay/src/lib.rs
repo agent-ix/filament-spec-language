@@ -255,7 +255,7 @@ pub use certificate::subject::{
 pub use certificate::task_product::{
     same_source_transition, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
     TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
-    TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductCertificate, TaskProductKey,
+    TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductCertificate,
     TaskProductKeyRefusal, TaskProductReferenceError, TaskProductShapeReason,
     TaskProductShapeRefusal, TaskProductWireError, TaskQueueBound, TaskSchedulerControl,
     TaskSubtraction, TaskTimeProgress, TaskTransitionTemplate,
