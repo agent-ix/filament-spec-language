@@ -2,7 +2,6 @@
 //! Checker instancing over resolved checked declarations and the admitted model.
 
 use filament_exact::{Cancel, NodeKey, ValueType};
-use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -12,6 +11,7 @@ use fsl_eval::automaton::{
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem};
 use fsl_semantics::check::{Activation, CheckedTemporalClause};
+use ix_trace_rs::implements;
 
 use super::super::shape::{closure_shape, invariant_atom};
 use super::super::translate::{translate, translate_counted, AutomatonKind, PropertyAutomaton};
@@ -29,10 +29,14 @@ pub(crate) enum Translation {
     Safety(Safety),
     Monitored(SafetyKeys),
     Bounded(Bounded),
-    Liveness {
-        automaton: Box<PropertyAutomaton>,
-        keys: BuchiKeys,
-    },
+    Liveness(Box<LivenessTranslation>),
+}
+
+/// The checker's own strategy state, reconstructed from its checked clause.
+#[derive(Debug)]
+pub(crate) struct LivenessTranslation {
+    pub(crate) automaton: PropertyAutomaton,
+    pub(crate) keys: BuchiKeys,
 }
 
 impl Translation {
@@ -43,7 +47,7 @@ impl Translation {
             Self::Safety(translation) => translation.admit(octets).is_ok(),
             Self::Monitored(keys) => keys.admit(octets).is_ok(),
             Self::Bounded(translation) => translation.admit(octets).is_ok(),
-            Self::Liveness { keys, .. } => keys.admit(octets).is_ok(),
+            Self::Liveness(translation) => translation.keys.admit(octets).is_ok(),
         }
     }
 }
@@ -153,10 +157,7 @@ pub(crate) fn instances_for(
                         if automaton.kind() == AutomatonKind::Liveness {
                             let keys = BuchiKeys::clause(&evaluator_clause, &context, subject_kind)
                                 .map_err(ItemRefusal::Translation)?;
-                            Translation::Liveness {
-                                automaton: Box::new(automaton),
-                                keys,
-                            }
+                            Translation::Liveness(Box::new(LivenessTranslation { automaton, keys }))
                         } else {
                             Translation::Safety(Safety::reachable_invariant(
                                 &evaluator_clause,

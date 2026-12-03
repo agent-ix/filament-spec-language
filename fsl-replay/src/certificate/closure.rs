@@ -70,12 +70,16 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::automaton::subject_context::{
+    instances_for, over_for_run, Bounded as BoundedTranslation, LivenessTranslation,
+    Safety as SafetyTranslation, SafetyKeys as SafetyStates, Translation,
+};
+use super::automaton::{translate, translate_counted, Monitor, PropertyAutomaton};
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::automaton::{
-    translate, translate_counted, Atom, AutomatonStateKey, BoundedKind, BoundedState,
-    BoundedTranslation, Letter, Monitor, PropertyAutomaton, SafetyItem, SafetyState, SafetyStates,
-    SafetyTranslation, StateId, SubjectKind,
+    Atom, AutomatonStateKey, BoundedKind, BoundedState, Letter, SafetyItem, SafetyState, StateId,
+    SubjectKind,
 };
 use fsl_eval::model_subject::{
     refused_invariant, AtomStop, ModelLetters, ModelSubject, ProtocolSubject,
@@ -105,13 +109,12 @@ use crate::certificate::check::{
 use crate::certificate::recording::Recording;
 use crate::certificate::scc::{check_partition, Component, ComponentCertificate};
 use crate::certificate::subject::{
-    own_item, own_item_clause, protocol_subject, CheckedSubject, ProtocolCheckSubject,
+    own_item, own_item_clause, protocol_subject, CheckedSubject, OwnClause, ProtocolCheckSubject,
+    SubjectPackage,
 };
 use crate::certificate::{CertificateLocus, CertificateMember, CertificateRule};
 use crate::model_check::identity::ClauseRootRefusal;
-use crate::model_check::item::{
-    CheckItem, Instance, ItemRefusal, LivenessTranslation, ModelCheckItem, Translation,
-};
+use crate::model_check::item::{CheckItem, ItemRefusal, ModelCheckItem};
 use crate::model_check::limits::{ModelCheckLimit, ModelCheckLimits};
 use crate::proof_result::{IncompleteCause, InstanceBound, MemoryBound, MemoryBoundMember};
 use fsl_eval::smt::SmtEncodingLimits;
@@ -420,6 +423,9 @@ fn check_model(
         SubjectKind::Ordinary,
         &subject,
         &item,
+        &request.item,
+        &request.subject.package,
+        clause.as_ref(),
         request.temporal_clock_selections,
         proof,
         limits,
@@ -690,6 +696,9 @@ fn check_protocol_system<M: MemoryModel>(
         SubjectKind::Protocol,
         &subject.model,
         &item,
+        &request.item.as_ref(),
+        &request.subject.model.package,
+        clause.as_ref(),
         request.temporal_clock_selections,
         proof,
         limits,
@@ -706,6 +715,8 @@ struct Bounds {
     instance: Option<InstanceBound>,
 }
 
+type Instance = (Option<fsl_eval::model_subject::ModelInstance>, Translation);
+
 /// [`check_closure`] over `system`, whose model is `model` and whose memory
 /// and instance bounds are `bounds`.
 #[allow(clippy::too_many_arguments)]
@@ -717,6 +728,9 @@ fn check_system<S: SubjectSystem>(
     subject_kind: SubjectKind,
     subject: &ModelSubject<'_>,
     item: &ModelCheckItem<'_>,
+    check_item: &CheckItem<'_>,
+    package: &SubjectPackage<'_>,
+    clause: Option<&OwnClause<'_>>,
     temporal_clock_selections: &[TemporalClockSelection],
     proof: Proof<'_>,
     limits: &ModelCheckLimits,
@@ -725,14 +739,31 @@ fn check_system<S: SubjectSystem>(
 ) -> Result<TemporalCertificateCheck, ClosureRefusal> {
     let meter = subject.simulation.meter;
     let budgets = Budgets::of(&subject.simulation);
-    let mut instances = match item.instances_for(
-        subject,
-        model,
-        temporal_clock_selections,
-        cancel,
-        subject_kind,
-        limits.max_automaton_states,
-    ) {
+    let prepared = (|| -> Result<_, ItemRefusal> {
+        let over = match (check_item, clause) {
+            (CheckItem::Clause { claim }, Some(clause)) => over_for_run(
+                &subject.simulation,
+                package,
+                clause,
+                claim,
+                temporal_clock_selections,
+                cancel,
+            )
+            .map_err(ItemRefusal::ClauseRoot)?,
+            _ => None,
+        };
+        instances_for(
+            check_item,
+            clause.map(OwnClause::clause),
+            over.as_ref(),
+            &subject.simulation.input,
+            model,
+            subject_kind,
+            limits.max_automaton_states,
+            cancel,
+        )
+    })();
+    let mut instances = match prepared {
         Ok(instances) => instances,
         Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
             return Ok(TemporalCertificateCheck::Stopped(
@@ -758,7 +789,7 @@ fn check_system<S: SubjectSystem>(
     if instances.is_empty() {
         return Err(ClosureRefusal::NoInstance);
     }
-    let liveness = |instance: &Instance| matches!(instance.translation, Translation::Liveness(_));
+    let liveness = |instance: &Instance| matches!(instance.1, Translation::Liveness(_));
     if proof.components.is_some() && !instances.iter().all(liveness) {
         return Err(ClosureRefusal::NotLiveness);
     }
@@ -782,11 +813,9 @@ fn check_system<S: SubjectSystem>(
                 widen(limits.limits.max_states),
             )));
         }
-        let admitted = instances.iter().any(|instance| {
-            instance
-                .translation
-                .admits(state.automaton_state.as_bytes())
-        });
+        let admitted = instances
+            .iter()
+            .any(|instance| instance.1.admits(state.automaton_state.as_bytes()));
         if !admitted {
             let order = |state: &ProductStateRef| {
                 (
@@ -1079,8 +1108,8 @@ impl<S: SubjectSystem> Check<'_, S> {
         initial.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         initial.dedup_by(|later, earlier| later.0 == earlier.0);
         for instance in instances {
-            let binding = instance.binding.as_ref();
-            match &mut instance.translation {
+            let binding = instance.0.as_ref();
+            match &mut instance.1 {
                 Translation::Safety(translation) => {
                     self.run_safety(binding, translation, &initial)?;
                 }

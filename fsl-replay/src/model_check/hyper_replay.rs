@@ -55,7 +55,7 @@
 //! its replay. An `Undefined` counterexample of an `align skip` clause holds
 //! skipped steps, unmarked, and is refused as not yet implemented.
 
-use fsl_eval::automaton::translate_negation;
+use crate::certificate::automaton::translate_negation;
 use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
     ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep, Halt,

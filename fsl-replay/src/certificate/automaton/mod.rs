@@ -13,8 +13,8 @@ mod monitor;
 mod numbering;
 mod past;
 pub(crate) mod shape;
-pub(crate) mod subject_context;
 mod state;
+pub(crate) mod subject_context;
 mod translate;
 
 pub(crate) mod error {
@@ -24,7 +24,9 @@ pub(crate) use error::AutomatonError;
 pub(crate) use fsl_eval::automaton::{BoundedKind, BoundedState};
 pub(crate) use fsl_eval::automaton::{Letter, StateId};
 pub(crate) use monitor::Monitor;
-pub(crate) use translate::{translate, translate_body, PropertyAutomaton};
+pub(crate) use translate::{
+    translate, translate_body, translate_counted, translate_negation, PropertyAutomaton,
+};
 
 #[cfg(test)]
 mod tests;
