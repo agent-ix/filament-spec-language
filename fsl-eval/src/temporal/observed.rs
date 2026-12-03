@@ -2170,6 +2170,29 @@ impl PackageLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
+        let mut visit = |meter: &mut Meter| {
+            meter
+                .charge(Charge::new(ChargePoint::TemporalVisit))
+                .map_err(LetterStop::Incomplete)
+        };
+        match self.aggregate_valuation(atom, position, meter, &mut visit)? {
+            Valuation::True => Ok(AtomReading::True),
+            Valuation::False => Ok(AtomReading::False),
+            Valuation::Undefined(cause) => Ok(AtomReading::Undefined(cause)),
+            Valuation::Missing => Err(LetterStop::Fault(InternalFault::new(
+                "temporal.observed",
+                "aggregate-sample-is-present",
+            ))),
+        }
+    }
+
+    fn aggregate_valuation(
+        &mut self,
+        atom: FormulaNodeId,
+        position: TemporalPosition,
+        meter: &mut Meter,
+        visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
+    ) -> Result<Valuation, LetterStop> {
         let fault = |name| LetterStop::Fault(InternalFault::new("temporal.observed", name));
         let (aggregates, max_window_values) = self
             .aggregates
@@ -2188,7 +2211,7 @@ impl PackageLetters<'_> {
                 observed_aggregate::magnitude(value)?
             }
             Some(observed_aggregate::Reading::Undefined(cause)) => {
-                return Ok(AtomReading::Undefined(cause))
+                return Ok(Valuation::Undefined(cause))
             }
             None => return Err(fault("aggregate-threshold-present")),
         };
@@ -2197,7 +2220,7 @@ impl PackageLetters<'_> {
         };
         let aggregate = AggregateAtom::of_checked(checked, threshold)
             .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
-        let reading = aggregate.evaluate(
+        let reading = aggregate.evaluate_valuation_with_visits(
             &WindowTrace::positions(len),
             &mut PackageAggregateSource {
                 letters: self,
@@ -2206,8 +2229,9 @@ impl PackageLetters<'_> {
             max_window_values,
             position,
             meter,
+            visit,
         )?;
-        if let AtomReading::Undefined(cause) = &reading {
+        if let Valuation::Undefined(cause) = &reading {
             if !matches!(cause, UndefinedCause::InsufficientData(_)) {
                 keep_first_undefined(
                     &mut self.undefined,
@@ -2622,6 +2646,7 @@ pub fn evaluate_package_finite_window(
         valuations,
         meter,
         None,
+        None,
     )
 }
 
@@ -2650,6 +2675,36 @@ pub fn evaluate_package_finite_window_for_use(
             claim,
             budget: native_budget,
         }),
+        None,
+    )
+}
+
+/// Evaluate a package window with its admitted aggregate facts and the original
+/// consuming owner. Window visits and value limits use the caller's valuations.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_package_window_with_aggregates(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    positions: PackagePositions<'_>,
+    trace: &TimestampedTrace,
+    valuations: WindowValuations<'_>,
+    meter: &mut Meter,
+    aggregates: &BTreeMap<usize, source::CheckedAggregate>,
+    consuming: Option<(
+        &filament_semantic_value::provenance::OccurrenceKey,
+        &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    )>,
+) -> ObservedWindowRun {
+    evaluate_package_finite_window_with_context(
+        evaluator,
+        PackageClause { clause, key },
+        positions,
+        trace,
+        valuations,
+        meter,
+        consuming.map(|(claim, budget)| PackageUseContext { claim, budget }),
+        Some(aggregates),
     )
 }
 
@@ -2662,11 +2717,12 @@ fn evaluate_package_finite_window_with_context(
     valuations: WindowValuations<'_>,
     meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
+    aggregates: Option<&BTreeMap<usize, source::CheckedAggregate>>,
 ) -> ObservedWindowRun {
     let PackageClause { clause, key } = subject;
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
-            aggregates: None,
+            aggregates: aggregates.map(|facts| (facts, valuations.max_window_values)),
             context,
             evaluator,
             clause,
@@ -2708,6 +2764,40 @@ struct PackageWindowLetters<'a> {
 }
 
 impl TemporalLetters for PackageWindowLetters<'_> {
+    fn valuation_with_window_visits(
+        &mut self,
+        atom: FormulaNodeId,
+        position: TemporalPosition,
+        meter: &mut Meter,
+        visit: &mut dyn FnMut(&mut Meter) -> Result<(), LetterStop>,
+    ) -> Result<Valuation, LetterStop> {
+        if self.inner.aggregates.is_some()
+            && matches!(
+                self.inner.clause.formula().nodes().get(atom.index()),
+                Some(FormulaNode::Aggregate)
+            )
+            && !self
+                .valuations
+                .silent_from
+                .is_some_and(|first| position.index() >= first)
+        {
+            let absent = u64::try_from(atom.index())
+                .is_ok_and(|atom| self.valuations.absent.contains(&(position.index(), atom)));
+            if absent {
+                return Ok(Valuation::Missing);
+            }
+            let reading = self
+                .inner
+                .aggregate_valuation(atom, position, meter, visit)?;
+            if let Valuation::Undefined(cause) = &reading {
+                self.inner
+                    .note_undefined(ObservedLocus::Atom(atom), position, cause);
+            }
+            return Ok(reading);
+        }
+        self.valuation(atom, position, meter)
+    }
+
     fn atom(
         &mut self,
         atom: FormulaNodeId,

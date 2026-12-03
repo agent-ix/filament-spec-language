@@ -505,7 +505,26 @@ impl<'a, 'p> Context<'a, 'p> {
         classes: &[usize],
         meter: &mut Meter,
     ) -> Result<WindowRun, PackageSelectionNotRead> {
-        let observed = if let Some(budget) = self.native_join_budget.as_ref() {
+        let observed = if !self.clause.aggregates().is_empty() {
+            fsl_eval::temporal::evaluate_package_window_with_aggregates(
+                self.evaluator,
+                &self.evaluator_clause,
+                self.key,
+                positions,
+                trace,
+                fsl_eval::temporal::WindowValuations {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+                    absent,
+                    classes,
+                    silent_from,
+                },
+                meter,
+                self.clause.aggregates(),
+                self.native_join_budget
+                    .as_ref()
+                    .map(|budget| (&self.claim, budget.as_ref())),
+            )
+        } else if let Some(budget) = self.native_join_budget.as_ref() {
             fsl_eval::temporal::evaluate_package_finite_window_for_use(
                 self.evaluator,
                 &self.evaluator_clause,
