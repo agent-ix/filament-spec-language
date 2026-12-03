@@ -253,6 +253,7 @@ pub fn check_refinement(
 }
 
 /// Preserve actual native search setup and key-input events through every refinement exit.
+#[implements("FR-621-AC-37")]
 pub(crate) fn check_refinement_with_accounting(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
@@ -271,6 +272,7 @@ type ClassesOf = fn(
 ) -> Result<Vec<AbstractClass>, InternalFault>;
 
 #[implements("FR-126-AC-26", "FR-126-AC-34")]
+#[implements("FR-621-AC-37")]
 fn check_with(
     request: RefinementCheckRequest<'_>,
     cancel: &Cancel,
@@ -2718,6 +2720,7 @@ impl Run<'_, '_> {
     /// The index of the product state of `node`: the one with its key if it
     /// exists, else the new one.
     #[implements("FR-101-AC-2", "FR-126-AC-33")]
+    #[implements("FR-621-AC-37")]
     fn create(&mut self, key: Vec<u8>, node: Node) -> Result<usize, End> {
         let history = Self::encoding(node.position.history.key(self.concrete))?;
         let mut candidates = if let Some(protocol) = self.abstract_protocol {
