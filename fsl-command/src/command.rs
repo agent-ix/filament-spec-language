@@ -5980,6 +5980,7 @@ pub fn execute_package_run(
     package_run::execute(prepared).map_err(|cause| Box::new(RunError { cause, sources }))
 }
 
+#[implements("FR-931-AC-15")]
 fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
     let PreparedLowering {
         request,
@@ -6010,7 +6011,18 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
         ) if behaviours.is_some() => {
             return Err(RunCause::TlSubject(record.clone()));
         }
-        _ => return output::clause_report(report, &selection),
+        _ => {
+            if let fsl_replay::spine::ClauseDisposition::Compile(refusal) = &report.disposition {
+                if let Some(limit) = refusal.limit() {
+                    return Err(RunCause::SpineRun(Box::new(
+                        fsl_replay::spine::RunRefusal::Compile(Box::new(
+                            fsl_replay::spine::CompileRefusal::Limit(limit.clone()),
+                        )),
+                    )));
+                }
+            }
+            return output::clause_report(report, &selection);
+        }
     };
     let record = tl::lower(valuation, &source, &lowering)?;
     Ok(RunResult {
