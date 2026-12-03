@@ -236,7 +236,7 @@ fn materialize_inner(
     let instance = match (&claim.activation, &path.key.activation_binding) {
         (fsl_semantics::check::ClaimActivation::Origin, None) => None,
         (fsl_semantics::check::ClaimActivation::Each { value_type, .. }, Some(selected)) => {
-            let filament_exact::ValueType::Reference(object) = value_type else {
+            let filament_exact::ValueType::Reference(object) = value_type.as_ref() else {
                 return Err(ProbabilityWitnessError::Refused);
             };
             let instances = system
