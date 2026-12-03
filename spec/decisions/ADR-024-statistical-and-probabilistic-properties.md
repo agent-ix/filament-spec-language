@@ -101,14 +101,10 @@ define a Markov chain.
 | PM-7 | **Almost-sure fairness and its premise.** In a finite Markov chain where every enabled transition has positive probability, a behaviour reaches a bottom strongly connected component with probability 1 and then takes every transition of it infinitely often. Under that full-support premise, every ADR-018 and ADR-019 fairness constraint, weak or strong, `whole` or `each`, therefore holds with probability 1. A zero-weight operation that remains suppressed by positive choices need not satisfy such a fairness constraint. FSpec FR-406's existing guarantee for fairness constraints over positive-weight operations is unchanged when other operations have weight 0; the timed fallback alone supplies no additional fairness theorem. A probabilistic claim carries no fairness set; its premise is its workload. Amended by ADR-028 FS-1: a claim `under every scheduler` may state a fairness set, and is then decided over the fair schedulers. |
 | PM-8 | **The claim names its scheduler.** A probabilistic claim states `under W` for a workload `W`, and statistical checking (§3) settles it under that workload. The workload is part of the claim, so it is part of the obligation identity (ADR-013 O-09) and of the result's scope. A claim may instead state `under every scheduler`: it then quantifies over every scheduler of the Markov decision process. Statistical checking settles that form `unsupported` (SV-5); it is the seam for exact probabilistic checking (SV-9). Amended by ADR-028 SCH-1: the exact engine EN-5 settles it as the minimum or maximum over every scheduler. |
 
-The timed zero-share fallback in PM-2 is the **provisional** STD-764 ruling
-on QSL-2773: zero counts as weight one against the original Ready
-counts, not the counts of currently enabled due identities. With original
-Ready `A0, A1, B0`, `N_A = 2`, `N_B = 1`, and zero-weight remaining due
-`A1, B0`, the next probabilities are `1/3` and `2/3`. It remains provisional
-until the independent checker reproduces both discriminator values. This
-qualification does not restrict the admitted model class or hold positive-weight
-work; it is not a checker acceptance result.
+The timed zero-share fallback in PM-2 counts zero as weight one against the
+original Ready counts, not the counts of currently enabled due identities.
+With original Ready `A0, A1, B0`, `N_A = 2`, `N_B = 1`, and zero-weight
+remaining due `A1, B0`, the next probabilities are `1/3` and `2/3`.
 
 ### 2. Property forms
 
