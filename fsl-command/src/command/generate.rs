@@ -3478,6 +3478,11 @@ mod tests {
         };
         let result = run_fake(&mut executor, GenerateLimits::default(), None, &cancel)
             .expect("the generated result is schema-valid");
+        for (member, invalid) in [("artifacts", json!([{}])), ("result", json!({}))] {
+            let mut document: Value = serde_json::from_slice(&result.bytes).unwrap();
+            document[member] = invalid;
+            assert!(read_outcome_document(&fsl_foundation::canonical_json::encode(&document).unwrap()).is_err());
+        }
         let mut document: Value = serde_json::from_slice(&result.bytes).unwrap();
         document.as_object_mut().unwrap().remove("aggregate");
         let bytes = fsl_foundation::canonical_json::encode(&document).unwrap();
@@ -3725,6 +3730,96 @@ mod tests {
         assert_eq!(result.exit_code, 20);
         assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
         assert!(String::from_utf8(result.bytes).unwrap().contains(&removed));
+    }
+
+    struct BothInputRoutes {
+        inner: FakeExecutor<'static>,
+        retained: Option<(filament_contract_model::CheckedPackageV2, Vec<GenerateSelection>, Vec<fsl_replay::outcome::GenerateRegistryEntry>)>,
+        source: PathBuf,
+        preparations: usize,
+    }
+
+    impl GenerateExecutor for BothInputRoutes {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, inputs: &mut GenerateAdmittedInputs, items: &[GenerateRequestItem], cancel: &Cancel)
+            -> Result<(Self::Prepared, Vec<GenerateSelection>, Vec<fsl_replay::outcome::GenerateRegistryEntry>), GenerateSettlement> {
+            self.preparations += 1;
+            match inputs {
+                GenerateAdmittedInputs::Package(_) => {
+                    let (prepared, selections, registry) = self.inner.prepare(inputs, items, cancel)?;
+                    self.retained = Some((prepared.0.clone(), selections.clone(), registry.clone()));
+                    Ok((prepared, selections, registry))
+                }
+                GenerateAdmittedInputs::Source(source) => {
+                    assert_eq!(source.program().source().text(), UNIT);
+                    assert!(matches!(source.parsed_program(), Some(Ok(_))));
+                    assert_eq!(source.program().source().identity(), &fsl_foundation::SourceIdentity::new("agent-ix", "test:requirements"));
+                    // This fixture executor returns the real package compiled
+                    // from this same source. Removing the input proves that the
+                    // lifecycle continues with its admitted input, without a
+                    // second file read. Driver lowering is tested by its owner.
+                    std::fs::remove_file(&self.source).unwrap();
+                    let (package, selections, registry) = self.retained.as_ref().unwrap();
+                    Ok((FakePrepared(package.clone()), selections.clone(), registry.clone()))
+                }
+            }
+        }
+        fn generate_item(&mut self, prepared: &mut Self::Prepared, index: usize, item: &GenerateRequestItem,
+            backend: &str, claim: &GenerateClaimContext) -> GenerateExecution {
+            self.inner.generate_item(prepared, index, item, backend, claim)
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-1", "FSpec-FR-834-AC-2", "FSpec-FR-834-AC-12", "FR-286-AC-44")]
+    fn source_and_package_public_ports_retain_identical_artifacts_without_rereading_source() {
+        let directory = tempfile::tempdir().unwrap();
+        let package_path = package_request(directory.path());
+        let mut executor = BothInputRoutes {inner: FakeExecutor {cancel_in_callback:None, calls:0},
+            retained:None, source:directory.path().join("unit.native"), preparations:0};
+        let limits = super::super::limits::CommandLimits::generate();
+        let package = generate_from_path(&package_path, None, &mut executor, &limits,
+            RunLimits::default(), &Cancel::new()).unwrap();
+        let mut source: Value = serde_json::from_str(PACKAGE_REQUEST).unwrap();
+        source["request"].as_object_mut().unwrap().remove("package");
+        source["request"]["program"] = json!({"source":{"file":"unit.native", "authority":"agent-ix",
+            "identity":"test:requirements", "document":"Requirements", "formal_revision":1}});
+        let generated = generate_bytes(directory.path(), &serde_json::to_vec(&source).unwrap(), &mut executor,
+            &limits, RunLimits::default(), None, &Cancel::new()).unwrap();
+        assert_eq!(generated.exit_code, 0);
+        assert_eq!(executor.preparations, 2);
+        assert_eq!(executor.inner.calls, 4);
+        assert_eq!(generated.bytes, package.bytes);
+        assert_eq!(generated.outcome.to_bytes().unwrap(), generated.bytes);
+        assert!(!directory.path().join("unit.native").exists());
+        assert!(!directory.path().join("item-000000").exists());
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-13")]
+    fn cancellation_before_dispatch_retains_no_artifact_and_creates_no_output() {
+        let directory = tempfile::tempdir().unwrap();
+        let target = directory.path().join("artifacts");
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
+        let result = run_fake(&mut executor, GenerateLimits::default(), Some(&target), &cancel).unwrap();
+        assert_eq!(result.exit_code, 22);
+        assert_eq!(executor.calls, 0);
+        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-4")]
+    fn request_admission_retains_deep_shared_values_and_rejects_nested_duplicates() {
+        let nested = format!("{}0{}", "[".repeat(1000), "]".repeat(1000));
+        let bytes = PACKAGE_REQUEST.replace("\"models\":[]", &format!("\"refinement_internals\":{nested}"));
+        let admitted = GenerateRequest::read(bytes.as_bytes()).unwrap();
+        let shared = admitted.admission_document();
+        assert!(shared["request"]["refinement_internals"].is_array());
+        let duplicate = PACKAGE_REQUEST.replace("\"models\":[]", "\"refinement_internals\":{\"x\":1,\"x\":2}");
+        assert!(GenerateRequest::read(duplicate.as_bytes()).is_err());
     }
 
 }
