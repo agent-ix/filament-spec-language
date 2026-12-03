@@ -136,7 +136,7 @@ fn assert_projection(native: &Value, canonical: &Value, expected: &[Value]) {
     }
     let expected = &expected[0];
     let details = if expected.is_null() {
-        Value::Null
+        json!({})
     } else {
         json!({"path":expected["file"],"sourceIdentity":expected["sourceIdentity"],"span":expected["span"]})
     };
