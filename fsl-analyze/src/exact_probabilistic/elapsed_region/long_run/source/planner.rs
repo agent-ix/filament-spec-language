@@ -268,7 +268,10 @@ where
         geometry: &Geometry,
         given: &[(Schedule, u64)],
     ) -> Result<Vec<Vec<Schedule>>, Error> {
-        let ready_key = self.key_at(ready)?;
+        self.source.product.states[ready]
+            .certificate_state
+            .as_ref()
+            .ok_or(ProbabilityDocumentError::MalformedMember("state"))?;
         let original_windows = self.current_windows(ready)?;
         let system = self.system;
         let filtered = original_windows.iter().filter(|window| {
@@ -302,14 +305,12 @@ where
                 geometry,
                 self.source.positions[ready].phase,
                 |builder, _, actual| {
-                    builder.complete_ties_with_laws(
-                        ready, geometry, &ready_key, &windows, given, &actual,
-                    )
+                    builder.complete_ties_with_laws(ready, geometry, &windows, given, &actual)
                 },
             )
         } else {
             let actual = self.laws_in(&model, geometry, self.source.positions[ready].phase)?;
-            self.complete_ties_with_laws(ready, geometry, &ready_key, &windows, given, &actual)
+            self.complete_ties_with_laws(ready, geometry, &windows, given, &actual)
         }
     }
 
@@ -318,7 +319,6 @@ where
         &mut self,
         ready: usize,
         geometry: &Geometry,
-        ready_key: &ProbabilityProductKey,
         windows: &[&Window],
         given: &[(Schedule, u64)],
         actual: &[Law<E>],
@@ -335,7 +335,7 @@ where
                 })
             {
                 if let Some(tie) =
-                    self.complete_assignment(ready, geometry, ready_key, windows, &tied, given)?
+                    self.complete_assignment(ready, geometry, windows, &tied, given)?
                 {
                     Self::reserve_capacity(&mut self.admission, &mut result, 1)?;
                     result.push(tie);
@@ -361,26 +361,17 @@ where
         &mut self,
         ready: usize,
         fire_geometry: &Geometry,
-        ready_key: &ProbabilityProductKey,
         windows: &[&Window],
         tied: &[bool],
         given: &[(Schedule, u64)],
     ) -> Result<Option<Vec<Schedule>>, Error> {
         let ready_geometry = self.cloned_geometry(ready)?;
-        let mut racers = Self::retained_buffer(&mut self.admission, windows.len())?;
         let mut tie = Vec::new();
         for (window, due) in windows.iter().zip(tied) {
             self.work(1)?;
-            racers.push(Self::copy_schedule(
-                &window.schedule,
-                &mut self.admission,
-                self.cancel,
-            )?);
             if *due {
-                let copied =
-                    Self::copy_schedule(&window.schedule, &mut self.admission, self.cancel)?;
                 Self::reserve_capacity(&mut self.admission, &mut tie, 1)?;
-                tie.push(copied);
+                tie.push(&window.schedule);
             }
         }
         let mut indices = Self::retained_buffer(&mut self.admission, windows.len())?;
@@ -404,42 +395,13 @@ where
                         .map(|(_, ticks)| *ticks),
                 });
             }
-            let fire = GeneralLongRunControl::Fire {
-                held: self.source.positions[ready].control.held(),
-                ready: ProbabilityProductKey::from_canonical_bytes(Self::copy_key_bytes(
-                    &mut self.admission,
-                    ready_key.as_bytes(),
-                )?),
-                given: {
-                    let mut copied = Self::retained_buffer(&mut self.admission, given.len())?;
-                    Self::collection_work(&mut self.admission, Some(given.len()))?;
-                    for (schedule, delay) in given {
-                        copied.push((
-                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?,
-                            *delay,
-                        ));
-                    }
-                    copied
-                },
-                tie: {
-                    let mut copied = Self::retained_buffer(&mut self.admission, tie.len())?;
-                    Self::collection_work(&mut self.admission, Some(tie.len()))?;
-                    for schedule in &tie {
-                        copied.push(Self::copy_schedule(
-                            schedule,
-                            &mut self.admission,
-                            self.cancel,
-                        )?);
-                    }
-                    copied
-                },
-            };
             if let Some(original) = law_cell::strict(
                 &ready_geometry,
                 fire_geometry,
-                &racers,
+                windows.iter().map(|window| &window.schedule),
                 &proposals,
-                &fire,
+                given,
+                &tie,
                 self.limits.scalar_bits,
                 &mut self.admission,
             )? {
@@ -448,13 +410,20 @@ where
                     &original,
                     &ready_geometry,
                     fire_geometry,
-                    fire,
                     self.limits.scalar_bits,
                     &mut self.admission,
                 )?
                 .is_some()
                 {
-                    return Ok(Some(tie));
+                    let mut retained = Vec::new();
+                    for schedule in &tie {
+                        self.work(1)?;
+                        let schedule =
+                            Self::copy_schedule(schedule, &mut self.admission, self.cancel)?;
+                        Self::reserve_capacity(&mut self.admission, &mut retained, 1)?;
+                        retained.push(schedule);
+                    }
+                    return Ok(Some(retained));
                 }
             }
             let mut carry = true;
@@ -482,7 +451,7 @@ where
         &mut self,
         ready: usize,
         geometry: &Geometry,
-        tie: &[Schedule],
+        tie: &[&Schedule],
         windows: &[&Window],
     ) -> Result<(), Error> {
         self.reserve_region(&geometry.region)?;
@@ -648,7 +617,7 @@ where
 
     /// Visit the complete original due list before constructing its continuation.
     #[implements("FR-204-AC-45")]
-    pub(super) fn reserve_due(&mut self, remaining: &[Schedule]) -> Result<(), Error> {
+    pub(super) fn reserve_due<S>(&mut self, remaining: &[S]) -> Result<(), Error> {
         self.work(u64::try_from(remaining.len()).unwrap_or(u64::MAX))
     }
 
@@ -677,5 +646,225 @@ where
         self.reserve(dimensions.saturating_add(1).saturating_mul(
             std::mem::size_of::<Vec<u64>>() + dimensions.saturating_mul(std::mem::size_of::<u64>()),
         ))
+    }
+}
+
+#[cfg(test)]
+mod work_tests {
+    use super::super::*;
+    use super::*;
+    use filament_exact::{LimitKind, WorkScope};
+    use ix_trace_rs::trace;
+
+    type NativeKey = fn(
+        &Position,
+        &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
+
+    #[trace("FR-196-AC-29", "FR-204-AC-45")]
+    #[test]
+    fn native_infeasible_plan_uses_borrowed_inputs_and_keeps_real_copy_work_stops() {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("early", &[]), ("later", &[])]),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &format!(
+                "{}\n\
+                pre Early using v on M::Call::early {{ self.x = 1 ms }}\n\
+                post EarlyPost using v on M::Call::early {{ true }}\n\
+                pre Later using v on M::Call::later {{ self.x = 2 ms }}\n\
+                post LaterPost using v on M::Call::later {{ true }}\n\
+                time invariant Bound when {{ true }} {{ self.x <= 2 ms }}\n\
+                probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin {{\
+                long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE
+            ),
+        );
+        let cancel = Cancel::new();
+        let work = WorkScope::new(crate::timed_world::METER);
+        let system =
+            ModelSystem::new_probability_worker(world.request(), work.clone(), &cancel).unwrap();
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let ProbForm::LongRunFraction { predicate, .. } = &claim.form else {
+            panic!("native delay fraction")
+        };
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let reference = world.reference("c");
+        let instance = system
+            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .unwrap()
+            .into_instances()
+            .pop()
+            .unwrap();
+        let exact_limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let limits = ProbabilityDocumentLimits::for_exact(&exact_limits, system.meter_limits());
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut admission =
+            ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits.storage_bytes, &cancel);
+        let grid = super::super::super::grid::derive(
+            &timed,
+            claim,
+            &exact_limits,
+            &cancel,
+            &mut admission,
+        )
+        .unwrap();
+        let keys = key::NativeKeys::new(
+            &timed,
+            &grid.caps,
+            grid.scale,
+            Some(&reference),
+            None,
+            IdentityLimits::default(),
+            &mut admission,
+            &cancel,
+        )
+        .unwrap();
+        let initial = timed
+            .initial_with_budget(IdentityLimits::default(), &mut admission, &cancel)
+            .unwrap()
+            .remove(0);
+        let mut live = Vec::new();
+        for (at, place) in timed.places().iter().enumerate() {
+            if admitted_live(&timed, place, initial.discrete(), &mut admission).unwrap() {
+                live.push(at);
+            }
+        }
+        let live_caps = live.iter().map(|at| grid.caps[*at]).collect::<Vec<_>>();
+        let region = Region::of(
+            &live_caps,
+            &vec![fsl_replay::ClockPlace::Integer(0); live.len()],
+        )
+        .unwrap();
+        let source = Source {
+            product: ProbProduct {
+                states: Vec::new(),
+                kind: ProductKind::Mdp,
+                edges: Vec::new(),
+                initial: Vec::new(),
+                decided: Vec::new(),
+                labels: Vec::new(),
+                fairness_operations: Vec::new(),
+                fairness: Vec::new(),
+            },
+            positions: Vec::new(),
+            enabled: Vec::new(),
+            observations: SourceSet::new(true),
+            dead: Vec::new(),
+            residual_choice: false,
+            physical_locks: Vec::new(),
+            continuation: None,
+        };
+        let mut builder = Builder {
+            system: &system,
+            timed: &timed,
+            predicate,
+            claim,
+            activation: None,
+            binding: Some(&reference),
+            instance: Some(instance),
+            caps: &grid.caps,
+            scale: grid.scale,
+            limits,
+            cancel: &cancel,
+            admission,
+            key: |position: &Position, budget: &mut ProbabilityKeyAdmission<'_>| {
+                keys.key(&timed, position, budget, &cancel)
+            },
+            source,
+            known: SourceMap::new(true),
+            pending: VecDeque::new(),
+            windows: Vec::new(),
+        };
+        let (phase, held) = builder.observe(&initial, None).unwrap();
+        let (model, _) = initial.into_parts();
+        let root = builder
+            .intern(Position {
+                model: Rc::new(model),
+                geometry: Geometry {
+                    corner: vec![0; live.len()],
+                    live,
+                    region,
+                },
+                phase,
+                control: GeneralLongRunControl::Ready { held },
+                tail: DigitalTail::Running,
+                selected: None,
+                pending: None,
+            })
+            .unwrap();
+        let instance = Builder::<NativeKey>::copy_owned_instance(
+            builder.instance.as_ref().unwrap(),
+            &mut builder.admission,
+        )
+        .unwrap();
+        builder
+            .source
+            .product
+            .initial
+            .push((0, Some(instance), ProbStateId(root)));
+        builder
+            .expand_pending()
+            .expect("the original unpruned native source loop");
+        let ready_key = builder.key_at(root).unwrap();
+        let later_at = builder
+            .source
+            .positions
+            .iter()
+            .position(|position| {
+                matches!(&position.control, GeneralLongRunControl::Free { ready, .. }
+                if ready == &ready_key)
+                    && position.tail == DigitalTail::Running
+                    && position.geometry.region.places().first()
+                        == Some(&fsl_replay::ClockPlace::Integer(2))
+            })
+            .expect("the native late virtual prefix exists before qualification removes it");
+        let geometry = builder.cloned_geometry(later_at).unwrap();
+        let windows = builder.current_windows(root).unwrap();
+        assert_eq!(windows.len(), 2);
+        let views = windows.iter().collect::<Vec<_>>();
+        let tied = windows
+            .iter()
+            .map(|window| {
+                window.regions.iter().any(|region| {
+                    region.places().first() == Some(&fsl_replay::ClockPlace::Integer(2))
+                })
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(tied.iter().filter(|due| **due).count(), 1);
+        let before_copy = work.consumed_work();
+        let copied = Builder::<NativeKey>::copy_schedule(
+            &windows[0].schedule,
+            &mut builder.admission,
+            &cancel,
+        )
+        .unwrap();
+        drop(copied);
+        let copy_work = work.consumed_work() - before_copy;
+        assert!(copy_work > 1);
+        let available = crate::timed_world::METER.work_units - work.consumed_work();
+        assert!(available > copy_work);
+        builder.work(available - (copy_work - 1)).unwrap();
+        let original_positions = builder.source.positions.len();
+        assert!(builder
+            .complete_assignment(root, &geometry, &views, &tied, &[])
+            .expect("a semantic impossible plan does not copy discarded control payloads")
+            .is_none());
+        assert_eq!(builder.source.positions.len(), original_positions);
+        assert!(
+            matches!(
+                Builder::<NativeKey>::copy_schedule(
+                    &windows[0].schedule, &mut builder.admission, &cancel,
+                ),
+                Err(Error::Document(ProbabilityDocumentError::Accounting(error)))
+                    if error.limit_kind == LimitKind::WorkUnits
+            ),
+            "a remaining real native copy still propagates its actual work stop"
+        );
     }
 }

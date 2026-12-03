@@ -183,11 +183,9 @@ impl Geometry {
     }
 }
 
-/// A nonempty original source-law cell's closure, retaining its source label.
+/// A nonempty original source-law cell's closed bounds.
 pub(super) struct LawCell {
     pub(super) bounds: Dbm,
-    #[cfg(test)]
-    pub(super) fire: GeneralLongRunControl,
 }
 
 /// Intersect one actual region with a timestamp-difference source cell.
@@ -348,7 +346,6 @@ pub(super) fn intersect_bound(
 #[implements("FR-196-AC-29", "FR-203-AC-29", "FR-204-AC-45")]
 pub(super) fn close_law_cell(
     original: &Dbm,
-    fire: GeneralLongRunControl,
     scalar_bits: u64,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<LawCell>, ProbabilityDocumentError> {
@@ -357,9 +354,6 @@ pub(super) fn close_law_cell(
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
     if original.is_empty() {
         return Ok(None);
-    }
-    if !matches!(fire, GeneralLongRunControl::Fire { .. }) {
-        return Err(ProbabilityDocumentError::MalformedMember("state"));
     }
     let dimension = original.dim();
     let bytes =
@@ -382,11 +376,7 @@ pub(super) fn close_law_cell(
             .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
         Ok(())
     })?;
-    Ok(closed.map(|bounds| LawCell {
-        bounds,
-        #[cfg(test)]
-        fire,
-    }))
+    Ok(closed.map(|bounds| LawCell { bounds }))
 }
 
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
@@ -405,69 +395,8 @@ fn check_scalar(actual: u64, bound: u64) -> Result<(), ProbabilityDocumentError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{
-        Cancel, EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey,
-        PathSegment, UniverseId,
-    };
-    use fsl_replay::{DigitalTail, RegionKey, Schedule};
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
-    use serde_json::json;
-
-    fn fire() -> GeneralLongRunControl {
-        let unit = NodeKey::new("fixture", vec![PathSegment::Text("ms".into())], 0)
-            .expect("unit identity");
-        let ready = RegionKey {
-            binding: None,
-            discrete: serde_json::from_slice(include_bytes!(
-                "../../../../tools/fsl-probability-check/tests/fixtures/link.model-key-0.json"
-            ))
-            .expect("original model key vector"),
-            unit: json!([
-                "declared",
-                fsl_foundation::node_wire::node_key_to_json(&unit).unwrap()
-            ]),
-            scale: 1,
-            clocks: Vec::new(),
-            claim_clocks: Vec::new(),
-            tail: DigitalTail::Running,
-            monitor: Some(
-                GeneralLongRunControl::Ready { held: true }
-                    .to_json()
-                    .unwrap()
-                    .into(),
-            ),
-            accumulator: None,
-            pending: None,
-            corner: Some(fsl_replay::Corner {
-                coordinates: Vec::new(),
-                ticks_per_unit: 1,
-            }),
-        }
-        .encode()
-        .expect("complete original ready key");
-        let receiver = ObjectReference::new(
-            UniverseId::new(unit),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "receiver")),
-            ObjectId::new("receiver").unwrap(),
-        );
-        let receiver: serde_json::Value = serde_json::from_str(
-            &fsl_eval::simulation::model::reference_canonical_text(&receiver).unwrap(),
-        )
-        .unwrap();
-        let schedule = |name| {
-            Schedule::read_canonical(
-                &serde_json::to_vec(&json!([{"package":"fixture","node":name},receiver,[]]))
-                    .unwrap(),
-            )
-            .expect("existing Schedule owner")
-        };
-        GeneralLongRunControl::Fire {
-            held: true,
-            ready,
-            given: vec![(schedule("G"), 1)],
-            tie: vec![schedule("F")],
-        }
-    }
 
     fn close(original: &Dbm) -> Option<LawCell> {
         let cancel = Cancel::new();
@@ -475,7 +404,7 @@ mod tests {
         let mut storage = 0;
         let mut admission =
             ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
-        close_law_cell(original, fire(), 64, &mut admission).expect("admitted cell arithmetic")
+        close_law_cell(original, 64, &mut admission).expect("admitted cell arithmetic")
     }
 
     #[trace("FR-196-AC-29")]
@@ -532,7 +461,7 @@ mod tests {
             impossible.is_empty(),
             "a common closed corner is not a reachable actual region"
         );
-        assert!(close_law_cell(&impossible, fire(), 64, &mut admission)
+        assert!(close_law_cell(&impossible, 64, &mut admission)
             .unwrap()
             .is_none());
         let first_boundary = Region::of(
@@ -559,9 +488,7 @@ mod tests {
             !root.is_empty(),
             "the actual first clock boundary remains feasible"
         );
-        assert!(close_law_cell(&root, fire(), 64, &mut admission)
-            .unwrap()
-            .is_some());
+        assert!(close_law_cell(&root, 64, &mut admission).unwrap().is_some());
     }
 
     #[trace("FR-196-AC-29", "FR-204-AC-45")]
@@ -609,16 +536,6 @@ mod tests {
         let closed = close(&cell).expect("the original interval is nonempty");
         assert_eq!(closed.bounds.bound(1, 0).unwrap(), &Bound::le(1.into()));
         assert_eq!(closed.bounds.bound(0, 1).unwrap(), &Bound::le(0.into()));
-        let GeneralLongRunControl::Fire { given, tie, .. } = closed.fire else {
-            panic!("the original source law stays a Fire label");
-        };
-        assert_eq!(given.len(), 1);
-        assert_eq!(given[0].1, 1);
-        assert_eq!(tie.len(), 1);
-        assert_ne!(
-            tie[0], given[0].0,
-            "closure cannot recompute a literal endpoint tie"
-        );
     }
 
     #[trace("FR-196-AC-29", "FR-204-AC-45")]
@@ -647,7 +564,7 @@ mod tests {
             let mut storage = spent;
             let mut admission =
                 ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + requested, &cancel);
-            let closed = close_law_cell(&original, fire(), scalar_bits, &mut admission)
+            let closed = close_law_cell(&original, scalar_bits, &mut admission)
                 .unwrap()
                 .unwrap();
             assert_eq!(closed.bounds, expected);
@@ -666,11 +583,9 @@ mod tests {
         let mut storage = spent;
         let mut admission =
             ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent + requested - 1, &cancel);
-        assert!(
-            matches!(close_law_cell(&original, fire(), 256, &mut admission),
+        assert!(matches!(close_law_cell(&original, 256, &mut admission),
             Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::StorageBytes, bound, actual })
-            if bound == spent + requested - 1 && actual == spent + requested)
-        );
+            if bound == spent + requested - 1 && actual == spent + requested));
         drop(admission);
         assert_eq!(
             storage,
@@ -680,7 +595,7 @@ mod tests {
         cancel.cancel(filament_exact::CancelCause::Deadline);
         let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 0, &cancel);
         assert!(matches!(
-            close_law_cell(&original, fire(), 256, &mut admission),
+            close_law_cell(&original, 256, &mut admission),
             Err(ProbabilityDocumentError::Cancelled(
                 filament_exact::CancelCause::Deadline
             ))

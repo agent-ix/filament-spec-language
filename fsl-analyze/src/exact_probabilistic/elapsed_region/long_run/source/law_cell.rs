@@ -3,9 +3,7 @@
 
 use filament_exact::{IntegerDecimalBudget, Reservation};
 use fsl_eval::simulation::model::ModelKeyError;
-use fsl_replay::{
-    ClockPlace, GeneralLongRunControl, ProbabilityDocumentError, ProbabilityKeyAdmission, Schedule,
-};
+use fsl_replay::{ClockPlace, ProbabilityDocumentError, ProbabilityKeyAdmission, Schedule};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -137,12 +135,13 @@ fn reserve_relation(
 /// the proposal list must cover it exactly. Individual feasible winners do
 /// not establish that a legal proposal exists for each loser.
 #[implements("FR-196-AC-29", "FR-204-AC-45")]
-pub(super) fn strict(
+pub(super) fn strict<'s>(
     ready: &Geometry,
     fire_geometry: &Geometry,
-    racers: &[Schedule],
+    racers: impl Clone + ExactSizeIterator<Item = &'s Schedule>,
     proposals: &[Proposal<'_>],
-    fire: &GeneralLongRunControl,
+    given: &[(Schedule, u64)],
+    tie: &[&Schedule],
     scalar_bits: u64,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<Dbm>, ProbabilityDocumentError> {
@@ -157,9 +156,6 @@ pub(super) fn strict(
     // The initial matrix and origin indices are constructed here. Closure
     // and endpoint copies admit their own actual buffers when requested.
     reserve_relation(dimensions, count + 1, admission)?;
-    let GeneralLongRunControl::Fire { given, tie, .. } = fire else {
-        return Err(ProbabilityDocumentError::MalformedMember("state"));
-    };
     if ready.region.caps().len() != count
         || ready.corner.len() != count
         || fire_geometry.live != ready.live
@@ -167,14 +163,15 @@ pub(super) fn strict(
         || proposals.is_empty()
         || tie.is_empty()
         || !racers
-            .windows(2)
-            .all(|pair| pair[0].as_bytes() < pair[1].as_bytes())
+            .clone()
+            .zip(racers.clone().skip(1))
+            .all(|(left, right)| left.as_bytes() < right.as_bytes())
     {
         return Err(ProbabilityDocumentError::MalformedMember("state"));
     }
     let mut expected_given = given.iter();
-    let mut expected_tie = tie.iter();
-    for (racer, proposal) in racers.iter().zip(proposals) {
+    let mut expected_tie = tie.iter().copied();
+    for (racer, proposal) in racers.zip(proposals) {
         admission
             .work(1)
             .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
@@ -299,7 +296,6 @@ pub(super) fn finish(
     original: &Dbm,
     ready: &Geometry,
     fire_geometry: &Geometry,
-    fire: GeneralLongRunControl,
     scalar_bits: u64,
     admission: &mut ProbabilityKeyAdmission<'_>,
 ) -> Result<Option<LawCell>, ProbabilityDocumentError> {
@@ -318,7 +314,7 @@ pub(super) fn finish(
         .map_err(|_| admission.refusal(ModelKeyError::Denied))?;
     let mut origins = Vec::with_capacity(count + 1);
     origins.extend((0..count).map(|at| Some(at + 2)));
-    let Some(mut closed) = close_law_cell(original, fire, scalar_bits, admission)? else {
+    let Some(mut closed) = close_law_cell(original, scalar_bits, admission)? else {
         return Ok(None);
     };
     // Corners are constraints on the already established closure only.

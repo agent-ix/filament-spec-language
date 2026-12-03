@@ -3966,6 +3966,10 @@ mod tests {
     }
 
     fn planner_source(operations: &[(&str, &str)]) -> Source {
+        planner_source_with_declarations(operations, "")
+    }
+
+    fn planner_source_with_declarations(operations: &[(&str, &str)], declarations: &str) -> Source {
         let names = operations
             .iter()
             .map(|(name, _)| (*name, &[][..]))
@@ -3975,6 +3979,7 @@ mod tests {
         for (name, guard) in operations {
             body.push_str(&format!("\npre P_{name} using v on M::Call::{name} {{ {guard} }}\npost Q_{name} using v on M::Call::{name} {{ true }}\n"));
         }
+        body.push_str(declarations);
         body.push_str("probabilistic Q using inf on M over (c: M::Call) under every scheduler on origin { long_run_fraction holds(c.x <= 1 ms) weighted by delay <= rational(1,2) }\n");
         let world = crate::timed_world::world(
             &package,
@@ -4032,6 +4037,51 @@ mod tests {
             admission,
         )
         .expect("whole original free source")
+    }
+
+    #[trace("FR-196-AC-29", "FR-204-AC-45")]
+    #[test]
+    fn native_given_fire_keeps_the_strict_free_winner_at_a_shared_corner() {
+        let source = planner_source_with_declarations(
+            &[("a", "self.x > 0 ms and self.x < 1 ms"), ("g", "true")],
+            "\ndelay M::Call::g ~ discrete { 1 ms: 1 };\n",
+        );
+        let initial = source.product.initial[0].2;
+        let ready = source.product.states[initial.index()]
+            .certificate_state
+            .as_ref()
+            .unwrap();
+        let mut original_winners = 0;
+        for position in &source.positions {
+            let GeneralLongRunControl::Fire {
+                ready: original,
+                given,
+                tie,
+                ..
+            } = &position.control
+            else {
+                continue;
+            };
+            if original != ready || position.geometry.corner.last() != Some(&1) {
+                continue;
+            }
+            original_winners += 1;
+            assert_eq!(given.len(), 1);
+            assert_eq!(given[0].1, 1);
+            assert_eq!(tie.len(), 1);
+            assert_ne!(
+                tie[0], given[0].0,
+                "closure must not turn the original strict free winner into an endpoint tie"
+            );
+            assert!(matches!(
+                position.geometry.region.places().last(),
+                Some(fsl_replay::ClockPlace::Open { integer: 0, .. })
+            ));
+        }
+        assert!(
+            original_winners > 0,
+            "the native shared endpoint is actually reached"
+        );
     }
 
     #[trace("FR-196-AC-29")]
