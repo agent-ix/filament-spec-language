@@ -4456,6 +4456,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(())
     }
 
+    #[implements("FR-187-AC-3", "FR-204-AC-20", "FR-204-AC-45")]
     fn nonunique_current_draw<'draw, 'local>(
         &self,
         action: &'draw Enabled<'local>,
@@ -7892,6 +7893,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(Trajectory { states, forever })
     }
 
+    #[implements("FR-204-AC-20", "FR-204-AC-24", "FR-204-AC-45")]
     fn windows(&mut self, trajectory: &Trajectory) -> Step<Vec<Window>> {
         let mut windows: Vec<Window> = Vec::new();
         for (k, state) in trajectory.states.iter().enumerate() {
@@ -8381,6 +8383,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Search native completions in the original assignment order. Only a
     /// non-Markov candidate is skipped; a typed stop cannot choose another row.
+    #[implements("FR-204-AC-20", "FR-196-AC-29", "FR-202-AC-8", "FR-204-AC-45")]
     fn first_complete_tick_row(
         &mut self,
         trajectory: &Trajectory,
@@ -8554,6 +8557,7 @@ impl<'c> Builder<'_, '_, 'c> {
 
     /// Walk one original due episode. Observation and law completion consume
     /// this same native frontier; only observation attaches keys and reads P.
+    #[implements("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-29", "FR-204-AC-45")]
     fn due_episode<C>(
         &mut self,
         start: &DState,
@@ -8718,6 +8722,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(true)
     }
 
+    #[implements("FR-204-AC-20", "FR-196-AC-29", "FR-204-AC-45")]
     fn complete_due_episode(
         &mut self,
         start: &DState,
