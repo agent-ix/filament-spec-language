@@ -1059,7 +1059,10 @@ impl CompileRefusal {
                 .map(|(refusal, region)| checked_diagnostic(refusal, region.as_ref()))
                 .collect(),
             Self::Check { refusals, region }
-                if refusals.iter().any(|refusal| checked_imported_origin(refusal).is_some()) => {
+                if refusals
+                    .iter()
+                    .any(|refusal| checked_imported_origin(refusal).is_some()) =>
+            {
                 refusals
                     .iter()
                     .enumerate()
@@ -1623,16 +1626,21 @@ fn checked_imported_origin(
 
     match &*refusal.cause {
         CheckCause::PlanUnboundedParameter { origin, .. } => Some(
-            origin.as_ref().map(|origin| (origin.path.as_str(), origin.artifact.as_str(), origin.span)),
+            origin
+                .as_ref()
+                .map(|origin| (origin.path.as_str(), origin.artifact.as_str(), origin.span)),
         ),
         CheckCause::ModelConformance(failure)
-            if matches!(failure.cause,
+            if matches!(
+                failure.cause,
                 ModelRefusalCause::SubsettingType { .. }
-                | ModelRefusalCause::VarianceResult
-                | ModelRefusalCause::MultiplicityNarrowing { .. }
-                | ModelRefusalCause::TypeMismatch
-                | ModelRefusalCause::VarianceParameter { .. }
-                | ModelRefusalCause::EffectEscape { .. }) => {
+                    | ModelRefusalCause::VarianceResult
+                    | ModelRefusalCause::MultiplicityNarrowing { .. }
+                    | ModelRefusalCause::TypeMismatch
+                    | ModelRefusalCause::VarianceParameter { .. }
+                    | ModelRefusalCause::EffectEscape { .. }
+            ) =>
+        {
             Some(failure.member_origin.as_ref().and_then(|origin| {
                 let source = origin.get("source")?;
                 let path = source.get("path")?.as_str()?;
@@ -1645,7 +1653,11 @@ fn checked_imported_origin(
                 };
                 let start = point("startLine", "startColumn")?;
                 let end = point("endLine", "endColumn").unwrap_or(start);
-                Some((path, identity, fsl_foundation::SourceCoordinates { start, end }))
+                Some((
+                    path,
+                    identity,
+                    fsl_foundation::SourceCoordinates { start, end },
+                ))
             }))
         }
         _ => None,
@@ -1659,13 +1671,11 @@ fn checked_diagnostic(
 ) -> crate::outcome::OutcomeDiagnostic {
     use crate::outcome::{OutcomeDiagnostic, OutcomeLocus};
     let locus = match checked_imported_origin(refusal) {
-        Some(origin) => {
-            origin.map(|(path, identity, span)| OutcomeLocus::ImportedLocated {
-                file: path.to_owned(),
-                source_identity: identity.to_owned(),
-                span,
-            })
-        }
+        Some(origin) => origin.map(|(path, identity, span)| OutcomeLocus::ImportedLocated {
+            file: path.to_owned(),
+            source_identity: identity.to_owned(),
+            span,
+        }),
         None => region.map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
     };
     OutcomeDiagnostic::new(

@@ -29,17 +29,24 @@ fn model_document(text: &str) -> Value {
         "type-027-refusal-model.native",
         text.as_bytes(),
         fsl_cst::Limits::default().source_bytes,
-    ).unwrap();
-    let packages = fsl_semantics::model::intake::package_input_from_sources([
-        ("conformance/inheritance", &source),
-    ]).unwrap();
+    )
+    .unwrap();
+    let packages = fsl_semantics::model::intake::package_input_from_sources([(
+        "conformance/inheritance",
+        &source,
+    )])
+    .unwrap();
     serde_json::from_slice(&packages["conformance/inheritance"]).unwrap()
 }
 
 fn field<'a>(document: &'a mut Value, name: &str) -> &'a mut Value {
-    document["types"].as_array_mut().unwrap().iter_mut()
+    document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
         .flat_map(|ty| ty["fields"].as_array_mut().into_iter().flatten())
-        .find(|field| field["name"] == name).unwrap()
+        .find(|field| field["name"] == name)
+        .unwrap()
 }
 
 fn origin(file: &str, line: u64) -> Value {
@@ -52,15 +59,25 @@ fn locus(origin: &Value) -> Value {
     let start = json!({"line":source["startLine"], "column":source["startColumn"]});
     let end = if source.get("endLine").is_some() && source.get("endColumn").is_some() {
         json!({"line":source["endLine"], "column":source["endColumn"]})
-    } else { start.clone() };
+    } else {
+        start.clone()
+    };
     json!({"kind":"located", "file":source["path"], "sourceIdentity":source["sourceIdentity"],
         "span":{"start":start,"end":end}})
 }
 
 fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value)> {
     let directory = tempfile::tempdir().unwrap();
-    std::fs::write(directory.path().join("type-027-refusal-model.native"), MODEL).unwrap();
-    std::fs::write(directory.path().join("model.json"), serde_json::to_vec(model).unwrap()).unwrap();
+    std::fs::write(
+        directory.path().join("type-027-refusal-model.native"),
+        MODEL,
+    )
+    .unwrap();
+    std::fs::write(
+        directory.path().join("model.json"),
+        serde_json::to_vec(model).unwrap(),
+    )
+    .unwrap();
     std::fs::write(directory.path().join("program.native"), PROGRAM).unwrap();
     [false, true].into_iter().map(|running| {
         let model_source = if native_model {
@@ -99,18 +116,29 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
 
 fn assert_projection(native: &Value, canonical: &Value, expected: &[Value]) {
     let diagnostics = canonical["diagnostics"].as_array().unwrap();
-    assert_eq!(diagnostics.len(),expected.len(),"{canonical}");
+    assert_eq!(diagnostics.len(), expected.len(), "{canonical}");
     for (diagnostic, expected) in diagnostics.iter().zip(expected) {
-        assert_eq!(diagnostic["locus"],*expected,"{canonical}");
-        assert_eq!(diagnostic["cause"],"subsetting-type","{diagnostic}");
-        assert!(diagnostic["message"].as_str().unwrap().contains("few"),"{diagnostic}");
-        assert!(diagnostic["message"].as_str().unwrap().contains("items"),"{diagnostic}");
+        assert_eq!(diagnostic["locus"], *expected, "{canonical}");
+        assert_eq!(diagnostic["cause"], "subsetting-type", "{diagnostic}");
+        assert!(
+            diagnostic["message"].as_str().unwrap().contains("few"),
+            "{diagnostic}"
+        );
+        assert!(
+            diagnostic["message"].as_str().unwrap().contains("items"),
+            "{diagnostic}"
+        );
     }
     let expected = &expected[0];
-    let details = if expected.is_null() { Value::Null } else {
+    let details = if expected.is_null() {
+        Value::Null
+    } else {
         json!({"path":expected["file"],"sourceIdentity":expected["sourceIdentity"],"span":expected["span"]})
     };
-    assert_eq!(native["details"],details,"the command details belong to the first cause: {native}");
+    assert_eq!(
+        native["details"], details,
+        "the command details belong to the first cause: {native}"
+    );
 }
 
 #[test]
@@ -119,9 +147,9 @@ fn native_subsetting_refusal_retains_the_offending_model_point() {
     let expected = json!({"kind":"located","file":"type-027-refusal-model.native",
         "sourceIdentity":"ix://agent-ix/conformance/inheritance-model",
         "span":{"start":{"line":4,"column":29},"end":{"line":4,"column":29}}});
-    for label in ["program-A","program-B"] {
-        for (native,canonical) in refusals(&model_document(MODEL),true,label) {
-            assert_projection(&native,&canonical,std::slice::from_ref(&expected));
+    for label in ["program-A", "program-B"] {
+        for (native, canonical) in refusals(&model_document(MODEL), true, label) {
+            assert_projection(&native, &canonical, std::slice::from_ref(&expected));
         }
     }
 }
@@ -129,24 +157,31 @@ fn native_subsetting_refusal_retains_the_offending_model_point() {
 #[test]
 #[trace("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4", "FR-267-AC-33")]
 fn imported_subsetting_ranges_and_missing_origins_do_not_borrow_parent_or_program() {
-    let point = origin("offending.model",17);
+    let point = origin("offending.model", 17);
     let mut complete = point.clone();
     complete["source"]["endLine"] = json!(21);
     complete["source"]["endColumn"] = json!(14);
     let mut partial = complete.clone();
-    partial["source"].as_object_mut().unwrap().remove("endColumn");
+    partial["source"]
+        .as_object_mut()
+        .unwrap()
+        .remove("endColumn");
     let mut distinct = complete.clone();
     distinct["source"]["sourceIdentity"] = json!("ix://agent-ix/conformance/inheritance_model");
     let missing = json!({"generated":{"generatorIdentity":"ix://agent-ix/generated-member",
         "generatorVersion":"1.0.0","inputIdentities":["ix://agent-ix/conformance/inheritance-model"]}});
-    for original in [point,complete,partial,distinct,missing] {
-        let expected = if original.get("source").is_some() { locus(&original) } else { Value::Null };
+    for original in [point, complete, partial, distinct, missing] {
+        let expected = if original.get("source").is_some() {
+            locus(&original)
+        } else {
+            Value::Null
+        };
         let mut model = model_document(MODEL);
-        field(&mut model,"few")["origin"] = original;
-        field(&mut model,"items")["origin"] = origin("parent-must-not-win.model",99);
-        for label in ["program-A","program-B"] {
-            for (native,canonical) in refusals(&model,false,label) {
-                assert_projection(&native,&canonical,std::slice::from_ref(&expected));
+        field(&mut model, "few")["origin"] = original;
+        field(&mut model, "items")["origin"] = origin("parent-must-not-win.model", 99);
+        for label in ["program-A", "program-B"] {
+            for (native, canonical) in refusals(&model, false, label) {
+                assert_projection(&native, &canonical, std::slice::from_ref(&expected));
             }
         }
     }
@@ -155,21 +190,30 @@ fn imported_subsetting_ranges_and_missing_origins_do_not_borrow_parent_or_progra
 #[test]
 #[trace("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4", "FR-267-AC-33")]
 fn each_imported_subsetting_diagnostic_keeps_its_member_and_first_details() {
-    let mut model = model_document(&MODEL.replace("few: Boolean [0,2] subsets items;",
-        "few: Boolean [0,2] subsets items; few2: Boolean [0,2] subsets items;"));
-    let first = origin("first.model",17);
-    let second = origin("second.model",31);
-    field(&mut model,"few")["origin"] = first.clone();
-    field(&mut model,"few2")["origin"] = second.clone();
-    for missing_first in [false,true] {
+    let mut model = model_document(&MODEL.replace(
+        "few: Boolean [0,2] subsets items;",
+        "few: Boolean [0,2] subsets items; few2: Boolean [0,2] subsets items;",
+    ));
+    let first = origin("first.model", 17);
+    let second = origin("second.model", 31);
+    field(&mut model, "few")["origin"] = first.clone();
+    field(&mut model, "few2")["origin"] = second.clone();
+    for missing_first in [false, true] {
         if missing_first {
-            field(&mut model,"few")["origin"] = json!({"generated":{
+            field(&mut model, "few")["origin"] = json!({"generated":{
                 "generatorIdentity":"ix://agent-ix/generated-member","generatorVersion":"1.0.0",
                 "inputIdentities":["ix://agent-ix/conformance/inheritance-model"]}});
         }
-        let expected = [if missing_first { Value::Null } else { locus(&first) },locus(&second)];
-        for (native,canonical) in refusals(&model,false,"program-with-native-labels") {
-            assert_projection(&native,&canonical,&expected);
+        let expected = [
+            if missing_first {
+                Value::Null
+            } else {
+                locus(&first)
+            },
+            locus(&second),
+        ];
+        for (native, canonical) in refusals(&model, false, "program-with-native-labels") {
+            assert_projection(&native, &canonical, &expected);
         }
     }
 }
