@@ -35,6 +35,9 @@ filament-eval = { workspace = true }
 fsl-eval = { path = "../fsl-eval" }
 fsl-package = { path = "../fsl-package" }
 filament-contract-model = { workspace = true }
+# Native analysis uses the authoritative shared backend negotiation operation,
+# at the same aligned revision already used by fsl-analyze's differential tests.
+filament-contract-codegen = { git = "https://github.com/agent-ix/filament-contract-codegen", rev = "b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea" }
 # FR-064: `xtask string-edge` calls the one standalone scanner with FSL's roots.
 fsl-string-edge = { path = "../fsl-string-edge" }
 serde = { version = "1.0.228", features = ["derive"] }

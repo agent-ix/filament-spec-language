@@ -19,6 +19,7 @@ use serde_json::{json, Value};
 
 use super::{ConsumerType, InputFile, InputKind, Operation, Vector};
 
+mod native_analyze;
 mod native_run;
 mod replay;
 
@@ -531,11 +532,26 @@ pub(super) fn execute(
             replay::execute(&inputs, root, limits, overrides, &schemas.replay)
         }
         (ConsumerType::Runtime, Operation::Run) => {
-            if let Some((file, bytes)) = native_run::request(&inputs)? {
+            if let Some((file, bytes)) =
+                native_run::request(&inputs, fsl_foundation::wire_format::WireFormat::RunRequest)?
+            {
                 native_run::execute(&inputs, file, bytes, overrides)
             } else {
                 run(&inputs, limits, overrides, &schemas.call)
             }
+        }
+        (ConsumerType::Runtime, Operation::Analyze) => {
+            let (file, bytes) = native_run::request(
+                &inputs,
+                fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
+            )?
+            .ok_or_else(|| {
+                Failure::decode(
+                    "/input/files",
+                    "analyze requires one native-analyze/1 request",
+                )
+            })?;
+            native_analyze::execute(&inputs, file, bytes, overrides)
         }
         (ConsumerType::Language, Operation::Compile) => {
             if let Some((request_file, request_bytes)) = inputs.native_compile_request()? {

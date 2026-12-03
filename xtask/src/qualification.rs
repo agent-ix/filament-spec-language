@@ -82,6 +82,7 @@ enum ConsumerType {
 enum Operation {
     Compile,
     Run,
+    Analyze,
     Replay,
     Format,
     Other(String),
@@ -97,6 +98,7 @@ impl<'de> Deserialize<'de> for Operation {
         Ok(match String::deserialize(deserializer)?.as_str() {
             "compile" => Self::Compile,
             "run" => Self::Run,
+            "analyze" => Self::Analyze,
             "replay" => Self::Replay,
             "format" => Self::Format,
             operation => Self::Other(operation.to_owned()),
@@ -113,6 +115,7 @@ impl Serialize for Operation {
         serializer.serialize_str(match self {
             Self::Compile => "compile",
             Self::Run => "run",
+            Self::Analyze => "analyze",
             Self::Replay => "replay",
             Self::Format => "format",
             Self::Other(operation) => operation,
@@ -887,7 +890,10 @@ fn is_fsl_subject(subject: &Subject) -> bool {
     matches!(
         (subject.consumer_type, &subject.operation),
         (ConsumerType::Language, Operation::Compile)
-            | (ConsumerType::Runtime, Operation::Run | Operation::Replay)
+            | (
+                ConsumerType::Runtime,
+                Operation::Run | Operation::Replay | Operation::Analyze
+            )
             | (ConsumerType::Tool, Operation::Format)
     )
 }
@@ -1128,6 +1134,114 @@ mod tests {
     use super::json_equal;
     use fsl_command::unique_json::{self, Deep};
     use ix_trace_rs::trace;
+
+    /// This external-oracle lane reads the materializer's source corpus in
+    /// place. Oracle mutations stay in memory and never rewrite its files.
+    #[test]
+    #[ignore = "requires FSL_ANALYZE_CONFORMANCE_FSPEC pointing to a materialized FSpec checkout"]
+    #[trace("FR-350-AC-27")]
+    fn native_analysis_external_protocol_oracles_and_item_mutations() {
+        use super::{execute_vector, Expected, VectorOutcome};
+        use serde_json::json;
+        use std::ffi::OsString;
+
+        let fspec = std::path::PathBuf::from(
+            std::env::var_os("FSL_ANALYZE_CONFORMANCE_FSPEC").expect("explicit FSpec checkout"),
+        );
+        let corpus = fspec.join("proposals/conformance-corpus-v1/fixtures");
+        let mut prepared = super::prepare(
+            &fspec,
+            &[
+                OsString::from("--corpus"),
+                corpus.into_os_string(),
+                OsString::from("--capability"),
+                OsString::from("V1-PROT-002"),
+            ],
+        )
+        .expect("external independently authored corpus is valid");
+        let mut checked = 0;
+        for vector in prepared.corpus.vectors.iter_mut().filter(|vector| {
+            matches!(
+                vector.id.as_str(),
+                "V1-PROT-002-positive" | "V1-PROT-002-refusal"
+            )
+        }) {
+            checked += 1;
+            let (report, bytes) = execute_vector(
+                vector,
+                &prepared.corpus_root,
+                &prepared.limits,
+                &prepared.args.limits,
+                &prepared.adapters,
+            );
+            assert_eq!(
+                report.outcome,
+                VectorOutcome::Passed,
+                "{}: {}",
+                vector.id,
+                serde_json::to_string(&report).unwrap()
+            );
+            assert!(
+                bytes.is_some(),
+                "passed operation retains its whole envelope"
+            );
+            let actual = report.actual;
+            assert!(actual["result"].is_null());
+            assert_eq!(actual["diagnostics"], json!([]));
+            let mut mutations = vec![("/registry/0/tool/version", json!("planted"))];
+            if vector.id.ends_with("refusal") {
+                assert_eq!(actual["category"], "refusal");
+                assert_eq!(
+                    actual["items"][0]["record"]["diagnostic"]["code"],
+                    "invalid_runtime_input"
+                );
+                assert_eq!(
+                    actual["items"][0]["record"]["diagnostic"]["cause"],
+                    "invalid-value"
+                );
+                mutations.push(("/items/0/record/diagnostic/cause", json!("planted")));
+                mutations.push((
+                    "/items/0/record/diagnostic/detail",
+                    json!({"invented":true}),
+                ));
+            } else {
+                assert_eq!(actual["category"], "success");
+                assert_eq!(
+                    actual["items"][0]["obligations"].as_array().unwrap().len(),
+                    16
+                );
+                mutations.push(("/items/0/axes/truth", json!("false")));
+                mutations.push(("/items/0/axes/settlement", json!("open")));
+                mutations.push(("/items/0/obligations/0/witness", json!([999])));
+            }
+            let original = vector.expected.clone();
+            for (pointer, wrong) in mutations {
+                vector.expected = original.clone();
+                let Expected::Value { value } = &mut vector.expected else {
+                    panic!("whole typed value oracle")
+                };
+                *value
+                    .pointer_mut(pointer)
+                    .unwrap_or_else(|| panic!("{pointer} in {}", vector.id)) = wrong;
+                let (failed, _) = execute_vector(
+                    vector,
+                    &prepared.corpus_root,
+                    &prepared.limits,
+                    &prepared.args.limits,
+                    &prepared.adapters,
+                );
+                assert_eq!(
+                    failed.outcome,
+                    VectorOutcome::Failed,
+                    "{}: {pointer}: {failed:?}",
+                    vector.id
+                );
+                assert!(json_equal(&failed.actual, &actual));
+            }
+            vector.expected = original;
+        }
+        assert_eq!(checked, 2, "both independent protocol oracles execute");
+    }
 
     fn monitor_only_corpus(fspec: &std::path::Path) -> tempfile::TempDir {
         let fixtures = fspec.join("proposals/conformance-corpus-v1/fixtures");
