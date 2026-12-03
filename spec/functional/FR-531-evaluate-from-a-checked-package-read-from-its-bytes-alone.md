@@ -190,9 +190,11 @@ entry defines no result type of its own.
 | --- | --- | --- |
 | clause identity, `over`, activation, captures, requirement entries | `temporal_subject` (FR-515) over the package | the same view |
 | formula operations, intervals, operand edges and `holds` atoms | `formula_graph()` | the checked formula, cross-checked to the view |
+| closed step intervals of the public temporal clause form, including the original-ledger consuming-use entry | the admitted formula operation's interval and operand edges, through the same conversion used by the run-form entry | the source clause's checked formula and its closed step endpoints |
 | instance-bound atoms | the checked predicate view's `binders()` (FR-515) | the same view |
 | profile, and the evaluator profile it names | the lock's `profile_selections` row of the clause's `temporal_profile` law | the same row, and the source clause's profile |
 | bounded probability-event formula, atom predicates, owning occurrence/binder and step horizon (FR-940 "Bounded probability-event package form") | the typed `probabilistic_claims` form's formula reference; the admitted temporal formula nodes, their intervals/operand edges and `holds` expression nodes; the `claim_names` occurrence and declaration region, admitted `over` parameter, and the lock's temporal `profile_selections` | the checked probabilistic claim's formula arena, predicate map, occurrence, binder, horizon and selected profile |
+| exact `on each` reachability activation, its trigger's name, type and binder level, and its optional guard | the admitted probabilistic claim's `activation`, its referenced trigger parameter and guard expression, with the occurrence's admitted `over` parameter when present | the checked claim's activation and the same guard evaluator used for source predicates |
 | clock configuration and clock name | the `temporal_bindings` row keyed `{ declaration, role, ordinal }` | the same row, and the source clause's clock name |
 | activation map | `activation_relation(package)` (FR-449 rows) | the same |
 | package identity of a progress binding and of a result identity | the package's `name()` | the source identity labels |
@@ -206,6 +208,23 @@ entry defines no result type of its own.
 | clause name, capture names and capture value types | the occurrence's `temporal_clause_names` row, the captures argument's binding names and the typed result types of the capture initializer terms | the source clause's `name()` and `captures()` |
 | arithmetic exactness and bounds | the lock and the nodes' types | the same, through the source |
 | the package's FR-825 source requirement records: each source record's occurrence key, capability kind and extent, its request index (its position in package order), and for a `value-validity` record its owner function, application occurrence, result bound, direct conversion, path condition, extent roots and object types, or for a source-owned function pre/post `operation-contract` record its result-bound type, invariant flag, optional operation anchor, model-object references and ordered populations with their member types, ordinals and optional maxima | the `requirement_items` rows and their `claim`/`value_validity` or source-owned `claim`/`operation_contract` nodes required by FSpec FR-825, through Contract IR's `requirement_items()` and record accessors; generated relation/refinement operation-contract items have no source row or record node | the same FR-825 source rows of its own S4 emission, through `AdmittedPackageRead` |
+
+**Temporal clause form intervals.** The public `temporal_clause_form` and
+`temporal_clause_form_for_use` entries SHALL retain the same admitted closed
+step intervals as `temporal_clause_run_form` and its consuming-use companion.
+Reading an interval SHALL NOT change the selected temporal profile, permit an
+otherwise unsupported formula, or erase an unconvertible interval. The
+consuming-use entry SHALL charge its original cumulative native ledger and
+preserve that ledger's first unpaid charge and locus.
+
+**Exact per-instance activation.** For a source-decided exact reachability
+claim activated `on each`, the package entry SHALL retain the trigger's binder
+identity, optional guard and original `over` binding in the shared checked
+activation and predicate values. The guard SHALL run through the existing
+predicate evaluator with the same bound values and accounting as source.
+This projection SHALL NOT replace `on each` with origin activation, construct a
+source body, invent a work allowance, or change the existing exact evaluator's
+claim-form admission.
 
 **Requirement records in the bytes.** S4 SHALL write every source requirement
 record FR-825 requires from `CheckedGraph::requirements()` (FR-062 "Records")
@@ -1430,6 +1449,8 @@ outcome map. Each carries a "Consumer entry" section that points here.
 | FR-531-AC-69 | Exact root/visit attribution consumes the already admitted typed rows under the original native ledger and one borrowed root range serves multiple visits. Repeating a missing-row query remains fully accounted and a one-short allowance returns the original native denial before further inspection. The unavailable bounded cursor reconstruction returns typed setup-accounting-unavailable with QSL-3930 before provider entry; repeated failures perform no hidden provider work and cannot reuse uncertain spend. Unrelated supported rows and the source-graph callback keep their ordinary results. | Test, Inspection |
 | FR-531-AC-70 | A supported public sampled-package call made through the legacy no-native-ledger entry and through the explicit original-ledger companion retains the same completed result, support labels and selected Formula regions. The legacy call does not mutate an unrelated caller ledger or invent an allowance. The companion charges the supplied cumulative owner; an exhausted supplied owner retains its original typed stop and never falls back to legacy evaluation. | Test (TC-1331) |
 | FR-531-AC-71 | The checked-source and rooted package routes for TC-840's conditional/let/authored-connective quantifier-through-branches corpus retain the same truth, decisive quantifier, index, binding and source span. A projected rowless `if` records and retrieves its actual runtime decision, and decision-free derivation steps do not fault merely because their node has no source row. Rowless controls retain `None` for admitted source location and selected region, and retain their original node-carried occurrence where one is available; their runtime control position is not serialized as a source or native AST coordinate. Callee-body and atomic-location controls retain their existing source facts or absence. The same original caller ledger pays any runtime-position traversal/storage, with its typed first-unpaid denial and no replacement allowance. | Test (TC-840), Inspection |
+| FR-531-AC-72 | The Counter clause `eventually[1,3] holds(c.value = 3)` settles proved with equal complete source/package records. Both public clause-form readers and both run-form readers retain its closed endpoints 1 and 3; neither public clause-form reader returns `Pending(interval)`. An original native ledger that already denied a charge retains that charge and its locus when passed to the consuming-use entry, with no replacement allowance. | Test |
+| FR-531-AC-73 | Link's exact `on each (m: M::Msg) when (not m.delivered)` eventual-delivery claim under `Even` settles from its source and its source-free handoff with the same full item, conditional certificate or reproduced witness, exit and guard charges. Threshold 9/10 proves and threshold 99/100 refutes at the hand value 391/400. The unguarded counterpart retains its trigger binder and the same source result; package projection never substitutes origin activation or returns `Pending(probabilistic-exact-eventual-form)` for these source-decided cases. | Test |
 
 ## Dependencies
 

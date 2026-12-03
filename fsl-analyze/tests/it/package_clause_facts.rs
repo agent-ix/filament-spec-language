@@ -53,7 +53,7 @@ fn assert_pair(name: &str, source: &Run, package: &Run) {
     }
 }
 
-#[trace("FR-940-AC-6", "FR-850-AC-2")]
+#[trace("FR-531-AC-72", "FR-940-AC-6", "FR-850-AC-2")]
 #[test]
 fn clause_fact_inventory_step_interval() {
     let ws = Workspace::new("clause-fact-step-interval");
@@ -236,7 +236,7 @@ fn clause_fact_inventory_candidate_probability_profiles() {
     );
 }
 
-#[trace("FR-940-AC-16", "FR-850-AC-2")]
+#[trace("FR-531-AC-73", "FR-940-AC-39", "FR-850-AC-2")]
 #[test]
 fn clause_fact_inventory_on_each_probability() {
     const UNIT: &str =
