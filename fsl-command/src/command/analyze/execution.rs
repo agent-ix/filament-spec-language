@@ -42,12 +42,12 @@ pub(super) enum Package<'a> {
 
 pub(super) struct AnalyzeInputs<'a> {
     pub(super) package: Package<'a>,
-    documents: &'a DocumentProvision,
+    pub(super) documents: &'a DocumentProvision,
     pub(super) limits: AnalyzeLimits,
-    certification: Option<CertificationPolicy>,
-    selections: &'a [ItemSelection],
-    subject: &'a SubjectSelection,
-    invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
+    pub(super) certification: Option<CertificationPolicy>,
+    pub(super) selections: &'a [ItemSelection],
+    pub(super) subject: &'a SubjectSelection,
+    pub(super) invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> AnalyzeInputs<'a> {
@@ -61,30 +61,6 @@ impl<'a> AnalyzeInputs<'a> {
             selections: routed.items.as_deref().unwrap_or_default(),
             subject: &routed.subject,
             invocation: routed.invocation.as_ref(),
-        }
-    }
-
-    #[implements("FR-620-AC-19")]
-    pub(super) fn package(
-        package: &'a CheckedPackageV2,
-        native: &'a fsl_package::BarePackage<'a>,
-        bytes: &'a [u8],
-        dependencies: &'a [DependencyArtifact],
-        documents: &'a DocumentProvision,
-        limits: AnalyzeLimits,
-        certification: Option<CertificationPolicy>,
-        selections: &'a [ItemSelection],
-        subject: &'a SubjectSelection,
-        invocation: Option<&'a fsl_foundation::witness::InvocationDocumentRef>,
-    ) -> Self {
-        Self {
-            package: Package::Admitted(package, bytes, dependencies, native),
-            documents,
-            limits,
-            certification,
-            selections,
-            subject,
-            invocation,
         }
     }
 
@@ -208,8 +184,8 @@ impl<'a> AnalyzeInputs<'a> {
                     .bytes(),
                 package
                     .dependencies()
-                    .iter()
-                    .map(|(identity, _)| {
+                    .keys()
+                    .map(|identity| {
                         let emission = package
                             .dependency_emission(identity)
                             .ok_or(AnalyzeMeaningError::Unavailable)?;

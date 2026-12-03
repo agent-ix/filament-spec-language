@@ -443,7 +443,11 @@ pub fn read_analyze_record(
     origin: EntryOrigin,
     counterexample: bool,
 ) -> Result<ResultEntry, ResultEntryRefusal> {
-    let index = usize::try_from(request_index).unwrap_or(usize::MAX);
+    let index = usize::try_from(request_index).map_err(|_| ResultEntryRefusal {
+        item_index: usize::MAX,
+        pointer: "/request_index".to_owned(),
+        cause: EntryCause::InvalidValue,
+    })?;
     let fault = |pointer: &str, cause| ResultEntryRefusal {
         item_index: index,
         pointer: pointer.to_owned(),

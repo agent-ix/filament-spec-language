@@ -578,28 +578,31 @@ fn run_package_with<R>(
             }),
             sources: crate::Sources::default(),
             cancel,
-            inputs: execution::AnalyzeInputs::package(
-                &admitted,
-                &package,
-                &package_bytes,
-                &dependencies,
-                &documents,
+            inputs: execution::AnalyzeInputs {
+                package: execution::Package::Admitted(
+                    &admitted,
+                    &package_bytes,
+                    &dependencies,
+                    &package,
+                ),
+                documents: &documents,
                 limits,
-                certification_override,
-                items.as_deref().unwrap_or_default(),
-                &meaning_subject,
-                meaning_invocation.as_ref(),
-            ),
+                certification: certification_override,
+                selections: items.as_deref().unwrap_or_default(),
+                subject: &meaning_subject,
+                invocation: meaning_invocation.as_ref(),
+            },
         })
     };
     with_deadline(cancel, deadline_ms, || {
         if operation == fsl_replay::Operation::Prove {
             with_admitted_package_prove(run, negotiate, cancel, invoke)
+                .map_err(|failure| package_run_cause(failure, package.package().name()))
         } else {
             with_admitted_package_analyze(run, negotiate, cancel, invoke)
+                .map_err(|failure| package_run_cause(failure, package.package().name()))
         }
     })
-    .map_err(|failure| package_run_cause(failure, package.package().name()))
 }
 
 #[implements("FR-620-AC-21")]
@@ -1323,6 +1326,10 @@ pub fn analyze_with_providers_and_limits(
 /// Returns the same intake, compiler, provider-registration and admission refusals
 /// as [`analyze_with_providers_and_limits`], before invoking the callback.
 #[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The established analyze command arguments plus one scoped visitor preserve direct ownership and call-site parity."
+)]
 pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
@@ -1469,6 +1476,10 @@ impl<'a> AnalyzeExecution<'a> {
     }
 }
 
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The shared legacy command arguments include the operation identity needed by the Prove sibling route."
+)]
 pub(super) fn run_with_operation(
     path: &Path,
     limits: RunLimits,
@@ -1540,6 +1551,10 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
 
 #[implements("FR-621-AC-31")]
 #[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The source-intake arguments directly compose the existing command and scoped execution boundary."
+)]
 fn run_input(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1564,6 +1579,10 @@ fn run_input(
 }
 
 #[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The existing source-intake arguments plus a scoped visitor retain the original stack-owned native context."
+)]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1697,6 +1716,10 @@ pub(super) fn settle_items<'u>(
 }
 
 #[implements("FR-620-AC-18")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The existing source-settlement arguments plus a scoped visitor retain the original native owners."
+)]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
