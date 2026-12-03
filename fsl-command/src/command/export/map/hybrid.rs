@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The discrete TLA+ skeleton of an unrepresented hybrid claim.
 
-use super::{internal, lower, mangle, Graph, Result, Target, Unlowered};
-use filament_contract_model::{CheckedBindingNameKind, CheckedTerm, LiteralKind};
+use super::{internal, lower, mangle, ClauseFact, Graph, Result, RunCause, Target, Unlowered};
+use filament_contract_model::{
+    CheckedBindingNameKind, CheckedNodeKind, CheckedTerm, LiteralKind, ScalarTypeForm,
+    TemporalForm, ValueForm,
+};
+use filament_walk::{walk, Children, Walk};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::ControlFlow;
 
 pub(super) enum Skeleton {
     Absent,
@@ -22,17 +27,21 @@ pub(super) fn lower(
     position: usize,
     requested: &[String],
     module: &str,
+    closure: &BTreeSet<usize>,
+    clauses: &[ClauseFact],
 ) -> Result<Skeleton> {
     let model = &graph.node(position).body;
     let model_name = name(graph, position)?;
     let modes = references(graph, required(model, "modes")?)?;
     let mut variables = BTreeMap::new();
     let mut variable_order = Vec::new();
+    let mut fields = BTreeMap::new();
     for entry in members(required(model, "variables")?)? {
         let parameter = reference(graph, required(entry, "parameter")?)?;
         let parameter_name = text(required(&graph.node(parameter).body, "name")?)?;
         let name = mangle("v_", &format!("{model_name}::{parameter_name}"));
         variables.insert(parameter, name.clone());
+        fields.insert(parameter, mangle("fld_", parameter_name));
         variable_order.push(name);
     }
     let primed = variables
@@ -40,7 +49,6 @@ pub(super) fn lower(
         .map(|(position, name)| (*position, format!("{name}'")))
         .collect();
     let mode_variable = mangle("mode_", &model_name);
-    let render = |position| expression(graph, position, &variables);
     let mut output = Definitions {
         graph,
         text: Vec::new(),
@@ -63,6 +71,50 @@ pub(super) fn lower(
         &mode_variable,
         format!("VARIABLES {}", all_variables.join(", ")),
     )?;
+    for (&parameter, variable) in &variables {
+        output.map_existing(parameter, variable)?;
+    }
+    for &position in closure {
+        let builtin = match graph.package.node_kind(&graph.node(position).node_id) {
+            Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Boolean)) => Some("BOOLEAN"),
+            Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Rational)) => Some("Real"),
+            Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer)) => Some("Int"),
+            _ => None,
+        };
+        if let Some(builtin) = builtin {
+            output.map_existing(position, builtin)?;
+        }
+    }
+    let symbolic_variables = fields
+        .iter()
+        .map(|(&position, field)| (position, format!("s.{field}")))
+        .collect();
+    let mut symbols = BTreeMap::new();
+    for position in order(graph, closure, NodeFamily::Expression)? {
+        let body = match expression(graph, position, &symbolic_variables, &symbols, "s") {
+            Ok(body) => body,
+            Err(refusal) => return stopped(graph, position, requested, refusal),
+        };
+        let symbol = format!("F_hybrid_{position}");
+        output.push(position, &symbol, format!("{symbol}(s) == {body}"))?;
+        symbols.insert(position, symbol);
+    }
+    let current = state(&fields, &variables);
+    let next = state(&fields, &primed);
+    let render = |position| expression(graph, position, &variables, &symbols, &current);
+    let mut invariants = BTreeMap::new();
+    for &mode in &modes {
+        let invariant = match render(reference(
+            graph,
+            required(&graph.node(mode).body, "invariant")?,
+        )?) {
+            Ok(text) => text,
+            Err(refusal) => return stopped(graph, mode, requested, refusal),
+        };
+        let symbol = mangle("inv_", &format!("{model_name}::{}", name(graph, mode)?));
+        output.push(mode, &symbol, format!("{symbol} == {invariant}"))?;
+        invariants.insert(mode, symbol);
+    }
     let mut initial = Vec::new();
     if let Some(entries) = binding(model, "initial") {
         for entry in members(entries)? {
@@ -74,8 +126,9 @@ pub(super) fn lower(
                 Err(refusal) => return stopped(graph, position, requested, refusal),
             };
             initial.push(format!(
-                "({mode_variable} = \"{}\" /\\ {condition})",
-                name(graph, mode)?
+                "({mode_variable} = \"{}\" /\\ {condition} /\\ {})",
+                name(graph, mode)?,
+                invariants[&mode]
             ));
         }
     } else {
@@ -83,8 +136,9 @@ pub(super) fn lower(
             .first()
             .ok_or_else(|| internal("a hybrid model has no modes"))?;
         initial.push(format!(
-            "({mode_variable} = \"{}\" /\\ TRUE)",
-            name(graph, mode)?
+            "({mode_variable} = \"{}\" /\\ TRUE /\\ {})",
+            name(graph, mode)?,
+            invariants[&mode]
         ));
     }
     output.push(
@@ -95,16 +149,7 @@ pub(super) fn lower(
     for &mode in &modes {
         let mode_name = name(graph, mode)?;
         let body = &graph.node(mode).body;
-        let invariant = match render(reference(graph, required(body, "invariant")?)?) {
-            Ok(text) => text,
-            Err(refusal) => return stopped(graph, mode, requested, refusal),
-        };
-        let invariant_name = mangle("inv_", &format!("{model_name}::{mode_name}"));
-        output.push(
-            mode,
-            &invariant_name,
-            format!("{invariant_name} == {invariant}"),
-        )?;
+        let invariant_name = &invariants[&mode];
         for (index, rate) in references(graph, required(body, "rates")?)?
             .into_iter()
             .enumerate()
@@ -120,7 +165,21 @@ pub(super) fn lower(
                 mangle("flow_", &format!("{model_name}::{mode_name}::")),
                 suffix
             );
-            output.push(rate, &name, format!("CONSTANT {name}(_, _, _)"))?;
+            let relation = format!("F_{name}");
+            output.push(rate, &relation, format!("CONSTANT {relation}(_, _, _, _)"))?;
+            let rate_variables = fields
+                .iter()
+                .map(|(&position, field)| (position, format!("pre.{field}")))
+                .collect();
+            let rate_value = match expression(graph, rate, &rate_variables, &symbols, "pre") {
+                Ok(text) => text,
+                Err(refusal) => return stopped(graph, rate, requested, refusal),
+            };
+            output.push(
+                rate,
+                &name,
+                format!("{name}(pre, post, dt) == {relation}(pre, post, dt, {rate_value})"),
+            )?;
         }
         for (index, transition) in references(graph, required(body, "transitions")?)?
             .into_iter()
@@ -175,6 +234,8 @@ pub(super) fn lower(
                 graph,
                 reference(graph, required(&graph.node(target).body, "invariant")?)?,
                 &primed,
+                &symbols,
+                &next,
             ) {
                 Ok(text) => text,
                 Err(refusal) => return stopped(graph, transition, requested, refusal),
@@ -186,6 +247,94 @@ pub(super) fn lower(
                 &name,
                 format!("{name} ==\n  /\\ {}", parts.join("\n  /\\ ")),
             )?;
+        }
+    }
+    for position in order(graph, closure, NodeFamily::Formula)? {
+        let symbol = format!("F_hybrid_{position}");
+        let body = match formula(graph, position, &symbols, &fields) {
+            Ok(body) => body,
+            Err(refusal) => return stopped(graph, position, requested, refusal),
+        };
+        output.push(position, &symbol, format!("{symbol}(b, i, D) == {body}"))?;
+        symbols.insert(position, symbol);
+    }
+    for &position in closure {
+        if graph.package.node_kind(&graph.node(position).node_id)
+            != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
+        {
+            continue;
+        }
+        let CheckedTerm::Application { arguments, .. } = &graph.node(position).body else {
+            return Err(internal("a hybrid claim has no application"));
+        };
+        let [over, clock, activation, captures, fairness, formula] = arguments.as_slice() else {
+            return Err(internal("a hybrid claim has no declared subjects"));
+        };
+        if text(required(activation, "kind")?)? != "origin"
+            || !members(captures)?.is_empty()
+            || !members(fairness)?.is_empty()
+        {
+            return unsupported(
+                graph,
+                position,
+                requested,
+                "this build does not lower hybrid activation, capture or fairness predicates",
+            );
+        }
+        let domain = match text(clock)? {
+            "model-time" => "Real",
+            "model-steps" => "Nat",
+            _ => {
+                return unsupported(
+                    graph,
+                    position,
+                    requested,
+                    "this build does not lower this hybrid clock",
+                )
+            }
+        };
+        let clause = clauses
+            .iter()
+            .find(|clause| {
+                clause
+                    .obligation
+                    .as_ref()
+                    .and_then(|key| graph.by_key.get(key))
+                    .copied()
+                    == Some(position)
+            })
+            .map(|clause| clause.name.as_str())
+            .ok_or_else(|| internal("a hybrid claim has no authored name"))?;
+        let over = reference(graph, over)?;
+        let parameter = mangle(
+            "p_",
+            &format!(
+                "{clause}::{}",
+                text(required(&graph.node(over).body, "name")?)?
+            ),
+        );
+        let symbol = mangle("c_", &clause);
+        let root = reference(graph, formula)?;
+        let formula = symbols
+            .get(&root)
+            .ok_or_else(|| internal("a hybrid claim formula has no definition"))?;
+        output.push(
+            position,
+            &symbol,
+            format!("{symbol}({parameter}) == {formula}({parameter}, 0, {domain})"),
+        )?;
+        output.map_existing(over, &parameter)?;
+    }
+    let flows = graph.flows(closure)?;
+    for &position in closure {
+        let (node, _) = graph.locate(position)?;
+        if !flows.contains(&position) && !output.names.iter().any(|entry| entry["node"] == node) {
+            return unsupported(
+                graph,
+                position,
+                requested,
+                "this build does not lower this node of the selected hybrid closure",
+            );
         }
     }
     let definitions =
@@ -293,13 +442,214 @@ impl Definitions<'_, '_> {
     fn push(&mut self, position: usize, name: &str, body: String) -> Result<()> {
         let comment = lower::comment(self.graph, position, Target::Tla)
             .map_err(|_| internal("a hybrid definition has no source comment"))?;
+        self.map_existing(position, name)?;
+        self.text.push(format!("{comment}\n{body}"));
+        Ok(())
+    }
+
+    fn map_existing(&mut self, position: usize, name: &str) -> Result<()> {
         let (node, _) = self.graph.locate(position)?;
         let region =
             lower::source_region(self.graph, position).map(|(_, start, end)| json!([start, end]));
         self.names
             .push(json!({"name": name, "node": node, "region": region}));
-        self.text.push(format!("{comment}\n{body}"));
         Ok(())
+    }
+}
+
+fn state(fields: &BTreeMap<usize, String>, variables: &BTreeMap<usize, String>) -> String {
+    format!(
+        "[{}]",
+        fields
+            .iter()
+            .map(|(position, field)| format!("{field} |-> {}", variables[position]))
+            .collect::<Vec<_>>()
+            .join(", ")
+    )
+}
+
+fn unsupported(
+    graph: &Graph<'_>,
+    position: usize,
+    requested: &[String],
+    detail: &str,
+) -> Result<Skeleton> {
+    let obligation = requested
+        .first()
+        .ok_or_else(|| internal("a hybrid export has no obligation"))?;
+    Ok(Skeleton::Unlowered(
+        graph.unlowered(obligation, position, None, detail, false)?,
+    ))
+}
+
+#[derive(Clone, Copy)]
+enum NodeFamily {
+    Expression,
+    Formula,
+}
+
+impl NodeFamily {
+    fn contains(self, graph: &Graph<'_>, position: usize) -> bool {
+        let kind = graph.package.node_kind(&graph.node(position).node_id);
+        match self {
+            Self::Expression => matches!(
+                kind,
+                Some(CheckedNodeKind::Expression(_))
+                    | Some(CheckedNodeKind::Value(ValueForm::Literal))
+            ),
+            Self::Formula => kind == Some(CheckedNodeKind::Temporal(TemporalForm::Formula)),
+        }
+    }
+}
+
+/// Visit each admitted DAG node once and put its operands before its named
+/// definition. The existing export meter already owns the closure charges.
+fn order(graph: &Graph<'_>, closure: &BTreeSet<usize>, family: NodeFamily) -> Result<Vec<usize>> {
+    struct Order<'g, 'p> {
+        graph: &'g Graph<'p>,
+        family: NodeFamily,
+        seen: BTreeSet<usize>,
+        nodes: Vec<usize>,
+    }
+    impl Walk for Order<'_, '_> {
+        type Node = usize;
+        type Frame = Option<usize>;
+        type Stop = RunCause;
+
+        fn enter(
+            &mut self,
+            position: usize,
+            children: &mut Children<'_, usize>,
+        ) -> ControlFlow<RunCause, Option<usize>> {
+            if !self.family.contains(self.graph, position) || !self.seen.insert(position) {
+                return ControlFlow::Continue(None);
+            }
+            if let CheckedTerm::Application { arguments, .. } = &self.graph.node(position).body {
+                for argument in arguments {
+                    match reference(self.graph, argument) {
+                        Ok(operand) => children.push(operand),
+                        Err(error) => return ControlFlow::Break(error),
+                    }
+                }
+            }
+            ControlFlow::Continue(Some(position))
+        }
+
+        fn exit(&mut self, position: Option<usize>) -> ControlFlow<RunCause> {
+            if let Some(position) = position {
+                self.nodes.push(position);
+            }
+            ControlFlow::Continue(())
+        }
+    }
+    let mut visitor = Order {
+        graph,
+        family,
+        seen: BTreeSet::new(),
+        nodes: Vec::new(),
+    };
+    for &position in closure {
+        if let ControlFlow::Break(error) = walk(&mut visitor, position) {
+            return Err(error);
+        }
+    }
+    Ok(visitor.nodes)
+}
+
+/// A formula remains a predicate over a supplied hybrid state function.
+/// This introduces no transition system, executable Spec or flow theorem.
+fn formula(
+    graph: &Graph<'_>,
+    position: usize,
+    symbols: &BTreeMap<usize, String>,
+    fields: &BTreeMap<usize, String>,
+) -> std::result::Result<String, lower::Refusal> {
+    let refusal = |detail: &str| lower::Refusal {
+        construct: graph.construct(position),
+        detail: detail.to_owned(),
+        node: Some(position),
+        obligation: None,
+    };
+    let CheckedTerm::Application {
+        operation,
+        arguments,
+        ..
+    } = &graph.node(position).body
+    else {
+        return Err(refusal("a hybrid formula has no operation"));
+    };
+    let record = serde_json::to_value(operation)
+        .map_err(|_| refusal("a hybrid formula operation does not serialize"))?;
+    if record
+        .get("member")
+        .and_then(|member| member.get("interval"))
+        .is_some_and(|interval| !interval.is_null())
+    {
+        return Err(refusal(
+            "this build does not lower an interval in a hybrid formula",
+        ));
+    }
+    let operands = arguments
+        .iter()
+        .map(|term| reference(graph, term).map_err(|_| refusal("a formula operand names no node")))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    let call = |position: usize, time: &str| {
+        symbols
+            .get(&position)
+            .map(|symbol| format!("{symbol}(b, {time}, D)"))
+            .ok_or_else(|| refusal("a formula operand has no definition"))
+    };
+    match (operation.identity(), operands.as_slice()) {
+        (Some("filament.op.temporal.true"), []) => Ok("TRUE".to_owned()),
+        (Some("filament.op.temporal.false"), []) => Ok("FALSE".to_owned()),
+        (Some("filament.op.temporal.holds"), [expression]) => {
+            if let Some(field) = fields.get(expression) {
+                Ok(format!("b[i].{field}"))
+            } else {
+                symbols
+                    .get(expression)
+                    .map(|symbol| format!("{symbol}(b[i])"))
+                    .ok_or_else(|| refusal("the hybrid atom has no definition"))
+            }
+        }
+        (Some("filament.op.temporal.not"), [inner]) => Ok(format!("~({})", call(*inner, "i")?)),
+        (Some(identity), [left, right]) => {
+            let operator = match identity {
+                "filament.op.temporal.and" => "/\\",
+                "filament.op.temporal.or" => "\\/",
+                "filament.op.temporal.implies" => "=>",
+                _ => {
+                    return Err(refusal(
+                        "this build does not lower this hybrid formula operator",
+                    ))
+                }
+            };
+            Ok(format!(
+                "({} {operator} {})",
+                call(*left, "i")?,
+                call(*right, "i")?
+            ))
+        }
+        (Some(identity), [inner]) => {
+            let (quantifier, range, connective) = match identity {
+                "filament.op.temporal.always" => ("\\A", "i <= t", "=>"),
+                "filament.op.temporal.eventually" => ("\\E", "i <= t", "/\\"),
+                "filament.op.temporal.historically" => ("\\A", "0 <= t /\\ t <= i", "=>"),
+                "filament.op.temporal.once" => ("\\E", "0 <= t /\\ t <= i", "/\\"),
+                _ => {
+                    return Err(refusal(
+                        "this build does not lower this hybrid formula operator",
+                    ))
+                }
+            };
+            Ok(format!(
+                "({quantifier} t \\in D : ({range}) {connective} {})",
+                call(*inner, "t")?
+            ))
+        }
+        _ => Err(refusal(
+            "this build does not lower this hybrid formula operator",
+        )),
     }
 }
 
@@ -310,6 +660,8 @@ fn expression(
     graph: &Graph<'_>,
     root: usize,
     variables: &BTreeMap<usize, String>,
+    symbols: &BTreeMap<usize, String>,
+    state: &str,
 ) -> std::result::Result<String, lower::Refusal> {
     use lower::Piece;
     lower::render(root, |position, out| {
@@ -321,6 +673,10 @@ fn expression(
         };
         if let Some(variable) = variables.get(&position) {
             out.push(Piece::text(variable.clone()));
+            return Ok(());
+        }
+        if let Some(symbol) = symbols.get(&position) {
+            out.push(Piece::text(format!("{symbol}({state})")));
             return Ok(());
         }
         match &graph.node(position).body {

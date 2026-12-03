@@ -720,12 +720,16 @@ fn hybrid_mode_skeleton(
         return Ok(hybrid::Skeleton::Absent);
     }
     let selected: BTreeSet<&str> = requested.iter().map(String::as_str).collect();
-    let model_positions: BTreeSet<usize> = clauses
+    let closure: BTreeSet<usize> = clauses
         .iter()
         .filter(|clause| selected.contains(clause.name.as_str()))
         .filter_map(|clause| clause.obligation.as_ref())
         .filter_map(|key| graph.by_key.get(key).copied())
         .flat_map(|root| graph.closure(root))
+        .collect();
+    let model_positions: BTreeSet<usize> = closure
+        .iter()
+        .copied()
         .filter(|&position| {
             let node = graph.node(position);
             &*node.node_tag == "hybrid" && &*node.semantic_form == "hybrid_model"
@@ -737,7 +741,7 @@ fn hybrid_mode_skeleton(
     let Some(&model_position) = model_positions.iter().next() else {
         return Ok(hybrid::Skeleton::Absent);
     };
-    hybrid::lower(graph, model_position, requested, module)
+    hybrid::lower(graph, model_position, requested, module, &closure, clauses)
 }
 
 /// Ensure a protocol-required temporal subject has the static role bindings

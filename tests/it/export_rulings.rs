@@ -33,6 +33,21 @@ fn source(file: &str) -> Value {
 
 /// Exports `unit` (over the spine model when `with_model`) with `member`.
 fn export(unit: &str, with_model: bool, member: Value) -> (u8, Value) {
+    let (_directory, path) = export_request(unit, with_model, member);
+    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
+        Ok(result) => (
+            result.exit_code,
+            serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
+        ),
+        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    }
+}
+
+fn export_request(
+    unit: &str,
+    with_model: bool,
+    member: Value,
+) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
@@ -45,12 +60,166 @@ fn export(unit: &str, with_model: bool, member: Value) -> (u8, Value) {
         "program": {"source": source("unit.native")}, "export": member}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    match fsl_command::command::run(&path, &crate::negotiation::Fr290) {
-        Ok(result) => (
-            result.exit_code,
-            serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
-        ),
-        Err(error) => (error.category().exit_code(), error.value().unwrap()),
+    (directory, path)
+}
+
+fn export_checked(
+    unit: &str,
+    member: Value,
+) -> (tempfile::TempDir, fsl_command::command::RunResult, Value) {
+    let (directory, path) = export_request(unit, false, member);
+    let result = fsl_command::command::run(&path, &crate::negotiation::Fr290)
+        .expect("the valid export runs");
+    let mut compile: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    compile["format"] = json!("native-compile/1");
+    compile["request"].as_object_mut().unwrap().remove("export");
+    compile["request"]["output"] = json!({"package": "package.json"});
+    let path = directory.path().join("compile.json");
+    std::fs::write(&path, compile.to_string()).unwrap();
+    fsl_command::command::compile(&path).expect("the same hybrid source compiles");
+    let mut checked: Value =
+        serde_json::from_slice(&std::fs::read(directory.path().join("package.json")).unwrap())
+            .unwrap();
+    fsl_semantics::check::wire_id::resolve_operand_slots(&mut checked)
+        .expect("the native operand slots resolve");
+    (directory, result, checked)
+}
+
+fn canonical_node(id: &Value) -> String {
+    let id: fsl_package::CheckedNodeId = serde_json::from_value(id.clone()).unwrap();
+    fsl_replay::protocol_analysis::node_text(&id).unwrap()
+}
+
+fn hybrid_closure(checked: &Value) -> Vec<&Value> {
+    use fsl_foundation::walk::{walk, Children, Walk};
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::convert::Infallible;
+    use std::ops::ControlFlow;
+    struct Closure<'a> {
+        nodes: &'a [Value],
+        index: BTreeMap<String, usize>,
+        seen: BTreeSet<usize>,
+    }
+    impl Walk for Closure<'_> {
+        type Node = usize;
+        type Frame = ();
+        type Stop = Infallible;
+        fn enter(
+            &mut self,
+            position: usize,
+            children: &mut Children<'_, usize>,
+        ) -> ControlFlow<Infallible> {
+            if self.seen.insert(position) {
+                let node = &self.nodes[position];
+                for id in node["dependencies"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .chain(std::iter::once(&node["semantic_type"]))
+                {
+                    children.push(self.index[&canonical_node(id)]);
+                }
+            }
+            ControlFlow::Continue(())
+        }
+        fn exit(&mut self, (): ()) -> ControlFlow<Infallible> {
+            ControlFlow::Continue(())
+        }
+    }
+    let nodes = checked["semantic_graph"]["nodes"].as_array().unwrap();
+    let index = nodes
+        .iter()
+        .enumerate()
+        .map(|(position, node)| (canonical_node(&node["node_id"]), position))
+        .collect();
+    let root = nodes
+        .iter()
+        .position(|node| {
+            node["node_tag"] == "temporal" && node["semantic_form"] == "temporal_clause"
+        })
+        .expect("the one hybrid claim");
+    let mut closure = Closure {
+        nodes,
+        index,
+        seen: BTreeSet::new(),
+    };
+    assert!(matches!(
+        walk(&mut closure, root),
+        ControlFlow::Continue(())
+    ));
+    closure
+        .seen
+        .into_iter()
+        .map(|position| &nodes[position])
+        .collect()
+}
+
+fn assert_hybrid_closure_is_accounted(value: &Value, checked: &Value) {
+    let module = text(value);
+    let entries = value["export"]["name_map"].as_array().unwrap();
+    let causes = value["export"]["records"][0]["causes"].as_array().unwrap();
+    for node in hybrid_closure(checked) {
+        let id = canonical_node(&node["node_id"]);
+        let mapped = entries
+            .iter()
+            .filter(|entry| entry["node"] == id)
+            .collect::<Vec<_>>();
+        assert!(
+            !mapped.is_empty() || causes.iter().any(|cause| cause["node"] == id),
+            "unaccounted {}/{}: {id}",
+            node["node_tag"],
+            node["semantic_form"]
+        );
+        let native = checked["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["node_id"] == node["node_id"])
+            .find_map(|entry| entry["regions"].as_array()?.first());
+        for entry in mapped {
+            let expected_region = native.map_or(Value::Null, |region| {
+                json!([region["start"], region["end"]])
+            });
+            assert_eq!(entry["region"], expected_region, "{entry}");
+            let name = entry["name"].as_str().unwrap();
+            match name {
+                "Real" => assert_eq!(node["semantic_form"], "rational", "{entry}"),
+                "BOOLEAN" => assert_eq!(node["semantic_form"], "boolean", "{entry}"),
+                "Int" => assert_eq!(node["semantic_form"], "integer", "{entry}"),
+                _ => {
+                    let declared = module.contains(&format!("{name} =="))
+                        || module.contains(&format!("{name}("))
+                        || module
+                            .lines()
+                            .filter(|line| line.starts_with("VARIABLES "))
+                            .any(|line| {
+                                line.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                                    .any(|word| word == name)
+                            })
+                        || module.lines().any(|line| {
+                            line.starts_with("c_") && line.contains(&format!("({name}) =="))
+                        });
+                    assert!(
+                        declared,
+                        "a name-map entry has no actual target binding: {entry}"
+                    );
+                    if name.starts_with("F_hybrid_") {
+                        assert!(
+                            module.matches(&format!("{name}(")).count() >= 2,
+                            "a generated expression/formula is not consumed: {entry}"
+                        );
+                    }
+                }
+            }
+        }
+        for cause in causes.iter().filter(|cause| cause["node"] == id) {
+            let expected_locus = native.map_or(Value::Null, |region| {
+                let mut region = region.clone();
+                region["kind"] = json!("region");
+                region
+            });
+            assert_eq!(cause["locus"], expected_locus, "{cause}");
+        }
     }
 }
 
@@ -751,8 +920,10 @@ fn a_cause_names_its_node_by_canonical_text() {
 fn an_unrepresented_claim_still_exports_its_model() {
     let mut member = tla(json!(["SlowEnough"]));
     member["minimum_fidelity"] = json!("any");
-    let (exit, value) = export(BRAKING, false, member.clone());
-    assert_eq!(exit, 0, "{value}");
+    let (_directory, result, checked) = export_checked(BRAKING, member.clone());
+    let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+    assert_eq!(result.exit_code, 0, "{value}");
+    assert_hybrid_closure_is_accounted(&value, &checked);
     assert_eq!(
         value["export"]["records"][0]["disposition"], "unrepresented",
         "{value}"
@@ -769,7 +940,7 @@ fn an_unrepresented_claim_still_exports_its_model() {
     );
     assert!(module.contains("Stopped"), "{module}");
     assert!(
-        module.contains("Init == (mode_Braking = \"Moving\" /\\ TRUE)"),
+        module.contains("Init == (mode_Braking = \"Moving\" /\\ TRUE /\\ inv_Braking_N_Moving)"),
         "{module}"
     );
     assert!(
@@ -778,10 +949,14 @@ fn an_unrepresented_claim_still_exports_its_model() {
     );
     assert!(module.contains("jump_Braking_N_Moving_N_0 =="), "{module}");
     assert!(module.contains("mode_Braking' = \"Stopped\""), "{module}");
-    assert!(module.contains("v_Braking_N_v' = (0)"), "{module}");
+    assert!(module.contains("v_Braking_N_v' = F_hybrid_"), "{module}");
     assert!(module.contains("UNCHANGED <<v_Braking_N_a>>"), "{module}");
     assert!(
-        module.contains("CONSTANT flow_Braking_N_Moving_N_v(_, _, _)"),
+        module.contains("CONSTANT F_flow_Braking_N_Moving_N_v(_, _, _, _)"),
+        "{module}"
+    );
+    assert!(
+        module.contains("flow_Braking_N_Moving_N_v(pre, post, dt) =="),
         "{module}"
     );
     for invented in ["Next ==", "Spec ==", "TypeOK =="] {
@@ -847,21 +1022,33 @@ fn a_hybrid_skeleton_preserves_initial_choices_guards_and_relational_resets() {
         .find(|part| part.contains("Init =="))
         .expect("Init");
     assert!(initial.contains("mode_Braking = \"Stopped\""), "{initial}");
-    assert!(initial.contains("v_Braking_N_a = (1)"), "{initial}");
+    assert!(initial.contains("/\\ inv_Braking_N_Stopped)"), "{initial}");
     assert!(
         initial.contains(" \\/ (mode_Braking = \"Moving\""),
         "{initial}"
     );
-    assert!(initial.contains("v_Braking_N_v = (8)"), "{initial}");
+    assert!(initial.contains("/\\ inv_Braking_N_Moving)"), "{initial}");
     let jump = module
         .split("\n\n")
         .find(|part| part.contains("jump_Braking_N_Moving_N_0 =="))
         .expect("the jump");
-    assert!(jump.contains("(v_Braking_N_v = (0))"), "{jump}");
-    assert!(jump.contains("v_Braking_N_v' = (0)"), "{jump}");
-    assert!(jump.contains("v_Braking_N_a' >= (1)"), "{jump}");
+    assert!(jump.contains("v_Braking_N_v' = F_hybrid_"), "{jump}");
+    assert!(jump.contains("v_Braking_N_a' >= F_hybrid_"), "{jump}");
     assert!(!jump.contains("UNCHANGED"), "{jump}");
     assert!(!module.contains("Spec =="), "{module}");
+    let contradictory = unit.replace("v = 8 and a = 2", "v = -1 and a = 0");
+    let mut member = tla(json!(["SlowEnough"]));
+    member["minimum_fidelity"] = json!("any");
+    let (exit, value) = export(&contradictory, false, member);
+    assert_eq!(exit, 0, "{value}");
+    let initial = text(&value)
+        .split("\n\n")
+        .find(|part| part.contains("Init =="))
+        .expect("Init");
+    assert!(
+        initial.contains("/\\ inv_Braking_N_Moving)"),
+        "an authored condition cannot bypass the selected mode invariant: {initial}"
+    );
 
     let repeated = unit.replace(
         "v >= 0 and v <= 20 and a >= 1 and a <= 2",
@@ -913,44 +1100,81 @@ fn a_hybrid_skeleton_preserves_initial_choices_guards_and_relational_resets() {
 }
 
 #[test]
-#[trace("FSpec-FR-817-AC-16")]
+#[trace("FR-1015-AC-19")]
 fn an_unlowered_hybrid_predicate_has_a_typed_capability_refusal() {
     let unit = BRAKING.replace("when { v = 0 }", "when { v / a = 0 }");
-    let mut member = tla(json!(["SlowEnough"]));
-    member["minimum_fidelity"] = json!("any");
-    let (exit, value) = export(&unit, false, member);
-    assert_eq!(exit, 21, "{value}");
-    assert_eq!(
-        value["export"]["refusal"]["code"], "unimplemented_capability",
-        "{value}"
-    );
-    assert_eq!(
-        value["export"]["refusal"]["cause"], "unimplemented-meaning",
-        "{value}"
-    );
-    assert_eq!(
-        value["export"]["refusal"]["construct"], "expression/binary",
-        "{value}"
-    );
-    assert!(value["export"]["refusal"]["node"].is_string(), "{value}");
-    assert!(value["export"]["refusal"]["locus"].is_object(), "{value}");
-    let locus = &value["export"]["refusal"]["locus"];
-    let start = usize::try_from(locus["start"].as_u64().unwrap()).unwrap();
-    let end = usize::try_from(locus["end"].as_u64().unwrap()).unwrap();
-    assert!(unit[start..end].contains("v / a"), "{value}");
-    assert_eq!(
-        locus["source"]["identity"], "test:w53:unit.native",
-        "{value}"
-    );
-    let node: Value =
-        serde_json::from_str(value["export"]["refusal"]["node"].as_str().unwrap()).unwrap();
-    assert!(
-        node["path"]
+    for floor in [None, Some("any")] {
+        let mut member = tla(json!(["SlowEnough"]));
+        member["output"] = json!({"file": "unsupported.tla"});
+        if let Some(floor) = floor {
+            member["minimum_fidelity"] = json!(floor);
+        }
+        let (directory, result, checked) = export_checked(&unit, member);
+        let value: Value = serde_json::from_str(&result.value.to_string()).unwrap();
+        assert_eq!(result.exit_code, 21, "{floor:?}: {value}");
+        assert_eq!(
+            value["export"]["refusal"]["code"], "unimplemented_capability",
+            "{value}"
+        );
+        assert_eq!(
+            value["export"]["refusal"]["cause"], "unimplemented-meaning",
+            "{value}"
+        );
+        assert_eq!(
+            value["export"]["refusal"]["capability"], "export:tla:expression/binary",
+            "{value}"
+        );
+        assert_eq!(
+            value["export"]["refusal"]["construct"], "expression/binary",
+            "{value}"
+        );
+        assert!(value["export"]["refusal"]["node"].is_string(), "{value}");
+        assert!(value["export"]["refusal"]["locus"].is_object(), "{value}");
+        let locus = &value["export"]["refusal"]["locus"];
+        let start = usize::try_from(locus["start"].as_u64().unwrap()).unwrap();
+        let end = usize::try_from(locus["end"].as_u64().unwrap()).unwrap();
+        assert!(unit[start..end].contains("v / a"), "{value}");
+        assert_eq!(
+            locus["source"]["identity"], "test:w53:unit.native",
+            "{value}"
+        );
+        let node: Value =
+            serde_json::from_str(value["export"]["refusal"]["node"].as_str().unwrap()).unwrap();
+        assert!(
+            node["path"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|part| part == "filament.op.rational.div"),
+            "{node}"
+        );
+        assert!(value["export"]["target_text"].is_null(), "{value}");
+        assert!(value["export"]["package"].is_null(), "{value}");
+        assert!(!directory.path().join("unsupported.tla").exists());
+        let document = outcome_json(&result.outcome.expect("the unsupported outcome"));
+        assert_eq!(document["category"], "unsupported", "{document}");
+        let division = checked["semantic_graph"]["nodes"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|part| part == "filament.op.rational.div"),
-        "{node}"
-    );
-    assert!(value["export"]["target_text"].is_null(), "{value}");
+            .find(|node| node["body"]["operation"]["identity"] == "filament.op.rational.div")
+            .expect("the native division node");
+        assert_eq!(
+            value["export"]["refusal"]["node"],
+            canonical_node(&division["node_id"]),
+            "{value}"
+        );
+        let native = checked["source_map"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|entry| entry["node_id"] == division["node_id"])
+            .find_map(|entry| entry["regions"].as_array()?.first());
+        let expected = native.map_or(Value::Null, |region| {
+            let mut region = region.clone();
+            region["kind"] = json!("region");
+            region
+        });
+        assert_eq!(value["export"]["refusal"]["locus"], expected, "{value}");
+    }
 }
