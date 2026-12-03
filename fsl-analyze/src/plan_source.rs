@@ -26,7 +26,7 @@ use filament_semantic_value::stop::Stop as ValueStop;
 use fsl_eval::automaton::{PolicyContext, PolicyState, PolicyStateError, StepPolicy};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
-use fsl_eval::simulation::model::{read_clause, ClauseReading};
+use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
 use fsl_eval::temporal::AtomReading;
@@ -145,6 +145,8 @@ pub struct SourcePlan<'a> {
     canonical_policies: bool,
     timed: Option<fsl_eval::simulation::model::TimedSystem<'a, 'a>>,
     policy_cache: Vec<StepPolicy>,
+    /// Immutable bindings; each call owns its transient reader.
+    policy_letters: Vec<Option<PreparedClauseLetters<'a, 'a>>>,
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<std::sync::Arc<[ModelInstance]>>>>,
@@ -410,6 +412,7 @@ impl<'a> SourcePlan<'a> {
             canonical_policies,
             timed,
             policy_cache: Vec::new(),
+            policy_letters: Vec::new(),
             policy_instances: None,
             trace_ids: BTreeMap::new(),
             last_objective_nan: false,
@@ -1029,6 +1032,49 @@ impl<'a> SourcePlan<'a> {
         Ok(self.policy_cache[index])
     }
 
+    #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
+    fn prepared_policy_letters(
+        &mut self,
+        index: usize,
+        node: &'a TemporalClauseNode,
+    ) -> Result<Option<PreparedClauseLetters<'a, 'a>>, RuleStop> {
+        self.policy_charge(
+            filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
+                .work(Integer::from(1_i64)),
+        )?;
+        if let Some(letters) = self.policy_letters.get_mut(index).and_then(Option::take) {
+            return Ok(Some(letters));
+        }
+        let prepared = match self
+            .system
+            .prepare_clause_letters_with_meter(node, &mut self.system.evaluation_meter())
+        {
+            Ok(letters) => letters,
+            Err(fsl_eval::simulation::model::LettersPreparationError::Policy(error)) => {
+                return Err(self.policy_stop(error));
+            }
+            Err(fsl_eval::simulation::model::LettersPreparationError::Admission(error)) => {
+                self.fault.get_or_insert_with(|| error.to_string());
+                return Ok(None);
+            }
+        };
+        while self.policy_letters.len() <= index {
+            let mut cache = std::mem::take(&mut self.policy_letters);
+            let admitted = self.policy_capacity(&mut cache, 1).and_then(|()| {
+                self.policy_charge(
+                    filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate)
+                        .work(Integer::from(1_i64)),
+                )
+            });
+            if admitted.is_ok() {
+                cache.push(None);
+            }
+            self.policy_letters = cache;
+            admitted?;
+        }
+        Ok(Some(prepared))
+    }
+
     #[implements("FR-1012-AC-1", "FR-1012-AC-10", "FR-1012-AC-11", "FSpec-FR-803-AC-8")]
     fn canonical_policy(
         &mut self,
@@ -1092,97 +1138,95 @@ impl<'a> SourcePlan<'a> {
         } else {
             Vec::new()
         };
-        let letters = match self
-            .system
-            .clause_letters_with_meter(node, &mut self.system.evaluation_meter())
-        {
-            Ok(letters) => letters,
-            Err(fsl_eval::simulation::model::LettersPreparationError::Policy(error)) => {
-                return Err(self.policy_stop(error))
-            }
-            Err(fsl_eval::simulation::model::LettersPreparationError::Admission(error)) => {
-                self.fault.get_or_insert_with(|| error.to_string());
-                return Ok(MonitorStep::Reject);
-            }
+        let Some(prepared) = self.prepared_policy_letters(index, node)? else {
+            return Ok(MonitorStep::Reject);
         };
-        let mut after = Vec::new();
-        self.policy_capacity(&mut after, instances.len())?;
-        for (position, instance) in instances.iter().enumerate() {
-            let old = before.get(position).copied();
-            let needs_atom = if close {
-                matches!(
-                    old,
-                    Some(PolicyState::Bounded(
-                        fsl_eval::automaton::BoundedState::Open { remaining: 1.. }
-                    ))
-                )
-            } else {
-                policy.reads(old)
-            };
-            let holds = if needs_atom {
-                match letters.atom(
-                    policy.atom(),
-                    instance,
-                    state,
-                    &mut self.system.evaluation_meter(),
-                ) {
-                    Ok(AtomReading::True) => true,
-                    Ok(AtomReading::False) => false,
-                    Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
-                    Err(AtomStop::Incomplete(incomplete)) => {
-                        return Err(
-                            self.evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit)
-                        )
+        let mut letters = None;
+        let result = (|| {
+            let mut after = Vec::new();
+            self.policy_capacity(&mut after, instances.len())?;
+            for (position, instance) in instances.iter().enumerate() {
+                let old = before.get(position).copied();
+                let needs_atom = if close {
+                    matches!(
+                        old,
+                        Some(PolicyState::Bounded(
+                            fsl_eval::automaton::BoundedState::Open { remaining: 1.. }
+                        ))
+                    )
+                } else {
+                    policy.reads(old)
+                };
+                let holds = if needs_atom {
+                    match letters.get_or_insert_with(|| prepared.reader()).atom(
+                        policy.atom(),
+                        instance,
+                        state,
+                        &mut self.system.evaluation_meter(),
+                    ) {
+                        Ok(AtomReading::True) => true,
+                        Ok(AtomReading::False) => false,
+                        Ok(AtomReading::Undefined(_)) => return Ok(MonitorStep::Reject),
+                        Err(AtomStop::Incomplete(incomplete)) => {
+                            return Err(self
+                                .evaluation_stop(incomplete.limit_kind.as_str(), incomplete.limit))
+                        }
+                        Err(error) => {
+                            self.fault.get_or_insert_with(|| format!("{error:?}"));
+                            return Ok(MonitorStep::Reject);
+                        }
                     }
-                    Err(error) => {
-                        self.fault.get_or_insert_with(|| format!("{error:?}"));
+                } else {
+                    false
+                };
+                if close {
+                    let Some(old) = old else {
+                        self.fault.get_or_insert_with(|| {
+                            "a closed policy has an initial state".to_owned()
+                        });
+                        return Ok(MonitorStep::Reject);
+                    };
+                    if !policy
+                        .terminal(old, holds, &mut self.system.evaluation_meter())
+                        .map_err(|error| self.policy_stop(error))?
+                    {
                         return Ok(MonitorStep::Reject);
                     }
+                } else {
+                    let next = policy
+                        .advance(old, holds, &mut self.system.evaluation_meter())
+                        .map_err(|error| self.policy_stop(error))?;
+                    if policy.rejects(next) {
+                        return Ok(MonitorStep::Reject);
+                    }
+                    after.push(next);
                 }
-            } else {
-                false
-            };
+            }
             if close {
-                let Some(old) = old else {
-                    self.fault
-                        .get_or_insert_with(|| "a closed policy has an initial state".to_owned());
-                    return Ok(MonitorStep::Reject);
-                };
-                if !policy
-                    .terminal(old, holds, &mut self.system.evaluation_meter())
-                    .map_err(|error| self.policy_stop(error))?
-                {
-                    return Ok(MonitorStep::Reject);
-                }
+                return Ok(MonitorStep::Continue(Vec::new()));
+            }
+            let encoded = if compact_monitor {
+                policy.encode_source_monitor(
+                    instances.len(),
+                    &after,
+                    &mut self.system.evaluation_meter(),
+                )
             } else {
-                let next = policy
-                    .advance(old, holds, &mut self.system.evaluation_meter())
-                    .map_err(|error| self.policy_stop(error))?;
-                if policy.rejects(next) {
-                    return Ok(MonitorStep::Reject);
+                match contexts.as_deref() {
+                    Some(contexts) => {
+                        policy.encode(contexts, &after, &mut self.system.evaluation_meter())
+                    }
+                    None => {
+                        return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested))
+                    }
                 }
-                after.push(next);
             }
-        }
-        if close {
-            return Ok(MonitorStep::Continue(Vec::new()));
-        }
-        let encoded = if compact_monitor {
-            policy.encode_source_monitor(
-                instances.len(),
-                &after,
-                &mut self.system.evaluation_meter(),
-            )
-        } else {
-            match contexts.as_deref() {
-                Some(contexts) => {
-                    policy.encode(contexts, &after, &mut self.system.evaluation_meter())
-                }
-                None => return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested)),
-            }
-        }
-        .map_err(|error| self.policy_stop(error))?;
-        Ok(MonitorStep::Continue(encoded))
+            .map_err(|error| self.policy_stop(error))?;
+            Ok(MonitorStep::Continue(encoded))
+        })();
+        drop(letters);
+        self.policy_letters[index] = Some(prepared);
+        result
     }
 
     /// The states a policy monitor has read.
@@ -1780,6 +1824,9 @@ impl PlanRules for SourcePlan<'_> {
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
         if self.canonical_policies {
+            if let Some(letters) = self.policy_letters.get_mut(policy) {
+                *letters = None;
+            }
             self.canonical_policy(policy, None, state, false)
         } else {
             self.advance(policy, Vec::new(), state)
@@ -2057,7 +2104,9 @@ impl PlanRules for SourcePlan<'_> {
         })
     }
 
+    #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     fn begin_replay(&mut self) {
+        self.policy_letters = Vec::new();
         self.system.begin_plan_replay(self.limits);
     }
 }
