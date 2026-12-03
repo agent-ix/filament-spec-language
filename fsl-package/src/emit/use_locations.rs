@@ -46,6 +46,7 @@ pub(super) struct UseGraph<'a> {
     "FR-531-AC-68",
     "FR-940-AC-29"
 )]
+#[implements("FR-062-AC-9")]
 pub(super) fn checked_use_locations(
     graph: &CheckedGraph,
     producer_node_ids: &HashMap<NodeKey, CheckedNodeId>,
