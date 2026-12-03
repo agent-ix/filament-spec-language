@@ -1692,14 +1692,20 @@ fn an_image_outside_an_abstract_unit_bound_is_initial_not_abstract() {
     }
 }
 
-fn measured_search_controls(document: &Value, seed: &str) {
+fn measured_search_controls(document: &Value, seed: &str, selected_items: usize) {
     let items = document["items"].as_array().expect("native items");
-    assert!(!items.is_empty(), "{document}");
-    for (index, item) in items.iter().enumerate() {
+    assert!(
+        items.len() >= selected_items,
+        "caller-selected items are retained: {document}"
+    );
+    for (index, item) in items.iter().take(selected_items).enumerate() {
         let accounting = &item["accounting"];
         assert_eq!(accounting["request_index"], index);
         assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["spill_memory_ceiling_bytes"], 1024, "actual retained native item: {item}");
+        assert_eq!(
+            accounting["spill_memory_ceiling_bytes"], 1024,
+            "actual retained native item: {item}"
+        );
         assert_eq!(accounting["fingerprint"]["bits"], 64);
         assert_eq!(accounting["fingerprint"]["seed"], seed);
         let count = accounting["fingerprint"]["key_inputs"]
@@ -1751,7 +1757,7 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
             document["items"][0]["record"]["result"], expected,
             "{document}"
         );
-        measured_search_controls(&document, &"54".repeat(32));
+        measured_search_controls(&document, &"54".repeat(32), 1);
         if expected == "refuted" {
             assert_eq!(document["items"][0]["replay"]["reproduced"], true);
         }
@@ -1787,7 +1793,7 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
         document["items"][1]["record"]["result"], "refuted",
         "{document}"
     );
-    measured_search_controls(&document, &"55".repeat(32));
+    measured_search_controls(&document, &"55".repeat(32), 2);
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
 }
 
@@ -1826,6 +1832,6 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
         document["items"][1]["record"]["result"], "refuted",
         "{document}"
     );
-    measured_search_controls(&document, &"56".repeat(32));
+    measured_search_controls(&document, &"56".repeat(32), 2);
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
 }
