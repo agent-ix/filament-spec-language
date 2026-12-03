@@ -121,11 +121,10 @@ fn targets(
 pub(super) fn eligible_racers(
     ready: &Frame,
     given: &[(Schedule, u64)],
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
+    let super::SourceContext { timed, caps, .. } = *source;
     let live_caps = ready
         .live_slots
         .iter()
@@ -151,17 +150,9 @@ pub(super) fn eligible_racers(
             budget,
         )?;
         let mut legal = false;
-        if let Some(candidate) = windows(
-            &test,
-            &ages,
-            0,
-            &template,
-            ready,
-            &super::SourceContext { timed, caps, scale },
-            budget,
-        )?
-        .into_iter()
-        .next()
+        if let Some(candidate) = windows(&test, &ages, 0, &template, ready, source, budget)?
+            .into_iter()
+            .next()
         {
             if candidate.covers_ready(
                 &ready.region,
@@ -199,15 +190,16 @@ pub(super) fn eligible_racers(
 pub(super) fn enumerate(
     ready: &Frame,
     given: &[(Schedule, u64)],
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<Vec<Plan>, Error> {
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
     if ready.commit.is_some() {
         return Err(unavailable());
     }
-    let eligible = eligible_racers(ready, given, timed, caps, scale, budget)?;
+    let eligible = eligible_racers(ready, given, source, budget)?;
     if eligible.is_empty() {
         return Ok(Vec::new());
     }
@@ -234,15 +226,7 @@ pub(super) fn enumerate(
             {
                 cell.given(index, *ticks, budget)?;
             }
-            next.extend(windows(
-                &cell,
-                &ages,
-                index,
-                racer,
-                ready,
-                &super::SourceContext { timed, caps, scale },
-                budget,
-            )?);
+            next.extend(windows(&cell, &ages, index, racer, ready, source, budget)?);
         }
         cells = next;
         if cells.is_empty() {
@@ -298,15 +282,8 @@ pub(super) fn enumerate(
                 )? {
                     continue;
                 }
-                if !given::ordered_tree(
-                    &mut branch,
-                    &target,
-                    &ages,
-                    &tie,
-                    &actual,
-                    &super::SourceContext { timed, caps, scale },
-                    budget,
-                )? {
+                if !given::ordered_tree(&mut branch, &target, &ages, &tie, &actual, source, budget)?
+                {
                     continue;
                 }
                 if !branch.covers_ready(
@@ -364,7 +341,6 @@ pub(super) fn fire_at_current(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let super::SourceContext { timed, caps, scale } = *source;
     let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?;
     if !matches!(ready.control, super::GeneralLongRunControl::Ready { .. })
         || ready.binding != current.binding
@@ -374,7 +350,7 @@ pub(super) fn fire_at_current(
         return Err(unavailable());
     }
     if !graph.ready_plans.contains_key(ready_key) {
-        let plans = enumerate(&ready.frame, &[], timed, caps, scale, budget)?;
+        let plans = enumerate(&ready.frame, &[], source, budget)?;
         budget.retain(
             ready_key
                 .as_bytes()
@@ -393,9 +369,7 @@ pub(super) fn fire_at_current(
         // before any candidate cell is reused by a later accounting point.
         for plan in plans {
             let fire = graph.admit(
-                timed,
-                caps,
-                scale,
+                source,
                 super::SourceNode {
                     frame: plan.frame,
                     control: super::GeneralLongRunControl::Fire {

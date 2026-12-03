@@ -43,8 +43,10 @@ pub(super) fn note_choices(
     if !matches!(claim.scheduler, ProbScheduler::Workload(_)) || graph.residual_choice {
         return Ok(());
     }
-    let SourceContext { timed, caps, scale } = *source;
-    let free = plans::eligible_racers(&current.frame, &[], timed, caps, scale, budget)?;
+    let SourceContext {
+        timed, caps, scale, ..
+    } = *source;
+    let free = plans::eligible_racers(&current.frame, &[], source, budget)?;
     if free.is_empty() {
         return Ok(());
     }
@@ -181,26 +183,14 @@ pub(super) fn dispatch(
     source: &SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let (fire, remaining) = match &current.control {
-        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
-        GeneralLongRunControl::Tied {
-            fire, remaining, ..
-        } => (fire, remaining.as_slice()),
-        _ => return Err(unavailable()),
-    };
-    let original = graph.nodes.get(fire).ok_or_else(unavailable)?;
-    let GeneralLongRunControl::Fire { ready, given, .. } = &original.control else {
-        return Err(unavailable());
-    };
-    let ready = graph.nodes.get(ready).ok_or_else(unavailable)?;
-    let SourceContext { timed, caps, scale } = *source;
+    let SourceContext { timed, scale, .. } = *source;
     let workload = timed
         .system()
         .input()
         .probabilistic
         .workload(workload_name)
         .ok_or(Error::ObjectiveMismatch)?;
-    let inventory = plans::eligible_racers(&ready.frame, given, timed, caps, scale, budget)?;
+    let inventory = plans::eligible_racers(&ready.frame, given, source, budget)?;
     let mut counts = buffer::<(&str, usize)>(inventory.len(), budget)?;
     for racer in &inventory {
         budget.work(1)?;

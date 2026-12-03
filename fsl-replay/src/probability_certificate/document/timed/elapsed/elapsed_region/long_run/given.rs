@@ -298,11 +298,12 @@ pub(super) fn draw_public(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
     let racers = conditioned_racers(&current.frame, timed, scale, caps, budget)?;
     let Some(first) = racers.first() else {
         return Ok(false);
@@ -323,9 +324,7 @@ pub(super) fn draw_public(
             ));
         }
         let target = graph.admit(
-            timed,
-            caps,
-            scale,
+            source,
             SourceNode {
                 frame: current.frame.fork(timed, budget)?,
                 control: GeneralLongRunControl::Given {
@@ -377,7 +376,7 @@ pub(super) fn commit_fixed_race(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
-    let super::SourceContext { timed, caps, scale } = *source;
+    let super::SourceContext { timed, caps, .. } = *source;
     let GeneralLongRunControl::Given { held, ready, given } = &current.control else {
         return Err(unavailable());
     };
@@ -387,11 +386,9 @@ pub(super) fn commit_fixed_race(
         .min()
         .ok_or_else(unavailable)?;
     let waiting = current.frame.begin_plan(timed, caps, bound, budget)?;
-    for plan in super::plans::enumerate(&current.frame, given, timed, caps, scale, budget)? {
+    for plan in super::plans::enumerate(&current.frame, given, source, budget)? {
         let fire = graph.admit(
-            timed,
-            caps,
-            scale,
+            source,
             SourceNode {
                 frame: plan.frame,
                 control: GeneralLongRunControl::Fire {
@@ -418,9 +415,7 @@ pub(super) fn commit_fixed_race(
             graph.law_cells.insert(fire.clone(), plan.cell);
         }
         let wait = graph.admit(
-            timed,
-            caps,
-            scale,
+            source,
             SourceNode {
                 frame: waiting.clone(),
                 control: GeneralLongRunControl::Wait {
@@ -458,11 +453,10 @@ pub(super) fn wait(
     graph: &mut SourceGraph,
     key: &ProbabilityProductKey,
     current: &SourceNode,
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let super::SourceContext { timed, scale, .. } = *source;
     let GeneralLongRunControl::Wait { fire, .. } = &current.control else {
         return Err(unavailable());
     };
@@ -499,9 +493,7 @@ pub(super) fn wait(
         return Err(unavailable());
     }
     let next = graph.admit(
-        timed,
-        caps,
-        scale,
+        source,
         SourceNode {
             frame,
             control: current.control.clone(),
@@ -565,15 +557,7 @@ pub(super) fn operation_row(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<SourceAction, Error> {
-    let (fire, remaining) = match &current.control {
-        GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
-        GeneralLongRunControl::Tied {
-            fire, remaining, ..
-        } => (fire, remaining.as_slice()),
-        _ => return Err(unavailable()),
-    };
-
-    let super::SourceContext { timed, caps, scale } = *source;
+    let super::SourceContext { timed, .. } = *source;
     if remaining.binary_search(&choice.schedule).is_err() {
         return Err(unavailable());
     }
@@ -611,9 +595,7 @@ pub(super) fn operation_row(
     for draw in choice.draws {
         budget.work(1)?;
         let target = graph.admit(
-            timed,
-            caps,
-            scale,
+            source,
             SourceNode {
                 frame: current.frame.fork(timed, budget)?,
                 control: GeneralLongRunControl::Operation {
@@ -662,11 +644,12 @@ pub(super) fn tied(
     key: &ProbabilityProductKey,
     current: &SourceNode,
     claim: &fsl_semantics::check::CheckedProbabilisticClaim,
-    timed: &TimedSystem<'_, '_>,
-    caps: &[u64],
-    scale: u64,
+    source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<(), Error> {
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
     let GeneralLongRunControl::Tied {
         fire, remaining, ..
     } = &current.control
@@ -690,15 +673,7 @@ pub(super) fn tied(
         fsl_semantics::check::ProbScheduler::Workload(_)
     ) && !choices.is_empty()
     {
-        return dispatch(
-            graph,
-            key,
-            current,
-            choices,
-            claim,
-            &super::SourceContext { timed, caps, scale },
-            budget,
-        );
+        return dispatch(graph, key, current, choices, claim, source, budget);
     }
     // A prior actual post may disable an original due identity. Retain the
     // original Tied state first, then consume each disabled identity through
@@ -739,9 +714,7 @@ pub(super) fn tied(
             )
         };
         let target = graph.admit(
-            timed,
-            caps,
-            scale,
+            source,
             SourceNode {
                 frame,
                 control,
@@ -772,15 +745,7 @@ pub(super) fn tied(
             return Ok(());
         }
     }
-    dispatch(
-        graph,
-        key,
-        current,
-        choices,
-        claim,
-        &super::SourceContext { timed, caps, scale },
-        budget,
-    )
+    dispatch(graph, key, current, choices, claim, source, budget)
 }
 
 #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -814,7 +779,9 @@ pub(super) fn ordered_tree(
     source: &super::SourceContext<'_, '_, '_>,
     budget: &mut Budget<'_>,
 ) -> Result<bool, Error> {
-    let super::SourceContext { timed, caps, scale } = *source;
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
     budget.retain(std::mem::size_of::<(
         Frame,
         Vec<law_cell::Age>,

@@ -420,15 +420,16 @@ impl Frame {
 
     /// Encode through the existing complete-key owner, with original bindings
     /// and instance phase; a clock discovery index never becomes an identity.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-14")]
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
     fn key(
         &self,
-        timed: &TimedSystem<'_, '_>,
-        caps: &[u64],
-        scale: u64,
+        source: &SourceContext<'_, '_, '_>,
         node: &SourceNode,
         budget: &mut Budget<'_>,
     ) -> Result<ProbabilityProductKey, Error> {
+        let SourceContext {
+            timed, caps, scale, ..
+        } = *source;
         let binding = node.binding.as_ref();
         let activation = node
             .activation
@@ -445,7 +446,7 @@ impl Frame {
         let slots = caps.len().checked_add(1).ok_or(Error::KeySizeOverflow)?;
         budget.retain(
             caps.len()
-                .checked_mul(std::mem::size_of::<RegionClock>() + std::mem::size_of::<Vec<u8>>())
+                .checked_mul(std::mem::size_of::<RegionClock>())
                 .and_then(|bytes| {
                     slots
                         .checked_mul(
@@ -478,26 +479,9 @@ impl Frame {
             caps.len()
                 .saturating_add(usize::from(self.commit.is_some())),
         );
-        let mut identities = Vec::with_capacity(caps.len());
         let places = self.region.places();
-        for (slot, source_place) in timed.places().iter().enumerate() {
-            let identity = {
-                let mut admission = ProbabilityKeyAdmission::new(
-                    budget.meter,
-                    budget.storage,
-                    budget.limits.storage_bytes,
-                    budget.cancel,
-                );
-                timed
-                    .clock_place_identity_bytes_with_budget(
-                        slot,
-                        filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut admission,
-                        budget.cancel,
-                    )
-                    .map_err(|error| admission.refusal(error))?
-            };
-            identities.push(identity);
+        let identities = source.identities(budget, |slot, budget| {
+            let source_place = &timed.places()[slot];
             let (place, corner) = if budget.live(timed, source_place, &self.state)? {
                 let index = self
                     .live_slots
@@ -516,7 +500,8 @@ impl Frame {
                 place,
             });
             corner_rows.push(corner);
-        }
+            Ok(())
+        })?;
         let claim_clocks = match self.commit {
             None => Vec::new(),
             Some(bound) => {
@@ -556,7 +541,7 @@ impl Frame {
                 control,
                 pending,
                 &discrete,
-                &identities,
+                identities,
                 binding,
                 &timed.source().unit_node,
                 identity,
@@ -831,11 +816,66 @@ impl SourceAction {
 }
 
 /// Original timed source coordinates shared by plan and race reconstruction.
-#[derive(Clone, Copy)]
 struct SourceContext<'a, 'm, 's> {
     timed: &'a TimedSystem<'m, 's>,
     caps: &'a [u64],
     scale: u64,
+    clock_identities: std::cell::OnceCell<Vec<Vec<u8>>>,
+}
+
+impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
+    #[implements("FR-204-AC-45")]
+    fn new(timed: &'a TimedSystem<'m, 's>, caps: &'a [u64], scale: u64) -> Self {
+        Self {
+            timed,
+            caps,
+            scale,
+            clock_identities: std::cell::OnceCell::new(),
+        }
+    }
+
+    /// Static place metadata is independently reconstructed once, after the
+    /// first model-key stage, using the same original source admission.
+    #[implements("FR-204-AC-45")]
+    fn identities(
+        &self,
+        budget: &mut Budget<'_>,
+        mut visit: impl FnMut(usize, &mut Budget<'_>) -> Result<(), Error>,
+    ) -> Result<&[Vec<u8>], Error> {
+        budget.work(0)?;
+        if let Some(identities) = self.clock_identities.get() {
+            for slot in 0..identities.len() {
+                visit(slot, budget)?;
+            }
+            return Ok(identities);
+        }
+        budget.work(1)?;
+        let mut identities = budget.vector(self.caps.len())?;
+        for slot in 0..self.caps.len() {
+            budget.work(1)?;
+            let identity = {
+                let mut admission = ProbabilityKeyAdmission::new(
+                    budget.meter,
+                    budget.storage,
+                    budget.limits.storage_bytes,
+                    budget.cancel,
+                );
+                self.timed
+                    .clock_place_identity_bytes_with_budget(
+                        slot,
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &mut admission,
+                        budget.cancel,
+                    )
+                    .map_err(|error| admission.refusal(error))?
+            };
+            identities.push(identity);
+            visit(slot, budget)?;
+        }
+        budget.work(0)?;
+        // Fallible construction above leaves the cell empty on every refusal.
+        Ok(self.clock_identities.get_or_init(|| identities))
+    }
 }
 
 #[derive(Clone)]
@@ -1607,9 +1647,7 @@ impl SourceGraph {
     #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-14")]
     fn admit(
         &mut self,
-        timed: &TimedSystem<'_, '_>,
-        caps: &[u64],
-        scale: u64,
+        source: &SourceContext<'_, '_, '_>,
         node: SourceNode,
         budget: &mut Budget<'_>,
     ) -> Result<ProbabilityProductKey, Error> {
@@ -1617,7 +1655,7 @@ impl SourceGraph {
         {
             self.key_attempts = self.key_attempts.saturating_add(1);
         }
-        let result = node.frame.key(timed, caps, scale, &node, budget);
+        let result = node.frame.key(source, &node, budget);
         #[cfg(test)]
         if result.is_err() {
             let (stage, reference_bytes) = match &node.control {
@@ -1801,6 +1839,7 @@ fn enumerate_stages(
     {
         return Err(unavailable());
     }
+    let source = SourceContext::new(timed_system, caps, scale);
     let bindings = match &claim.over {
         None => vec![None],
         Some(over) => {
@@ -1876,9 +1915,7 @@ fn enumerate_stages(
                     budget,
                 )?;
                 let key = graph.admit(
-                    timed_system,
-                    caps,
-                    scale,
+                    &source,
                     SourceNode {
                         frame,
                         control: GeneralLongRunControl::Ready { held },
@@ -1908,43 +1945,23 @@ fn enumerate_stages(
     while let Some(key) = graph.pending_nodes.pop_front() {
         budget.work(1)?;
         let original = graph.nodes.get(&key).ok_or_else(unavailable)?;
-        let current = original.fork(timed_system, budget)?;
+        let mut current = original.fork(timed_system, budget)?;
         let held = current.control.held();
         let zero = Rational::from_integer(Integer::from(0_u64));
         match &current.control {
             GeneralLongRunControl::Ready { .. } => {
                 if current.tail == DigitalTail::Running {
-                    workload::note_choices(
-                        &mut graph,
-                        &current,
-                        claim,
-                        &SourceContext {
-                            timed: timed_system,
-                            caps,
-                            scale,
-                        },
-                        budget,
-                    )?;
+                    workload::note_choices(&mut graph, &current, claim, &source, budget)?;
                 }
                 if current.tail == DigitalTail::Running
-                    && given::draw_public(
-                        &mut graph,
-                        &key,
-                        &current,
-                        timed_system,
-                        caps,
-                        scale,
-                        budget,
-                    )?
+                    && given::draw_public(&mut graph, &key, &current, &source, budget)?
                 {
                     continue;
                 }
 
                 let waiting = current.frame.begin_free_wait(timed_system, caps, budget)?;
                 let target = graph.admit(
-                    timed_system,
-                    caps,
-                    scale,
+                    &source,
                     SourceNode {
                         frame: waiting,
                         control: GeneralLongRunControl::Free {
@@ -1976,9 +1993,7 @@ fn enumerate_stages(
                     && budget.quiescent(timed_system, &current.frame.state)?
                 {
                     let target = graph.admit(
-                        timed_system,
-                        caps,
-                        scale,
+                        &source,
                         SourceNode {
                             frame: current.frame.fork(timed_system, budget)?,
                             control: current.control.clone(),
@@ -2009,9 +2024,7 @@ fn enumerate_stages(
                     current.frame.wait_successor(timed_system, scale, budget)?
                 {
                     let target = graph.admit(
-                        timed_system,
-                        caps,
-                        scale,
+                        &source,
                         SourceNode {
                             frame,
                             control: current.control.clone(),
@@ -2048,9 +2061,7 @@ fn enumerate_stages(
                     // continuation preserves its ORIGINAL Ready and COMMIT;
                     // its first stutter may use that already-positive wait.
                     let target = graph.admit(
-                        timed_system,
-                        caps,
-                        scale,
+                        &source,
                         SourceNode {
                             frame: current.frame.fork(timed_system, budget)?,
                             control: current.control.clone(),
@@ -2088,9 +2099,7 @@ fn enumerate_stages(
                             budget,
                         )?;
                         let target = graph.admit(
-                            timed_system,
-                            caps,
-                            scale,
+                            &source,
                             SourceNode {
                                 frame,
                                 control: GeneralLongRunControl::Ready { held },
@@ -2116,43 +2125,21 @@ fn enumerate_stages(
                         )?;
                     }
                 } else if current.tail == DigitalTail::Running {
-                    plans::fire_at_current(
-                        &mut graph,
-                        &key,
-                        &current,
-                        ready,
-                        &SourceContext {
-                            timed: timed_system,
-                            caps,
-                            scale,
-                        },
-                        budget,
-                    )?;
+                    plans::fire_at_current(&mut graph, &key, &current, ready, &source, budget)?;
                 }
             }
             GeneralLongRunControl::Fire { .. } => {
-                let Payload::Fire(choices) = current.payload.fork(timed_system, budget)? else {
+                let Payload::Fire(choices) = std::mem::replace(&mut current.payload, Payload::None)
+                else {
                     return Err(unavailable());
                 };
-                given::dispatch(
-                    &mut graph,
-                    &key,
-                    &current,
-                    choices,
-                    claim,
-                    &SourceContext {
-                        timed: timed_system,
-                        caps,
-                        scale,
-                    },
-                    budget,
-                )?;
+                given::dispatch(&mut graph, &key, &current, choices, claim, &source, budget)?;
             }
             GeneralLongRunControl::Operation { identity, .. } => {
                 let Payload::Operation {
                     continuation,
                     posts,
-                } = current.payload.fork(timed_system, budget)?
+                } = std::mem::replace(&mut current.payload, Payload::None)
                 else {
                     return Err(unavailable());
                 };
@@ -2191,9 +2178,7 @@ fn enumerate_stages(
                         GeneralLongRunControl::Ready { held }
                     };
                     let target = graph.admit(
-                        timed_system,
-                        caps,
-                        scale,
+                        &source,
                         SourceNode {
                             frame,
                             control,
@@ -2219,37 +2204,15 @@ fn enumerate_stages(
                     )?;
                 }
             }
-            GeneralLongRunControl::Given { .. } => given::commit_fixed_race(
-                &mut graph,
-                &key,
-                &current,
-                claim,
-                &SourceContext {
-                    timed: timed_system,
-                    caps,
-                    scale,
-                },
-                budget,
-            )?,
-            GeneralLongRunControl::Wait { .. } => given::wait(
-                &mut graph,
-                &key,
-                &current,
-                timed_system,
-                caps,
-                scale,
-                budget,
-            )?,
-            GeneralLongRunControl::Tied { .. } => given::tied(
-                &mut graph,
-                &key,
-                &current,
-                claim,
-                timed_system,
-                caps,
-                scale,
-                budget,
-            )?,
+            GeneralLongRunControl::Given { .. } => {
+                given::commit_fixed_race(&mut graph, &key, &current, claim, &source, budget)?
+            }
+            GeneralLongRunControl::Wait { .. } => {
+                given::wait(&mut graph, &key, &current, &source, budget)?
+            }
+            GeneralLongRunControl::Tied { .. } => {
+                given::tied(&mut graph, &key, &current, claim, &source, budget)?
+            }
         }
     }
     Ok(graph)
@@ -2736,7 +2699,11 @@ mod tests {
             ">= rational(1,10)",
             "<= rational(1,4)",
         );
-        let system = world.system();
+        let base = world.system();
+        let work = filament_exact::WorkScope::new(base.meter_limits());
+        let system = base
+            .scoped_probability_worker(work.clone(), cancel)
+            .unwrap();
         let original = world
             .package
             .graph()
@@ -2750,7 +2717,7 @@ mod tests {
             &crate::ExactProbLimits::default(),
             system.meter_limits(),
         );
-        let mut meter = limits.accounting_meter(cancel);
+        let mut meter = work.meter().with_cancel(cancel.clone());
         let mut storage = 0;
         let mut budget = Budget {
             limits,
@@ -2762,13 +2729,336 @@ mod tests {
         let graph = enumerate_every(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
         check(
             &graph,
-            &SourceContext {
-                timed: &timed,
-                caps: &grid.caps,
-                scale: grid.scale,
-            },
+            &SourceContext::new(&timed, &grid.caps, grid.scale),
             &mut budget,
         );
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33")]
+    #[test]
+    fn general_source_clock_cache_preserves_distinct_and_known_whole_keys() {
+        let cancel = crate::Cancel::new();
+        original_node_copy_source(&cancel, |graph, source, budget| {
+            assert!(!source.caps.is_empty());
+            assert!(source.clock_identities.get().is_none());
+            assert!(
+                graph.nodes.len() > 2,
+                "distinct original controls and frames"
+            );
+            for (key, node) in graph.nodes.iter().take(8) {
+                let cached = node.frame.key(source, node, budget).unwrap();
+                assert_eq!(&cached, key);
+                let fresh = SourceContext::new(source.timed, source.caps, source.scale);
+                assert_eq!(node.frame.key(&fresh, node, budget).unwrap(), cached);
+                assert_eq!(node.frame.key(source, node, budget).unwrap(), cached);
+                assert!(
+                    graph.nodes.contains_key(&cached),
+                    "known whole-key membership"
+                );
+            }
+            let (key, node) = graph.nodes.first_key_value().unwrap();
+            let before = *budget.storage;
+            assert_eq!(&node.frame.key(source, node, budget).unwrap(), key);
+            let warm_bytes = *budget.storage - before;
+            let before = *budget.storage;
+            let fresh = SourceContext::new(source.timed, source.caps, source.scale);
+            assert_eq!(&node.frame.key(&fresh, node, budget).unwrap(), key);
+            assert!(
+                *budget.storage - before > warm_bytes,
+                "fresh metadata reconstruction is a separate original request"
+            );
+            let original_bound = budget.limits.storage_bytes;
+            budget.limits.storage_bytes = *budget.storage + warm_bytes;
+            assert_eq!(&node.frame.key(source, node, budget).unwrap(), key);
+            budget.limits.storage_bytes = *budget.storage + warm_bytes;
+            let fresh = SourceContext::new(source.timed, source.caps, source.scale);
+            assert!(matches!(
+                node.frame.key(&fresh, node, budget),
+                Err(Error::Limit {
+                    limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                    ..
+                })
+            ));
+            budget.limits.storage_bytes = original_bound;
+            let identities = source
+                .identities(budget, |_, budget| budget.work(1))
+                .unwrap();
+            let pointer = identities.as_ptr();
+            let prefix = *budget.storage;
+            budget.limits.storage_bytes = prefix;
+            assert_eq!(
+                source
+                    .identities(budget, |_, budget| budget.work(1))
+                    .unwrap()
+                    .as_ptr(),
+                pointer
+            );
+            assert_eq!(
+                *budget.storage, prefix,
+                "a warm metadata borrow has no new allocation"
+            );
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_clock_cache_retains_spent_storage_work_and_precancel() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+        for case in 0..4 {
+            let cancel = crate::Cancel::new();
+            original_node_copy_source(&cancel, |_, source, budget| {
+                budget.retain(17).unwrap();
+                let prefix = *budget.storage;
+                assert!(prefix > 17);
+                if case == 0 {
+                    budget.limits.storage_bytes = prefix;
+                }
+                if case == 3 {
+                    let descriptors = std::alloc::Layout::array::<Vec<u8>>(source.caps.len())
+                        .unwrap()
+                        .size();
+                    budget.limits.storage_bytes = prefix + u64::try_from(descriptors).unwrap();
+                }
+                if case == 1 {
+                    let remaining = budget.limits.accounting.work_units
+                        - budget.meter.consumed(LimitKind::WorkUnits);
+                    budget
+                        .meter
+                        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+                        .unwrap();
+                }
+                if case == 2 {
+                    cancel.cancel(CancelCause::Deadline);
+                }
+                let bound = budget.limits.storage_bytes;
+                let error = source
+                    .identities(budget, |_, budget| budget.work(1))
+                    .unwrap_err();
+                match (case, error) {
+                    (
+                        0 | 3,
+                        Error::Limit {
+                            limit: crate::ProbabilityDocumentLimit::StorageBytes,
+                            bound: actual_bound,
+                            ..
+                        },
+                    ) => assert_eq!(actual_bound, bound),
+                    (1, Error::Accounting(record)) => {
+                        assert_eq!(record.limit_kind, LimitKind::WorkUnits)
+                    }
+                    (2, Error::Cancelled(CancelCause::Deadline)) => (),
+                    (_, error) => panic!("the original metadata refusal survives: {error:?}"),
+                }
+                assert!(source.clock_identities.get().is_none());
+                if case == 3 {
+                    assert_eq!(
+                        *budget.storage, bound,
+                        "the outer descriptors were paid; identity encoding then refused"
+                    );
+                    assert!(*budget.storage > prefix);
+                } else {
+                    assert_eq!(
+                        *budget.storage, prefix,
+                        "denial precedes the cache allocation"
+                    );
+                }
+            });
+        }
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_clock_cache_stops_a_slot_visit_before_the_next_identity() {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x", "y"], &[("pulse", &[])]),
+            crate::timed_hand_models::PROFILES,
+            &format!(
+                "{}\n\
+                pre Pulse using v on M::Call::pulse {{ false }}\n\
+                probabilistic Q using inf on M under every scheduler on origin {{\
+                long_run_fraction holds(true) weighted by delay <= rational(1,2) }}\n",
+                crate::timed_world::DENSE
+            ),
+        );
+        let base = world.system();
+        let work = filament_exact::WorkScope::new(base.meter_limits());
+        let cancel = crate::Cancel::new();
+        let system = base
+            .scoped_probability_worker(work.clone(), &cancel)
+            .unwrap();
+        let original = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &original.subject).unwrap();
+        let limits = crate::ProbabilityDocumentLimits::for_exact(
+            &crate::ExactProbLimits::default(),
+            system.meter_limits(),
+        );
+        let mut meter = work.meter().with_cancel(cancel.clone());
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
+        assert_eq!(grid.caps.len(), 2, "two actual timed places");
+        {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            timed
+                .clock_place_identity_bytes_with_budget(
+                    0,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    &cancel,
+                )
+                .unwrap();
+        }
+        let before = *budget.storage;
+        {
+            let mut admission = ProbabilityKeyAdmission::new(
+                budget.meter,
+                budget.storage,
+                budget.limits.storage_bytes,
+                budget.cancel,
+            );
+            timed
+                .clock_place_identity_bytes_with_budget(
+                    0,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &mut admission,
+                    &cancel,
+                )
+                .unwrap();
+        }
+        let first_identity = *budget.storage - before;
+        assert!(first_identity > 0);
+        let descriptors = std::alloc::Layout::array::<Vec<u8>>(grid.caps.len())
+            .unwrap()
+            .size();
+        let prefix = *budget.storage;
+        budget.limits.storage_bytes = prefix + first_identity + u64::try_from(descriptors).unwrap();
+        let source = SourceContext::new(&timed, &grid.caps, grid.scale);
+        let mut visited = Vec::new();
+        let error = source
+            .identities(&mut budget, |slot, _| {
+                visited.push(slot);
+                Err(Error::MalformedMember("clock-cache-slot-visit"))
+            })
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::MalformedMember("clock-cache-slot-visit")),
+            "the earlier visit wins before a second native identity request can exhaust storage"
+        );
+        assert_eq!(visited, vec![0]);
+        assert!(source.clock_identities.get().is_none());
+        assert!(*budget.storage > prefix && *budget.storage <= budget.limits.storage_bytes);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_clock_cache_keeps_late_cancel_uninstalled_without_refund() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock, Weak};
+        let armed = Arc::new(AtomicBool::new(false));
+        let polls = Arc::new(AtomicUsize::new(0));
+        let stop_at = Arc::new(AtomicUsize::new(usize::MAX));
+        let token = Arc::new(OnceLock::<Weak<crate::Cancel>>::new());
+        let cancel = Arc::new(crate::Cancel::observing({
+            let armed = armed.clone();
+            let polls = polls.clone();
+            let stop_at = stop_at.clone();
+            let token = token.clone();
+            move || {
+                if armed.load(Ordering::SeqCst)
+                    && polls.fetch_add(1, Ordering::SeqCst) == stop_at.load(Ordering::SeqCst)
+                {
+                    token
+                        .get()
+                        .unwrap()
+                        .upgrade()
+                        .unwrap()
+                        .cancel(filament_exact::CancelCause::Deadline);
+                }
+            }
+        }));
+        token.set(Arc::downgrade(&cancel)).unwrap();
+        original_node_copy_source(&cancel, |_, source, budget| {
+            let prefix = *budget.storage;
+            armed.store(true, Ordering::SeqCst);
+            source
+                .identities(budget, |_, budget| budget.work(1))
+                .unwrap();
+            armed.store(false, Ordering::SeqCst);
+            let total_polls = polls.swap(0, Ordering::SeqCst);
+            assert!(total_polls > 2 && *budget.storage > prefix);
+            let fresh = SourceContext::new(source.timed, source.caps, source.scale);
+            let prefix = *budget.storage;
+            stop_at.store(total_polls - 1, Ordering::SeqCst);
+            armed.store(true, Ordering::SeqCst);
+            assert!(matches!(
+                fresh.identities(budget, |_, budget| budget.work(1)),
+                Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+            ));
+            armed.store(false, Ordering::SeqCst);
+            assert!(fresh.clock_identities.get().is_none());
+            assert!(
+                *budget.storage > prefix,
+                "earlier admitted requests stay consumed"
+            );
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn general_source_clock_cache_does_not_precede_a_refused_model_key() {
+        let cancel = crate::Cancel::new();
+        original_node_copy_source(&cancel, |graph, source, budget| {
+            let node = graph.nodes.values().next().unwrap();
+            let mut frame = node.frame.fork(source.timed, budget).unwrap();
+            let mut state = frame.state.state().clone();
+            let objects = state.populations.values_mut().next().unwrap();
+            let object = std::sync::Arc::make_mut(objects)
+                .values_mut()
+                .next()
+                .unwrap();
+            let field = std::sync::Arc::make_mut(object)
+                .fields
+                .values_mut()
+                .next()
+                .unwrap();
+            *field = filament_exact::Value::UnavailableSequenceOccurrence;
+            frame.state = source.timed.system().pre_state(
+                state,
+                fsl_semantics::model::observation::SelectedAnchor {
+                    kind: fsl_semantics::model::observation::AnchorKind::Initialization,
+                    name: "unencodable-key-copy-control".to_owned(),
+                },
+            );
+            let expected = discrete_key(source.timed, &frame.state, budget).unwrap_err();
+            assert!(matches!(
+                expected,
+                Error::KeyEncoding(_) | Error::Unsupported
+            ));
+            let error = frame.key(source, node, budget).unwrap_err();
+            assert_eq!(
+                std::mem::discriminant(&error),
+                std::mem::discriminant(&expected)
+            );
+            assert!(
+                source.clock_identities.get().is_none(),
+                "the original model-key failure occurs before metadata construction"
+            );
+        });
     }
 
     fn assert_forked_posts(

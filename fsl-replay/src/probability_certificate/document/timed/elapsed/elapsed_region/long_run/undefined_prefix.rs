@@ -71,7 +71,12 @@ pub(in crate::probability_certificate) fn first_free_undefined_race(
         Schedule::read_pending_with_budget(&pending, identity, &mut admission, cancel)
             .map_err(|error| admission.refusal(error))?
     };
-    let plans = plans::enumerate(&ready, &[], timed, &grid.caps, grid.scale, &mut budget)?;
+    let plans = plans::enumerate(
+        &ready,
+        &[],
+        &super::SourceContext::new(timed, &grid.caps, grid.scale),
+        &mut budget,
+    )?;
     let mut unresolved_tie = false;
     for plan in plans {
         budget.work(plan.tie.len().saturating_add(1))?;
