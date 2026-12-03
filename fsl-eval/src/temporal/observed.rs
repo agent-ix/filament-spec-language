@@ -2926,12 +2926,14 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// window holding such a member, or an anchor missing an atom, reads no
 /// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
 /// applies when reducing an anchor to its letter.
-/// Meter denial is returned to the caller; other non-letter readings keep
+/// Native construction failure or meter denial is returned to the caller;
+/// other non-letter readings keep
 /// their sample for the clause's ordinary evaluation.
 ///
 /// # Errors
 ///
-/// The caller's meter denial, including cancellation, before a letter is returned.
+/// The original native construction failure or caller's meter denial, including
+/// cancellation, before a letter is returned.
 #[implements(
     "FR-194-AC-2",
     "FR-194-AC-3",
@@ -2947,7 +2949,7 @@ pub fn read_anchor_letter(
     at: u64,
     valuations: WindowValuations<'_>,
     meter: &mut Meter,
-) -> Result<Option<TapeLetter>, filament_exact::Incomplete> {
+) -> Result<Option<TapeLetter>, super::StreamStop> {
     let checked = clause.clause().evaluator_view();
     if !checked.captures().is_empty()
         || matches!(checked.activation(), Activation::Each { guarded: true })
@@ -2982,8 +2984,11 @@ pub fn read_anchor_letter(
             }
             let reading = match letters.atom(id, TemporalPosition::new(at), meter) {
                 Ok(reading) => reading,
+                Err(LetterStop::NativeConstruction(outcome)) => {
+                    return Err(super::StreamStop::NativeConstruction(outcome));
+                }
                 Err(LetterStop::Incomplete(incomplete)) => {
-                    return Err(incomplete);
+                    return Err(super::StreamStop::Incomplete(incomplete));
                 }
                 Err(LetterStop::Encoding(_)) => return Ok(None),
                 Err(

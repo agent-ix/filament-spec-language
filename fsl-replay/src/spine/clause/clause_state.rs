@@ -1769,7 +1769,13 @@ impl<'a> ClauseState<'a> {
         let mut decided = self.decided(&report, assertion, cancel, meter)?;
         // Cache reads share this call's evaluation allowance. Stage their
         // replacements until every read and the final cancellation check pass.
-        let cache = self.drop_unread_window_samples(assertion, seen, &report, meter);
+        let cache = match self.drop_unread_window_samples(assertion, seen, &report, meter) {
+            Ok(replacements) => Ok(replacements),
+            Err(StreamStop::Incomplete(incomplete)) => Err(incomplete),
+            Err(StreamStop::NativeConstruction(outcome)) => {
+                return Err(ClauseRefusal::NativeConstruction(outcome));
+            }
+        };
         cancelled(cancel)?;
         let cache = match cache {
             Ok(replacements) => replacements,
@@ -1827,7 +1833,7 @@ impl<'a> ClauseState<'a> {
         evaluated: usize,
         report: &ClauseRunReport,
         meter: &mut Meter,
-    ) -> Result<Vec<(usize, TapeEntry)>, filament_exact::Incomplete> {
+    ) -> Result<Vec<(usize, TapeEntry)>, StreamStop> {
         use filament_exact::{Integer, Rational};
         // A stopped reading already names its first cause. Its values remain
         // held; speculative cache work must not replace that cause.
@@ -1954,7 +1960,7 @@ impl<'a> ClauseState<'a> {
     fn summarize_position_windows(
         &self,
         meter: &mut Meter,
-    ) -> Result<Vec<(usize, TapeEntry)>, filament_exact::Incomplete> {
+    ) -> Result<Vec<(usize, TapeEntry)>, StreamStop> {
         let admission = self.admission.borrow();
         let Some(trace) = admission.trace_ref() else {
             return Ok(Vec::new());

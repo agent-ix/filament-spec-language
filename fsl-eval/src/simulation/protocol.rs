@@ -4050,10 +4050,20 @@ impl<'a, M: MemoryModel> TransitionSystem for ProtocolSystem<'a, M> {
         &self,
         transition: &Self::TransitionId,
     ) -> Option<Result<crate::simulation::footprint::Footprint, ExpansionStop>> {
-        Some(self.por_footprint(transition).map_err(|_| ExpansionStop {
-            cause: BROKEN,
-            limit: None,
-        }))
+        Some(
+            self.por_footprint(transition)
+                .map_err(|original| match original {
+                    ProtocolFootprintError::Expansion(stop) => stop,
+                    ProtocolFootprintError::Model(_)
+                    | ProtocolFootprintError::PackageExpression(_)
+                    | ProtocolFootprintError::Refused(_)
+                    | ProtocolFootprintError::UnknownStep => ExpansionStop {
+                        cause: BROKEN,
+                        limit: None,
+                        allocation_requested: None,
+                    },
+                }),
+        )
     }
 }
 
