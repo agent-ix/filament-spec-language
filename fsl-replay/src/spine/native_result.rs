@@ -2525,16 +2525,14 @@ mod family_incomplete_call_wire_tests {
             )))
             .expect("a resource refusal writes");
             let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
-            assert_eq!(value["disposition"]["refusal"]["code"], code);
-            assert_eq!(value["disposition"]["refusal"]["cause"], cause);
-            assert_eq!(value["disposition"]["refusal"]["fields"], fields);
-            assert!(
-                matches!(
-                    read_native_run_result(&bytes),
-                    Ok(NativeRunResult::Clause(_))
-                ),
-                "the strict native reader accepts the refusal record"
-            );
+            assert_eq!(value["disposition"]["outcome"]["code"], code);
+            assert_eq!(value["disposition"]["outcome"]["cause"], cause);
+            assert_eq!(value["disposition"]["outcome"]["fields"], fields);
+            assert_eq!(value["disposition"]["outcome"]["kind"], "refused");
+            assert!(value["disposition"].get("refusal").is_none());
+            let read = read_native_run_result(&bytes)
+                .expect("the strict native reader accepts the typed resource outcome");
+            assert!(matches!(read, NativeRunResult::Clause(_)));
         }
     }
 
@@ -3133,10 +3131,11 @@ impl Disposition {
                                 BTreeMap::from([("reason", reason.clone())])
                             }
                         };
-                        result.refusal = Some(
-                            RefusalRecord::new(catalog.code(), Some(catalog.cause()))
-                                .fields(fields),
-                        );
+                        result.outcome = Some(Outcome::refused(
+                            catalog.code(),
+                            catalog.cause(),
+                            Some(&fields),
+                        ));
                     }
                     if let super::TemporalTraceRefusal::Fault(fault) = refusal {
                         result.internal_fault =

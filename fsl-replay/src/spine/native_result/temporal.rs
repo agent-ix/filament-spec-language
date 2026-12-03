@@ -772,7 +772,7 @@ pub(super) fn verdict_wire(
 }
 
 /// The `temporal` member and `outcome` of a trace refusal, or `None` for a
-/// `Fault`, which is written as an internal failure.
+/// fault or encoding failure, which the disposition writer handles directly.
 pub(super) fn refusal_wire(refusal: &TemporalTraceRefusal) -> Option<(TemporalWire, Outcome)> {
     let wire = trace_variant(refusal)?;
     let code = refusal.catalog_code();
