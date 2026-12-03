@@ -280,6 +280,7 @@ mod tests {
     }
 
     /// Listing order does not matter; slot reuse by a later rank does.
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
     #[test]
     fn the_key_is_canonical_in_the_job_listing_order() {
         let forward = control(
@@ -316,6 +317,7 @@ mod tests {
     }
 
     /// An inconsistent finite renaming is not a key.
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
     #[test]
     fn an_inconsistent_renaming_is_refused() {
         let refused = |control| TaskProductKey::new(source(), control).expect_err("refused");
@@ -368,6 +370,7 @@ mod tests {
 
     /// A started job and an unstarted one differ only in a flag no DBM holds,
     /// so the key carries it (ruling U2).
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
     #[test]
     fn the_started_flag_is_part_of_the_key() {
         let started = |flag: bool| {
@@ -382,6 +385,7 @@ mod tests {
     }
 
     /// Two pending changes for one job are not a function of the job.
+    #[trace("FSpec-TC-371", "FSpec-FR-418-AC-13")]
     #[test]
     fn two_pending_changes_for_one_job_are_refused() {
         let mut scheduler = control(vec![job(0, 0, 0, TaskJobPhase::Pending)], Vec::new());
