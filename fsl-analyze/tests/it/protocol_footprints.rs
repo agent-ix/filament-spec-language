@@ -270,13 +270,20 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let identities = system
         .transition_identities(&reached[at].state)
         .expect("enabled and disabled identities");
+    let field_locations = |locations: &BTreeSet<Location>| {
+        locations
+            .iter()
+            .filter(|location| matches!(location, Location::Field { .. }))
+            .cloned()
+            .collect::<BTreeSet<_>>()
+    };
     let footprint = |node: &str, writes: &BTreeSet<Location>| {
         let mut matching: Vec<_> = identities
             .iter()
             .filter(|identity| identity.node().is_some() && last(identity) == node)
             .filter_map(|identity| {
                 let footprint = system.por_footprint(identity).expect("static footprint");
-                (footprint.writes == *writes).then_some(footprint)
+                (field_locations(&footprint.writes) == *writes).then_some(footprint)
             })
             .collect();
         assert_eq!(
@@ -309,8 +316,26 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let (c_identity, c_footprint) = c_matches.remove(0);
     let thread = c_identity.thread().expect("C has a thread");
     assert_eq!(
-        c_footprint.enabling,
-        BTreeSet::from([field(&c, "v"), ctl(thread)])
+        field_locations(&c_footprint.enabling),
+        BTreeSet::from([field(&c, "v")])
+    );
+    assert_eq!(
+        c_footprint
+            .enabling
+            .iter()
+            .filter(|location| matches!(location, Location::Protocol(_)))
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([ctl(thread)])
+    );
+    assert_eq!(
+        c_footprint
+            .enabling
+            .iter()
+            .filter(|location| matches!(location, Location::Membership { .. }))
+            .cloned()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([member(&c)])
     );
     assert!(any_affects(&a.writes, &c_footprint.enabling));
     assert!(!any_affects(&b.writes, &c_footprint.enabling));
