@@ -388,15 +388,14 @@ pub(super) fn check(
     }
     for (subject, graph) in subjects.iter().zip(&graphs) {
         let supplied = &subject.states;
-        let reached = graph.states.keys();
-        let (mut left, mut right) = (0, 0);
-        while left < supplied.len() || right < reached.len() {
-            match (supplied.get(left), reached.get(right)) {
-                (Some(given), Some(actual)) if given == *actual => {
+        let mut reached = graph.states.keys();
+        let mut left = 0;
+        while left < supplied.len() || reached.len() > 0 {
+            match (supplied.get(left), reached.next()) {
+                (Some(given), Some(actual)) if *given == *actual => {
                     left += 1;
-                    right += 1;
                 }
-                (Some(given), Some(actual)) if given < *actual => {
+                (Some(given), Some(actual)) if given < actual => {
                     return Ok(rejection(CertificateRule::Malformed, given));
                 }
                 (Some(_), Some(actual)) => {

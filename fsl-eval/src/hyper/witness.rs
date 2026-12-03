@@ -31,7 +31,6 @@
 //! set that would pass `max_witness_set` (FR-184) included.
 
 use std::cell::{Ref, RefCell};
-use std::collections::HashMap;
 use std::rc::Rc;
 
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
@@ -47,7 +46,7 @@ use crate::hyper::product::{
 };
 use crate::hyper::seam::{HyperLetters, ParameterBinding, StepMatch};
 use crate::simulation::model::{ModelRestoreError, ModelSimState, ModelSystem};
-use crate::simulation::{Expansion, ExpansionStop, TransitionSystem};
+use crate::simulation::{Expansion, ExpansionStop, IdentityMap, StateKey, TransitionSystem};
 use crate::temporal::UndefinedCause;
 
 /// How an existential tuple was reached: the existential half of one joint
@@ -218,10 +217,7 @@ pub struct WitnessInputs<'r, 's> {
 
 /// The members a successor's `X'` has collected, by identity.
 #[derive(Default)]
-struct Collected {
-    buckets: HashMap<(Vec<u64>, usize), Vec<WitnessMember>>,
-    len: usize,
-}
+struct Collected(IdentityMap<(Vec<StateKey>, usize), WitnessMember>);
 
 impl Collected {
     fn new() -> Self {
@@ -229,53 +225,25 @@ impl Collected {
     }
 
     fn len(&self) -> usize {
-        self.len
+        self.0.len()
     }
 
     fn contains(&self, member: &WitnessMember) -> bool {
-        let identity = member.identity();
-        let bucket_key = (
-            identity
-                .0
-                .iter()
-                .map(crate::simulation::StateKey::identity_hash)
-                .collect(),
-            identity.1,
-        );
-        self.contains_at(&bucket_key, member)
-    }
-
-    fn contains_at(&self, bucket_key: &(Vec<u64>, usize), member: &WitnessMember) -> bool {
-        self.buckets.get(bucket_key).is_some_and(|bucket| {
-            bucket
-                .iter()
-                .any(|existing| existing.identity() == member.identity())
-        })
+        self.0.contains_key(&owned_identity(member))
     }
 
     fn insert(&mut self, member: WitnessMember) {
-        let identity = member.identity();
-        let bucket_key = (
-            identity
-                .0
-                .iter()
-                .map(crate::simulation::StateKey::identity_hash)
-                .collect(),
-            identity.1,
-        );
-        self.insert_at(bucket_key, member);
-    }
-
-    fn insert_at(&mut self, bucket_key: (Vec<u64>, usize), member: WitnessMember) {
-        self.buckets.entry(bucket_key).or_default().push(member);
-        self.len += 1;
+        self.0.insert(owned_identity(&member), member);
     }
 
     fn into_ordered_members(self) -> Vec<WitnessMember> {
-        let mut members: Vec<_> = self.buckets.into_values().flatten().collect();
-        members.sort_by(|left, right| left.identity().cmp(&right.identity()));
-        members
+        self.0.into_values().collect()
     }
+}
+
+fn owned_identity(member: &WitnessMember) -> (Vec<StateKey>, usize) {
+    let (keys, automaton) = member.identity();
+    (keys.to_vec(), automaton)
 }
 
 /// The existential joint steps of one member in canonical order, each with the
@@ -728,16 +696,15 @@ mod collected_tests {
 
     #[test]
     #[trace("FR-184-AC-2")]
-    fn collected_distinguishes_full_identities_in_a_forced_bucket_collision() {
+    fn collected_distinguishes_and_orders_full_identities() {
         let first = member(b"a");
         let second = member(b"b");
-        let forced_bucket = (vec![0], 0);
         let mut collected = Collected::new();
-        assert!(!collected.contains_at(&forced_bucket, &first));
-        collected.insert_at(forced_bucket.clone(), first.clone());
-        assert!(collected.contains_at(&forced_bucket, &first));
-        assert!(!collected.contains_at(&forced_bucket, &second));
-        collected.insert_at(forced_bucket, second.clone());
+        assert!(!collected.contains(&first));
+        collected.insert(first.clone());
+        assert!(collected.contains(&first));
+        assert!(!collected.contains(&second));
+        collected.insert(second.clone());
         assert_eq!(collected.len(), 2);
         let ordered = collected.into_ordered_members();
         assert_eq!(ordered[0].identity(), first.identity());

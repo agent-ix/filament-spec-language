@@ -12,9 +12,9 @@ use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Limits};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs::File;
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::hash::{Hash, Hasher};
 use std::os::unix::fs::FileExt;
 use std::sync::{Arc, OnceLock};
 use std::{cmp::Ordering, io};
@@ -193,12 +193,6 @@ impl StateKey {
         self.0.bytes()
     }
 
-    pub(crate) fn identity_hash(&self) -> u64 {
-        let mut hasher = DefaultHasher::new();
-        self.hash(&mut hasher);
-        hasher.finish()
-    }
-
     /// Construct a key from bytes already encoded as RFC 8785 JCS.
     pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
         Self(Arc::new(StateKeyStorage::Memory(bytes.into())))
@@ -262,111 +256,12 @@ impl StateKey {
     }
 }
 
-/// A collision-safe index for keys whose storage contains a lazy byte cache.
-/// The hash is only an index; equality still compares the complete canonical
-/// state key before an entry is reused.
-/// A collision-safe map indexed by full canonical state identity.
-///
-/// A state key's storage may contain a lazily populated byte cache, so the
-/// map indexes by a hash and confirms equality within each collision bucket.
-#[derive(Debug)]
-pub struct StateKeyMap<V> {
-    buckets: HashMap<u64, Vec<(StateKey, V)>>,
-    len: usize,
-}
+/// State-key maps use the same ordered identity implementation as every
+/// other full-key index. The tree keeps traversal ordered without collecting
+/// or sorting the full index before the caller reads its first item.
+pub type StateKeyMap<V> = IdentityMap<StateKey, V>;
 
-impl<V> Default for StateKeyMap<V> {
-    fn default() -> Self {
-        Self {
-            buckets: HashMap::new(),
-            len: 0,
-        }
-    }
-}
-
-impl<V> StateKeyMap<V> {
-    /// Return the value associated with the full canonical key, if present.
-    pub fn get(&self, key: &StateKey) -> Option<&V> {
-        self.buckets
-            .get(&key.identity_hash())?
-            .iter()
-            .find_map(|(candidate, value)| (candidate == key).then_some(value))
-    }
-
-    /// Return the mutable value associated with the full canonical key, if present.
-    pub fn get_mut(&mut self, key: &StateKey) -> Option<&mut V> {
-        self.buckets
-            .get_mut(&key.identity_hash())?
-            .iter_mut()
-            .find_map(|(candidate, value)| (candidate == key).then_some(value))
-    }
-
-    /// Return whether `key` is present.
-    pub fn contains_key(&self, key: &StateKey) -> bool {
-        self.get(key).is_some()
-    }
-
-    /// Insert a value for the full canonical key, returning the replaced value.
-    pub fn insert(&mut self, key: StateKey, value: V) -> Option<V> {
-        let bucket = self.buckets.entry(key.identity_hash()).or_default();
-        if let Some((_, existing)) = bucket.iter_mut().find(|(candidate, _)| candidate == &key) {
-            return Some(std::mem::replace(existing, value));
-        }
-        bucket.push((key, value));
-        self.len += 1;
-        None
-    }
-
-    /// Number of distinct canonical keys stored in the map.
-    pub fn len(&self) -> usize {
-        self.len
-    }
-
-    /// Whether the map contains no canonical keys.
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
-    }
-
-    /// Entries in canonical state-key order.
-    pub fn iter(&self) -> Vec<(&StateKey, &V)> {
-        let mut entries: Vec<_> = self.buckets.values().flatten().collect();
-        entries.sort_by(|left, right| left.0.cmp(&right.0));
-        entries
-            .into_iter()
-            .map(|(key, value)| (key, value))
-            .collect()
-    }
-
-    /// Mutable entries in canonical state-key order.
-    pub fn iter_mut(&mut self) -> Vec<(&StateKey, &mut V)> {
-        let mut entries: Vec<_> = self
-            .buckets
-            .values_mut()
-            .flatten()
-            .map(|(key, value)| (&*key, value))
-            .collect();
-        entries.sort_by(|left, right| left.0.cmp(right.0));
-        entries
-    }
-
-    /// Keys in canonical state-key order.
-    pub fn keys(&self) -> Vec<&StateKey> {
-        self.iter().into_iter().map(|(key, _)| key).collect()
-    }
-}
-
-impl<V> FromIterator<(StateKey, V)> for StateKeyMap<V> {
-    fn from_iter<T: IntoIterator<Item = (StateKey, V)>>(iter: T) -> Self {
-        let mut map = Self::default();
-        for (key, value) in iter {
-            map.insert(key, value);
-        }
-        map
-    }
-}
-
-/// A collision-safe set over canonical state identities.
-/// A collision-safe set of full canonical state identities.
+/// A set of full canonical state identities.
 #[derive(Debug, Default)]
 pub struct StateKeySet(StateKeyMap<()>);
 
@@ -382,7 +277,7 @@ impl StateKeySet {
     }
 
     /// Keys in canonical state-key order.
-    pub fn iter(&self) -> Vec<&StateKey> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &StateKey> + ExactSizeIterator + '_ {
         self.0.keys()
     }
 
@@ -397,30 +292,25 @@ impl StateKeySet {
     }
 }
 
-/// A collision-safe index for immutable identities that may contain lazy
-/// state-key caches. Identity equality is checked within each hash bucket.
+/// An ordered index for immutable identities, including identities containing
+/// lazy state-key caches. The tree is the single owner of equality and order.
 #[derive(Debug)]
 pub struct IdentityMap<K, V> {
-    buckets: HashMap<u64, Vec<(K, V)>>,
-    len: usize,
+    entries: BTreeMap<K, V>,
 }
 
 impl<K, V> Default for IdentityMap<K, V> {
     fn default() -> Self {
         Self {
-            buckets: HashMap::new(),
-            len: 0,
+            entries: BTreeMap::new(),
         }
     }
 }
 
-impl<K: Hash + Eq, V> IdentityMap<K, V> {
+impl<K: Ord, V> IdentityMap<K, V> {
     /// Return the value for `key`, if it exists.
     pub fn get(&self, key: &K) -> Option<&V> {
-        self.buckets
-            .get(&identity_hash(key))?
-            .iter()
-            .find_map(|(candidate, value)| (candidate == key).then_some(value))
+        self.entries.get(key)
     }
 
     /// Return whether `key` is present.
@@ -430,58 +320,60 @@ impl<K: Hash + Eq, V> IdentityMap<K, V> {
 
     /// Return the mutable value for `key`, if it exists.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
-        self.buckets
-            .get_mut(&identity_hash(key))?
-            .iter_mut()
-            .find_map(|(candidate, value)| (candidate == key).then_some(value))
+        self.entries.get_mut(key)
     }
 
     /// Insert `value`, returning the previous value for an equal key.
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        let bucket = self.buckets.entry(identity_hash(&key)).or_default();
-        if let Some((_, existing)) = bucket.iter_mut().find(|(candidate, _)| candidate == &key) {
-            return Some(std::mem::replace(existing, value));
-        }
-        bucket.push((key, value));
-        self.len += 1;
-        None
+        self.entries.insert(key, value)
     }
 
     /// Number of distinct keys.
     pub fn len(&self) -> usize {
-        self.len
+        self.entries.len()
     }
 
     /// Whether the map contains no keys.
     pub fn is_empty(&self) -> bool {
-        self.len == 0
+        self.entries.is_empty()
     }
 }
 
-impl<K: Hash + Eq + Ord, V> IdentityMap<K, V> {
-    /// Entries in identity order.
-    pub fn iter(&self) -> Vec<(&K, &V)> {
-        let mut entries: Vec<_> = self.buckets.values().flatten().collect();
-        entries.sort_by(|left, right| left.0.cmp(&right.0));
-        entries
-            .into_iter()
-            .map(|(key, value)| (key, value))
-            .collect()
+impl<K: Ord, V> FromIterator<(K, V)> for IdentityMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        Self {
+            entries: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<K: Ord, V> IdentityMap<K, V> {
+    /// Consume the map in identity order without an intermediate allocation.
+    pub fn into_values(self) -> impl DoubleEndedIterator<Item = V> + ExactSizeIterator {
+        self.entries.into_values()
+    }
+}
+
+impl<K: Ord, V> IdentityMap<K, V> {
+    /// Entries in identity order, yielded without an eager scratch vector.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&K, &V)> + ExactSizeIterator + '_ {
+        self.entries.iter()
     }
 
     /// Keys in identity order.
-    pub fn keys(&self) -> Vec<&K> {
-        self.iter().into_iter().map(|(key, _)| key).collect()
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &K> + ExactSizeIterator + '_ {
+        self.entries.keys()
+    }
+
+    /// Mutable entries in identity order.
+    pub fn iter_mut(
+        &mut self,
+    ) -> impl DoubleEndedIterator<Item = (&K, &mut V)> + ExactSizeIterator + '_ {
+        self.entries.iter_mut()
     }
 }
 
-fn identity_hash(value: &impl Hash) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
-/// A collision-safe set for identities that may contain lazy state-key caches.
+/// A set of identities that may contain lazy state-key caches.
 #[derive(Debug)]
 pub struct IdentitySet<K>(IdentityMap<K, ()>);
 
@@ -491,7 +383,7 @@ impl<K> Default for IdentitySet<K> {
     }
 }
 
-impl<K: Hash + Eq> IdentitySet<K> {
+impl<K: Ord> IdentitySet<K> {
     /// Return whether `key` is present.
     pub fn contains(&self, key: &K) -> bool {
         self.0.get(key).is_some()
@@ -513,9 +405,9 @@ impl<K: Hash + Eq> IdentitySet<K> {
     }
 }
 
-impl<K: Hash + Eq + Ord> IdentitySet<K> {
+impl<K: Ord> IdentitySet<K> {
     /// Keys in identity order.
-    pub fn iter(&self) -> Vec<&K> {
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &K> + ExactSizeIterator + '_ {
         self.0.keys()
     }
 }
@@ -790,21 +682,14 @@ mod tests {
 mod identity_collection_tests {
     use super::*;
     use ix_trace_rs::trace;
-    use std::hash::{Hash, Hasher};
     use std::io::Write;
 
     #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
     struct CollidingKey(u8);
 
-    impl Hash for CollidingKey {
-        fn hash<H: Hasher>(&self, state: &mut H) {
-            0_u8.hash(state);
-        }
-    }
-
     #[test]
     #[trace("FR-101-AC-1")]
-    fn identity_map_handles_collisions_replacement_length_and_order() {
+    fn identity_map_handles_distinct_keys_replacement_length_and_order() {
         let mut map = IdentityMap::default();
         assert_eq!(map.insert(CollidingKey(3), "three"), None);
         assert_eq!(map.insert(CollidingKey(1), "one"), None);
@@ -814,7 +699,7 @@ mod identity_collection_tests {
         assert_eq!(map.insert(CollidingKey(2), "deux"), Some("two"));
         assert_eq!(map.len(), 3);
         assert_eq!(
-            map.iter().iter().map(|(key, _)| key.0).collect::<Vec<_>>(),
+            map.iter().map(|(key, _)| key.0).collect::<Vec<_>>(),
             [1, 2, 3]
         );
         assert_eq!(map.get(&CollidingKey(2)), Some(&"deux"));

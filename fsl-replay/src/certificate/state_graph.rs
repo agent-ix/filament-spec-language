@@ -453,11 +453,11 @@ impl Check<'_, '_> {
                 entry.successors = successors;
             }
         }
-        if let Some(first) = leaves.iter().first() {
-            return Err(reject(CertificateRule::SuccessorMissing, (**first).clone()));
+        if let Some(first) = leaves.iter().next() {
+            return Err(reject(CertificateRule::SuccessorMissing, (*first).clone()));
         }
-        if let Some(first) = bad.iter().first() {
-            return Err(reject(CertificateRule::BadState, (**first).clone()));
+        if let Some(first) = bad.iter().next() {
+            return Err(reject(CertificateRule::BadState, (*first).clone()));
         }
         Ok(reached)
     }
