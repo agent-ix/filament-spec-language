@@ -34,6 +34,10 @@ scope is reported as `qualified` without that label.
 
 The capability outcomes of FR-351 and the scope.
 
+The selected operations' production host, when their FR-350 mapping requires
+one. Host requirements follow the selected input modes, not the mere
+availability or absence of an optional host argument.
+
 ## Outputs
 
 A verdict in the FR-352 report: `qualified` or `not-qualified`, with the
@@ -77,13 +81,15 @@ modes. This check concerns the capability count, not the vector count:
 one selected capability with no applicable vectors settles `uncovered`
 and yields `not-qualified`, coverage zero and exit 1.
 
-If the selected run requires native analysis and no production analysis
-host is supplied, then the gate SHALL return a typed qualification preflight
-refusal identifying the absent analysis host before any corpus vector,
-matrix case or parity preparation executes. This refusal belongs to the
-qualification error/cause/locus types, not the native analysis outcome wire
-or a new diagnostic catalog. It emits no verdict, coverage report or
-percentage and exits 2 in both JSON and text modes.
+If a selected operation's FR-350 mapping requires a production host and that
+host is absent, then the gate SHALL return a typed qualification preflight
+refusal identifying that required host before any corpus vector, matrix case
+or parity preparation executes. This includes native analysis and the
+specialized Runtime modes; it does not make the host mandatory for legacy
+operations whose mapping requires none. This refusal belongs to the existing
+qualification error/cause/locus contract, not a product outcome wire or a new
+diagnostic catalog. It emits no verdict, coverage report or percentage and
+exits 2 in both JSON and text modes.
 
 ### Exit contract
 
@@ -126,7 +132,7 @@ percentage and exits 2 in both JSON and text modes.
 | FR-353-AC-3 | A run scoped to the capabilities that pass, over the corpus of AC-2 with all FR-567 qualification parts passing, reports `qualified` for that named scope, does not report `complete-v1: qualified`, and exits 0. | Test |
 | FR-353-AC-4 | A run over a corpus location that does not exist reports the I/O refusal, gives no verdict and exits 2. A corpus rejected by FSpec FR-336 is refused before vector execution; for a schema violation, the FSL diagnostic includes the validator instance path (for example, `/contract_version` for an unsupported corpus version), gives no verdict and exits 2. A run with `--capability CAP-Z` that the corpus does not declare refuses naming `CAP-Z`. Runs with `--limit s9.nodes=1`, `--limit s3.nodes=ten`, `--limit s3.nodes=-1`, or two `--limit s3.nodes=5` operands each refuse naming the offending operand. No vector executes and no verdict is emitted in any of them. | Test |
 | FR-353-AC-5 | Valid corpora containing only monitor capabilities, only language capabilities with profiles absent from FSL's catalog, and a mix of those two kinds each resolve to an empty default scope: the gate refuses with cause `empty-scope` and locus the resolved scope, executes no vector, emits no verdict or coverage report, and exits 2 in JSON and text modes. Explicitly selecting one listed monitor-only capability from the same corpus instead reports that capability `uncovered`, coverage zero, `not-qualified` and exit 1. | Test |
-| FR-353-AC-6 | A valid selected run requiring native analysis without a supplied production analysis host returns the typed qualification preflight refusal identifying that absent host. In JSON and text modes it executes no vector, matrix case or parity preparation, emits no verdict or coverage report and exits 2. A run not requiring native analysis does not refuse merely because this host is absent. | Test |
+| FR-353-AC-6 | A valid selected run requiring a production host under its FR-350 operation mapping, including native analysis or a specialized Runtime mode, returns the typed qualification preflight refusal identifying that absent host when none is supplied. In JSON and text modes it executes no vector, matrix case or parity preparation, emits no verdict or coverage report and exits 2. A valid legacy run whose selected operations require no such host does not refuse merely because the optional host is absent. | Test |
 
 ## Dependencies
 
