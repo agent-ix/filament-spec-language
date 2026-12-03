@@ -1,93 +1,42 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1051-AC-16, route R-57 (finite hyper refutation): a refutation forged
-//! for a true finite hyperproperty is not reproduced.
+//! FR-1051-AC-16 R-57: an admissible refutation of a true authored finite
+//! hyperproperty fails its semantic replay, after an honest false control.
 
-use fsl_eval::hyper::{
-    FiniteFalseTuple, FiniteQuantifier::Forall, FiniteTrace, FiniteTraceClosure,
-    FiniteTracePopulation, FiniteTupleOutcome,
-};
+use filament_exact::ScalarLimits;
 use fsl_replay::replay_finite_hyper_refutation;
 use ix_trace_rs::trace;
 
-use super::determinism;
+use super::{deterministic_population, refutation, Native, DET};
 
-/// R-57: the population `a = b = (0 0, 1 1)` and `c = (2 0, 1 1)` is
-/// deterministic: equal inputs have equal outputs.
-///
-/// Hand derivation: at position 0 `a` and `b` share input 0 and both output
-/// 0, while `c` reads input 2 and shares nothing with them; at position 1
-/// all three read input 1 and every trace outputs 1 for it. So `determinism`
-/// is true at every pair of traces, the claim holds, and the same population with `c = (2 0, 1 2)` is the
-/// one the honest refutation `(a, c)` at position 1 belongs to (outputs 1 and
-/// 2 for input 1). That honest tuple, offered against the true population,
-/// reads true at position 1 and is not reproduced.
-#[trace("FR-1051-AC-16")]
+/// Hand derivation: at position 0 a and b share input 0/output 0; c has
+/// input 2. At position 1 all inputs equal 1. The false document gives c
+/// output 2 against a/b output 1, so the first false pair is (a,c) at 1.
+/// The true document gives all three output 1 there. Every pair satisfies
+/// Det, while all forged witness identities and its joint position remain
+/// real members of the admitted population and checked clause.
+#[trace("FR-1051-AC-16", "FR-898-AC-6")]
 #[test]
 fn r57_a_refutation_forged_for_a_deterministic_population_is_not_reproduced() {
-    let population = |last: (u8, u8)| {
-        FiniteTracePopulation::new(
-            "population-3",
-            "example/Obs",
-            FiniteTraceClosure::Closed,
-            vec![
-                FiniteTrace {
-                    identity: "a".into(),
-                    records: vec![(0, 0), (1, 1)],
-                },
-                FiniteTrace {
-                    identity: "b".into(),
-                    records: vec![(0, 0), (1, 1)],
-                },
-                FiniteTrace {
-                    identity: "c".into(),
-                    records: vec![(2, 0), last],
-                },
-            ],
-        )
-        .expect("the three trace identities are distinct")
-    };
-    let quantifiers = [(Forall, "a".into()), (Forall, "b".into())];
-    let refutation = [FiniteFalseTuple {
-        traces: vec!["a".into(), "c".into()],
-        position: 1,
-    }];
-    assert!(
-        replay_finite_hyper_refutation(
-            &population((1, 2)),
-            3,
-            &quantifiers,
-            &refutation,
-            determinism
-        ),
-        "the honest refutation reproduces on the nondeterministic population"
-    );
+    let counterexample = refutation();
+    let false_native = Native::new(DET, deterministic_population((1, 2)));
+    assert!(replay_finite_hyper_refutation(
+        &false_native.request(ScalarLimits::default()),
+        &counterexample
+    )
+    .expect("the honest false clause evaluates over its actual population"));
 
-    let true_population = population((1, 1));
-    let traces = ["a", "b", "c"];
-    for left in traces {
-        for right in traces {
-            let tuple: Vec<&FiniteTrace<(u8, u8)>> = [left, right]
-                .iter()
-                .map(|identity| {
-                    true_population
-                        .traces
-                        .iter()
-                        .find(|trace| trace.identity == *identity)
-                        .expect("a trace of the population")
-                })
-                .collect();
-            assert_eq!(
-                determinism(&tuple),
-                FiniteTupleOutcome::True,
-                "({left}, {right}): the claim holds on the population"
-            );
+    let true_native = Native::new(DET, deterministic_population((1, 1)));
+    let traces = [[(0, 0), (1, 1)], [(0, 0), (1, 1)], [(2, 0), (1, 1)]];
+    for (left_index, left) in traces.iter().enumerate() {
+        for (right_index, right) in traces.iter().enumerate() {
+            for position in 0..2 {
+                assert!(
+                    left[position].0 != right[position].0 || left[position].1 == right[position].1,
+                    "pair ({left_index},{right_index}) holds at {position} by hand"
+                );
+            }
         }
     }
-    assert!(!replay_finite_hyper_refutation(
-        &true_population,
-        3,
-        &quantifiers,
-        &refutation,
-        determinism,
-    ));
+    assert!(!replay_finite_hyper_refutation(&true_native.request(ScalarLimits::default()), &counterexample)
+        .expect("valid native identity, record, occurrence and position admit before semantic non-reproduction"));
 }

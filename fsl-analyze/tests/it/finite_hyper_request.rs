@@ -128,7 +128,7 @@ fn closed_population_proves_and_replays_a_joint_position_refutation() {
 
 /// FR-898-AC-4: quantifier order matters; an open population never proves,
 /// and a population beyond the declared bound requires that bound.
-#[trace("TC-2535", "FR-898-AC-4")]
+#[trace("TC-2535", "FR-898-AC-4", "FSpec-FR-739-AC-2")]
 #[test]
 fn quantifier_order_open_prefix_and_population_bound_settle() {
     let clauses = "hyper ForallExists using ep over t in Obs bounded 3 \
@@ -166,6 +166,29 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
     );
     assert_eq!(label(&open.item(0)), "inconclusive");
 
+    let ws = Workspace::new("finite-hyper-open-refuted");
+    let open_refuted = request(
+        &ws,
+        DET,
+        population(
+            "open",
+            json!([
+                trace("a", &[(0, 0), (1, 0)]),
+                trace("b", &[(0, 0), (1, 1)]),
+                trace("c", &[(2, 2), (3, 3)]),
+            ]),
+        ),
+    );
+    let item = open_refuted.item(0);
+    assert_eq!(label(&item), "refuted");
+    assert_eq!(item["replay"]["reproduced"], true);
+    assert_eq!(
+        item["counterexample"]["false_tuples"],
+        json!([
+            {"traces": ["a", "b"], "position": 1}
+        ])
+    );
+
     let ws = Workspace::new("finite-hyper-bound");
     let over_bound = request(
         &ws,
@@ -188,13 +211,13 @@ fn quantifier_order_open_prefix_and_population_bound_settle() {
     assert_eq!(item["record"]["diagnostic"]["detail"]["found"], 4);
 }
 
-/// FR-898: identical repetitions of one trace identity are folded, while an
-/// identity reused for a different trace record is invalid runtime input.
-#[trace("TC-2535", "FR-898-AC-4")]
+/// FR-898/FSpec FR-739: every repeated identity is invalid runtime input,
+/// at the second identity member, including an identical repeated trace.
+#[trace("TC-2535", "FR-898-AC-4", "FSpec-FR-739-AC-1")]
 #[test]
-fn repeated_trace_identities_fold_only_when_records_match() {
+fn repeated_trace_identities_refuse_at_the_second_identity_even_when_records_match() {
     let ws = Workspace::new("finite-hyper-identical-duplicate");
-    let folded = request(
+    let identical = request(
         &ws,
         DET,
         population(
@@ -202,7 +225,16 @@ fn repeated_trace_identities_fold_only_when_records_match() {
             json!([trace("a", &[(0, 0)]), trace("a", &[(0, 0)])]),
         ),
     );
-    assert_eq!(label(&folded.item(0)), "proved");
+    let item = identical.item(0);
+    assert_eq!(
+        item["record"]["cause"]["code"], "invalid_runtime_input",
+        "{item}"
+    );
+    assert_eq!(item["record"]["diagnostic"]["detail"]["trace"], "a");
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["pointer"],
+        "/traces/1/identity"
+    );
 
     let ws = Workspace::new("finite-hyper-conflicting-duplicate");
     let conflicting = request(
@@ -222,6 +254,10 @@ fn repeated_trace_identities_fold_only_when_records_match() {
     assert_eq!(
         item["record"]["diagnostic"]["detail"]["trace"], "a",
         "the conflicting identity is named: {item}"
+    );
+    assert_eq!(
+        item["record"]["diagnostic"]["detail"]["pointer"],
+        "/traces/1/identity"
     );
 }
 
