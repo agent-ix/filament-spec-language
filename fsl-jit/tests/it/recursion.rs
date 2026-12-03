@@ -5,6 +5,7 @@ use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, LimitKind, Meter, Value};
 use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{CallLimits, PreparedEntries};
+use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
