@@ -1507,10 +1507,19 @@ fn a_reset_below_two_collections_holds_a_slot_per_level() {
         let span = cause.span();
         assert_eq!(&unit[span.start..span.end], at, "refused at the slot {at}");
     }
-    let (_, wire) = emitted(
-        &nested_timer_document(),
-        &pre("size(self.ts) >= 1 and size(self.ts[0].ys) >= 2"),
-    );
+    let document = nested_timer_document();
+    let body = pre("size(self.ts) >= 1 and size(self.ts[0].ys) >= 2");
+    let (_, checked) = checked(&document, &body);
+    let checked = checked.expect("both selector presences are proved");
+    let model = checked.timed_model("Config").expect("the timed model");
+    let [resets] = model.resets() else {
+        panic!("one reset clause")
+    };
+    let [reset] = resets.resets() else {
+        panic!("one clock reset")
+    };
+    assert_eq!(reset.slots(), [0, 1], "outer then inner literal slot");
+    let (_, wire) = emitted(&document, &body);
     let [reset] = timed(&wire, "clock_reset")[..] else {
         panic!("one reset");
     };
@@ -2280,4 +2289,191 @@ fn a_malformed_slot_domain_is_refused_at_its_locus() {
         "malformed_wire",
         &format!("/semantic_graph/nodes/{domain}/node_id/path/2"),
     );
+}
+
+#[trace("FSpec-FR-825-AC-3", "FSpec-FR-825-AC-10")]
+#[test]
+fn a_clock_reference_claim_retains_its_original_contract_after_timed_rekey() {
+    let document = clocked_document_with(false);
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the original model input");
+    let unit = clocked_unit(
+        "invariant Stored using v on Config::ConfigVersion at current { ref(self.x) = ref(self.x) }",
+    );
+    let checked = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the actual Clock source assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the actual source checks: {refusals:?}"));
+    let clause = checked
+        .state_clause("Stored")
+        .expect("original source clause");
+    let (claim, original) = checked
+        .requirements()
+        .iter()
+        .find(|(claim, _)| claim.node() == clause.node() && claim.origin() == clause.claim())
+        .expect("the original checked claim requirement");
+    let references = checked
+        .item_operation_contract_references(claim)
+        .expect("the source requirement exists")
+        .expect("its original model references resolve");
+    let original_bound = original.result_bound().node();
+    let invariant = original.requirements().invariant_clause();
+    let original_occurrence = checked_occurrence(claim.origin()).expect("the original occurrence");
+    let package = CheckedPackage::link(checked);
+    let read = crate::read_evaluation_package(
+        &package,
+        library(),
+        &packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .unwrap_or_else(|refusal| panic!("the entire original emission strictly admits: {refusal:?}"));
+    assert!(read.emission().omitted().is_empty());
+    let wire_graph = fsl_semantics::check::wire_id::WireGraph::of_package_bytes(
+        read.emission().package().bytes(),
+    )
+    .expect("the actual emitted identity graph");
+    let named = read
+        .admitted()
+        .claim_names()
+        .expect("actual declaration naming rows")
+        .iter()
+        .filter(|row| row.name.as_ref() == "Stored" && row.occurrence == original_occurrence)
+        .collect::<Vec<_>>();
+    let [named] = named.as_slice() else {
+        panic!("one actual Stored claim declaration: {named:?}");
+    };
+    let claim_node = read
+        .admitted()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == named.declaration)
+        .expect("the named declaration is actually emitted");
+    assert_eq!(claim_node.node_tag.as_ref(), "state");
+    assert_eq!(claim_node.semantic_form.as_ref(), "state_clause");
+    let records = read
+        .admitted()
+        .requirement_items()
+        .iter()
+        .filter(|row| row.claim == named.declaration && row.occurrence == original_occurrence)
+        .filter_map(|row| match &row.record {
+            Some(filament_contract_model::RequirementRecord::OperationContract(record)) => {
+                Some((row, record))
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    let [(row, record)] = records.as_slice() else {
+        panic!("one original invariant requirement: {records:?}");
+    };
+    assert_eq!(row.occurrence, original_occurrence);
+    assert_eq!(record.invariant, invariant);
+    assert_eq!(
+        wire_graph.key(&record.result_bound).unwrap(),
+        original_bound
+    );
+    assert_eq!(
+        record
+            .operation
+            .as_ref()
+            .map(|node| wire_graph.key(node).unwrap()),
+        references.operation
+    );
+    assert_eq!(
+        record
+            .model_objects
+            .iter()
+            .map(|node| wire_graph.key(node).unwrap())
+            .collect::<Vec<_>>(),
+        references.model_objects
+    );
+    assert_eq!(
+        record
+            .populations
+            .iter()
+            .map(|population| (
+                wire_graph.key(&population.member_type).unwrap(),
+                population.ordinal,
+                population.maximum,
+            ))
+            .collect::<Vec<_>>(),
+        references
+            .populations
+            .iter()
+            .map(|population| (
+                population.member_type.clone(),
+                u64::try_from(population.ordinal).unwrap(),
+                population.maximum,
+            ))
+            .collect::<Vec<_>>()
+    );
+}
+
+#[trace("FSpec-FR-322-AC-267", "FSpec-FR-825-AC-3", "FSpec-FR-825-AC-10")]
+#[test]
+fn a_mixed_presence_and_data_postcondition_keeps_its_original_clause_node() {
+    let document = dropping_document();
+    let packages = fsl_semantics::model::intake::package_input([document.as_slice()])
+        .expect("the original model input");
+    let unit = clocked_unit(
+        "post Mixed using v on Config::ConfigVersion::attemptUpdate { present(self.v) and self.versionNumber >= 0 }",
+    );
+    let graph = assemble_with_models(unit.as_bytes(), &packages)
+        .expect("the mixed clause assembles")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("the mixed clause checks: {refusals:?}"));
+    let original = graph
+        .state_clause("Mixed")
+        .expect("the original mixed clause");
+    assert!(original.has_package_clause_node());
+    let occurrence = checked_occurrence(original.claim()).expect("original occurrence");
+    let package = CheckedPackage::link(graph);
+    let read = crate::read_evaluation_package(
+        &package,
+        library(),
+        &packages,
+        V2ReadLimits::fixture(),
+        EmitLimits::fixture(),
+    )
+    .unwrap_or_else(|refusal| panic!("the complete mixed package strictly admits: {refusal:?}"));
+    assert!(read.emission().omitted().is_empty());
+    let names = read.admitted().claim_names().expect("actual naming rows");
+    let named = names
+        .iter()
+        .filter(|row| row.name.as_ref() == "Mixed" && row.occurrence == occurrence)
+        .collect::<Vec<_>>();
+    let [named] = named.as_slice() else {
+        panic!("one original mixed declaration: {named:?}");
+    };
+    let node = read
+        .admitted()
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == named.declaration)
+        .expect("the declaration is really emitted");
+    assert_eq!(node.node_tag.as_ref(), "state");
+    assert_eq!(node.semantic_form.as_ref(), "state_clause");
+    let rows = read
+        .admitted()
+        .requirement_items()
+        .iter()
+        .filter(|row| row.claim == named.declaration && row.occurrence == occurrence)
+        .collect::<Vec<_>>();
+    let [row] = rows.as_slice() else {
+        panic!("one original mixed contract: {rows:?}");
+    };
+    assert!(matches!(
+        row.record,
+        Some(filament_contract_model::RequirementRecord::OperationContract(_))
+    ));
 }

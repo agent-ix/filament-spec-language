@@ -15,8 +15,8 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem};
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
+use fsl_eval::simulation::{IdentityMap, StateKey};
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
@@ -71,7 +71,10 @@ pub(super) fn replay_evidence<S>(
         .map_err(|_| fault("the-HP-5-letters-match-the-subject"))?;
     match evidence {
         GraphEvidence::Witness { paths, .. } => {
-            let initial_count = system.initial().len();
+            let initial_count = system
+                .try_initial()
+                .map_err(crate::model_check::replay::native_construction)?
+                .len();
             if paths.len() != initial_count {
                 return Err(refused(ModelTraceRefusal::InitialState {
                     index: paths.len(),
@@ -384,6 +387,7 @@ pub(super) fn atom_location(
 
 #[implements("FR-090-AC-27")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn replay_undefined(
     system: &ModelSystem<'_>,
     package: Option<&fsl_package::CheckedPackage>,
@@ -466,6 +470,11 @@ fn replay_undefined(
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
             let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
                 Ok(reading) => reading,
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ReplayRefusal::ObservedTemporalRefusal(
+                        fsl_eval::temporal::TemporalRefusal::Encoding(error),
+                    ))
+                }
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(ReplayRefusal::FamilyIncomplete(cause));
@@ -532,14 +541,16 @@ fn replay_product_trap(
     if product.start().is_err() {
         return product_halt_result(&product, max_candidates, accounting);
     }
-    let initial = system
-        .initial()
+    let initials = system
+        .try_initial()
+        .map_err(crate::model_check::replay::native_construction)?;
+    let initial = initials
         .get(stem.initial as usize)
         .cloned()
         .ok_or_else(|| {
             refused(ModelTraceRefusal::InitialState {
                 index: stem.initial as usize,
-                count: system.initial().len(),
+                count: initials.len(),
             })
         })?;
     if !stem.steps.is_empty() {
@@ -586,7 +597,7 @@ fn replay_product_trap(
     }
 
     let mut nodes = Vec::<ProductNode>::new();
-    let mut by_key = BTreeMap::<(StateKey, Option<usize>), usize>::new();
+    let mut by_key = IdentityMap::<(StateKey, Option<usize>), usize>::default();
     let mut queue = VecDeque::<usize>::new();
     for root in roots {
         let key = product_key(system, &root)?;
@@ -887,6 +898,16 @@ fn product_halt_result(
         .take_halt()
         .ok_or_else(|| fault("a-stopped-HP-5-product-records-its-halt"))?;
     let reached = match halt {
+        Halt::Atom(fsl_eval::model_subject::AtomStop::Refused(
+            outcome @ fsl_eval::simulation::model::ClauseOutcome::Allocation { .. },
+        )) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
+            ))
+        }
+        Halt::Expansion { stop, .. } if stop.allocation_requested.is_some() => {
+            return Err(crate::model_check::replay::native_construction(stop))
+        }
         Halt::Automaton(value) => Some((ModelCheckLimit::MaxAutomatonStates, value)),
         Halt::Expansion { stop, .. } => stop.limit.map(|limit| match limit {
             ExpansionLimit::MaxCandidates => (ModelCheckLimit::MaxCandidates, max_candidates),

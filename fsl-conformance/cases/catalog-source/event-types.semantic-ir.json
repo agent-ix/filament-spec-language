@@ -394,7 +394,7 @@
         {
           "clauseId": "NotYetPlaced",
           "identity": "ix://catalog/event-types/OrderLifecycle/NotYetPlaced",
-          "language": "quire",
+          "language": "filament",
           "origin": {
             "generated": {
               "generatorIdentity": "ix://catalog/event-types/OrderLifecycle/NotYetPlaced",

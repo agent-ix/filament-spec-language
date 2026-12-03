@@ -129,7 +129,10 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
     .expect("the maximum claim has a checked weighted objective");
     forged.certificate.predicate_states = target_shell.certificate.predicate_states;
     let a_key = forged.certificate.predicate_states[0].clone();
-    let state_a = system.initial().remove(0);
+    let state_a = system
+        .try_initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let actions_a = system
         .actions_with_cancel(&state_a, &Cancel::new())
         .unwrap()

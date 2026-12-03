@@ -24,8 +24,8 @@ use super::*;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ScheduledIdentity, TransitionId, WeightedStep};
 use fsl_semantics::check::{ActivationGuard, ClaimActivation, StatePredicate};
-use quire_canonical::Encode;
 use ix_trace_rs::implements;
+use quire_canonical::Encode;
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
@@ -259,6 +259,10 @@ pub fn write_on_each_window_document(
 }
 
 type Key = ProbabilityProductKey;
+type ScheduledChoice = (Option<ScheduledIdentity>, Vec<(Key, Rational)>);
+type OptimumGraph = (BTreeMap<Key, Rational>, BTreeMap<Key, u64>);
+type ResetAction = (Vec<(Key, Rational)>, bool);
+type RootActions = BTreeMap<Key, BTreeMap<Key, Vec<ResetAction>>>;
 
 /// One positive-probability step of an instance's phase graph.
 #[derive(Clone)]
@@ -522,6 +526,15 @@ fn holds<P: StatePredicate>(
 }
 
 /// The product key of `state` in `phase` for one instance.
+struct PhaseKeyContext<'a, 's> {
+    system: &'a ModelSystem<'s>,
+    over: Option<&'a ObjectReference>,
+    instance: &'a ObjectReference,
+    state: &'a ModelSimState,
+    phase: ActivationPhase,
+    root: Option<usize>,
+}
+
 fn phase_key(
     system: &ModelSystem<'_>,
     over: Option<&ObjectReference>,
@@ -533,12 +546,14 @@ fn phase_key(
 ) -> Result<Key, ProbabilityDocumentError> {
     let mut storage_used = 0;
     phase_key_with_root(
-        system,
-        over,
-        instance,
-        state,
-        phase,
-        None,
+        PhaseKeyContext {
+            system,
+            over,
+            instance,
+            state,
+            phase,
+            root: None,
+        },
         limits,
         cancel,
         &mut storage_used,
@@ -546,16 +561,19 @@ fn phase_key(
 }
 
 fn phase_key_with_root(
-    system: &ModelSystem<'_>,
-    over: Option<&ObjectReference>,
-    instance: &ObjectReference,
-    state: &ModelSimState,
-    phase: ActivationPhase,
-    root: Option<usize>,
+    context: PhaseKeyContext<'_, '_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
     storage_used: &mut u64,
 ) -> Result<Key, ProbabilityDocumentError> {
+    let PhaseKeyContext {
+        system,
+        over,
+        instance,
+        state,
+        phase,
+        root,
+    } = context;
     let io = ProbabilityDocumentIoLimits {
         bytes: limits.bytes,
         storage_bytes: limits.storage_bytes,
@@ -747,7 +765,7 @@ fn walk(
             continue;
         }
         let mut edges = Vec::with_capacity(steps.len());
-        let mut choices: Vec<(Option<ScheduledIdentity>, Vec<(Key, Rational)>)> = Vec::new();
+        let mut choices: Vec<ScheduledChoice> = Vec::new();
         for step in steps {
             poll(cancel)?;
             let (TransitionId::Operation(transition), Some(action)) =
@@ -874,7 +892,7 @@ fn canonical_initials(
 ) -> Result<Vec<ModelSimState>, ProbabilityDocumentError> {
     let mut ordered = BTreeMap::new();
     let mut storage = 0_u64;
-    for state in system.initial() {
+    for state in system.try_initial()? {
         poll(cancel)?;
         let (key, _) = system
             .state_key(
@@ -919,7 +937,7 @@ impl Instances {
                 .collect(),
         };
         Ok(Self {
-            initials: system.initial(),
+            initials: system.try_initial()?,
             overs,
             each: instances_of(system, value_type)?,
         })
@@ -947,7 +965,10 @@ fn roots_over(
 ) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let mut spent = Spent::default();
     let mut found = Vec::new();
-    for (initial_index, start) in canonical_initials(system, limits, cancel)?.iter().enumerate() {
+    for (initial_index, start) in canonical_initials(system, limits, cancel)?
+        .iter()
+        .enumerate()
+    {
         for over in &instances.overs {
             for (_, reference) in &instances.each {
                 let walked = walk(
@@ -1434,13 +1455,8 @@ fn reset_optimum_outcome(
         } else {
             root.walk.clone()
         };
-        let (active_memo, active_ranks) = post_graph_optimum(
-            &walk,
-            minimum,
-            limits,
-            &mut reset_meter,
-            cancel,
-        )?;
+        let (active_memo, active_ranks) =
+            post_graph_optimum(&walk, minimum, limits, &mut reset_meter, cancel)?;
         if walk
             .states
             .get(&walk.root)
@@ -1452,11 +1468,13 @@ fn reset_optimum_outcome(
             continue;
         }
         let result = reset_graph_optimum(
-            system,
-            &walk,
-            &walk.root,
-            &active_memo,
-            minimum,
+            ResetGraphContext {
+                system,
+                walk: &walk,
+                root: &walk.root,
+                post: &active_memo,
+                minimum,
+            },
             limits,
             &mut reset_meter,
             cancel,
@@ -1492,13 +1510,15 @@ fn reset_optimum_outcome(
         .collect::<Result<Vec<_>, ProbabilityDocumentError>>()?;
     let optimization = if minimum { "minimum" } else { "maximum" };
     let document = encode_optimum(
-        item,
-        optimization,
-        &post_rows,
-        &post_rank_rows,
-        &reset_rows,
-        &reset_rank_rows,
-        &reset_policy_rows,
+        OptimumDocumentRows {
+            identity: item,
+            optimization,
+            post: &post_rows,
+            post_ranks: &post_rank_rows,
+            reset: &reset_rows,
+            reset_ranks: &reset_rank_rows,
+            reset_policy: &reset_policy_rows,
+        },
         limits,
         cancel,
     )?;
@@ -1521,13 +1541,7 @@ fn indexed_walk(
         poll(cancel)?;
         spent.storage(key.as_bytes().len(), limits)?;
         let mut admission_used = spent.storage;
-        let indexed = key::with_root_index(
-            key,
-            initial_index,
-            io,
-            cancel,
-            &mut admission_used,
-        )?;
+        let indexed = key::with_root_index(key, initial_index, io, cancel, &mut admission_used)?;
         spent.storage = admission_used;
         spent.state(&indexed, limits)?;
         mapped.insert(key.clone(), indexed);
@@ -1594,7 +1608,7 @@ fn post_graph_optimum(
     limits: ProbabilityDocumentLimits,
     meter: &mut filament_exact::Meter,
     cancel: &Cancel,
-) -> Result<(BTreeMap<Key, Rational>, BTreeMap<Key, u64>), ProbabilityDocumentError> {
+) -> Result<OptimumGraph, ProbabilityDocumentError> {
     let active = walk
         .states
         .iter()
@@ -1743,7 +1757,9 @@ fn post_graph_optimum(
             if ranks.contains_key(key) {
                 continue;
             }
-            let actions = choices.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+            let actions = choices
+                .get(key)
+                .ok_or(ProbabilityDocumentError::Malformed)?;
             let selected = actions.iter().enumerate().find_map(|(index, action)| {
                 let has_progress = action.iter().any(|(to, probability)| {
                     !probability.is_zero()
@@ -1756,8 +1772,7 @@ fn post_graph_optimum(
                 let progress_rank = actions[index]
                     .iter()
                     .filter_map(|(to, probability)| {
-                        (!probability.is_zero()
-                            && (positive.contains(to) || targets.contains(to)))
+                        (!probability.is_zero() && (positive.contains(to) || targets.contains(to)))
                             .then(|| ranks.get(to).copied())
                             .flatten()
                     })
@@ -1861,7 +1876,10 @@ fn post_graph_optimum(
     }
     for key in &positive {
         poll(cancel)?;
-        let rank = ranks.get(key).copied().ok_or(ProbabilityDocumentError::Malformed)?;
+        let rank = ranks
+            .get(key)
+            .copied()
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         let progresses = |action: &Vec<(Key, Rational)>| {
             action.iter().any(|(to, probability)| {
                 !probability.is_zero()
@@ -1891,16 +1909,27 @@ struct ResetSolution {
     policy: BTreeMap<Key, crate::ProductAction>,
 }
 
-fn reset_graph_optimum(
-    system: &ModelSystem<'_>,
-    walk: &Walk,
-    root: &Key,
-    post: &BTreeMap<Key, Rational>,
+struct ResetGraphContext<'a, 's> {
+    system: &'a ModelSystem<'s>,
+    walk: &'a Walk,
+    root: &'a Key,
+    post: &'a BTreeMap<Key, Rational>,
     minimum: bool,
+}
+
+fn reset_graph_optimum(
+    context: ResetGraphContext<'_, '_>,
     limits: ProbabilityDocumentLimits,
     meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<ResetSolution, ProbabilityDocumentError> {
+    let ResetGraphContext {
+        system,
+        walk,
+        root,
+        post,
+        minimum,
+    } = context;
     let mut waiting = BTreeSet::from([root.clone()]);
     let mut stack = vec![root.clone()];
     while let Some(key) = stack.pop() {
@@ -2121,13 +2150,14 @@ fn evaluate_reset_policy(
             bound: limits.storage_bytes,
             actual: u64::MAX,
         })?;
-    let actual_storage = matrix_storage
-        .checked_add(row_storage)
-        .ok_or(ProbabilityDocumentError::Limit {
-            limit: ProbabilityDocumentLimit::StorageBytes,
-            bound: limits.storage_bytes,
-            actual: u64::MAX,
-        })?;
+    let actual_storage =
+        matrix_storage
+            .checked_add(row_storage)
+            .ok_or(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound: limits.storage_bytes,
+                actual: u64::MAX,
+            })?;
     if actual_storage > limits.storage_bytes {
         return Err(ProbabilityDocumentError::Limit {
             limit: ProbabilityDocumentLimit::StorageBytes,
@@ -2183,9 +2213,9 @@ fn evaluate_reset_policy(
             .ok_or(ExactProbabilityGraphError::Cycle)?;
         matrix.swap(column, pivot);
         let divisor = matrix[column][column].clone();
-        for cell in column..=size {
+        for value in matrix[column].iter_mut().skip(column) {
             poll(cancel)?;
-            matrix[column][cell] = matrix[column][cell]
+            *value = value
                 .div(&divisor)
                 .ok_or(ProbabilityDocumentError::Malformed)?;
         }
@@ -2298,8 +2328,7 @@ fn waiting_end_component_members(
                 }
                 for (next, probability) in action {
                     charge_reset_graph_work(meter, cancel)?;
-                    if !probability.is_zero() && seen.insert(next.clone())
-                    {
+                    if !probability.is_zero() && seen.insert(next.clone()) {
                         stack.push(next.clone());
                     }
                 }
@@ -2879,7 +2908,7 @@ pub(in crate::probability_certificate) fn replay_on_each_undefined_witness_with_
         }
         _ => return Ok(ProbabilityWitnessReplay::Parity),
     };
-    let initial = system.initial();
+    let initial = system.try_initial()?;
     let Some(start) = initial.iter().find(|state| {
         system
             .state_key(
@@ -3185,7 +3214,7 @@ fn replay_on_each_window_subsystem(
     }
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let initials = timed.initial();
+    let initials = timed.initial()?;
     let Some(initial) = initials.get(root.initial_index as usize) else {
         return Ok(Replay::Parity);
     };
@@ -3576,17 +3605,30 @@ impl quire_canonical::Encode for OptimumEvents<'_> {
     }
 }
 
+struct OptimumDocumentRows<'a> {
+    identity: &'a ObligationIdentity,
+    optimization: &'a str,
+    post: &'a [ExactProbabilityValue],
+    post_ranks: &'a [(Key, u64)],
+    reset: &'a [ExactProbabilityValue],
+    reset_ranks: &'a [(Key, u64)],
+    reset_policy: &'a [(Key, serde_json::Value)],
+}
+
 fn encode_optimum(
-    identity: &ObligationIdentity,
-    optimization: &str,
-    post: &[ExactProbabilityValue],
-    post_ranks: &[(Key, u64)],
-    reset: &[ExactProbabilityValue],
-    reset_ranks: &[(Key, u64)],
-    reset_policy: &[(Key, serde_json::Value)],
+    rows: OptimumDocumentRows<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let OptimumDocumentRows {
+        identity,
+        optimization,
+        post,
+        post_ranks,
+        reset,
+        reset_ranks,
+        reset_policy,
+    } = rows;
     let admission = RefCell::new(writer::Admission::with_used(
         limits.storage_bytes,
         cancel,
@@ -3643,10 +3685,7 @@ fn identity_of(wire: WireIdentity) -> Result<ObligationIdentity, ProbabilityDocu
     ))
 }
 
-fn member_error(
-    error: ProbabilityDocumentError,
-    member: &'static str,
-) -> ProbabilityDocumentError {
+fn member_error(error: ProbabilityDocumentError, member: &'static str) -> ProbabilityDocumentError {
     match error {
         ProbabilityDocumentError::Malformed
         | ProbabilityDocumentError::Noncanonical
@@ -4085,7 +4124,10 @@ mod rebuilt {
             nodes: BTreeMap::new(),
             roots: Vec::new(),
         };
-        for (position, start) in canonical_initials(system, limits, cancel)?.into_iter().enumerate() {
+        for (position, start) in canonical_initials(system, limits, cancel)?
+            .into_iter()
+            .enumerate()
+        {
             let initial =
                 u32::try_from(position).map_err(|_| ProbabilityDocumentError::Malformed)?;
             for over in &overs {
@@ -4136,12 +4178,14 @@ mod rebuilt {
         };
         let first = guard_holds(start)?;
         let root = phase_key_with_root(
-            system,
-            over,
-            instance,
-            start,
-            phase_of(first),
-            root_index,
+            PhaseKeyContext {
+                system,
+                over,
+                instance,
+                state: start,
+                phase: phase_of(first),
+                root: root_index,
+            },
             limits,
             cancel,
             &mut spent.storage,
@@ -4169,17 +4213,19 @@ mod rebuilt {
             }
             let steps = moves(system, &state, subject.workload, cancel)?;
             let mut next = Vec::with_capacity(steps.len());
-            let mut choices: Vec<(Option<ScheduledIdentity>, Vec<(Key, Rational)>)> = Vec::new();
+            let mut choices: Vec<ScheduledChoice> = Vec::new();
             for step in steps {
                 poll(cancel)?;
                 let next_active = active || guard_holds(&step.post)?;
                 let to = phase_key_with_root(
-                    system,
-                    over,
-                    instance,
-                    &step.post,
-                    phase_of(next_active),
-                    root_index,
+                    PhaseKeyContext {
+                        system,
+                        over,
+                        instance,
+                        state: &step.post,
+                        phase: phase_of(next_active),
+                        root: root_index,
+                    },
                     limits,
                     cancel,
                     &mut spent.storage,
@@ -4325,7 +4371,11 @@ fn check_cyclic_post_values(
     for key in &active {
         poll(cancel)?;
         charge_post_check(meter, cancel)?;
-        if graph.nodes.get(key).is_some_and(|node| node.leaf == Some(true)) {
+        if graph
+            .nodes
+            .get(key)
+            .is_some_and(|node| node.leaf == Some(true))
+        {
             targets.insert(key.clone());
         }
     }
@@ -4338,7 +4388,10 @@ fn check_cyclic_post_values(
             for key in &zero {
                 poll(cancel)?;
                 charge_post_check(meter, cancel)?;
-                let node = graph.nodes.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+                let node = graph
+                    .nodes
+                    .get(key)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
                 if node.leaf == Some(false) {
                     continue;
                 }
@@ -4369,7 +4422,10 @@ fn check_cyclic_post_values(
                 if can_reach.contains(key) {
                     continue;
                 }
-                let node = graph.nodes.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+                let node = graph
+                    .nodes
+                    .get(key)
+                    .ok_or(ProbabilityDocumentError::Malformed)?;
                 if node.choices.iter().any(|choice| {
                     choice
                         .iter()
@@ -4389,7 +4445,10 @@ fn check_cyclic_post_values(
         poll(cancel)?;
         charge_post_check(meter, cancel)?;
         let value = values.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
-        let node = graph.nodes.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        let node = graph
+            .nodes
+            .get(key)
+            .ok_or(ProbabilityDocumentError::Malformed)?;
         let valid = if node.leaf == Some(true) {
             value == &rational(1)
         } else if zero.contains(key) {
@@ -4425,16 +4484,30 @@ fn charge_post_check(
         })
 }
 
-fn check_optimum_document(
-    system: &ModelSystem<'_>,
-    subject: &Subject<'_>,
-    graph: &rebuilt::Graph,
+struct OptimumCheckContext<'a, 's> {
+    system: &'a ModelSystem<'s>,
+    subject: &'a Subject<'s>,
+    graph: &'a rebuilt::Graph,
     mode: Mode,
-    bytes: &[u8],
+    bytes: &'a [u8],
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+}
+
+fn check_optimum_document(
+    context: OptimumCheckContext<'_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let OptimumCheckContext {
+        system,
+        subject,
+        graph,
+        mode,
+        bytes,
+        limits,
+        cancel,
+        meter,
+    } = context;
     let Mode::Optimum { post, reset } = mode else {
         return Err(ProbabilityDocumentError::MalformedMember("mode"));
     };
@@ -4492,8 +4565,7 @@ fn check_optimum_document(
     let minimum = matches!(subject.bound, Bound::AtLeast(_));
     // The independent cyclic Exact pass rejects arbitrary positive fixed
     // points in active end components before reset values are read.
-    if let Some(rejection) =
-        check_cyclic_post_values(graph, &post_values, minimum, meter, cancel)?
+    if let Some(rejection) = check_cyclic_post_values(graph, &post_values, minimum, meter, cancel)?
     {
         return Ok(ExactProbabilityCertificateCheck::Rejected(rejection));
     }
@@ -4599,8 +4671,7 @@ fn check_optimum_document(
     // Assign every reachable waiting key to its independently discovered
     // initial key. The reset action always returns to that key.
     let mut owners: BTreeMap<Key, BTreeSet<Key>> = BTreeMap::new();
-    let mut root_actions: BTreeMap<Key, BTreeMap<Key, Vec<(Vec<(Key, Rational)>, bool)>>> =
-        BTreeMap::new();
+    let mut root_actions: RootActions = BTreeMap::new();
     for root in &graph.roots {
         let mut reached = BTreeSet::from([root.key.clone()]);
         let mut stack = vec![root.key.clone()];
@@ -4949,9 +5020,7 @@ pub(super) fn check(
                 .nodes
                 .get(&root.key)
                 .is_some_and(|node| !node.active);
-            if starts_waiting
-                && rebuilt::reaches_activation(&preliminary, &root.key, cancel)?
-            {
+            if starts_waiting && rebuilt::reaches_activation(&preliminary, &root.key, cancel)? {
                 reset_process = true;
                 break;
             }
@@ -4973,16 +5042,16 @@ pub(super) fn check(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     if matches!(&document.mode, Mode::Optimum { .. }) {
-        return check_optimum_document(
+        return check_optimum_document(OptimumCheckContext {
             system,
-            &subject,
-            &graph,
-            document.mode,
+            subject: &subject,
+            graph: &graph,
+            mode: document.mode,
             bytes,
             limits,
             cancel,
-            &mut meter,
-        );
+            meter: &mut meter,
+        });
     }
     if rebuilt::has_cycle(&graph, cancel)? {
         return Err(ExactProbabilityGraphError::Cycle.into());
@@ -5238,7 +5307,7 @@ fn check_timed_windows_mode(
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
-    let starts = timed.initial();
+    let starts = timed.initial()?;
     let instances = Instances::of(system, claim)?;
     if starts.len() != instances.initials.len() {
         return Err(ProbabilityDocumentError::Malformed);
@@ -5462,16 +5531,12 @@ mod tests {
     #[trace("FR-196-AC-18")]
     #[test]
     fn root_indexed_walk_charges_cumulative_key_storage() {
-        let first = ProbabilityProductKey::for_model_state(
-            None,
-            super::super::tests::model_bytes(0),
-        )
-        .unwrap();
-        let second = ProbabilityProductKey::for_model_state(
-            None,
-            super::super::tests::model_bytes(1),
-        )
-        .unwrap();
+        let first =
+            ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(0))
+                .unwrap();
+        let second =
+            ProbabilityProductKey::for_model_state(None, super::super::tests::model_bytes(1))
+                .unwrap();
         let states = BTreeMap::from([
             (first.clone(), active_state(Vec::new(), Some(true))),
             (second, active_state(Vec::new(), Some(false))),
@@ -5524,10 +5589,7 @@ mod tests {
             ),
             (
                 v.clone(),
-                vec![
-                    vec![(u.clone(), rational(1))],
-                    vec![(active, rational(1))],
-                ],
+                vec![vec![(u.clone(), rational(1))], vec![(active, rational(1))]],
             ),
         ]);
         assert_eq!(
@@ -5537,7 +5599,7 @@ mod tests {
                 &mut filament_exact::Meter::new(crate::AccountingLimits::default().0),
                 &Cancel::new(),
             )
-                .expect("the two-state SCC is finite"),
+            .expect("the two-state SCC is finite"),
             waiting,
             "u and v each have a closed action inside the same waiting SCC"
         );
@@ -5553,9 +5615,27 @@ mod tests {
         let active = ProbabilityProductKey::from_canonical_bytes(b"active".to_vec());
         let waiting = BTreeSet::from([u.clone(), v.clone(), w.clone(), dead.clone()]);
         let choices = BTreeMap::from([
-            (u.clone(), vec![vec![(v.clone(), rational(1))], vec![(active.clone(), rational(1))]]),
-            (v.clone(), vec![vec![(u.clone(), rational(1))], vec![(active.clone(), rational(1))]]),
-            (w.clone(), vec![vec![(w.clone(), rational(1))], vec![(active.clone(), rational(1))]]),
+            (
+                u.clone(),
+                vec![
+                    vec![(v.clone(), rational(1))],
+                    vec![(active.clone(), rational(1))],
+                ],
+            ),
+            (
+                v.clone(),
+                vec![
+                    vec![(u.clone(), rational(1))],
+                    vec![(active.clone(), rational(1))],
+                ],
+            ),
+            (
+                w.clone(),
+                vec![
+                    vec![(w.clone(), rational(1))],
+                    vec![(active.clone(), rational(1))],
+                ],
+            ),
             (dead.clone(), vec![vec![(active, rational(1))]]),
         ]);
         assert_eq!(
@@ -5667,15 +5747,10 @@ mod tests {
         let forged = BTreeMap::from([(state.clone(), rational(1))]);
         let limits = test_limits();
         let mut meter = filament_exact::Meter::new(limits.accounting);
-        let rejection = check_cyclic_post_values(
-            &graph,
-            &forged,
-            false,
-            &mut meter,
-            &Cancel::new(),
-        )
-            .expect("the finite cyclic checker settles")
-            .expect("a positive fixed point in a closed non-target component is rejected");
+        let rejection =
+            check_cyclic_post_values(&graph, &forged, false, &mut meter, &Cancel::new())
+                .expect("the finite cyclic checker settles")
+                .expect("a positive fixed point in a closed non-target component is rejected");
         assert_eq!(
             rejection.rule,
             ProbabilityCertificateRule::InequalityFails,
@@ -5701,10 +5776,7 @@ mod tests {
         let quarter = fraction(1, 4);
         let three_quarters = fraction(3, 4);
         let mut states = BTreeMap::from([
-            (
-                target.clone(),
-                active_state(Vec::new(), Some(true)),
-            ),
+            (target.clone(), active_state(Vec::new(), Some(true))),
             (dead.clone(), active_state(Vec::new(), Some(false))),
             (
                 x.clone(),
@@ -5783,23 +5855,15 @@ mod tests {
         assert_eq!(minimum[&x], rational(0));
         assert_eq!(minimum_ranks[&x], 0);
         assert_eq!(minimum_ranks[&target], 0);
-        let zero_minimum_check = check_cyclic_post_values(
-            &rebuilt_graph,
-            &minimum,
-            true,
-            &mut meter,
-            &Cancel::new(),
-        )
-        .expect("independent zero minimum post check");
+        let zero_minimum_check =
+            check_cyclic_post_values(&rebuilt_graph, &minimum, true, &mut meter, &Cancel::new())
+                .expect("independent zero minimum post check");
         assert_eq!(zero_minimum_check, None, "minimum cycle is exact");
 
         states.get_mut(&x).expect("x state").choices.pop();
         let positive_minimum_walk = test_walk(states, x.clone());
-        rebuilt_graph
-            .nodes
-            .get_mut(&x)
-            .expect("rebuilt x")
-            .choices = positive_minimum_walk.states[&x].choices.clone();
+        rebuilt_graph.nodes.get_mut(&x).expect("rebuilt x").choices =
+            positive_minimum_walk.states[&x].choices.clone();
         let (positive_minimum, positive_minimum_ranks) = post_graph_optimum(
             &positive_minimum_walk,
             true,

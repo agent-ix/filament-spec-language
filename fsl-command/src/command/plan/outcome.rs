@@ -299,6 +299,7 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// decision at `verdict.decision.type`, simulation runs as FR-181 writes
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
+#[implements("FR-262-AC-14")]
 fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json::Error> {
     Ok(match result {
         PlanResult::Analysis(record) => {
@@ -316,6 +317,21 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
+        PlanResult::NativeEvaluation(original) => match original {
+            fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
+                fsl_replay::Operation::Analyze,
+                *requested,
+                location.as_ref(),
+            ))?,
+            _ => {
+                return Err(serde::ser::Error::custom(
+                    "the original native failure is not an allocation outcome",
+                ))
+            }
+        },
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),

@@ -46,6 +46,7 @@ mod hybrid_requests;
 mod hyper;
 mod hyper_projected;
 mod hyper_projected_support;
+mod hyper_spill;
 mod hyper_support;
 mod hyper_world;
 mod letters;

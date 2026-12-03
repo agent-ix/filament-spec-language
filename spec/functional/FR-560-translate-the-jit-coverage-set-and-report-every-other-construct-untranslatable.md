@@ -58,7 +58,11 @@ The coverage SHALL list at least:
   checked type kinds under one name (a `Record` entry that also covers a
   union as a composite) lists a union only when the JIT translates it.
 - **Operations.** Every `Value`-family operator over the listed value types,
-  including `present`, `forall`, `exists` and `seq`. The floor also includes
+  including `present`, `forall`, `exists` and `seq`, except query `only`.
+  `only` remains outside the JIT coverage because its cardinality failure
+  needs the evaluator's typed, source-specific undefined payload; until the
+  JIT can preserve that payload, `prepare` reports `only` as unsupported.
+  The floor also includes
   `deref`, object `field`, `self`, `reaches` and union `case`, with their
   checked reference, optional, object and union operand and result types.
   Record field reads remain included. Iteration and early-stop order SHALL
@@ -162,7 +166,7 @@ A checked package and the selected entries (FR-294).
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-560-AC-1 | `fsl_jit::coverage()` lists the floor forms, the floor value types (`Boolean`, bounded and unbounded `Integer`, `Rational`, `Decimal`, `Text`, and records and collections of them) and every `Value`-family operator over them. | Test (TC-1380) |
+| FR-560-AC-1 | `fsl_jit::coverage()` lists the floor forms, the floor value types (`Boolean`, bounded and unbounded `Integer`, `Rational`, `Decimal`, `Text`, and records and collections of them) and every `Value`-family operator over them except query `only`; preparing an entry containing `only` reports it as an unsupported operation. | Test (TC-1380, TC-1381) |
 | FR-560-AC-2 | The JIT prepared over each of the 10,000 units the FR-295 parity program generator yields at the default seed, every function selected, lists unsupported only entries whose first outside construct is one the table names, and lists no entry whose constructs all lie in the coverage; prepared over `add(a: Integer, b: Integer): Integer { a + b }`, `half(a: Rational[-9, 9; 1, 9], h: Rational[1, 1; 2, 2]): Rational[-9, 9; 1, 18] { a * h }` and `name(t: Text[0, 8; nfc]): Text[0, 8; nfc] { t }`, it lists none of the three unsupported. | Test (TC-1380) |
 | FR-560-AC-3 | For a form and a value type that `coverage()` does not list (the test takes the `SumCase` form `case` and the type `Timestamp` when unlisted, and otherwise the first unlisted ADR-012 form and K2 value type), an entry whose first outside construct is that form is listed with `ExpressionForm(<its name>)`, one whose first outside construct is a parameter of that type with `ValueType(<that type>)`, each with that construct's `Location`; an entry that calls the first entry is listed with `Operation(k)`, `k` the node key of the `call`, while the first entry keeps its own cause; and the other selected entries are prepared. | Test (TC-1381) |
 | FR-560-AC-4 | Over a property-generated set of entries built from the listed forms and types, the JIT lists none unsupported, and over the same entries with one construct replaced by an unlisted form, each is listed with that form's `ExpressionForm` cause. | Test (TC-1381) |

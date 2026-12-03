@@ -225,6 +225,7 @@ pub(super) fn probe_window_keys<'s, 'a>(
     let initial = builder
         .timed
         .initial()
+        .map_err(ProductRefusal::Expansion)?
         .into_iter()
         .next()
         .ok_or_else(|| fault("a-key-probe-has-an-initial-state"))?;
@@ -1658,6 +1659,7 @@ impl<'c, P, C: Fn(usize) -> Option<&'c P>> Fold for ShapeOf<'_, '_, 'c, P, C> {
 /// pre-order: a part's own constraints, then each family's parts in turn.
 /// The nested parts wait on an explicit stack, so a part nested to any depth
 /// walks in constant native stack.
+#[implements("FR-356-AC-11")]
 fn constraints_of<'m>(
     part: &'m ConvexPart,
     found: &mut Vec<&'m fsl_semantics::check::ClockConstraint>,
@@ -4009,10 +4011,13 @@ impl<'c> Builder<'_, '_, 'c> {
             self.deadline_bound()?.map(|_| 0)
         };
         let mut starts = Vec::new();
-        let initial_states = self
-            .start_states
-            .take()
-            .unwrap_or_else(|| self.timed.initial());
+        let initial_states = match self.start_states.take() {
+            Some(initial_states) => initial_states,
+            None => self
+                .timed
+                .initial()
+                .map_err(ProductRefusal::Expansion)?,
+        };
         for (position, initial) in initial_states.into_iter().enumerate() {
             let at = u32::try_from(position).map_err(|_| fault("initial-states-count"))?;
             let mut state = DState {
@@ -7101,6 +7106,8 @@ impl<'c> Builder<'_, '_, 'c> {
     }
 }
 
+#[cfg(test)]
+mod constraint_tests;
 #[cfg(test)]
 mod ordering_tests;
 #[cfg(test)]

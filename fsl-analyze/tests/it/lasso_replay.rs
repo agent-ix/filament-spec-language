@@ -493,7 +493,8 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 ReplayLimits::default(),
             )
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert_eq!(record.value, TerminalValue::Refuted);
     assert_eq!(record.label, ResultLabel::Refuted);
     assert!(record.counterexample.is_some());
@@ -539,7 +540,8 @@ fn a_liveness_violation_settles_refuted_through_replay() {
                 ReplayLimits::default(),
             )
         },
-    );
+    )
+    .expect("the fixture native construction succeeds");
     assert!(
         matches!(
             stale.value,

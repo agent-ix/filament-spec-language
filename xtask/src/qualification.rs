@@ -1144,8 +1144,8 @@ mod tests {
         let corpus_path = corpus_root.path().join("complete-v1.json");
         let mut corpus: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&corpus_path).unwrap()).unwrap();
-        // This fixture intentionally models only the original monitor vector.
-        // Additional published language vectors belong to the full corpus.
+        // This synthetic monitor fixture retains no published language or
+        // protocol coverage facts from the complete corpus.
         corpus["coverage"]["primary"]
             .as_array_mut()
             .expect("primary coverage rows")
@@ -1156,6 +1156,9 @@ mod tests {
             .truncate(1);
         // The synthetic monitor subject has no recorded language runs.
         corpus["results"] = serde_json::json!([]);
+        // The complete corpus can include criteria that name capabilities
+        // omitted from this monitor-only view.
+        corpus["coverage"]["criteria_rollups"] = serde_json::json!([]);
         corpus["coverage"]["primary"][0]["capability_id"] = serde_json::json!("CAP-F");
         corpus["coverage"]["primary"][0]["applicability"]["consumer_types"] =
             serde_json::json!(["monitor"]);
@@ -1282,7 +1285,10 @@ mod tests {
                     .as_f64()
                     .expect("a supplied JSON float")
                     .is_sign_negative());
-                assert_eq!(leaf["exponent"], serde_json::json!(100.0));
+                assert_eq!(
+                    leaf["exponent"],
+                    serde_json::from_str::<serde_json::Value>("1e2").unwrap()
+                );
 
                 let mut duplicate = b"[".repeat(depth);
                 duplicate.extend_from_slice(br#"{"a":1,"\u0061":2}"#);

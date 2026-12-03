@@ -246,23 +246,6 @@ pub fn coverage() -> &'static BackendCoverage {
             vec![collection.clone()],
             integer.clone(),
         );
-        for result in [
-            integer.clone(),
-            rational.clone(),
-            decimal.clone(),
-            text.clone(),
-            boolean.clone(),
-            record.clone(),
-            tuple.clone(),
-            collection.clone(),
-            reference.clone(),
-        ] {
-            add(
-                Op::Other("query-only".to_owned()),
-                vec![collection.clone()],
-                result,
-            );
-        }
         for result in [integer.clone(), rational.clone(), decimal.clone()] {
             add(
                 Op::Other("query-sum".to_owned()),

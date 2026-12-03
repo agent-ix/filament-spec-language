@@ -2196,6 +2196,31 @@ fn bounded_nested_multiple_and_unresolved_forms_issue_no_proof_in_these_profiles
     );
 }
 
+/// FR-201-AC-62's direct proof-document route refuses multiple cyclic state
+/// bindings before it classifies the state graph.
+#[trace("TC-3184", "FR-201-AC-62")]
+#[test]
+fn cyclic_state_proof_document_refuses_multiple_bindings_directly() {
+    let claims = claim("V", ">= rational(1,4)", UNTIL);
+    let model = until_chain(&claims);
+    let world = World::with_objects(&model, &["x", "y"]);
+    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let item = claim_identity(world.claim("V")).unwrap();
+    let result = fsl_analyze::analyze::probability_proof_document(
+        &system,
+        world.claim("V"),
+        &item,
+        &fsl_replay::ExactProbabilityCertificate { values: Vec::new() },
+        limits(),
+        &Cancel::new(),
+        None,
+    );
+    assert!(
+        matches!(result, Err(ProbabilityDocumentError::Unsupported)),
+        "the proof-document construction path refuses multi-binding state graphs: {result:?}"
+    );
+}
+
 fn claim_text(scope: &str, event: &str) -> String {
     format!("probabilistic V using inf on M over (x: M::Item) under {scope} on origin {{ probability >= rational(1,2) [ {event} ] }}\n")
 }

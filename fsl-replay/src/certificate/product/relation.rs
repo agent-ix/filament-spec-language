@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-163: HP-1 evidence and independent reachable-closure reconstruction.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::VecDeque;
 
 use filament_exact::{Cancel, Meter};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     check_model_bounds, ModelRelationDescriptor, ModelRelationTuple, ModelSimState, ModelSystem,
 };
-use fsl_eval::simulation::{ExpansionLimit, StateKey, TransitionSystem, BOUND_POSITIONS};
+use fsl_eval::simulation::{
+    ExpansionLimit, StateKey, StateKeyMap, StateKeySet, TransitionSystem, BOUND_POSITIONS,
+};
 use fsl_eval::value::ModelRelationEvaluation;
 use fsl_semantics::check::HyperForm;
 use ix_trace_rs::implements;
@@ -132,8 +134,8 @@ pub struct HyperTupleStop {
 }
 
 struct Graph {
-    initial: BTreeSet<StateKey>,
-    states: BTreeMap<StateKey, ModelSimState>,
+    initial: StateKeySet,
+    states: StateKeyMap<ModelSimState>,
     edges: Vec<HyperTransitionEdge>,
     undefined: Option<StateKey>,
 }
@@ -211,31 +213,36 @@ fn reconstruct(
     cancel: &Cancel,
 ) -> Result<Graph, ProductClosureRefusal> {
     let mut graph = Graph {
-        initial: BTreeSet::new(),
-        states: BTreeMap::new(),
+        initial: StateKeySet::default(),
+        states: StateKeyMap::default(),
         edges: Vec::new(),
         undefined: None,
     };
     let mut queue = VecDeque::new();
-    let mut initials = BTreeMap::new();
-    for state in system.initial() {
+    let mut initials = StateKeyMap::default();
+    for state in system
+        .try_initial()
+        .map_err(ProductClosureRefusal::NativeConstruction)?
+    {
         let (_, key) = system
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
             )
             .map_err(|_| ProductClosureRefusal::Recompute("state-key"))?;
-        initials.entry(key).or_insert(state);
+        if !initials.contains_key(&key) {
+            initials.insert(key, state);
+        }
     }
     if initials.is_empty() {
         return Err(ProductClosureRefusal::Input("no-initial-state"));
     }
-    for (key, state) in initials {
+    for (key, state) in initials.iter() {
         poll(cancel)?;
         counts.state(limits)?;
         graph.initial.insert(key.clone());
-        graph.states.insert(key.clone(), state);
-        queue.push_back(key);
+        graph.states.insert(key.clone(), state.clone());
+        queue.push_back(key.clone());
     }
     while let Some(key) = queue.pop_front() {
         poll(cancel)?;
@@ -244,6 +251,9 @@ fn reconstruct(
             .get(&key)
             .ok_or(ProductClosureRefusal::Recompute("queued-state"))?;
         let expansion = system.relation_successors(state, cancel).map_err(|stop| {
+            if stop.allocation_requested.is_some() {
+                return ProductClosureRefusal::NativeConstruction(stop);
+            }
             if let Some(source) = cancel.cause() {
                 return ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source });
             }
@@ -376,23 +386,35 @@ pub(super) fn check(
         if let Some(key) = graph
             .initial
             .iter()
+            .into_iter()
             .find(|key| subject.states.binary_search(key).is_err())
         {
             return Ok(rejection(CertificateRule::InitialMissing, key));
         }
     }
     for (subject, graph) in subjects.iter().zip(&graphs) {
-        let supplied: BTreeSet<_> = subject.states.iter().cloned().collect();
-        let reached: BTreeSet<_> = graph.states.keys().cloned().collect();
-        if let Some(key) = supplied.symmetric_difference(&reached).next() {
-            return Ok(rejection(
-                if supplied.contains(key) {
-                    CertificateRule::Malformed
-                } else {
-                    CertificateRule::SuccessorMissing
-                },
-                key,
-            ));
+        let supplied = &subject.states;
+        let mut reached = graph.states.keys();
+        let mut left = 0;
+        while left < supplied.len() || reached.len() > 0 {
+            match (supplied.get(left), reached.next()) {
+                (Some(given), Some(actual)) if *given == *actual => {
+                    left += 1;
+                }
+                (Some(given), Some(actual)) if given < actual => {
+                    return Ok(rejection(CertificateRule::Malformed, given));
+                }
+                (Some(_), Some(actual)) => {
+                    return Ok(rejection(CertificateRule::SuccessorMissing, actual));
+                }
+                (Some(given), None) => {
+                    return Ok(rejection(CertificateRule::Malformed, given));
+                }
+                (None, Some(actual)) => {
+                    return Ok(rejection(CertificateRule::SuccessorMissing, actual));
+                }
+                (None, None) => break,
+            }
         }
     }
     for graph in &graphs {

@@ -89,6 +89,8 @@ pub enum ContractOutcome {
 /// Why the arm settles without a check.
 #[derive(Debug)]
 pub enum ContractRefusal {
+    /// A native constructor stopped before producing a case or verdict.
+    Expansion(ExpansionStop),
     /// The form or an element it reads lies outside what the arm decides.
     Unsupported(ContractForm, ContractCheckUnsupported),
     /// The item reads the populations of another model, which the record does
@@ -99,6 +101,17 @@ pub enum ContractRefusal {
     Admission,
     /// A broken invariant.
     Fault(InternalFault),
+}
+
+impl From<fsl_replay::contract_check::ContractCheckError> for ContractRefusal {
+    fn from(error: fsl_replay::contract_check::ContractCheckError) -> Self {
+        match error {
+            fsl_replay::contract_check::ContractCheckError::Expansion(stop) => {
+                Self::Expansion(stop)
+            }
+            fsl_replay::contract_check::ContractCheckError::Fault(fault) => Self::Fault(fault),
+        }
+    }
 }
 
 /// The abstract side of a simulation item: the package that holds the
@@ -213,15 +226,24 @@ pub fn check_contract(
     let declared = target
         .declared_cases()
         .map_err(|reason| ContractRefusal::Unsupported(form, reason))?;
-    let initial = target.initial_cases().into_iter().map(Ok);
+    let initial = target
+        .initial_cases()
+        .map_err(ContractRefusal::from)?
+        .into_iter()
+        .map(Ok);
     let declared = declared
         .into_iter()
         .flatten()
         .map(|state| state.map(ContractCase::Declared));
-    let stopped = |stop| ContractOutcome::Stopped {
-        stop,
-        meter,
-        max_candidates,
+    let stopped = |stop: ExpansionStop| {
+        if stop.allocation_requested.is_some() {
+            return Err(ContractRefusal::Expansion(stop));
+        }
+        Ok(ContractOutcome::Stopped {
+            stop,
+            meter,
+            max_candidates,
+        })
     };
     let mut cases = 0_u64;
     let mut checked = false;
@@ -242,18 +264,18 @@ pub fn check_contract(
                     "declared-states-enumerate",
                 )));
             }
-            Err(stop) => return Ok(stopped(stop)),
+            Err(stop) => return stopped(stop),
         };
         match target.evaluate(&case).map_err(ContractRefusal::Fault)? {
             CaseVerdict::Holds => checked = true,
             CaseVerdict::Inapplicable => {}
             CaseVerdict::Undecided => undecided = true,
-            CaseVerdict::Stopped(stop) => return Ok(stopped(stop)),
+            CaseVerdict::Stopped(stop) => return stopped(stop),
             CaseVerdict::Violated(counterexample) => {
                 return Ok(
                     match target
                         .replay(&counterexample)
-                        .map_err(ContractRefusal::Fault)?
+                        .map_err(ContractRefusal::from)?
                     {
                         Some(reproduced) => {
                             let wire = target.wire(reproduced.counterexample());
@@ -343,7 +365,7 @@ pub(crate) fn read_received(
     };
     let read = target
         .read_document(received)
-        .map_err(ContractRefusal::Fault)?;
+        .map_err(ContractRefusal::from)?;
     Ok(match read {
         fsl_replay::contract_check::ReadDocument::Reproduced(reproduced) => {
             let wire = target.wire(reproduced.counterexample());
@@ -464,6 +486,9 @@ fn open<'a>(
         .map(|systems| (systems.concrete, Some(systems.abstract_system)))
         .map_err(|refusal| match refusal {
             SubjectRefusal::Admission(_) => ContractRefusal::Admission,
+            SubjectRefusal::Stopped(stop) if stop.allocation_requested.is_some() => {
+                ContractRefusal::Expansion(stop)
+            }
             _ => ContractRefusal::Fault(InternalFault::new(
                 "contract-check",
                 "the-subjects-of-a-refinement-open",
@@ -557,6 +582,15 @@ pub fn contract_item<'a>(
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
+                Err(ContractRefusal::Expansion(stop)) => {
+                    EngineReport::Refused(match stop.allocation_requested {
+                        Some(requested) => Refusal::Allocation {
+                            requested,
+                            location: None,
+                        },
+                        None => Refusal::Failed(stop.cause),
+                    })
+                }
                 Err(ContractRefusal::Fault(fault)) => {
                     EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
@@ -660,6 +694,15 @@ pub(crate) fn package_simulation_item<'a>(
                 Err(ContractRefusal::Admission) => EngineReport::Refused(Refusal::Failed(
                     CatalogCode::new("invalid_runtime_input", "invalid-value"),
                 )),
+                Err(ContractRefusal::Expansion(stop)) => {
+                    EngineReport::Refused(match stop.allocation_requested {
+                        Some(requested) => Refusal::Allocation {
+                            requested,
+                            location: None,
+                        },
+                        None => Refusal::Failed(stop.cause),
+                    })
+                }
                 Err(ContractRefusal::Fault(fault)) => {
                     EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }

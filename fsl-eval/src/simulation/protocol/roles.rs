@@ -112,8 +112,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         filament_eval::FamilyOutcome::Evaluated(
                             filament_exact::Outcome::Completed(value),
                         ) => Decided::Value(value),
-                        outcome => match crate::simulation::model::verdict(&outcome) {
+                        outcome => match crate::simulation::model::verdict(
+                            &outcome,
+                            evaluation.location.as_ref(),
+                        ) {
                             Verdict::Undecided(outcome) => {
+                                if let Some(stop) = outcome.allocation_stop() {
+                                    return Err(stop.into());
+                                }
                                 Decided::Undecided(Box::new(undetermined(&owner, outcome)))
                             }
                             Verdict::True | Verdict::False => return Err(super::broken().into()),
@@ -181,14 +187,29 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// `owner`, each given to every live instance of the role as its actor
     /// (ADR-027 RR-2). With `only`, only steps of those kinds are the
     /// role's; the others are kept as they are.
-    pub(super) fn by_owner(
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn by_owner_with_identity(
         &self,
         instance: &Instance,
         owner: Option<usize>,
         only: Option<&[StepKind]>,
         gathered: &mut Gathered<M>,
-        step: impl FnOnce(&mut Gathered<M>) -> Result<(), ExpansionStop>,
-    ) -> Result<(), ExpansionStop> {
+        step: impl FnOnce(
+            &mut Gathered<M>,
+        ) -> Result<(), crate::simulation::model::ModelKeyExpansionError>,
+    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
+        self.by_owner_typed(instance, owner, only, gathered, step)
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
+        &self,
+        instance: &Instance,
+        owner: Option<usize>,
+        only: Option<&[StepKind]>,
+        gathered: &mut Gathered<M>,
+        step: impl FnOnce(&mut Gathered<M>) -> Result<(), E>,
+    ) -> Result<(), E> {
         let acting = self.acting(instance, owner)?;
         let from = gathered.successors.len();
         if matches!(&acting, Acting::By { actors, .. } if actors.is_empty()) && only.is_none() {
@@ -297,10 +318,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                 frame.extend(self.activation_value(instance));
                 frame.extend(Self::protocol_values(instance));
                 frame.push(Some(Value::Reference(object.clone())));
+                let evaluation = self.evaluate_expression(predicate, frame, &state.model)?;
                 match crate::simulation::model::verdict(
-                    &self
-                        .evaluate_expression(predicate, frame, &state.model)?
-                        .outcome,
+                    &evaluation.outcome,
+                    evaluation.location.as_ref(),
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,
@@ -403,10 +424,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         for record in records {
             if let Some(guard) = &activation.guard {
                 let frame = vec![Some(record.clone()), Some(state.over.clone())];
+                let evaluation = self.evaluate_expression(guard, frame, &state.model)?;
                 match crate::simulation::model::verdict(
-                    &self
-                        .evaluate_expression(guard, frame, &state.model)?
-                        .outcome,
+                    &evaluation.outcome,
+                    evaluation.location.as_ref(),
                 ) {
                     Verdict::True => {}
                     Verdict::False => continue,
@@ -457,6 +478,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// An [`ExpansionStop`] when the guard's evaluation stops.
     pub fn instance_limited(&self, state: &ProtocolState<M>) -> Result<bool, ExpansionStop> {
         let mut scratch = Gathered {
+            identity: self.identity_limits(),
             budget: self.model.budget(),
             successors: Vec::new(),
             findings: Vec::new(),

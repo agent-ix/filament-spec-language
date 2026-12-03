@@ -548,7 +548,10 @@ impl World {
     ) -> Vec<ModelSimState> {
         let system = ModelSystem::new(self.subject(keys, crate::counter::UNLIMITED).simulation)
             .expect("the subject admits");
-        let mut current = system.initial()[counterexample.initial_state].clone();
+        let mut current = system
+            .try_initial()
+            .expect("the fixture native initial domain constructs")[counterexample.initial_state]
+            .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
             let expansion = system.successors(&current).expect("the state expands");

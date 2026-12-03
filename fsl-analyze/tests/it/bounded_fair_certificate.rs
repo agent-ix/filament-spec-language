@@ -60,7 +60,9 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
     let predicate = formula.condition(monitor.atom().index()).unwrap();
     let reading = system
         .state_predicates(
-            &system.initial()[0],
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
             &[(predicate, Some(&binding.reference))],
         )
         .unwrap()
@@ -213,7 +215,11 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let invalid = World::with_objects(&prob_world::link(&global), &["a", "b"]);
     let invalid_system = ModelSystem::new(invalid.subject().simulation).unwrap();
     let actions = invalid_system
-        .actions(&invalid_system.initial()[0])
+        .actions(
+            &invalid_system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
         .unwrap()
         .unwrap();
     assert!(
@@ -263,7 +269,14 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
     let bytes = terminal.exact_certificate_document().unwrap().to_vec();
     let system = ModelSystem::new(world.subject().simulation).unwrap();
     let subject = world.checker();
-    let actions = system.actions(&system.initial()[0]).unwrap().unwrap();
+    let actions = system
+        .actions(
+            &system
+                .try_initial()
+                .expect("the fixture native initial domain constructs")[0],
+        )
+        .unwrap()
+        .unwrap();
     assert_eq!(actions.len(), 4);
     let receivers: std::collections::BTreeSet<_> = actions
         .iter()

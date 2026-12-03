@@ -405,7 +405,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "scheduled release measurement; runs a fresh locked build of the current release"]
+    #[ignore = "QSL-2097: scheduled release measurement; runs a fresh locked build of the current release"]
     #[trace("TC-1399", "NFR-018-M-1")]
     fn current_release_tag_has_no_failed_release_check_steps() {
         let root = clean_clone::test_tempdir();

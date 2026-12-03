@@ -124,16 +124,8 @@ pub fn probability_proof_document(
     cancel: &Cancel,
     work: Option<&WorkScope>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    probability_proof_document_with_infinite_values(
-        system,
-        claim,
-        item,
-        certificate,
-        &[],
-        limits,
-        cancel,
-        work,
-    )
+    let mut cx = Cx::new(limits, cancel, work);
+    probability_proof_document_with_infinite_values(system, claim, item, certificate, &[], &mut cx)
 }
 
 /// Build a proof document while recording positive-infinite reward states
@@ -144,18 +136,15 @@ pub(super) fn probability_proof_document_with_infinite_values(
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&WorkScope>,
+    cx: &mut Cx<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    let mut cx = Cx::new(limits, cancel, work);
     proof_base(
         system,
         claim,
         item,
         certificate,
         positive_infinity_values,
-        &mut cx,
+        cx,
     )
     .map(Base::assemble)
 }
@@ -775,7 +764,7 @@ pub(super) fn violated_values(
 
 /// The subject graph of `claim`'s acyclic (`chain` false) or cyclic chain
 /// profile, over the named states alone where `expand` is given.
-#[implements("FR-1042-AC-11", "FR-1042-AC-25")]
+#[implements("FR-1042-AC-11", "FR-1042-AC-25", "FR-201-AC-62")]
 pub(super) fn subject(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
@@ -807,6 +796,18 @@ pub(super) fn subject(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let bindings = super::claim_subject::claim_bindings(system, claim)?;
+    if chain
+        && matches!(
+            claim.form,
+            ProbForm::Reach {
+                target: ReachTarget::Until(..) | ReachTarget::Always(_),
+                ..
+            }
+        )
+        && bindings.len() > 1
+    {
+        return Err(ProbabilityDocumentError::Unsupported);
+    }
     let references = bindings
         .iter()
         .map(|binding| binding.reference.clone())

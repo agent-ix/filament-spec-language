@@ -33,6 +33,12 @@ relationships:
     type: depends_on
   - target: ix://agent-ix/filament-spec-language/FR-277
     type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-752
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-1038
+    type: depends_on
+  - target: ix://agent-ix/filament-spec-language/FR-1037
+    type: depends_on
 ---
 # FR-350: Run the complete-V1 conformance corpus against FSL
 
@@ -233,6 +239,114 @@ absence is a `corpus-decode` schema refusal at the provision's `authority`
 locus. The adapter carries a present authority unchanged and never infers one
 from a package, dependency or path.
 
+### Specialized native Runtime requests
+
+For a `runtime`/`run` vector, one listed `kind: input` file MAY carry a
+source-backed `native-run/1` request selecting exactly one of
+`model_based_test` (FR-752), `verification_plan` (FR-1038), or value
+`synthesis` (FR-1037). The value-synthesis selection is a declaration whose
+grammar and domain are a type, as FR-1037 specifies. This extends Runtime
+applicability only for these three selections. They are separate input modes,
+not function calls or state-clause requests; the function/clause subset and
+the legacy `CallInput`, native analysis, replay and batch-monitor mappings
+retain their own admission and result contracts. Package selections, other
+native families and state-model or hybrid-plan synthesis gain no
+applicability from this extension.
+
+The runner SHALL strictly decode every candidate native request and select
+one mode before execution. Multiple requests, multiple selections, a native
+request mixed with `CallInput`, malformed JSON or an attempted excluded mode
+SHALL fail under the existing corpus-decode rules, never fall back to another
+mode. A genuine defect in a selected product request remains the product
+reader's refusal; an intentionally excluded consumer mode is not a semantic
+refusal oracle for that product.
+
+The runner SHALL resolve and stage the complete listed input closure: the
+selected program, models, supported library or extension provisions, and
+every initial-state or universe snapshot the selected request reads. This
+includes path strings such as `model_based_test.initial` and
+`verification_plan.initial`, not only object members named `file`. Each
+reference SHALL resolve to its listed input with its authored identity and
+relative path preserved. Missing, unlisted, absolute, parent-traversing,
+ambiguous or escaping references SHALL fail before the host executes; an
+unreadable listed file keeps its input-I/O tool failure. Inline data SHALL
+NOT be interpreted as a path. This closure rule admits no new product member
+or provision format.
+
+The runner SHALL invoke the selected public Driver host under
+[FR-567](FR-567-qualify-fsl-on-the-final-path-the-driver-calls.md), with the
+original request path, effective caller limits and cancellation. A plan
+execution SHALL use that host's actual negotiation and registered providers,
+including the methods its steps select. A clause-only sentinel that refuses
+all negotiation, emit-only plan construction, or a private registry SHALL
+NOT substitute for plan execution.
+
+The public run operation chooses the returned representation. When
+`RunResult.outcome` is present, the runner SHALL retain its complete public
+outcome document. When it is absent for these specialized results, the runner
+SHALL retain the complete `NativeResult.value` document and the owner's exit
+classification, without manufacturing an FR-286 lifecycle envelope:
+
+| Selection | Complete specialized value |
+| --- | --- |
+| `model_based_test` | The `native-model-based-test-result/1` document, including its `model_based_test` record (FR-752) |
+| `verification_plan` | The `verification_plan` wrapper and complete `filament.verification-plan-outcome/v1` document (FR-1038, FSpec FR-824) |
+| value `synthesis` | The `synthesis` wrapper and all thirteen members of the `filament.synthesis-outcome/v1` document, retaining nullable members (FR-1037, FSpec FR-823) |
+
+The actual operation and its existing result contract select the carrier and
+classification; arbitrary JSON key resemblance does not. A recognized
+semantic result with a nonzero exit is not an adapter fault merely because
+the exit is nonzero. A genuine command refusal SHALL keep the public
+`Operation::Execute` outcome document, its exit, original diagnostic and
+pointer, rather than a helper's bare error value or a specialized success
+document. Unknown or malformed owner output is a tool failure, not an empty
+successful value.
+
+For settlement, `expected.value` SHALL equal the entire parsed public value,
+including its outer wrapper, conditional members, retained nulls, actual
+identities, evidence, provenance, limits, counters and lineage. The runner
+SHALL NOT flatten a plan or synthesis result into analyze items, compare only
+one candidate or status, insert empty accounting, or replace the independent
+oracle from actual output. Determinism separately retains and compares the
+public operation's returned document bytes; it adds no comparison between
+JSON whitespace in an oracle file and those output bytes.
+
+### Worked specialized Runtime cases
+
+The following source-backed cases use the existing product contracts. Each
+vector lists its complete source, model and snapshot closure; its independent
+oracle describes the complete document, not only the facts in this table.
+
+| Case | Required observation and adverse control |
+| --- | --- |
+| Model-based trace testing | FR-752's Counter has `value: Int[0,5]`, `inc` enabled below 5, `reset` at 5 and unreachable `jam`; `Low` is `value <= 3`. From value 0 with seed 7, `max_cases` 100 and `max_trace_length` 8, retain the four-`inc` failure, replayable 1-minimal trace and real operation coverage. `max_cases:0` or `max_trace_length:0` is the owning member refusal before sampling. The scalar shrinker is not this case, and its `max_value_bits` selection is not added to an all-finite model. |
+| Verification-plan execution | Execute FR-1038's source `Release` plan with its actual ConfigVersion model, complete initial snapshot and `max_trace_length:8`. Retain the complete plan inputs and step dispositions, including the refuted `safe` check, each actual method, evidence and dependency result. A seed of JSON string `"7"` or selection `plan:"Nope"` retains its owning typed refusal; a consumer-family rejection or emitted plan alone does not exercise this control. |
+| Value synthesis | Over `Digit = Int[0,9]`, `Pick * Pick = 49` selects canonical integer candidate 7 with an independently validated check and the owner's actual explored/work counts, limits and lineage. Retain the complete thirteen-member outcome. Selection `Nope` or `limits.max_work:0` retains FR-1037's genuine selection or bound refusal; a bare candidate 7 is not the expected value. |
+
+The `Release` source used here declares `Never { false }` and `Ready { true }`:
+`safe` checks `Never` by `model_based_test` with bound 20, `tested` checks
+`Ready` by that method with bound 20, and `timely` checks `Ready` with
+`depends [safe]`. The adapter retains that declared edge and the coordinator's
+actual dependency result; it does not infer or insert a `requires` edge.
+These model-based steps do not themselves need negotiation. A separate
+existing negotiated-method plan control under FR-753-AC-5 SHALL reach the
+selected host's negotiation callback; retaining only an all-model-based plan
+cannot establish that the negotiation path works.
+
+Changing one expected nested trace witness, provenance member, plan step
+disposition or synthesis candidate SHALL make the vector fail, even if its
+outer status is unchanged.
+
+The shared native-request intake also has a parity caller.
+[FR-563](FR-563-run-the-parity-gate-and-fail-on-any-difference-from-the-interpreter.md)
+selects function-entry cases only. The recognized `model_based_test`,
+`verification_plan` and value-`synthesis` modes are therefore outside that
+parity scope and SHALL be counted as not selected, never decoded as function
+calls or counted as executed or passed comparisons. This extension adds no
+parity backend support or report member. Existing selected function cases
+keep FR-563's build, refusal and `unbuildable-case` rules. A successful corpus
+comparison never substitutes for a parity comparison that did not run.
+
 ### Settlement
 
 If executing a vector panics, returns an internal fault, or cannot read a
@@ -292,7 +406,7 @@ For a `passed` vector, settlement and determinism use these representations:
 | Entry point | Value compared with `expected.value` for settlement | Output bytes compared between repeated executions for determinism |
 | --- | --- | --- |
 | `compile` | the encoded checked package | the encoded checked package |
-| `run` | the typed result defined by its public entry point | the [FR-286](FR-286-serialize-every-outcome-as-one-json-outcome-document.md) outcome document |
+| `run` | the typed result defined by its public entry point, including the complete specialized value above when selected | the public document returned by that operation: its [FR-286](FR-286-serialize-every-outcome-as-one-json-outcome-document.md) outcome document or its complete specialized document |
 | `replay` | the FR-323 `{"results":[one FR-072 result]}` envelope mapped from the typed FR-072 `ReplayResult` | the raw FR-286 outcome-document bytes |
 | `format` | the formatted text | the formatted text |
 
@@ -317,7 +431,7 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-5 | Two runs over the same fixture corpus with the same build and limits give equal per-vector outcomes. Two identical successful vectors, each requiring the full configured budget, both pass in either corpus order. The corpus and its named input bytes are unchanged after execution, including its recorded results and coverage. | Test |
 | FR-350-AC-6 | One test starts four child `cargo test` processes over the determinism sample of the published FSpec corpus. Two run with `RUST_TEST_THREADS=1`. Two run with `RUST_TEST_THREADS=2`, and in each of those a second test runs the runner over the same sample at the same time, both starting at one barrier. Each child writes its FR-352 JSON report, and the output bytes of each `passed` outcome, to its own output directory. The parent finds the four reports byte-equal, and for each vector `passed` in all four children, finds its four output byte strings byte-equal. | Test |
 | FR-350-AC-7 | The runner's source starts no thread, uses no thread pool or async executor, and calls each vector's entry point only after the previous vector has settled. | Inspection |
-| FR-350-AC-8 | For each in-scope `run` vector, FSL adapts the corpus input to the existing FR-100 `Call` and invokes the public runtime with the effective evaluation and supplied-value limits. Arguments retain their authored order and bind to the selected function's declared parameters; a value that cannot be adapted is refused under the corpus adapter or FR-100 admission, never silently dropped. | Test (TC-875) |
+| FR-350-AC-8 | For each in-scope legacy `CallInput` `run` vector, FSL adapts the corpus input to the existing FR-100 `Call` and invokes the public runtime with the effective evaluation and supplied-value limits. Arguments retain their authored order and bind to the selected function's declared parameters; a value that cannot be adapted is refused under the corpus adapter or FR-100 admission, never silently dropped. | Test (TC-875) |
 | FR-350-AC-9 | For an in-scope `run` vector with object context, FSL admits the selected model and object environment through FR-084/FR-089/FR-106 and resolves any population argument to the binding established by that admission before S6a. Native-run/1 does not gain a population argument wire from qualification. | Test (TC-875) |
 | FR-350-AC-10 | For each in-scope `replay` vector, FSL adapts the corpus input to the existing FR-071 `ReplayRequestWire`, supplies its bytes to FR-098, and settles the FR-072 typed result. Byte-path resolution follows FSpec FR-336-AC-8; malformed request data retains the owning refusal and an unreadable named file is a per-vector `tool-failure`. | Test (TC-875) |
 | FR-350-AC-11 | The `replay-request` adapter of the runner decodes a vector's `replay-request` file, a closed document of FSpec FR-336 `$defs.ReplayRequest`, into `ReplayRequestWire` member by member as FR-336's mapping states, and gives the result to `fsl_replay::replay`; a corpus whose replay vectors the runner could not decode before this adapter now executes them. | Test (TC-1325) |
@@ -335,6 +449,12 @@ consumer type. A class with no such vector contributes none.
 | FR-350-AC-23 | The ticket-key registry of AC-22 holds, for each keyed case, the case id, one ticket key naming an open Linear issue and the pinned failure reason (the actual disposition and code, or the execution error). A case missing from the registry that does not match fails the run; a registry entry whose case id is in no fixture (stale), whose ticket key is empty, malformed or names a closed issue, or whose case matches the fixture, fails the run; a keyed case that fails with a reason other than the pinned one, or that errors where it pinned a mismatch, fails the run. The registry shrinks only by deleting entries whose cases now match, and the run reports each such entry as removable. A keyed case that still does not match passes the default run and is listed in its summary; only `FSPEC_FULL_QUALIFICATION` set fails the run while any key remains (FR-350-AC-21), so a keyed case is a tracked gap and never a qualified result. | Test |
 | FR-350-AC-24 | Every checked catalog operation identity and every FSpec FR-322 node form mapped from complete-V1 source by an FSpec source requirement is emitted by a checked-in native source case or is listed as unproduced with a Linear ticket key. The coverage set excludes forms classified as intentionally no producer and `state`/`snapshot` under FSpec FR-322-AC-567; these forms remain subject to package-reader conformance. Adding a source mapping makes the operation or node form coverage-required, and the listed set shrinks only by adding a covering case. | Test (TC-3218) |
 | FR-350-AC-25 | The unproduced list is checked as a whole over the required source-coverage set of AC-24: an operation identity or node form that is neither produced by a case nor listed fails the run; an entry whose operation or node form a case now produces fails the run as stale; an entry with an empty or malformed ticket key fails the run. A listed entry passes the default run and is listed in its summary; only `FSPEC_FULL_QUALIFICATION` set fails the run while any required source-coverage entry remains (FR-350-AC-21). Forms outside native source coverage under FSpec FR-322-AC-567 are not listed and do not block full qualification. | Test (TC-3218) |
+| FR-350-AC-37 | Exactly one listed source-backed native model-based-test, executing verification-plan or value-synthesis request selects its specialized Runtime mode. Every selected program, model, extension, initial and universe file is staged with its real identity and relative path. Removing or unlisting each reference, supplying an unsafe path, malformed or duplicate request, mixed selectors or a legacy call beside it prevents host execution with the owning corpus-decode or input-I/O failure; valid inline data is not a path. Existing function, clause, analyze, replay and monitor controls retain their respective modes and results. | Test |
+| FR-350-AC-38 | The worked Counter/Low request reaches the public model-trace tester and matches its independent complete native-model-based-test-result/1 value, retaining the four-inc replayable minimal counterexample and actual operation coverage. Its zero max_cases and zero max_trace_length controls keep the genuine product member refusal, and do not pass by hitting an excluded-family guard or scalar shrinker. | Test |
+| FR-350-AC-39 | The worked Release request executes the selected plan with its actual source, model and initial snapshot, max_trace_length 8 and the selected host's provider assembly. The full verification_plan wrapper, inputs, methods, step dispositions, evidence and actual declared dependency results match the independent oracle. Its string seed or missing-name selection gives the genuine public Execute refusal document; emitted plan syntax alone establishes no executed result. A negotiated-method plan control additionally reaches the real selected negotiation callback. | Test |
+| FR-350-AC-40 | The worked Pick request independently checks canonical integer candidate 7 for square 49 and matches the whole synthesis wrapper and thirteen-member outcome, including actual explored/work counts, limits, lineage and nulls. Missing declaration or zero work bound retains the owning public Execute refusal document. A bare 7 or a generator-only assertion cannot satisfy comparison. | Test |
+| FR-350-AC-41 | Independently changing an expected retained trace witness, provenance member, plan step disposition or synthesis candidate fails full-value comparison although the outer status is unchanged. Real conditional members and nulls are preserved. Two equal executions retain their actual complete public document bytes for determinism; an absent lifecycle outcome on a valid specialized success is not a tool failure and never causes a fabricated lifecycle wrapper. | Test |
+| FR-350-AC-42 | In a fixture holding one valid function-entry vector and one valid vector of each recognized specialized family, the shared parity caller builds only the function case and reports the three specialized vectors not selected under FR-563. No function call, executed comparison, parity PASS or unbuildable finding is attributed to those three specialized modes. Selected defective function cases retain their existing unbuildable-case behavior; corpus equality does not establish specialized parity. | Test |
 
 ## Dependencies
 

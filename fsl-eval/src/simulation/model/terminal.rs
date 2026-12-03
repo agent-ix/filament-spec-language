@@ -246,10 +246,13 @@ impl ModelSystem<'_> {
                     &mut Meter::new(self.meter),
                 )
                 .map_err(|_| stop(BROKEN))?;
-            match verdict(&evaluation.outcome) {
+            match verdict(&evaluation.outcome, evaluation.location.as_ref()) {
                 Verdict::True => {}
                 Verdict::False => holds = false,
                 Verdict::Undecided(outcome) => {
+                    if let Some(stop) = outcome.allocation_stop() {
+                        return Err(stop);
+                    }
                     if let Some(cause) = outcome.undefined_cause() {
                         undefined.get_or_insert(cause);
                         continue;

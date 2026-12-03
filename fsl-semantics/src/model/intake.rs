@@ -4504,6 +4504,7 @@ fn read_contract_clauses(
 /// members. The interface itself is original-only; its operations retain the
 /// normal operation records for signature checking.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-7")]
 pub(super) fn read_persistence_interface(
     package: &str,
     node: &str,
@@ -5389,6 +5390,7 @@ pub(super) fn read_clauses(
 
 /// Namespace data is original-only: it never grants a type or frame role.
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-208-AC-8")]
 pub(super) fn read_namespace(
     package: &str,
     node: &str,
@@ -13807,25 +13809,28 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let cached = cache
             .get("acme/orders")
-            .expect("the cache tracks admission without owning it");
+            .expect("the request cache retains the admitted document");
         assert!(cached.bundle.is_none());
         let cached_document = cached
             .document
             .as_ref()
-            .expect("the cache tracks the admitted document");
-        assert!(Arc::ptr_eq(
-            &cached_document
-                .upgrade()
-                .expect("the active consumer owns the admitted document"),
-            &document
-        ));
-        let cached_document = cached_document.clone();
+            .expect("the request cache owns the admitted document");
+        assert!(Arc::ptr_eq(cached_document, &document));
+        let cached_document = Arc::downgrade(cached_document);
         drop(cache);
 
         assert_eq!(validate_with_semantic_ir(&document), Ok(()));
         assert!(read_records(&selection.identity, &document).is_ok());
         drop(document);
-        assert!(cached_document.upgrade().is_none());
+        assert!(
+            cached_document.upgrade().is_some(),
+            "the request cache retains the document after admission finishes"
+        );
+        drop(packages);
+        assert!(
+            cached_document.upgrade().is_none(),
+            "dropping the request cache releases the document"
+        );
     }
 
     /// FR-260-AC-4 (FR-056-AC-2): a document one byte over `intake.input_bytes`

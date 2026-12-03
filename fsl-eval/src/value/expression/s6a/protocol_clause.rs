@@ -5,6 +5,7 @@
 //! halves, split across crates by the orphan rule -- see that module's own
 //! doc for why the impl lives here).
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
@@ -67,6 +68,7 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     /// what the call recorded after it; `None` for a frame.
     pub(crate) trail: Option<Trail>,
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
+    native_allocation: Option<&'a mut dyn filament_exact::Reservation>,
 }
 
 impl<'a> ProtocolClauseEnv<'a> {
@@ -106,7 +108,17 @@ impl<'a> ProtocolClauseEnv<'a> {
             witness: None,
             trail: None,
             reference_origins: Vec::new(),
+            native_allocation: None,
         }
+    }
+
+    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
+    pub(crate) fn with_ordinary_allocation(
+        mut self,
+        allocation: &'a mut dyn filament_exact::Reservation,
+    ) -> Self {
+        self.native_allocation = Some(allocation);
+        self
     }
 
     /// Explicit receiver and parameter origins already admitted with values.
@@ -197,7 +209,7 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
         let trail = env.trail.take().ok_or_else(|| {
             InternalFault::new("S6a", "clause-evaluation-environment-carries-a-trail")
         })?;
-        let (evaluation, trail) = super::super::evaluate::Machine::with_pre(
+        let machine = super::super::evaluate::Machine::with_pre(
             env.graph.evaluator_scope(),
             env.graph,
             current,
@@ -207,8 +219,13 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             env.graph.evaluator_dispatch_tables(),
         )
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
-        .with_trail(trail)
-        .run_traced(clause.body().evaluator_node(), clause.slots(), bindings)?;
+        .with_trail(trail);
+        let machine = match env.native_allocation.take() {
+            Some(allocation) => machine.with_ordinary_allocation(allocation),
+            None => machine,
+        };
+        let (evaluation, trail) =
+            machine.run_traced(clause.body().evaluator_node(), clause.slots(), bindings)?;
         env.trail = Some(trail);
         env.location = evaluation.location;
         env.losses = evaluation.losses;

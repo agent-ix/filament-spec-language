@@ -32,7 +32,10 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let world = task_world("");
     let control_system = system(&world);
     let ordinary = TimedSystem::new(&control_system, "M").expect("ordinary source");
-    let control_initial = ordinary.initial().remove(0);
+    let control_initial = ordinary
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let control = ordinary
         .guarded_expansion(control_initial.discrete())
         .expect("uncached control");
@@ -49,7 +52,10 @@ fn stable_source_reuse_keeps_anchor_identity_and_warms_retained_post_keys() {
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let first = timed
         .guarded_expansion(initial.discrete())
         .expect("expanded");
@@ -111,7 +117,10 @@ fn cached_symbolic_guards_filter_each_concrete_clock_valuation() {
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let waiting = timed
         .steps(&initial)
         .expect("initial steps")
@@ -167,7 +176,10 @@ fn undefined_and_refused_source_findings_are_recomputed() {
         let system = system(&world);
         let product = product(&system);
         let timed = product.source();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let first = timed
             .guarded_expansion(initial.discrete())
             .expect("findings remain metadata");
@@ -190,7 +202,10 @@ fn a_warm_source_memo_observes_requested_and_deadline_cancellation() {
         let system = system(&world);
         let product = product(&system);
         let timed = product.source();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         timed.guarded_expansion(initial.discrete()).expect("warm");
         assert_eq!(timed.task_source_memo_entries(), 1);
         let cancel = Cancel::new();
@@ -215,7 +230,11 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
     let world = task_world("");
     let baseline = system(&world);
     let baseline_product = product(&baseline);
-    let initial = baseline_product.source().initial().remove(0);
+    let initial = baseline_product
+        .source()
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     baseline_product
         .source()
         .guarded_expansion(initial.discrete())
@@ -229,7 +248,10 @@ fn stopped_candidate_expansions_are_not_retained_and_exact_boundary_reuses() {
         let system = system_limited(&world, &["c"], bound);
         let product = product(&system);
         let timed = product.source();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         if bound == needed {
             let first = timed
                 .guarded_expansion(initial.discrete())
@@ -264,7 +286,10 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
     let system = system(&world);
     let first_product = product(&system);
     let timed = first_product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let expected = timed.guarded_expansion(initial.discrete()).expect("warm");
     assert_eq!(timed.task_source_memo_entries(), 1);
     let needed = system.optional_result_retention_units();
@@ -278,7 +303,10 @@ fn retention_uses_existing_byte_allowance_and_never_changes_fresh_output() {
         let system = system_metered(&world, &["c"], 1_000_000, limits);
         let product = product(&system);
         let timed = product.source();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let first = timed
             .guarded_expansion(initial.discrete())
             .expect("fresh result survives optional admission");
@@ -322,7 +350,10 @@ fn shared_request_accounting_bypasses_source_reuse() {
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     timed.guarded_expansion(initial.discrete()).expect("warm");
     system.share_evaluation_meter(METER);
     let before = system
@@ -362,7 +393,10 @@ fn probability_work_scope_bypasses_task_source_reuse_and_keeps_charging() {
     .expect("worker");
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     timed
         .guarded_expansion(initial.discrete())
         .expect("first worker call");
@@ -385,7 +419,10 @@ fn ordered_admission_alone_bypasses_a_warm_task_source_memo() {
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     timed.guarded_expansion(initial.discrete()).expect("warm");
     let scope = filament_exact::WorkScope::new(METER);
     let batch = scope.ordered_batch(1);
@@ -404,7 +441,10 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
     let world = task_world("");
     let control = system(&world);
     let ordinary = TimedSystem::new(&control, "M").expect("ordinary");
-    let initial = ordinary.initial().remove(0);
+    let initial = ordinary
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let (bytes, _) = control
         .state_key(initial.discrete(), IdentityLimits::default())
         .expect("source key");
@@ -418,14 +458,20 @@ fn optional_source_key_refusal_preserves_fresh_expansion() {
         limits.result_units = u64::try_from(bound).expect("key storage size");
         let ordinary_system = system_metered(&world, &["c"], 1_000_000, limits);
         let ordinary = TimedSystem::new(&ordinary_system, "M").expect("ordinary");
-        let ordinary_initial = ordinary.initial().remove(0);
+        let ordinary_initial = ordinary
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let expected = ordinary
             .guarded_expansion(ordinary_initial.discrete())
             .expect("ordinary expansion under the same retention bound");
         let system = system_metered(&world, &["c"], 1_000_000, limits);
         let product = product(&system);
         let timed = product.source();
-        let initial = timed.initial().remove(0);
+        let initial = timed
+            .initial()
+            .expect("the fixture native initial domain constructs")
+            .remove(0);
         let first = timed
             .guarded_expansion(initial.discrete())
             .expect("key preparation is optional");
@@ -462,7 +508,10 @@ fn concurrent_anchor_insertion_keeps_the_shared_retention_ledger_bounded() {
     let system = system(&world);
     let product = product(&system);
     let timed = product.source();
-    let initial = timed.initial().remove(0);
+    let initial = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let expected = relation(
         &TimedSystem::new(&system, "M")
             .expect("ordinary")

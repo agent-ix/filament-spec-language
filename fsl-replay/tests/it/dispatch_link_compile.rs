@@ -753,7 +753,7 @@ fn a_candidates_precondition_is_the_units_pre_clauses_not_the_domain_requires() 
         node["clauses"] = json!([{
             "identity": identity,
             "clauseId": "sizeRequires",
-            "language": "quire",
+            "language": "filament",
             "text": "false",
             "origin": {"generated": {
                 "generatorIdentity": identity,

@@ -4805,18 +4805,36 @@ mod tests {
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         assert_eq!(
             source
-                .state_key(&source.initial_states()[0], identity)
+                .state_key(
+                    &source
+                        .initial_states()
+                        .expect("the fixture native initial domain constructs")[0],
+                    identity
+                )
                 .unwrap(),
             admitted
-                .state_key(&admitted.initial_states()[0], identity)
+                .state_key(
+                    &admitted
+                        .initial_states()
+                        .expect("the fixture native initial domain constructs")[0],
+                    identity
+                )
                 .unwrap()
         );
         assert!(source
-            .invariant_findings_at(&source.initial_states()[0])
+            .invariant_findings_at(
+                &source
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .is_empty());
         assert!(admitted
-            .invariant_findings_at(&admitted.initial_states()[0])
+            .invariant_findings_at(
+                &admitted
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .is_empty());
         let mut mixed = prepared.input();
@@ -4866,7 +4884,11 @@ mod tests {
         assert_runtime_catalog_owner(&system, &catalog);
         assert!(system.input().source_read.is_none());
         assert!(system
-            .invariant_findings_at(&system.initial_states()[0])
+            .invariant_findings_at(
+                &system
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+            )
             .unwrap()
             .is_empty());
         assert_eq!(graph.graph().keys(), original_nodes);
@@ -4902,7 +4924,14 @@ mod tests {
             &owners,
             second.input().normalized_models().unwrap()
         ));
-        let observed = first.observe(first.initial_states()[0].state()).unwrap();
+        let observed = first
+            .observe(
+                first
+                    .initial_states()
+                    .expect("the fixture native initial domain constructs")[0]
+                    .state(),
+            )
+            .unwrap();
         assert!(std::ptr::eq(
             first.observation_environment(&observed).unwrap(),
             observed.environment()

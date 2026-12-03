@@ -102,6 +102,8 @@ pub struct ModelInstance {
 /// value for the position (QSL-1039).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AtomStop {
+    /// The operation canonical identity byte allowance or allocator stopped observation.
+    Encoding(crate::simulation::EncodingRefusal),
     /// The evaluation meter ran out, in the state's observation or in the
     /// evaluation (ADR-014 TR-5).
     Incomplete(Incomplete),
@@ -130,6 +132,7 @@ impl From<Incomplete> for AtomStop {
 #[implements("FR-090-AC-27")]
 pub fn refused_invariant(outcome: &ClauseOutcome) -> &'static str {
     match outcome {
+        ClauseOutcome::Allocation { .. } => "a-native-allocation-is-a-physical-stop",
         ClauseOutcome::KernelRefused(_) => "a-holds-atom-is-not-kernel-refused",
         ClauseOutcome::FamilyRefused(_) => "a-holds-atom-is-not-family-refused",
         ClauseOutcome::NotBoolean => "a-holds-atom-completes-a-boolean",
@@ -147,13 +150,24 @@ impl From<AtomStop> for LetterStop {
     #[implements("FR-090-AC-27")]
     fn from(stop: AtomStop) -> Self {
         match stop {
+            AtomStop::Encoding(error) => Self::Encoding(error),
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),
+            AtomStop::Refused(outcome @ ClauseOutcome::Allocation { .. }) => {
+                Self::NativeConstruction(outcome)
+            }
             AtomStop::Refused(outcome) => Self::Fault(InternalFault::new(
                 "model-letters",
                 refused_invariant(&outcome),
             )),
+            AtomStop::Unobservable(ExpansionStop {
+                allocation_requested: Some(requested),
+                ..
+            }) => Self::NativeConstruction(ClauseOutcome::Allocation {
+                requested,
+                location: None,
+            }),
             AtomStop::Unobservable(stop) => Self::Fault(InternalFault::new(
                 "model-letters",
                 if stop.is_internal_failure() {

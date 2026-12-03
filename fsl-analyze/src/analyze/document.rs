@@ -4523,6 +4523,9 @@ pub struct AnalyzeRun<'a> {
 /// Why no FR-621 document could be written.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeDocumentError {
+    /// Original native physical failure, retaining its available expression point.
+    #[error("native construction failed: {0:?}")]
+    NativeConstruction(fsl_eval::simulation::model::ClauseOutcome),
     /// The shared subject or source provision was refused before any item
     /// ran (FR-624).
     #[error(transparent)]
@@ -4810,6 +4813,7 @@ fn settle_run_for_operation<'a>(
 /// Returns the original admission or negotiation refusal before visiting the operation.
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19", "FR-620-AC-20")]
+#[implements("FR-620-AC-17")]
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
@@ -4839,6 +4843,8 @@ pub fn with_admitted_analyze<'a, R>(
 
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-286-AC-40", "FR-940-AC-61")]
+#[implements("FR-620-AC-17")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -4865,6 +4871,45 @@ fn with_settlement<'a, R>(
         selections,
         invocation,
     } = run;
+    limits
+        .engines
+        .admit_source_items(package, &binding, selections, &items)
+        .map_err(AnalyzeDocumentError::Refused)?;
+    refuse_clock_claim_items(package, &items)?;
+    let source_read = crate::provider::read_package_with_graph(
+        package,
+        binding.packages,
+        limits.emit,
+        limits.read,
+        &super::clause_item::clock_selections(package, &provision),
+    );
+    let source_read = match source_read {
+        (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
+            return Err(AnalyzeDocumentError::Refused(
+                super::AnalyzeRefusal::Package(refusal),
+            ));
+        }
+        (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
+            return Err(AnalyzeDocumentError::Refused(
+                super::AnalyzeRefusal::HostAllocationFailed(failure),
+            ));
+        }
+        read => read,
+    };
+    // Reduction admission and later settlement share the original prepared
+    // owners and native-join allowance, after the native package admission.
+    let mut analysis = super::RunInput::source(package);
+    analysis.invocation = invocation.clone();
+    analysis.model = analysis.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        super::reference_output::identity_limits(&limits),
+    );
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
+        })?;
     let requires_function_invocation = items.iter().any(|item| match item {
         ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
         ResolvedItem::Simulation(_)
@@ -4886,12 +4931,6 @@ fn with_settlement<'a, R>(
             _ => {}
         }
     }
-    limits
-        .engines
-        .admit_source_items(package, &binding, selections, &items)
-        .map_err(AnalyzeDocumentError::Refused)?;
-    refuse_clock_claim_items(package, &items)?;
-    let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
     let Negotiation {
         components,
         gates,
@@ -4904,7 +4943,7 @@ fn with_settlement<'a, R>(
         items,
         negotiate,
         &ItemReads {
-            admit: &|item| admit_reductions(&source_input, &binding, &limits, item),
+            admit: &|item| admit_reductions(&analysis.model, &binding, &limits, item),
             owner: &|claim| {
                 package
                     .graph()
@@ -4997,21 +5036,6 @@ fn with_settlement<'a, R>(
                 .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    // The engines, later SMT replay and simulations share the original
-    // operation's normalization owners and native-join allowance.
-    let mut analysis = super::RunInput::source(package);
-    analysis.invocation = invocation.clone();
-    analysis
-        .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
-        })?;
-    analysis.model = analysis.model.with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
-        super::reference_output::identity_limits(&limits),
-    );
-    let source_input = analysis.model.clone();
     let negotiated = &negotiated;
     let binding = &binding;
     let provision = &provision;
@@ -5026,8 +5050,9 @@ fn with_settlement<'a, R>(
             limits: &limits,
             cancel,
             certification,
+            source_read: Some(source_read),
         },
-        |emission, analyze| {
+        |emission, source_input, analyze| {
             let execute = Box::new(move || {
                 let mut outcome = analyze().map_err(analysis_failure)?.into_value();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate
@@ -5315,6 +5340,11 @@ fn with_settlement<'a, R>(
                         cancel,
                     ) {
                         Ok(written) => simulated.push(written),
+                        Err(super::simulation_item::SimulationFault::NativeConstruction(
+                            outcome,
+                        )) => {
+                            return Err(AnalyzeDocumentError::NativeConstruction(outcome));
+                        }
                         Err(super::simulation_item::SimulationFault::Binding(failure)) => {
                             return Err(AnalyzeDocumentError::Refused(
                                 super::AnalyzeRefusal::Binding(failure),
@@ -6135,7 +6165,7 @@ fn refuse_clock_claim_items(
 /// (a composition's component-guarantee premise) names that dependency in
 /// its `package` member and indexes the dependency's graph.
 #[ix_trace_rs::string_edge]
-#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31")]
+#[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_item(
     item: &mut Value,
     graphs: &super::DocumentGraphs,
@@ -6169,11 +6199,17 @@ fn hold_item(
     // (FR-621 "Node ids in an item").
     let scope = echo
         .filter(|_| dependency.is_none() && item["request"]["kind"] == "composition")
-        .map(|echo| held_identity::ComponentScope {
-            components: &echo.components,
-            graphs: &graphs.dependencies,
-            unavailable: Some(&graphs.unavailable_nodes),
-        });
+        .map(|echo| -> Result<_, held_identity::HeldIdentityError> {
+            Ok(held_identity::ComponentScope {
+                components: &echo.components,
+                assumptions: serde_json::from_value(echo.request["assumptions"].clone()).map_err(
+                    |error| held_identity::HeldIdentityError::NotInGraph(error.to_string()),
+                )?,
+                graphs: &graphs.dependencies,
+                unavailable: Some(&graphs.unavailable_nodes),
+            })
+        })
+        .transpose()?;
     *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
 }

@@ -120,7 +120,7 @@ pub(super) fn solve(
     if keys.len() != size {
         return Err(refuse(ChainRefusal::Malformed));
     }
-    let mut starts = timed.initial();
+    let mut starts = timed.initial()?;
     let (Some(start), None) = (starts.pop(), starts.pop()) else {
         return Err(ProbabilityDocumentError::Unsupported);
     };

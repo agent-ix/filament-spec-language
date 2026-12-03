@@ -135,7 +135,8 @@ change `WireFormat` names `native-run-result/2` and no `native-run-result/1`
   `identity`, `document` and the source-bytes member FR-352 lists), `binding` (`clause`, `package`),
   `outcome` (Quire's `availability`, `clauses` when Quire reports a clause
   population, `clause_text` and `diagnostics`, in Quire's encoding,
-  unchanged), `map` (`region` as `{start, end}` byte offsets and a non-empty
+  unchanged, including an optional diagnostic `targetSpan` when Quire provides
+  it), `map` (`region` as `{start, end}` byte offsets and a non-empty
   `segments` array of `{body_start, body_end, original_start, original_end}`
   in ascending `body_start` order) and, for a refusal whose locus names a
   body span, a non-empty `original_regions` array of `{start, end}` regions

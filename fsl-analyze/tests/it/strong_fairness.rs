@@ -393,6 +393,7 @@ pub(crate) fn settle_en1(
         &Cancel::new(),
         |payload| replay_with(fixture, payload.clone(), atom),
     )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-131-AC-3: a `Violated` outcome given to the settlement map as EN-1's,

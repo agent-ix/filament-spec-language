@@ -76,7 +76,7 @@ pub(in crate::probability_certificate) fn replay(
     if binding.as_ref().map(|binding| &binding.reference) != witness.binding.as_ref() {
         return Err(Error::Refused);
     }
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     let [initial] = initials.as_slice() else {
         return Err(Error::Refused);
     };

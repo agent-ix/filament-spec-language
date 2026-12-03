@@ -2802,16 +2802,21 @@ fn the_checker_names_its_ieee_operand_binders_with_a_hash() {
 #[test]
 #[trace("TC-2601", "FR-931-AC-1")]
 #[trace("FR-312-AC-3", "TC-2455", "FR-865-AC-5")]
+#[trace("TC-3065", "FR-931-AC-15")]
 fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
-    let unit = low(EVENT_POSITION, LOW_BODY);
+    let unit = format!(
+        "{}record Reading {{ ok: Boolean; }}\ntemporal External using t over (r: Reading) clock \"events\" on origin {{ always [0, 1] holds(r.ok) }}\n",
+        low(EVENT_POSITION, LOW_BODY)
+    );
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
 
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
+        "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}},
         "tl_lowering": {"clause": "Low"}
     }});
     let path = directory.path().join("request.json");
@@ -2866,6 +2871,96 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     assert_eq!(limited.category().exit_code(), 22);
     let refusal = limited.value().expect("a refusal outcome document");
     assert!(refusal.to_string().contains("dependent_bytes"), "{refusal}");
+
+    let limits = std::collections::BTreeMap::from([(Setting::S1Nodes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its stage limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the stage limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["kind"], "region",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["source"]["identity"], "test:s1-16:unit.native",
+        "{outcome}"
+    );
+
+    let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its emit limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the emit limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(outcome["last_stage"], "S4", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert!(outcome["diagnostics"][0]["locus"].is_null(), "{outcome}");
+    let fsl_command::command::RunCause::SpineRun(refusal) = &error.cause else {
+        panic!("the emit limit remains a typed spine run refusal: {error}")
+    };
+    let fsl_replay::spine::RunRefusal::Compile(compile) = refusal.as_ref() else {
+        panic!("the emit limit remains a typed compile refusal: {error}")
+    };
+    let fsl_replay::spine::CompileRefusal::Limit(limit) = compile.as_ref() else {
+        panic!("the emit limit retains its original typed limit: {error}")
+    };
+    assert!(
+        matches!(
+            limit.locus(),
+            Some(fsl_foundation::diagnostic::Locus::Occurrence(_))
+        ),
+        "{error:?}"
+    );
 }
 
 /// FR-931-AC-2's timed case: `Low` under the timed profile is unsupported

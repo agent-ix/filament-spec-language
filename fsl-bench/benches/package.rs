@@ -3,10 +3,9 @@
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion, Throughput};
 use fsl_bench::{package, widen};
-use fsl_package::{
-    emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier, V2ReadLimits,
-};
+use fsl_package::{emit_package, read_evaluation_emission, EmitLimits, SourceWitnessSupplier};
 use fsl_semantics::library::LibraryName;
+use ix_trace_rs::implements;
 use std::hint::black_box;
 use std::time::Duration;
 
@@ -18,6 +17,7 @@ fn selected_exact_id(axis: &str, count: usize) -> bool {
     !arguments.iter().any(|argument| argument == "--exact") || filter == &format!("{axis}/{count}")
 }
 
+#[implements("NFR-141-AC-1", "NFR-141-AC-2", "NFR-141-AC-3")]
 fn package_axes(criterion: &mut Criterion) {
     for count in package::EMIT_MODEL_COUNTS {
         if !selected_exact_id("package/emit", count) {
@@ -46,7 +46,7 @@ fn package_axes(criterion: &mut Criterion) {
         }
         let fixture = package::fixture(count).expect("timed package fixture compiles");
         let identity = LibraryName::new("package").expect("benchmark library identity");
-        let read_limits = V2ReadLimits::bounded(1 << 24);
+        let read_limits = package::read_limits();
         let mut read_group = criterion.benchmark_group("package/read");
         read_group.sample_size(10);
         read_group.measurement_time(Duration::from_secs(4));

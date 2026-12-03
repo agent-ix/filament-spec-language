@@ -4,7 +4,8 @@
 
 use filament_contract_model::{
     CheckedEffectiveId, CheckedOccurrence, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
+    CheckedPackageV2ReadResult,
 };
 use filament_exact::{Cancel, EffectiveId, NodeKey};
 use fsl_foundation::SourceIdentity;
@@ -351,7 +352,15 @@ fn admitted(bytes: &[u8]) -> CheckedPackageV2 {
     }
 }
 
-#[trace("TC-1282", "FR-494-AC-1", "FR-494-AC-3", "FR-494-AC-4")]
+#[trace(
+    "TC-1282",
+    "FR-494-AC-1",
+    "FR-494-AC-3",
+    "FR-494-AC-4",
+    "FR-531-AC-66",
+    "FSpec-FR-322-AC-560",
+    "FSpec-FR-322-AC-565"
+)]
 #[test]
 fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
     let (bytes, captured) = emit_with_capture(
@@ -452,17 +461,26 @@ fn producer_dispatch_table_reads_with_ordered_candidate_witnesses() {
         .unwrap()
         .remove("checked_term_data");
     let without_carrier_bytes = serde_json::to_vec(&without_carrier).unwrap();
-    // No local function body holds a term, so no `body_locations` row is
-    // owed and the package reads without the carrier (FSpec FR-322).
-    let without_carrier = match CheckedPackageV2::read(
+    // The authored rootCall precondition requires state_condition use rows,
+    // independently of the callee functions' body_locations.
+    let refusal = match CheckedPackageV2::read(
         &without_carrier_bytes,
         CheckedPackageReadLimits::bounded(),
         &evidence(&without_carrier),
     ) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
-        other => panic!("graph-only package remains admitted: {other:?}"),
+        CheckedPackageV2ReadResult::Refused(refusal) => refusal,
+        other => panic!("missing authored consuming-use coverage must refuse: {other:?}"),
     };
-    assert_eq!(package.graph(), without_carrier.graph());
+    assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
+    assert_eq!(
+        refusal.cause,
+        Some(CheckedPackageRefusalCause::InvalidValue)
+    );
+    assert_eq!(
+        refusal.loci[0].path.as_ref().map(|path| path.as_str()),
+        Some("/checked_term_data/use_locations"),
+        "missing authored coverage has the array locus: {refusal:?}"
+    );
 
     let (with_precondition, precondition_decisions) = emit_with_capture(
         "body sizeA using v on Config::ConfigVersion::size() { 1 }\n\

@@ -43,7 +43,10 @@ fn claim(bound: &str) -> String {
 fn chain_of(world: &World, delay: &Rational, value: Rational) -> TimedChain {
     let system = world.system();
     let timed = TimedSystem::new(&system, "M").expect("a timed subject");
-    let start = timed.initial().remove(0);
+    let start = timed
+        .initial()
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let delayed = timed
         .delay(&start, delay)
         .expect("reads")

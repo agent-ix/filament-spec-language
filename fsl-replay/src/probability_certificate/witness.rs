@@ -466,6 +466,12 @@ pub enum ProbabilityWitnessError {
     },
 }
 
+impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
+    fn from(stop: fsl_eval::simulation::ExpansionStop) -> Self {
+        Self::Build(Box::new(crate::ExactProbBuildIssue::Expansion(stop)))
+    }
+}
+
 impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
     fn from(value: ExactProbabilityGraphError) -> Self {
         Self::Graph(value)
@@ -719,7 +725,7 @@ fn replay_probabilistic_witness_impl(
     if !fair_unbounded_eventual {
         topological_order(&graph, cancel)?;
     }
-    let initials = system.initial();
+    let initials = system.try_initial()?;
     if initials.is_empty() {
         return Err(ExactProbabilityGraphError::NoInitialState.into());
     }

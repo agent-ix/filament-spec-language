@@ -608,6 +608,7 @@ fn seed_qsl_3445_the_digital_route_declines_with_the_adr_038_reason() {
         .claim("Quantile")
         .expect("the claim checks");
     let conditions = route_conditions(&system, &timed, claim, &Cancel::new())
+        .expect("the route conditions read without a native expansion stop")
         .expect("the claim's delays are not continuous");
     assert_eq!(conditions.delays, DelayClass::Free);
     assert_eq!(conditions.form, ClaimForm::ElapsedAtMost);

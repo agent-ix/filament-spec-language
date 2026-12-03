@@ -64,6 +64,15 @@ pub(super) fn reading(
     evaluation: filament_eval::Evaluation,
     refusal: &mut Option<filament_eval::Evaluation>,
 ) -> Result<Reading, LetterStop> {
+    if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+        let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+            cause.as_ref(),
+            evaluation.location.as_ref(),
+        );
+        if outcome.allocation_stop().is_some() {
+            return Err(LetterStop::NativeConstruction(outcome));
+        }
+    }
     if matches!(
         evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Refused(_))

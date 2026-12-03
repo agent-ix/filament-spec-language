@@ -226,6 +226,7 @@ pub(super) trait NoteUndefined {
 
 /// The outcome of the timed clause `clause` over the stamps of a trace, its
 /// letters read through `letters` (FR-234, FR-283).
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn timed_result<L: TemporalLetters + NoteUndefined>(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     letters: &mut L,
@@ -278,6 +279,12 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::NativeConstruction(outcome)) => {
+                        return Err(TemporalRefusal::NativeConstruction(outcome))
+                    }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -309,6 +316,12 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
                     Err(LetterStop::FamilyIncomplete(cause)) => {
                         return Ok(TemporalOutcome::FamilyIncomplete(cause));
                     }
+                    Err(LetterStop::NativeConstruction(outcome)) => {
+                        return Err(TemporalRefusal::NativeConstruction(outcome))
+                    }
+                    Err(LetterStop::Encoding(error)) => {
+                        return Err(TemporalRefusal::Encoding(error))
+                    }
                     Err(LetterStop::Fault(fault)) => return Err(TemporalRefusal::Fault(fault)),
                     Err(LetterStop::Window(refusal)) => {
                         return Err(TemporalRefusal::Window(refusal));
@@ -323,6 +336,10 @@ fn timed_result<L: TemporalLetters + NoteUndefined>(
             }
             if !clause.captures().is_empty() {
                 letters.select_activation(at).map_err(|stop| match stop {
+                    LetterStop::NativeConstruction(outcome) => {
+                        TemporalRefusal::NativeConstruction(outcome)
+                    }
+                    LetterStop::Encoding(error) => TemporalRefusal::Encoding(error),
                     LetterStop::Fault(fault) => TemporalRefusal::Fault(fault),
                     _ => TemporalRefusal::Fault(InternalFault::new(
                         "temporal.timed",
@@ -1160,6 +1177,15 @@ impl ObservedLetters<'_> {
                 return Err(stop(failed));
             }
         };
+        if let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = &evaluation.outcome {
+            let outcome = crate::simulation::model::ClauseOutcome::family_refusal(
+                cause.as_ref(),
+                evaluation.location.as_ref(),
+            );
+            if outcome.allocation_stop().is_some() {
+                return Err(LetterStop::NativeConstruction(outcome));
+            }
+        }
         let refused = matches!(
             evaluation.outcome,
             FamilyOutcome::Evaluated(Outcome::Refused(_))
@@ -3257,12 +3283,14 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// window holding such a member, or an anchor missing an atom, reads no
 /// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
 /// applies when reducing an anchor to its letter.
-/// Meter denial is returned to the caller; other non-letter readings keep
+/// Native construction failure or meter denial is returned to the caller;
+/// other non-letter readings keep
 /// their sample for the clause's ordinary evaluation.
 ///
 /// # Errors
 ///
-/// The caller's meter denial, including cancellation, before a letter is returned.
+/// The original native construction failure or caller's meter denial, including
+/// cancellation, before a letter is returned.
 #[implements(
     "FR-194-AC-2",
     "FR-194-AC-3",
@@ -3278,7 +3306,7 @@ pub fn read_anchor_letter(
     at: u64,
     valuations: WindowValuations<'_>,
     meter: &mut Meter,
-) -> Result<Option<TapeLetter>, filament_exact::Incomplete> {
+) -> Result<Option<TapeLetter>, super::StreamStop> {
     let checked = clause.clause().evaluator_view();
     if !checked.captures().is_empty()
         || matches!(checked.activation(), Activation::Each { guarded: true })
@@ -3313,9 +3341,13 @@ pub fn read_anchor_letter(
             }
             let reading = match letters.atom(id, TemporalPosition::new(at), meter) {
                 Ok(reading) => reading,
-                Err(LetterStop::Incomplete(incomplete)) => {
-                    return Err(incomplete);
+                Err(LetterStop::NativeConstruction(outcome)) => {
+                    return Err(super::StreamStop::NativeConstruction(outcome));
                 }
+                Err(LetterStop::Incomplete(incomplete)) => {
+                    return Err(super::StreamStop::Incomplete(incomplete));
+                }
+                Err(LetterStop::Encoding(_)) => return Ok(None),
                 Err(
                     LetterStop::FamilyIncomplete(_)
                     | LetterStop::WindowLimit(_)

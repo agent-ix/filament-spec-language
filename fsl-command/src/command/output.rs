@@ -193,6 +193,9 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
         path: &value.path,
         span: value.span,
         upstream: None,
+        feature: None,
+        declaration: None,
+        profile: None,
         identity: value
             .identity_cause()
             .and_then(SourceReadCause::identity_fields),
@@ -204,6 +207,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-267-AC-35")]
 #[implements("FR-267-AC-36")]
 #[implements("FR-267-AC-37")]
+#[implements("FSpec-FR-806-AC-9")]
 #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
@@ -214,6 +218,16 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 path: path.to_string_lossy(),
                 os_code: error.raw_os_error(),
             },
+        ),
+        RunCause::NativeConstruction {
+            requested,
+            location,
+        } => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            types::Details::Object(fsl_replay::outcome::native_allocation_details(
+                *requested,
+                location.as_ref(),
+            )),
         ),
         RunCause::Json(error) => (
             types::Stage::Request,
@@ -433,11 +447,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             )
         }
         RunCause::SynthesisUnsupported {
-            diagnostic: native, ..
-        } => (
-            types::Stage::Native(native.phase),
-            types::Details::Native(diagnostic(native)),
-        ),
+            diagnostic: native,
+            feature,
+            declaration,
+            profile,
+        } => {
+            let mut projected = diagnostic(native);
+            projected.feature = feature.as_deref();
+            projected.declaration = declaration.as_deref();
+            projected.profile = profile.as_deref();
+            (
+                types::Stage::Native(native.phase),
+                types::Details::Native(projected),
+            )
+        }
         RunCause::Native(error) => (
             types::Stage::Native(error.phase),
             types::Details::Native(diagnostic(error)),
@@ -600,6 +623,19 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             match refusal.as_ref() {
                 // FR-049-AC-2: the object and the attribute the call's entry
                 // refused; no member of FR-286's closed `details` vocabulary.
+                fsl_replay::spine::RunRefusal::ObjectEnvironment(record)
+                    if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED =>
+                {
+                    types::Details::Object(
+                        record
+                            .fields
+                            .iter()
+                            .map(|(name, value)| {
+                                ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                            })
+                            .collect(),
+                    )
+                }
                 fsl_replay::spine::RunRefusal::ObjectEnvironment(record) => {
                     types::Details::ObjectEnvironment {
                         object: record.fields.get("object").map(String::as_str),
@@ -674,6 +710,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             | RunCause::PlanRequest { cause, .. }
             | RunCause::SynthesisRequest { cause, .. }
             | RunCause::ModelBasedTestRequest { cause, .. } => Some(*cause),
+            RunCause::NativeConstruction { .. } => Some("allocation-failed"),
             RunCause::SynthesisUnsupported { .. } => Some("not-yet-implemented"),
             RunCause::ExportOutput { .. } => Some("output-failure"),
             RunCause::TransferSelection { cause, .. } => Some(cause),

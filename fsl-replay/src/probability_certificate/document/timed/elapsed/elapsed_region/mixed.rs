@@ -38,7 +38,6 @@ impl Context<'_, '_, '_> {
                 identity,
                 filament_semantic_value::identity_limits::IdentityLimits {
                     input_bytes: self.limits.bytes,
-                    ..Default::default()
                 },
                 &mut admission,
                 self.cancel,
@@ -573,7 +572,6 @@ impl Context<'_, '_, '_> {
                         &[row],
                         filament_semantic_value::identity_limits::IdentityLimits {
                             input_bytes: self.limits.bytes,
-                            ..Default::default()
                         },
                         &mut admission,
                         self.cancel,
