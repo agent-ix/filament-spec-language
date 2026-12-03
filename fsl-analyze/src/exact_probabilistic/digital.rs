@@ -8053,19 +8053,14 @@ impl<'c> Builder<'_, '_, 'c> {
             .collect();
         let mut planned: Vec<Planned> = Vec::new();
         let representative = representative.ok_or_else(|| fault("a-race-has-a-racer"))?;
-        for (delay, tied, probability) in &outcomes {
-            let identities: Vec<ScheduledIdentity> =
-                tied.iter().map(|racer| ids[*racer].clone()).collect();
-            self.race_edges(
-                at,
-                &trajectory,
-                &ids,
-                (*delay, identities, probability.clone()),
-                &representative,
-                None,
-                &mut planned,
-            )?;
-        }
+        self.race_edges(
+            at,
+            &trajectory,
+            &ids,
+            &outcomes,
+            &representative,
+            &mut planned,
+        )?;
         Ok(planned)
     }
 
@@ -8365,7 +8360,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         &probability,
                         least,
                         &representative,
-                        &receipt,
+                        Some(&receipt),
                         None,
                         &mut histories,
                     )?;
@@ -8380,35 +8375,14 @@ impl<'c> Builder<'_, '_, 'c> {
                         &representative,
                         histories,
                     )?;
-                    let mut conditionals = self.source_buffer(selected)?;
-                    for (_, chain) in histories.iter().take(selected) {
-                        conditionals.push(self.marginal_hop_probabilities(&chain.1, &histories)?);
-                    }
-                    for ((mass, mut outcome), conditional) in
-                        histories.into_iter().zip(conditionals)
-                    {
-                        let mut trace_mass = one();
-                        for (hop, probability) in outcome.1.iter_mut().zip(conditional) {
-                            trace_mass = self.source_arithmetic(
-                                filament_exact::RationalArithmetic::Multiply(
-                                    &trace_mass,
-                                    &probability,
-                                ),
-                            )?;
-                            hop.probability = probability;
-                        }
-                        self.retain_due_outcome(
-                            at,
-                            &representative,
-                            Some(&receipt),
-                            least == 0,
-                            least,
-                            mass,
-                            Some(trace_mass),
-                            outcome,
-                            &mut planned,
-                        )?;
-                    }
+                    self.retain_merged_histories(
+                        at,
+                        &representative,
+                        Some(&receipt),
+                        selected,
+                        histories,
+                        &mut planned,
+                    )?;
                 }
                 for edge in &mut planned[first..] {
                     edge.choice = choice.clone();
@@ -8565,7 +8539,8 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(false)
     }
 
-    /// Dispatch one original race outcome without preselecting a PM2 order.
+    /// Dispatch the original automatic Given distribution without choosing
+    /// a latent row or preselecting a PM2 order in its visible path.
     #[implements("FR-204-AC-18", "FR-204-AC-19", "FR-204-AC-20")]
     #[implements("FR-196-AC-13", "FR-202-AC-25")]
     fn race_edges(
@@ -8573,32 +8548,80 @@ impl<'c> Builder<'_, '_, 'c> {
         at: usize,
         trajectory: &Trajectory,
         original_ready: &[ScheduledIdentity],
-        outcome: (u64, Vec<ScheduledIdentity>, Rational),
+        outcomes: &[(u64, Vec<usize>, Rational)],
         representative: &ScheduledIdentity,
-        outer_choice: Option<&ProductAction>,
         planned: &mut Vec<Planned>,
     ) -> Step<()> {
-        let (delay, identities, probability) = outcome;
-        let index = usize::try_from(delay).map_err(|_| fault("delay-count"))?;
-        let last = trajectory.states.len().saturating_sub(1);
-        let start = trajectory
-            .states
-            .get(index.min(last))
-            .ok_or_else(|| fault("race-delay-is-reachable"))?;
-        let mass = self.copy_rational(&probability)?;
-        self.chain_edges(
-            at,
-            start,
-            original_ready,
-            TieOrder {
-                identities: &identities,
-                factors: &[],
-            },
-            &probability,
-            (mass, delay == 0, delay, representative),
-            outer_choice,
-            planned,
-        )
+        let mut histories: Vec<(Rational, ObservedChain)> = Vec::new();
+        let mut candidate = None;
+        for (delay, tied, probability) in outcomes {
+            if probability.is_zero() {
+                continue;
+            }
+            let reference = candidate.map(|index: usize| &histories[index].1 .1[..]);
+            if let Some(reference) = reference {
+                if reference
+                    .first()
+                    .is_none_or(|hop| hop.elapsed_ticks != *delay)
+                {
+                    continue;
+                }
+            }
+            let index = usize::try_from(*delay).map_err(|_| fault("delay-count"))?;
+            let start = trajectory
+                .states
+                .get(index.min(trajectory.states.len().saturating_sub(1)))
+                .ok_or_else(|| fault("race-delay-is-reachable"))?;
+            if self.given_censor(at, *delay, probability, representative, planned)? {
+                continue;
+            }
+            let mut identities = self.source_buffer(tied.len())?;
+            for racer in tied {
+                let identity = original_ready
+                    .get(*racer)
+                    .ok_or_else(|| fault("original-given-racer-is-in-ready"))?;
+                identities.push(self.copy_schedule(identity)?);
+            }
+            let mut additional = self.source_buffer(0)?;
+            self.collect_observed_due(
+                at,
+                start,
+                original_ready,
+                &identities,
+                probability,
+                *delay,
+                representative,
+                None,
+                reference,
+                &mut additional,
+            )?;
+            Self::reserve_source_capacity(
+                self.caller_admission.as_ref(),
+                &mut histories,
+                additional.len(),
+            )?;
+            histories.extend(additional);
+            if candidate.is_none() {
+                candidate = histories.iter().position(|(_, chain)| chain.0.is_err());
+            }
+        }
+        if let Some(candidate) = candidate {
+            let (taken, key, hit) =
+                self.marginal_undefined(at, representative, None, histories, candidate)?;
+            return Err(self.undefined(
+                Some(at),
+                Some(&taken),
+                None,
+                self.nodes[at].initial,
+                key,
+                hit,
+            ));
+        }
+        if histories.is_empty() {
+            return Ok(());
+        }
+        let selected = histories.len();
+        self.retain_merged_histories(at, representative, None, selected, histories, planned)
     }
 
     /// Walk one original due episode. Observation and law completion consume
@@ -8702,9 +8725,7 @@ impl<'c> Builder<'_, '_, 'c> {
                         .iter()
                         .find(|action| action.identity == remaining[selected])
                         .ok_or_else(|| fault("positive-due-share-has-a-current-native-action"))?;
-                    if let Some(draw) = self.nonunique_current_draw(action)? {
-                        self.refuse_enabled_draw_posts(&current.model, &action.identity, draw)?;
-                    }
+                    self.validate_current_posts(&current.model, action)?;
                 }
             }
             for (selected, share) in shares.iter().enumerate() {
@@ -8843,6 +8864,47 @@ impl<'c> Builder<'_, '_, 'c> {
                 )
             },
         )
+    }
+
+    fn retain_merged_histories(
+        &mut self,
+        at: usize,
+        representative: &ScheduledIdentity,
+        policy: Option<&ProductAction>,
+        selected: usize,
+        histories: Vec<(Rational, ObservedChain)>,
+        planned: &mut Vec<Planned>,
+    ) -> Step<()> {
+        let mut conditionals = self.source_buffer(selected)?;
+        for (_, chain) in histories.iter().take(selected) {
+            conditionals.push(self.marginal_hop_probabilities(&chain.1, &histories)?);
+        }
+        for ((mass, mut outcome), conditional) in histories.into_iter().zip(conditionals) {
+            let elapsed_ticks = outcome
+                .1
+                .first()
+                .ok_or_else(|| fault("an-observed-episode-has-a-native-post"))?
+                .elapsed_ticks;
+            let mut trace_mass = one();
+            for (hop, probability) in outcome.1.iter_mut().zip(conditional) {
+                trace_mass = self.source_arithmetic(
+                    filament_exact::RationalArithmetic::Multiply(&trace_mass, &probability),
+                )?;
+                hop.probability = probability;
+            }
+            self.retain_due_outcome(
+                at,
+                representative,
+                policy,
+                elapsed_ticks == 0,
+                elapsed_ticks,
+                mass,
+                Some(trace_mass),
+                outcome,
+                planned,
+            )?;
+        }
+        Ok(())
     }
 
     #[implements("FR-196-AC-13", "FR-202-AC-25", "FR-204-AC-45")]
@@ -9153,7 +9215,7 @@ impl<'c> Builder<'_, '_, 'c> {
         probability: &Rational,
         elapsed_ticks: u64,
         representative: &ScheduledIdentity,
-        policy: &ProductAction,
+        policy: Option<&ProductAction>,
         prefix: Option<&[TraceHop]>,
         histories: &mut Vec<(Rational, ObservedChain)>,
     ) -> Step<()> {
@@ -9170,7 +9232,7 @@ impl<'c> Builder<'_, '_, 'c> {
             mass,
             elapsed_ticks,
             representative,
-            Some(policy),
+            policy,
             prefix,
             |builder, mass, last| {
                 let last = last.ok_or_else(|| fault("original-due-race-has-an-enabled-winner"))?;
@@ -9266,7 +9328,7 @@ impl<'c> Builder<'_, '_, 'c> {
                 &probability,
                 least,
                 representative,
-                policy,
+                Some(policy),
                 reference,
                 &mut additional,
             )?;
@@ -9283,6 +9345,26 @@ impl<'c> Builder<'_, '_, 'c> {
         let Some(candidate) = candidate else {
             return Ok(histories);
         };
+        let (taken, key, hit) =
+            self.marginal_undefined(at, representative, Some(policy), histories, candidate)?;
+        Err(self.undefined(
+            Some(at),
+            Some(&taken),
+            None,
+            self.nodes[at].initial,
+            key,
+            hit,
+        ))
+    }
+
+    fn marginal_undefined(
+        &self,
+        at: usize,
+        representative: &ScheduledIdentity,
+        policy: Option<&ProductAction>,
+        mut histories: Vec<(Rational, ObservedChain)>,
+        candidate: usize,
+    ) -> Step<(TraceStep, ProbKey, Hit)> {
         let probabilities =
             self.marginal_hop_probabilities(&histories[candidate].1 .1, &histories)?;
         let (_, (observed, mut hops, first_draw, _, first)) = histories.swap_remove(candidate);
@@ -9302,22 +9384,22 @@ impl<'c> Builder<'_, '_, 'c> {
             .ok_or_else(|| fault("undefined-episode-has-a-post"))?
             .elapsed_ticks;
         let taken = TraceStep {
-            choice_source: self.scheduler_choice_source(at)?,
-            choice: Some(self.copy_source_action(policy)?),
+            choice_source: if policy.is_some() {
+                self.scheduler_choice_source(at)?
+            } else {
+                None
+            },
+            choice: Some(match policy {
+                Some(policy) => self.copy_source_action(policy)?,
+                None => ProductAction::Identity(self.copy_schedule(representative)?),
+            }),
             action: Some(first),
             draw: Some(first_draw),
             probability,
             elapsed_ticks,
             chain: hops,
         };
-        Err(self.undefined(
-            Some(at),
-            Some(&taken),
-            None,
-            self.nodes[at].initial,
-            key,
-            hit,
-        ))
+        Ok((taken, key, hit))
     }
 
     // -- the finished product --------------------------------------------------

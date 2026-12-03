@@ -243,6 +243,15 @@ fn undefined_policy_world_with_zero_window(
     stop: u64,
     zero_window: bool,
 ) -> crate::timed_world::World {
+    undefined_policy_world_with_delays(free, stop, zero_window, "")
+}
+
+fn undefined_policy_world_with_delays(
+    free: &[&str],
+    stop: u64,
+    zero_window: bool,
+    additional_delays: &str,
+) -> crate::timed_world::World {
     let mut operations = vec![("a", &["phase"][..])];
     operations.extend(free.iter().map(|name| (*name, &["phase"][..])));
     let mut body = String::from(crate::timed_world::DENSE);
@@ -260,9 +269,10 @@ fn undefined_policy_world_with_zero_window(
     }
     body.push_str(
         "time invariant Ready when { self.phase = 0 } { self.x <= 3 ms }\n\
-        delay M::Call::a ~ discrete { 2 ms: 1, 3 ms: 1 };\n\
-        workload W on M { weight Call::a = 1;",
+        delay M::Call::a ~ discrete { 2 ms: 1, 3 ms: 1 };\n",
     );
+    body.push_str(additional_delays);
+    body.push_str("workload W on M { weight Call::a = 1;");
     for name in free {
         body.push_str(&format!("weight Call::{name} = 1;"));
     }
@@ -543,4 +553,98 @@ fn complete_tick_policy_retains_merged_factors_in_a_completed_parent_episode() {
         path.read,
         UndefinedRead::Predicate(super::super::PredicateRole::Target)
     );
+}
+
+fn native_automatic_given_path(world: &crate::timed_world::World) -> UndefinedPath {
+    let system = world.system();
+    let claim = world
+        .package
+        .graph()
+        .probabilistic_model()
+        .claim("Q")
+        .unwrap();
+    let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+    let cancel = Cancel::new();
+    let mut builder = configured(
+        &system,
+        timed,
+        claim,
+        &ExactProbLimits::default(),
+        &cancel,
+        Some(false),
+    )
+    .unwrap();
+    match builder.explore() {
+        Err(Halt::Undefined(path)) => *path,
+        _ => panic!("the original automatic Given graph reaches its actual undefined read"),
+    }
+}
+
+#[trace("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-13", "FR-202-AC-25")]
+#[test]
+fn automatic_given_histories_merge_without_manufacturing_a_free_delay_policy() {
+    for stop in [1, 2] {
+        let world = undefined_policy_world_with_delays(
+            &["b"],
+            stop,
+            false,
+            "delay M::Call::b ~ discrete { 0 ms: 1 };\n",
+        );
+        let path = native_automatic_given_path(&world);
+        assert_eq!(path.position, stop);
+        assert_eq!(path.steps.len(), usize::try_from(stop).unwrap());
+        assert_eq!(
+            path.probability,
+            one(),
+            "both independent original Given rows produce every visible B episode"
+        );
+        for step in path.steps {
+            assert_eq!(step.probability, one());
+            assert!(
+                step.choice_source.is_none(),
+                "automatic Given draws do not create a scheduler decision"
+            );
+            assert!(matches!(step.choice, Some(ProductAction::Identity(_))));
+            assert!(step.action.as_ref().unwrap().operation.contains("Call/b"));
+            assert!(step.draw.as_ref().is_some_and(Vec::is_empty));
+        }
+    }
+}
+
+#[trace("FR-204-AC-20", "FR-204-AC-21", "FR-196-AC-30", "FR-202-AC-25")]
+#[test]
+fn automatic_given_first_undefined_post_precedes_its_remaining_due_kernel() {
+    let world = crate::timed_world::world_with_mode(
+        &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &[])]),
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+         profile d = \"filament.value.integer-division.truncating/v1\";\n",
+        &format!("{}\n\
+            function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
+            pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+            post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+            pre B using v on M::Call::b {{ if self.phase = 0 then true else quotient(1 - self.phase) > 0 }}\n\
+            delay M::Call::a ~ discrete {{ 0 ms: 1 }};\n\
+            delay M::Call::b ~ discrete {{ 0 ms: 1 }};\n\
+            workload W on M {{ weight Call::a = 1; weight Call::b = 0; }}\n\
+            probabilistic Q using inf on M over (c: M::Call) under W on origin {{\
+            long_run_fraction holds(quotient(1 - c.phase) >= 0) weighted by delay <= rational(1,2) }}",
+            crate::timed_world::DENSE),
+        filament_semantic_value::checking::CheckMode::Kernel,
+    );
+    let path = native_automatic_given_path(&world);
+    assert_eq!(path.position, 1);
+    assert_eq!(path.steps.len(), 1);
+    assert_eq!(path.probability, one());
+    assert_eq!(
+        path.read,
+        UndefinedRead::Predicate(super::super::PredicateRole::Target),
+        "the first actual P read wins before any continuation precondition is queried"
+    );
+    assert!(path.steps[0]
+        .action
+        .as_ref()
+        .unwrap()
+        .operation
+        .contains("Call/a"));
+    assert!(path.steps[0].choice_source.is_none());
 }
