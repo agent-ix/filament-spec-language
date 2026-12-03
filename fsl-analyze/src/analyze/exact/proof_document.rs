@@ -124,8 +124,40 @@ pub fn probability_proof_document(
     cancel: &Cancel,
     work: Option<&WorkScope>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    probability_proof_document_with_infinite_values(
+        system,
+        claim,
+        item,
+        certificate,
+        &[],
+        limits,
+        cancel,
+        work,
+    )
+}
+
+/// Build a proof document while recording positive-infinite reward states
+/// using the checked marker defined by FSpec FR-412.
+pub(super) fn probability_proof_document_with_infinite_values(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+    item: &ObligationIdentity,
+    certificate: &ExactProbabilityCertificate,
+    positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: Option<&WorkScope>,
+) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
     let mut cx = Cx::new(limits, cancel, work);
-    proof_base(system, claim, item, certificate, &mut cx).map(Base::assemble)
+    proof_base(
+        system,
+        claim,
+        item,
+        certificate,
+        positive_infinity_values,
+        &mut cx,
+    )
+    .map(Base::assemble)
 }
 
 /// The producer's cyclic MDP document of `claim` alone: an unwindowed
@@ -156,7 +188,7 @@ pub fn cyclic_mdp_proof_document(
         return Err(ProbabilityDocumentError::Unsupported);
     }
     let mut cx = Cx::new(limits, cancel, work);
-    proof_mdp::construct(system, claim, item, certificate, &mut cx, false).map(|document| {
+    proof_mdp::construct(system, claim, item, certificate, &[], &mut cx, false).map(|document| {
         Base {
             document,
             profile: ProofProfile::CyclicMdp,
@@ -171,8 +203,30 @@ pub(super) fn proof_base(
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
+    positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
     cx: &mut Cx<'_>,
 ) -> Result<Base, ProbabilityDocumentError> {
+    if !positive_infinity_values.is_empty() {
+        if !matches!(claim.form, ProbForm::ExpectedReward { .. }) {
+            return Err(ProbabilityDocumentError::MalformedMember("values"));
+        }
+        if !claim.fairness.is_empty() {
+            return Err(ProbabilityDocumentError::Unsupported);
+        }
+        return Ok(Base {
+            document: proof_mdp::construct(
+                system,
+                claim,
+                item,
+                certificate,
+                positive_infinity_values,
+                cx,
+                false,
+            )?,
+            profile: ProofProfile::CyclicMdp,
+            fairness: Vec::new(),
+        });
+    }
     if !claim.fairness.is_empty() {
         super::fairness_records::admit_fair_profile(claim)?;
         if !is_eventual(claim) {
@@ -180,7 +234,7 @@ pub(super) fn proof_base(
             return Err(ProbabilityDocumentError::Unsupported);
         }
         let fairness = records(system, claim, cx)?;
-        let mut document = proof_mdp::construct(system, claim, item, certificate, cx, true)?;
+        let mut document = proof_mdp::construct(system, claim, item, certificate, &[], cx, true)?;
         document.cyclic_dtmc = false;
         return Ok(Base {
             document,
@@ -200,7 +254,15 @@ pub(super) fn proof_base(
                     && state_event(claim).is_some()) =>
         {
             Ok(Base {
-                document: proof_mdp::construct(system, claim, item, certificate, cx, false)?,
+                document: proof_mdp::construct(
+                    system,
+                    claim,
+                    item,
+                    certificate,
+                    positive_infinity_values,
+                    cx,
+                    false,
+                )?,
                 profile: ProofProfile::CyclicMdp,
                 fairness: Vec::new(),
             })

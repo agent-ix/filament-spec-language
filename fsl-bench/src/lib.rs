@@ -28,8 +28,9 @@
 //! - [`text_cluster`]: N mutually referencing, Text-reachable records and
 //!   one structural equality, for FR-093's text-leaf walk.
 //!
-//! No generator panics on a refusal from the layer it feeds: a refusal is a
-//! measured result, reported by the probe, not a harness failure.
+//! Benchmark generators report refusals as measured results. The
+//! [`parse_bytes`] and [`format_idempotent`] fuzz oracles assert located
+//! refusals and formatting invariants; an oracle failure fails the fuzz run.
 
 #![forbid(unsafe_code)]
 
@@ -45,20 +46,31 @@ pub fn widen(count: usize) -> u64 {
     u64::try_from(count).expect("a benchmark count fits in u64")
 }
 
+pub mod certificate_check;
 pub mod check;
 #[cfg(feature = "counters")]
 pub mod counters;
 pub mod deep_input;
+pub mod eval_checked;
+#[cfg(any(feature = "grammar-generator", test))]
+pub mod grammar_generator;
+pub mod format_idempotent;
 pub mod kernel;
 pub mod mc;
 pub mod model;
 pub mod package;
 pub mod package_read;
 pub mod parse;
+pub mod parse_bytes;
 #[cfg(feature = "property-generators")]
 pub mod prop;
+pub mod protocol_source;
 pub mod recursion;
+pub mod request_intake;
 pub mod rss;
+pub mod snapshot_json;
+pub mod temporal_trace;
 pub mod text_cluster;
 pub mod timed_idle;
+pub mod typed_expression;
 pub mod world;

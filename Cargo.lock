@@ -838,7 +838,7 @@ dependencies = [
 [[package]]
 name = "filament-contract-codegen"
 version = "0.1.0"
-source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=f33987cddbf2a8d419c6bf2c58a15568ef10df79#f33987cddbf2a8d419c6bf2c58a15568ef10df79"
+source = "git+https://github.com/agent-ix/filament-contract-codegen?rev=b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea#b9eb35f7cb91ee21fb0cb7cd385f2150bbbca5ea"
 dependencies = [
  "filament-contract-ir",
  "filament-contract-model",
@@ -979,6 +979,7 @@ dependencies = [
 name = "filament-spec-language"
 version = "0.3.0"
 dependencies = [
+ "arch-lint",
  "base64 0.22.1",
  "filament-checked",
  "filament-contract-model",
@@ -1019,7 +1020,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.1"
-source = "git+https://github.com/agent-ix/filament-specification?rev=da16dc63370ba70e780c63665c30bd0dc77a8928#da16dc63370ba70e780c63665c30bd0dc77a8928"
+source = "git+https://github.com/agent-ix/filament-specification?rev=0f6183edd15f9ab9851df04ec207c086bf2ae006#0f6183edd15f9ab9851df04ec207c086bf2ae006"
 
 [[package]]
 name = "filament-verification-contracts"
@@ -1154,6 +1155,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "fsl-analyze",
+ "fsl-command",
  "fsl-cst",
  "fsl-eval",
  "fsl-forms",
@@ -1170,6 +1172,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
@@ -1428,6 +1431,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "filament-specification-qualification",
+ "fsl-bench",
  "fsl-cst",
  "fsl-forms",
  "fsl-foundation",

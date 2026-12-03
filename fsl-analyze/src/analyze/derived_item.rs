@@ -143,7 +143,12 @@ pub fn deadlock_model_item<'a>(
         proof_bounds: form.proof_bounds.clone(),
     };
     let target = derived_target()?;
-    let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
+    let (binding, form, claim, invocation) = (
+        binding.clone(),
+        form.clone(),
+        claim.clone(),
+        analysis.invocation.clone(),
+    );
     let replay_binding = binding.clone();
     let request = ModelCheckRequest {
         fingerprint: limits.model_check_search.fingerprint,
@@ -176,6 +181,7 @@ pub fn deadlock_model_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: None,
                     stutter_closure: false,
+                    invocation: invocation.as_ref(),
                 },
                 &claim,
                 &target,
@@ -230,6 +236,7 @@ pub struct PackageDeadlockSubject<'a> {
     form: TemporalItem,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
+    invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> PackageDeadlockSubject<'a> {
@@ -246,6 +253,30 @@ impl<'a> PackageDeadlockSubject<'a> {
         claim: &OccurrenceKey,
         form: &TemporalItem,
     ) -> Self {
+        Self::new_with_invocation(
+            package,
+            package_bytes,
+            supply,
+            binding,
+            limits,
+            claim,
+            form,
+            None,
+        )
+    }
+
+    /// The package route's deadlock-freedom subject with the caller-selected
+    /// function invocation identity for counterexample replay.
+    pub fn new_with_invocation(
+        package: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
+        package_bytes: &'a [u8],
+        supply: fsl_replay::HandoffSupply<'a>,
+        binding: SubjectBinding<'a>,
+        limits: AnalyzeLimits,
+        claim: &OccurrenceKey,
+        form: &TemporalItem,
+        invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    ) -> Self {
         Self {
             input: package.input(),
             owner: package,
@@ -255,6 +286,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             form: form.clone(),
             package_bytes,
             supply,
+            invocation,
         }
     }
 
@@ -355,6 +387,7 @@ impl<'a> PackageDeadlockSubject<'a> {
                 limits: &self.limits,
                 byte_provision: Vec::new(),
                 backend: en1::BACKEND_ID,
+                invocation: self.invocation.as_ref(),
             },
             ReplayShape {
                 target: RequestTargetWire::function(target.clone(), self.claim.clone()),

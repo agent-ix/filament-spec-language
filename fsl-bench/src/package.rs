@@ -145,11 +145,27 @@ pub fn source(count: usize) -> String {
     source
 }
 
+/// The explicit invocation document identity selected by the replay probe
+/// fixture. Callers pass it into [`replay_request`]; it is not derived from
+/// the source unit's two-label identity.
+pub fn invocation_reference() -> fsl_replay::InvocationDocumentRef {
+    fsl_replay::InvocationDocumentRef {
+        authority: "bench".to_owned(),
+        identity: "ix://bench/package/replay-invocation".to_owned(),
+        revision_namespace: "fixture".to_owned(),
+        revision: "replay-probe-v1".to_owned(),
+    }
+}
+
 /// Construct the end-to-end replay request for a fixture.
 pub fn replay_request(
     fixture: &Fixture,
     unit: &str,
+    invocation: &fsl_replay::InvocationDocumentRef,
 ) -> Result<fsl_replay::ReplayRequestWire, String> {
+    if !invocation.is_named() {
+        return Err("replay probe invocation reference is incomplete".to_owned());
+    }
     let name =
         fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::new("replay_probe")
             .map_err(|error| format!("function name: {error:?}"))?])
@@ -176,6 +192,8 @@ pub fn replay_request(
             parameter: site.site.parameters[0].1.clone(),
             value: fsl_replay::WitnessValue::Integer(1),
         }]),
+        invocation: Some(invocation.clone()),
+        source_invocation: Some(invocation.clone()),
         certificate: None,
         obligation_identity: site.site.obligation_identity().clone(),
         backend: "fsl-bench".to_owned(),
@@ -252,6 +270,9 @@ pub fn write_replay_probe_artifact(
         identity: identity.clone(),
         source_document: source_document.clone(),
         documents: request.documents.clone(),
+        invocation: InvocationParts::from_ref(request.invocation.as_ref().ok_or_else(|| {
+            "prepared replay request has no selected invocation reference".to_owned()
+        })?),
     };
     let bytes = serde_json::to_vec(&artifact)
         .map_err(|error| format!("serialize replay probe artifact: {error}"))?;
@@ -278,6 +299,35 @@ struct ReplayProbeArtifact {
     identity: String,
     source_document: Vec<u8>,
     documents: Vec<Vec<u8>>,
+    invocation: InvocationParts,
+}
+
+#[derive(Serialize, Deserialize)]
+struct InvocationParts {
+    authority: String,
+    identity: String,
+    revision_namespace: String,
+    revision: String,
+}
+
+impl InvocationParts {
+    fn from_ref(reference: &fsl_replay::InvocationDocumentRef) -> Self {
+        Self {
+            authority: reference.authority.clone(),
+            identity: reference.identity.clone(),
+            revision_namespace: reference.revision_namespace.clone(),
+            revision: reference.revision.clone(),
+        }
+    }
+
+    fn into_ref(self) -> fsl_replay::InvocationDocumentRef {
+        fsl_replay::InvocationDocumentRef {
+            authority: self.authority,
+            identity: self.identity,
+            revision_namespace: self.revision_namespace,
+            revision: self.revision,
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -339,6 +389,10 @@ impl NodeKeyParts {
 
 impl ReplayProbeArtifact {
     fn into_request(self) -> Result<fsl_replay::ReplayRequestWire, String> {
+        let invocation = self.invocation.into_ref();
+        if !invocation.is_named() {
+            return Err("prepared replay probe invocation reference is incomplete".to_owned());
+        }
         let function = self
             .function
             .into_iter()
@@ -374,6 +428,8 @@ impl ReplayProbeArtifact {
                 parameter: self.parameter.into_key()?,
                 value: fsl_replay::WitnessValue::Integer(1),
             }]),
+            invocation: Some(invocation.clone()),
+            source_invocation: Some(invocation),
             certificate: None,
             obligation_identity: obligation,
             backend: "fsl-bench".to_owned(),
@@ -564,7 +620,9 @@ mod tests {
                 "M={count} emits checked package bytes"
             );
             let unit = source(count);
-            let request = super::replay_request(&fixture, &unit).expect("replay request builds");
+            let invocation = super::invocation_reference();
+            let request =
+                super::replay_request(&fixture, &unit, &invocation).expect("replay request builds");
             let limits = fsl_replay::ReplayLimits::default().with_input_bytes(1 << 30);
             let result = fsl_replay::replay(request, limits);
             assert!(result.is_ok(), "M={count} replay succeeds: {result:?}");
@@ -576,7 +634,8 @@ mod tests {
     fn the_smallest_fixture_replays_end_to_end() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
-        let request = super::replay_request(&fixture, &unit).expect("request builds");
+        let invocation = super::invocation_reference();
+        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         let result = fsl_replay::replay(request, fsl_replay::ReplayLimits::default());
         assert!(result.is_ok(), "replay request succeeds: {result:?}");
     }
@@ -586,7 +645,8 @@ mod tests {
     fn isolated_replay_artifact_reconstructs_the_prepared_request() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
-        let request = super::replay_request(&fixture, &unit).expect("request builds");
+        let invocation = super::invocation_reference();
+        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .expect("system clock is after epoch")
@@ -600,6 +660,8 @@ mod tests {
         assert_eq!(rebuilt.package.bytes(), request.package.bytes());
         assert_eq!(rebuilt.replay_target, request.replay_target);
         assert_eq!(rebuilt.obligation_identity, request.obligation_identity);
+        assert_eq!(rebuilt.invocation, request.invocation);
+        assert_eq!(rebuilt.source_invocation, request.source_invocation);
         assert_eq!(rebuilt.byte_provision, request.byte_provision);
         assert_eq!(rebuilt.documents, request.documents);
         std::fs::remove_file(path).expect("artifact removed");
@@ -611,7 +673,8 @@ mod tests {
     fn replay_parse_counter_counts_calls_for_its_source_document() {
         let fixture = super::fixture(1).expect("timed replay fixture compiles");
         let unit = source(1);
-        let request = super::replay_request(&fixture, &unit).expect("request builds");
+        let invocation = super::invocation_reference();
+        let request = super::replay_request(&fixture, &unit, &invocation).expect("request builds");
         let (result, calls) =
             crate::counters::replay_with_parse_calls(request, fsl_replay::ReplayLimits::default());
         assert!(result.is_ok(), "replay request succeeds: {result:?}");

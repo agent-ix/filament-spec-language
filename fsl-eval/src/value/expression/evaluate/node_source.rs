@@ -6,7 +6,7 @@ use filament_checked::node::{CheckedLiteral, CheckedNode as EvaluatorCheckedNode
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_semantics::check::{CheckedChildren, CheckedNode, NodeChildIds, NodeId};
+use fsl_semantics::source::{CheckedChildren, CheckedNode, NodeChildIds, NodeId};
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
 
@@ -181,13 +181,11 @@ impl<'a> NodeSource<'a> for CheckedNode<'a> {
     }
 
     fn callee(self, graph: Option<&'a CheckedGraph>, function: usize) -> Option<Callee<'a, Self>> {
-        graph?
-            .function_state(function)
-            .map(|state| Callee {
-                name: state.name,
-                body: state.body,
-                slots: state.slots,
-            })
+        graph?.function_state(function).map(|state| Callee {
+            name: state.name,
+            body: state.body,
+            slots: state.slots,
+        })
     }
 }
 

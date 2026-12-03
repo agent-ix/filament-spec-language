@@ -196,6 +196,13 @@ fn request_wire(
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.declaration.clone()),
         source: ReplaySource::ClaimFree,
+        invocation: Some(fsl_replay::InvocationDocumentRef {
+            authority: "test".to_owned(),
+            identity: "ix://test/invocation".to_owned(),
+            revision_namespace: "commits".to_owned(),
+            revision: "fixture".to_owned(),
+        }),
+        source_invocation: None,
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
@@ -262,6 +269,14 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
     let node_json = |node: &filament_exact::NodeKey| {
         fsl_foundation::node_wire::node_key_to_json(node).expect("node key serializes")
     };
+    let invocation = wire.invocation.as_ref().map(|invocation| {
+        json!({
+            "authority": invocation.authority,
+            "identity": invocation.identity,
+            "revision_namespace": invocation.revision_namespace,
+            "revision": invocation.revision,
+        })
+    });
     let obligation = &wire.obligation_identity;
     let provision = &wire.byte_provision[0];
     json!({
@@ -280,6 +295,7 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
                 },
                 "over": null
             },
+            "invocation": invocation,
             "source": {"kind":"claim_free"},
             "obligation_identity": {
                 "node_id": node_json(obligation.node()),

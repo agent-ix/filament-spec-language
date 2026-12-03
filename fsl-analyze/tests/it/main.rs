@@ -53,6 +53,7 @@ mod litmus;
 mod manifest_registry;
 mod model_settle_support;
 mod model_world;
+mod native_plan_countercheck;
 mod observation_mapping;
 mod package_dense_timed_clauses;
 mod package_enum;

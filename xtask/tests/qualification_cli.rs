@@ -9,6 +9,9 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 use tempfile::TempDir;
 
+#[path = "common/qualification_corpus.rs"]
+mod qualification_corpus;
+
 fn fspec_dir() -> TempDir {
     xtask::published_fspec::directory("proposals/")
 }
@@ -46,6 +49,7 @@ fn copy_fixture(temp: &TempDir) -> PathBuf {
         root.join("inputs/native.native"),
     )
     .unwrap();
+    qualification_corpus::retain_formatter_case(root);
     root.to_path_buf()
 }
 
@@ -130,8 +134,9 @@ fn write_canonical(path: &Path, value: &Value) {
 #[test]
 #[trace("TC-880", "FR-353-AC-1")]
 fn qualify_runs_fspec_formatter_fixture_and_reports_a_qualified_scope() {
-    let (_fspec, fixture) = fixture_dir();
-    let output = run(&["qualify", "--corpus", fixture.to_str().unwrap()]);
+    let temp = tempfile::tempdir().unwrap();
+    let corpus = copy_fixture(&temp);
+    let output = run(&["qualify", "--corpus", corpus.to_str().unwrap()]);
 
     assert_eq!(output.status.code(), Some(0), "{}", utf8(&output.stderr));
     let report: Value = serde_json::from_slice(&output.stdout).expect("JSON report");

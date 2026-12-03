@@ -6,6 +6,11 @@ use ix_trace_rs::implements;
 use quire_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use std::cell::RefCell;
 
+mod delay;
+pub use delay::digital_probability_product_key_with_delay;
+
+const WINDOW_DELAY_WEIGHT: &str = "delay";
+
 /// Borrowed model-key admission, shared by region, activation and control owners.
 /// It owns no work or storage counter; refusals remain with the supplied caller.
 pub(crate) struct ModelKeyScope<'a> {
@@ -307,6 +312,58 @@ struct Product<'a> {
     model: NodeRef<'a>,
     monitor: Option<NodeRef<'a>>,
 }
+
+struct RootIndexedProduct<'a> {
+    key: NodeRef<'a>,
+    root: u64,
+}
+
+impl Encode for RootIndexedProduct<'_> {
+    fn encode_into<S: Sink + ?Sized>(
+        &self,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), quire_canonical::Error> {
+        let Node::Array(parts) = self.key.node() else {
+            return Err(quire_canonical::Error::Serialize(
+                "a key is an array".into(),
+            ));
+        };
+        writer.begin_array()?;
+        for part in parts {
+            part.encode_into(writer)?;
+        }
+        writer.integer(i128::from(self.root))?;
+        writer.end_array()
+    }
+}
+
+pub(super) fn with_root_index(
+    key: &ProbabilityProductKey,
+    root: usize,
+    limits: ProbabilityDocumentIoLimits,
+    cancel: &Cancel,
+    storage_used: &mut u64,
+) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
+    poll(cancel)?;
+    let admission = RefCell::new(writer::Admission::with_used(
+        limits.storage_bytes,
+        cancel,
+        *storage_used,
+    ));
+    let parsed = read(key.as_bytes(), limits.bytes, &admission)?;
+    let root = u64::try_from(root).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    let bytes = writer::encode_reserved(
+        &RootIndexedProduct {
+            key: parsed.root(),
+            root,
+        },
+        limits.bytes,
+        &admission,
+    )?;
+    poll(cancel)?;
+    *storage_used = admission.borrow().used();
+    Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
+}
 impl Encode for Product<'_> {
     fn encode_into<S: Sink + ?Sized>(
         &self,
@@ -570,6 +627,7 @@ fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
     let unit = unit.collect::<Vec<_>>();
     if unit.len() != 2
         || !matches!(unit[0].node(), Node::String("declared"))
+        || !node_key_form(unit[1])
         || canonical_count(parts[3]).is_none_or(|scale| scale == 0)
     {
         return false;
@@ -578,6 +636,7 @@ fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
         return false;
     };
     let clocks = clocks.collect::<Vec<_>>();
+    let mut previous_clock = None;
     for clock in &clocks {
         let Node::Array(clock) = clock.node() else {
             return false;
@@ -592,6 +651,25 @@ fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
         {
             return false;
         }
+        let Node::Array(identity) = clock[0].node() else {
+            return false;
+        };
+        let identity = identity.collect::<Vec<_>>();
+        if !node_key_has_model_object_domain(identity[0]) {
+            return false;
+        }
+        let encoded_identity =
+            match quire_canonical::to_vec(&clock[0], quire_canonical::Limits::new(u64::MAX)) {
+                Ok(encoded) => encoded,
+                Err(_) => return false,
+            };
+        if previous_clock
+            .as_ref()
+            .is_some_and(|previous: &Vec<u8>| previous >= &encoded_identity)
+        {
+            return false;
+        }
+        previous_clock = Some(encoded_identity);
         let Some(value) = canonical_count(clock[1]) else {
             return false;
         };
@@ -660,6 +738,36 @@ fn timed_model_form_for(parts: Vec<NodeRef<'_>>, general: bool) -> bool {
     )
 }
 
+fn node_key_form(node: NodeRef<'_>) -> bool {
+    let Node::Object(members) = node.node() else {
+        return false;
+    };
+    members.len() == 3
+        && node.get("package").is_some_and(
+            |value| matches!(value.node(), Node::String(package) if !package.is_empty()),
+        )
+        && node
+            .get("path")
+            .is_some_and(|value| matches!(value.node(), Node::Array(path) if path.len() > 0))
+        && node.get("ordinal").is_some()
+}
+
+fn node_key_has_model_object_domain(node: NodeRef<'_>) -> bool {
+    if !node_key_form(node) {
+        return false;
+    }
+    let Some(path) = node.get("path") else {
+        return false;
+    };
+    let Node::Array(path) = path.node() else {
+        return false;
+    };
+    let path = path.collect::<Vec<_>>();
+    path.len() == 3
+        && matches!(path[0].node(), Node::String("model"))
+        && matches!(path[1].node(), Node::String("object_type"))
+        && matches!(path[2].node(), Node::String(name) if !name.is_empty())
+}
 /// The same complete General key boundary on borrowed canonical nodes. All
 /// recursively referenced keys use this caller's original admission.
 #[implements("FR-920-AC-11", "FR-196-AC-28", "FSpec-FR-725-AC-14")]
@@ -845,7 +953,7 @@ pub(crate) fn activated_product_key(
     let Node::Array(parts) = parsed.root().node() else {
         return Err(ProbabilityDocumentError::Malformed);
     };
-    if parts.len() != 8 {
+    if parts.len() != 8 && parts.len() != 9 {
         return Err(ProbabilityDocumentError::Malformed);
     }
     let activated = Activated {
@@ -1005,11 +1113,18 @@ fn admit_ordinary_parts(parts: &[NodeRef<'_>]) -> Result<(), ProbabilityDocument
         },
         Some(_) => return Err(ProbabilityDocumentError::Unsupported),
     }
-    if parts[8..]
-        .iter()
-        .any(|part| !matches!(part.node(), Node::Null))
-    {
-        return Err(ProbabilityDocumentError::Unsupported);
+    if let Some(root) = parts.get(8) {
+        let Node::Number(number) = root.node() else {
+            return Err(ProbabilityDocumentError::Malformed);
+        };
+        if number
+            .text()
+            .parse::<u64>()
+            .ok()
+            .is_none_or(|value| value.to_string() != number.text())
+        {
+            return Err(ProbabilityDocumentError::Malformed);
+        }
     }
     Ok(())
 }
@@ -1058,6 +1173,7 @@ fn step_measure_key(monitor: NodeRef<'_>, window: bool) -> bool {
 /// `["steps",activated,amount]`, `["reward",activated,reward,unit,amount]`
 /// or `["weighted-fraction",reward,unit,true_sum,total_sum]`. The values
 /// themselves are the rebuild's to compare.
+#[implements("FR-920-AC-15")]
 fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
     let parts = accumulator.collect::<Vec<_>>();
     let above = |part: NodeRef<'_>| {
@@ -1071,6 +1187,17 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
     let reward =
         |part: NodeRef<'_>| matches!(part.node(), Node::Array(reward) if reward.len() == 2);
     let unit = |part: NodeRef<'_>| matches!(part.node(), Node::Null | Node::Array(_));
+    let delay_unit = |part: NodeRef<'_>| {
+        let Node::Array(unit) = part.node() else {
+            return false;
+        };
+        unit.len() == 2
+            && matches!(
+                unit.clone().next().map(|tag| tag.node()),
+                Some(Node::String("declared"))
+            )
+            && unit.clone().nth(1).is_some_and(node_key_form)
+    };
     match parts.first().map(|tag| tag.node()) {
         Some(Node::String("steps")) => {
             parts.len() == 3
@@ -1085,9 +1212,16 @@ fn window_accumulator(accumulator: quire_canonical::Items<'_>) -> bool {
                 && (rational(parts[4]) || above(parts[4]))
         }
         Some(Node::String("weighted-fraction")) => {
+            let delay = parts
+                .get(1)
+                .is_some_and(|weight| matches!(weight.node(), Node::String(WINDOW_DELAY_WEIGHT)));
             parts.len() == 5
-                && reward(parts[1])
-                && unit(parts[2])
+                && (reward(parts[1]) || delay)
+                && (if delay {
+                    delay_unit(parts[2])
+                } else {
+                    unit(parts[2])
+                })
                 && rational(parts[3])
                 && rational(parts[4])
         }
@@ -1226,6 +1360,34 @@ mod tests {
         }
     }
 
+    #[trace("FR-196-AC-18")]
+    #[test]
+    fn root_index_key_admission_shares_its_storage_ceiling() {
+        let model = super::super::tests::model_bytes(0);
+        let cancel = Cancel::new();
+        let limits = ProbabilityDocumentIoLimits::default();
+        let key = model_product_key(None, model, None, limits, &cancel).unwrap();
+        let mut first_storage = 0;
+        with_root_index(&key, 0, limits, &cancel, &mut first_storage).unwrap();
+        assert!(first_storage > 0);
+
+        let limits = ProbabilityDocumentIoLimits {
+            storage_bytes: first_storage,
+            ..limits
+        };
+        let mut used = 0;
+        with_root_index(&key, 0, limits, &cancel, &mut used).unwrap();
+        assert_eq!(used, first_storage);
+        assert!(matches!(
+            with_root_index(&key, 1, limits, &cancel, &mut used),
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                bound,
+                actual,
+            }) if bound == first_storage && actual > bound
+        ));
+    }
+
     #[trace("FR-196-AC-6", "FR-201-AC-9", "FR-255-AC-1")]
     #[test]
     fn real_model_form_is_embedded_once_under_exact_constructor_budgets() {
@@ -1324,7 +1486,10 @@ mod tests {
             let encoded = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
                 binding: None,
                 discrete: discrete.clone(),
-                unit: json!(["declared", ["package", "model", "unit", 0]]),
+                unit: json!([
+                    "declared",
+                    fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+                ]),
                 scale: 1,
                 clocks: Vec::new(),
                 deadline: (!window).then_some(crate::DigitalDeadlineKey {
@@ -1380,5 +1545,57 @@ mod tests {
             key(true, measure("pending"), fraction),
             Err(ProbabilityDocumentError::Malformed)
         );
+    }
+
+    #[trace("FR-920-AC-15", "FSpec-FR-725-AC-25")]
+    #[test]
+    fn delay_window_native_shape_rejects_wrong_literal_unit_and_arity() {
+        let unit = json!([
+            "declared",
+            fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+        ]);
+        let discrete: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
+        let admit = |accumulator: Value| {
+            let key = crate::digital_probability_product_key(crate::DigitalProductKeyInput {
+                binding: None,
+                discrete: discrete.clone(),
+                unit: unit.clone(),
+                scale: 1,
+                clocks: Vec::new(),
+                deadline: None,
+                tail: crate::DigitalTail::Running,
+                monitor: Some(json!(["fraction", null, "collecting"]).into()),
+                accumulator: Some(accumulator),
+                pending: None,
+                elapsed: None,
+                window: Some((5, 2)),
+            })
+            .unwrap();
+            let document = quire_canonical::read_bounded(key.as_bytes(), 1 << 20, 1 << 20).unwrap();
+            let Node::Array(parts) = document.root().node() else {
+                panic!("a product array");
+            };
+            admit_parts(&parts.collect::<Vec<_>>(), false)
+        };
+        let honest = json!(["weighted-fraction", "delay", unit, ["3", "1"], ["5", "1"]]);
+        assert_eq!(admit(honest.clone()), Ok(()));
+        for (member, value) in [
+            (1, json!("elapsed")),
+            (1, json!(7)),
+            (2, Value::Null),
+            (2, json!([])),
+            (2, json!(["derived", unit[1]])),
+            (2, json!(["declared", 7])),
+        ] {
+            let mut changed = honest.clone();
+            changed[member] = value;
+            assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+        }
+        let mut changed = honest.clone();
+        changed.as_array_mut().unwrap().pop();
+        assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
+        let mut changed = honest;
+        changed.as_array_mut().unwrap().push(Value::Null);
+        assert_eq!(admit(changed), Err(ProbabilityDocumentError::Malformed));
     }
 }

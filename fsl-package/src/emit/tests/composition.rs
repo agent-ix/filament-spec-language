@@ -1496,6 +1496,7 @@ fn a_node_identity_does_not_use_dependency_positions_for_its_operands() {
             foreign: &foreign,
         },
         &mut NoopEmitProbe,
+        None,
     )
     .expect_err("the missing local identity operand must not become foreign");
     assert!(matches!(refusal, EmitRefusal::OperandNotInGraph { .. }));

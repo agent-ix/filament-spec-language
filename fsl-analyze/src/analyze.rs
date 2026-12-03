@@ -725,6 +725,9 @@ pub struct RunInput<'a> {
     pub package: &'a fsl_package::CheckedPackage,
     /// The model-check input every item's model system reads.
     pub model: fsl_eval::simulation::model::ModelCheckInput<'a>,
+    /// Caller-selected function invocation identity used by analyzer-generated
+    /// function-target replay requests (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> RunInput<'a> {
@@ -734,7 +737,19 @@ impl<'a> RunInput<'a> {
         Self {
             package,
             model: fsl_eval::simulation::model::ModelCheckInput::source(package),
+            invocation: None,
         }
+    }
+
+    /// Bind the caller-selected invocation identity without deriving it from
+    /// the package, source identity, request id or snapshot.
+    #[must_use]
+    pub fn with_invocation(
+        mut self,
+        invocation: fsl_foundation::witness::InvocationDocumentRef,
+    ) -> Self {
+        self.invocation = Some(invocation);
+        self
     }
 }
 
@@ -1425,6 +1440,9 @@ pub struct AnalyzeRequest<'a> {
     pub provision: SourceProvision,
     /// Which proofs settle `proved`.
     pub certification: CertificationPolicy,
+    /// The caller-selected function invocation identity, when the selected
+    /// items can emit function-target replay (FSL FR-620).
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// The outcome of analyzing a request, preserving the typed result for each
@@ -1731,6 +1749,13 @@ impl ItemDetail {
 /// Why analyze could not admit a shared subject binding.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeRefusal {
+    /// The caller-supplied invocation reference has an empty label.
+    #[error("the caller-selected invocation document reference is malformed")]
+    InvocationInvalid,
+    /// A selected item can emit function-target replay but the caller did not
+    /// supply its exact invocation document identity (FSL FR-620).
+    #[error("function-target replay requires the caller-selected invocation document")]
+    InvocationRequired,
     /// FR-1046 canonical receipt admission refused the selected document.
     #[error(transparent)]
     EffectDecision(Box<document::effect_decision::ReceiptRefusal>),
@@ -1784,6 +1809,24 @@ pub enum AnalyzeRefusal {
         /// Why no budget carries it.
         refusal: fsl_replay::BudgetRefusal,
     },
+}
+
+/// Whether an admitted claim form can emit a function-target replay request.
+#[implements("FR-620-AC-17")]
+pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
+    item.kind == Capability::TemporalSatisfaction
+        && matches!(
+            item.form.as_ref(),
+            Some(request::ItemForm::Temporal(form))
+                if matches!(
+                    form.item_kind,
+                    fsl_route::request::ItemKind::DeadlockFreedom
+                        | fsl_route::request::ItemKind::TimeLockFreedom
+                        | fsl_route::request::ItemKind::RaceFreedom
+                        | fsl_route::request::ItemKind::LoopInvariant
+                        | fsl_route::request::ItemKind::LoopTermination
+                )
+        )
 }
 
 /// The deadline stated by the frontend, which owns its timer.
@@ -1921,14 +1964,23 @@ impl AnalyzeRefusal {
     /// cause, and no item, with the empty `aggregate` and `registry` FR-621
     /// requires of every `analyze` document.
     pub fn document(&self) -> OutcomeDocument {
-        self.refusal_document().with_empty_analyze_members()
+        self.document_for(Operation::Analyze)
+    }
+
+    /// The typed whole-request refusal for the selected lifecycle operation.
+    /// Prove shares the analyze preflight causes but writes its own operation
+    /// identity and required empty aggregate/registry members.
+    #[implements("FSpec-FR-833-AC-20")]
+    pub fn document_for(&self, operation: Operation) -> OutcomeDocument {
+        self.refusal_document(operation)
+            .with_empty_lifecycle_members()
     }
 
     #[implements("FR-110-AC-16")]
-    fn refusal_document(&self) -> OutcomeDocument {
+    fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
             Self::EffectDecision(refusal) => {
-                OutcomeDocument::new(Operation::Analyze, None, Category::Refusal)
+                OutcomeDocument::new(operation, None, Category::Refusal)
                     .with_diagnostics(vec![refusal.diagnostic()])
             }
             Self::Document(failure) => {
@@ -1943,14 +1995,12 @@ impl AnalyzeRefusal {
                     }
                     AdmissionFailure::Fault(fault) => fault.category(),
                 };
-                let document = refusal_document(Operation::Analyze, failure, failure.to_string());
-                OutcomeDocument::new(Operation::Analyze, None, category)
+                let document = refusal_document(operation, failure, failure.to_string());
+                OutcomeDocument::new(operation, None, category)
                     .with_diagnostics(document.diagnostics().to_vec())
             }
-            Self::Binding(failure) => {
-                refusal_document(Operation::Analyze, failure, failure.to_string())
-                    .with_last_stage(Some(OutcomeStage::S4))
-            }
+            Self::Binding(failure) => refusal_document(operation, failure, failure.to_string())
+                .with_last_stage(Some(OutcomeStage::S4)),
             Self::Package(refusal) => {
                 let mut diagnostic = OutcomeDiagnostic::new(
                     if refusal.code == fsl_foundation::Code::MissingImport {
@@ -1972,37 +2022,29 @@ impl AnalyzeRefusal {
                         serde_json::Value::String(pointer.clone()),
                     )])));
                 }
-                OutcomeDocument::new(
-                    Operation::Analyze,
-                    Some(OutcomeStage::S4),
-                    refusal.code.category(),
-                )
-                .with_diagnostics(vec![diagnostic])
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), refusal.code.category())
+                    .with_diagnostics(vec![diagnostic])
             }
-            Self::HostAllocationFailed(_failure) => OutcomeDocument::new(
-                Operation::Analyze,
-                Some(OutcomeStage::S4),
-                Category::InternalFailure,
-            )
-            .with_diagnostics(vec![OutcomeDiagnostic::new(
-                None,
-                fsl_foundation::Code::RuntimeInvariant.as_str(),
-                None,
-                self.to_string(),
-            )]),
-            Self::Emission(cause) => {
-                let code = cause.code();
-                OutcomeDocument::new(Operation::Analyze, None, code.category()).with_diagnostics(
-                    vec![OutcomeDiagnostic::new(
+            Self::HostAllocationFailed(_failure) => {
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), Category::InternalFailure)
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
                         None,
-                        code.as_str(),
+                        fsl_foundation::Code::RuntimeInvariant.as_str(),
                         None,
                         self.to_string(),
-                    )],
-                )
+                    )])
             }
-            Self::EngineConflict { .. } | Self::CallerBound { .. } => OutcomeDocument::new(
-                Operation::Analyze,
+            Self::Emission(cause) => {
+                let code = cause.code();
+                OutcomeDocument::new(operation, None, code.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(None, code.as_str(), None, self.to_string()),
+                ])
+            }
+            Self::EngineConflict { .. }
+            | Self::CallerBound { .. }
+            | Self::InvocationInvalid
+            | Self::InvocationRequired => OutcomeDocument::new(
+                operation,
                 None,
                 fsl_foundation::Code::InvalidRequest.category(),
             )
@@ -2015,8 +2057,8 @@ impl AnalyzeRefusal {
             Self::Provision(refusal) => {
                 let catalog = refusal.catalog_code();
                 let category = exit_category_of(&catalog).unwrap_or(Category::Refusal);
-                OutcomeDocument::new(Operation::Analyze, Some(OutcomeStage::S4), category)
-                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), category).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
                         Some(catalog.cause()),
                         catalog.code(),
                         None,
@@ -2025,7 +2067,8 @@ impl AnalyzeRefusal {
                     .with_selection(
                         (catalog == CatalogCode::new("missing_import", "missing-selection"))
                             .then_some(fsl_replay::outcome::hint::MissingSelection::Source),
-                    )])
+                    )],
+                )
             }
         }
     }

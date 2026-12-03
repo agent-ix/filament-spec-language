@@ -95,7 +95,6 @@ impl ReadClass {
 
 /// Why S3 refused a role, an activation, a capture or a compensation
 /// template.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum ObligationCause {
     /// `missing_declaration`/`missing-name`: a stage read a name it may not.
     StageRead {

@@ -79,6 +79,8 @@ struct DeclFlags {
     object_type: bool,
     /// Some `ObjectType` record under this key is not an interface.
     ordinary_object_type: bool,
+    /// Some `ObjectType` record under this key is an interface.
+    interface_object_type: bool,
     /// Some process record declares this key.
     process: bool,
     /// Some `ObjectType` record under this key is `abstract`.
@@ -143,7 +145,6 @@ struct Ancestry {
 ///
 /// A package and its index are built together and never paired afterwards,
 /// so no caller can read one package's records through another's index.
-#[derive(Debug)]
 pub struct ModelIndex {
     package: Arc<DomainPackage>,
     records: RecordIndex,
@@ -170,14 +171,7 @@ impl Drop for ModelIndex {
     }
 }
 
-impl PartialEq for ModelIndex {
-    fn eq(&self, other: &Self) -> bool {
-        self.package == other.package
-            && self.records == other.records
-            && self.type_fact_counts == other.type_fact_counts
-            && self.reference_models == other.reference_models
-    }
-}
+mod owned_operations;
 impl Eq for ModelIndex {}
 
 /// The positional index [`ModelIndex`] keeps over its package's records.
@@ -847,6 +841,7 @@ impl RecordIndex {
                     let flags = &mut index.flags[own.0];
                     flags.object_type = true;
                     flags.ordinary_object_type |= object.interface_features.is_none();
+                    flags.interface_object_type |= object.interface_features.is_some();
                     flags.abstract_type |= object.abstract_type;
                     flags.non_root |= !object.supertypes.is_empty();
                     index.generals[own.0].extend(object.supertypes.iter().map(at));
@@ -1094,6 +1089,11 @@ impl RecordIndex {
     pub(crate) fn declares(&self, key: &DeclarationKey) -> bool {
         self.position(key)
             .is_some_and(|position| self.declarations.contains_key(&position))
+    }
+
+    /// Whether some interface `ObjectType` record declares `key`.
+    pub(crate) fn is_interface_object_type(&self, key: &DeclarationKey) -> bool {
+        self.flags(key).interface_object_type
     }
 
     /// Whether some `ObjectType` record declares `key` abstract (D05,
@@ -1495,14 +1495,55 @@ impl RecordIndex {
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
+    mod owned_operation_tests;
     use std::collections::HashSet;
 
     use ix_trace_rs::trace;
 
     use super::*;
     use crate::model::domain_package::ObjectTypeRecord;
+    use crate::model::domain_package::ProcessRecord;
     use crate::model::domain_package_fixture::DomainPackageRefFixture as _;
     use filament_checked::model::domain_package::DomainPackageRef;
+
+    #[trace("NFR-141-AC-16")]
+    #[test]
+    fn declaration_classification_flags_preserve_duplicate_key_meanings() {
+        let shared = key("shared");
+        let process = key("process");
+        let missing = key("missing");
+        let package = DomainPackage::new(
+            DomainPackageRef::fixture("declaration-flags"),
+            vec![
+                DomainPackageRecord::ObjectType(ObjectTypeRecord {
+                    key: shared.clone(),
+                    interface_features: None,
+                    abstract_type: false,
+                    supertypes: vec![missing.clone()],
+                }),
+                DomainPackageRecord::ObjectType(ObjectTypeRecord {
+                    key: shared.clone(),
+                    interface_features: Some(Vec::new()),
+                    abstract_type: false,
+                    supertypes: Vec::new(),
+                }),
+                DomainPackageRecord::Process(ProcessRecord {
+                    key: process.clone(),
+                    identity_fields: Vec::new(),
+                    identity_fields_declared: true,
+                    supertypes: Vec::new(),
+                    steps: Vec::new(),
+                }),
+            ],
+        );
+        let index = RecordIndex::build(&package);
+
+        assert!(index.declares(&shared));
+        assert!(index.is_ordinary_object_type(&shared));
+        assert!(index.is_interface_object_type(&shared));
+        assert!(index.is_process(&process));
+        assert!(!index.declares(&missing));
+    }
 
     #[trace("FR-088-AC-13", "TC-2360")]
     #[test]

@@ -40,6 +40,7 @@ mod package_protocol_forms;
 mod prob_world;
 mod probabilistic_request_support;
 mod protocol_analysis_differential;
+mod protocol_analysis_vectors;
 mod protocol_bounded_lasso;
 mod protocol_bounded_support;
 mod protocol_compensation;

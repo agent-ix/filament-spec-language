@@ -767,7 +767,8 @@ fn aggregate_atoms_are_checked_and_admitted() {
         "Int[0,9]",
         "quantile 1 of c over past[5,2 s] min_count 0 <= 1",
     );
-    let TemporalCause::Multiple { causes } = package_refusal(&several_faults) else {
+    let refusal = package_refusal(&several_faults);
+    let TemporalCause::Multiple { causes } = &refusal else {
         panic!("all aggregate faults must be reported");
     };
     assert_eq!(

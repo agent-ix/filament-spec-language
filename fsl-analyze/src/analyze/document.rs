@@ -2226,8 +2226,8 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, PackageRun, PackageRunError, PendingFamily,
-    PendingPackageFamily,
+    settle_package_call, settle_package_run, settle_prove_package_run, PackageRun, PackageRunError,
+    PendingFamily, PendingPackageFamily,
 };
 
 /// One requirement item of a run call (FR-395 "Item of the call") with the
@@ -4449,6 +4449,8 @@ pub struct AnalyzeRun<'a> {
     pub limits: AnalyzeLimits,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// Caller-selected function invocation identity for generated replay.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     /// The items as the caller stated them, in request order: the run
     /// refuses an item that states a limit the caller also set (FR-255
     /// "Caller limits and item limits"). Empty states no item members.
@@ -4647,7 +4649,18 @@ pub fn settle_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
-    settle_run_with_temporal_smt_outcomes(run, negotiate, cancel, &[])
+    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Analyze)
+}
+
+/// [`settle_run`] with the `prove` operation identity and its shared
+/// `aggregate`/`registry` outcome members.
+#[implements("FSpec-FR-833-AC-1")]
+pub fn settle_prove_run(
+    run: AnalyzeRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(run, negotiate, cancel, &[], fsl_replay::Operation::Prove)
 }
 
 /// [`settle_run`] with cvc5 temporal SMT outcomes supplied by request index.
@@ -4661,11 +4674,28 @@ pub fn settle_run(
 /// multiple Z3 runs for one item, names a tool other than `z3`, or the FR-290
 /// table refuses a run.
 #[implements("FR-290-AC-16")]
+#[implements("FR-620-AC-17")]
 pub fn settle_run_with_temporal_smt_outcomes(
     run: AnalyzeRun<'_>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
     evidence: &[TemporalSmtOutcomeEvidence],
+) -> Result<SettledRun, AnalyzeDocumentError> {
+    settle_run_for_operation(
+        run,
+        negotiate,
+        cancel,
+        evidence,
+        fsl_replay::Operation::Analyze,
+    )
+}
+
+fn settle_run_for_operation(
+    run: AnalyzeRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    evidence: &[TemporalSmtOutcomeEvidence],
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let AnalyzeRun {
         package,
@@ -4676,7 +4706,29 @@ pub fn settle_run_with_temporal_smt_outcomes(
         limits,
         certification,
         selections,
+        invocation,
     } = run;
+    let requires_function_invocation = items.iter().any(|item| match item {
+        ResolvedItem::Claim(claim) => super::claim_requires_function_invocation(&claim.item),
+        ResolvedItem::Simulation(_)
+        | ResolvedItem::Composition(_)
+        | ResolvedItem::Settled { .. } => false,
+    });
+    if requires_function_invocation {
+        match invocation.as_ref() {
+            None => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationRequired,
+                ));
+            }
+            Some(reference) if !reference.is_named() => {
+                return Err(AnalyzeDocumentError::Refused(
+                    super::AnalyzeRefusal::InvocationInvalid,
+                ));
+            }
+            _ => {}
+        }
+    }
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)
@@ -4777,6 +4829,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
     // The engines, later SMT replay and simulations share the original
     // operation's normalization owners and native-join allowance.
     let mut analysis = super::RunInput::source(package);
+    analysis.invocation = invocation.clone();
     analysis
         .model
         .prepare_normalized_models(binding.packages, limits.normalization)
@@ -5104,6 +5157,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
         &routes,
         &simulated,
         engines,
+        operation,
     )
 }
 
@@ -5507,6 +5561,7 @@ struct SettledParts {
 /// and the exit code. The source route and the package route (FR-850)
 /// write their documents through this one function.
 #[implements("FR-621-AC-30", "FR-621-AC-31", "FR-621-AC-32")]
+#[implements("FSpec-FR-833-AC-1")]
 fn write_run(
     outcome: SettledParts,
     settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
@@ -5515,6 +5570,7 @@ fn write_run(
     routes: &BTreeMap<RequestIndex, super::ItemRoute>,
     simulated: &[(Value, Category)],
     engines: &Engines,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
@@ -5533,6 +5589,8 @@ fn write_run(
     let base = super::analyze_document_routed(&records, &outcome.counterexamples, routes)
         .map_err(|_| AnalyzeDocumentError::Fault)?;
     let mut document = serde_json::to_value(&base).map_err(|_| AnalyzeDocumentError::Fault)?;
+    document["operation"] =
+        serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
     let written: Vec<Value> = document["items"].as_array().cloned().unwrap_or_default();
     let mut items = Vec::with_capacity(records.len());
     let mut unavailable = BTreeSet::new();
@@ -5664,6 +5722,9 @@ fn write_run(
     }
     records.sort_by_key(TerminalRecord::request_index);
     items.sort_by_key(|item| item["request_index"].as_u64().unwrap_or(u64::MAX));
+    if operation == fsl_replay::Operation::Prove {
+        project_prove_results(&mut items)?;
+    }
     let counterexamples: Vec<_> = outcome
         .counterexamples
         .into_iter()
@@ -5678,6 +5739,8 @@ fn write_run(
         let base = super::analyze_document_routed(&records, &counterexamples, &routes)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
         document = serde_json::to_value(base).map_err(|_| AnalyzeDocumentError::Fault)?;
+        document["operation"] =
+            serde_json::to_value(operation).map_err(|_| AnalyzeDocumentError::Fault)?;
         if document["category"] != "internal-failure" {
             document["last_stage"] =
                 serde_json::to_value(entered_stage).map_err(|_| AnalyzeDocumentError::Fault)?;
@@ -5712,6 +5775,11 @@ fn write_run(
             ),
     )
     .unwrap_or(0);
+    if operation == fsl_replay::Operation::Prove {
+        document = fsl_replay::OutcomeDocumentRead::prove(document)
+            .map_err(|_| AnalyzeDocumentError::Fault)?
+            .as_json();
+    }
     Ok(SettledRun {
         records,
         counterexamples,
@@ -5720,6 +5788,33 @@ fn write_run(
         document,
         exit_code,
     })
+}
+
+/// FR-833's prove result item exposes a result-settled terminal label at the
+/// item level while keeping its complete FR-331 accounting record nested.
+/// A disposition has no terminal result and therefore receives no such label.
+#[implements("FSpec-FR-833-AC-1")]
+fn project_prove_results(items: &mut [Value]) -> Result<(), AnalyzeDocumentError> {
+    for item in items {
+        let Some(record) = item.get("record").and_then(Value::as_object) else {
+            return Err(AnalyzeDocumentError::Fault);
+        };
+        match record.get("settled_by").and_then(Value::as_str) {
+            Some("result") => {
+                let Some(result) = record.get("result") else {
+                    return Err(AnalyzeDocumentError::Fault);
+                };
+                item["result"] = result.clone();
+            }
+            Some("disposition") => {
+                item.as_object_mut()
+                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .remove("result");
+            }
+            _ => return Err(AnalyzeDocumentError::Fault),
+        }
+    }
+    Ok(())
 }
 
 /// Keep the emitter's typed stop on the item whose ids need its graph.

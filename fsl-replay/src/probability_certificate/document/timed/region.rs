@@ -171,6 +171,127 @@ impl CheckerRegion {
         self.cells.iter().all(|cell| cell.saturated)
     }
 
+    /// Append a fresh race clock whose largest compared draw is `cap - 1`.
+    #[implements("FR-204-AC-9")]
+    pub(super) fn with_race_clock(&self, cap: u64) -> Option<Self> {
+        if cap == 0 {
+            return None;
+        }
+        let mut region = self.clone();
+        region.caps.push(cap);
+        region.cells.push(Cell {
+            whole: 0,
+            rank: 0,
+            saturated: false,
+        });
+        Some(region)
+    }
+
+    /// Remove the race clock before the graph key is written.
+    pub(super) fn without_race_clock(&self) -> Option<Self> {
+        let mut region = self.clone();
+        region.cells.pop()?;
+        region.caps.pop()?;
+        region.renumber();
+        Some(region)
+    }
+
+    /// Whether the time class fixes an instant instead of an open interval.
+    pub(super) fn instant(&self) -> bool {
+        self.live().any(|cell| cell.rank == 0)
+    }
+
+    /// The timer's integer reading, when this class fixes it exactly.
+    pub(super) fn race_integer(&self) -> Option<u64> {
+        let timer = self.cells.last()?;
+        (!timer.saturated && timer.rank == 0).then_some(timer.whole)
+    }
+
+    /// An ordered grid representative of these cells. The grid represents a
+    /// chosen symbolic class; it does not select which classes exist.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
+    pub(super) fn packed(&self, subdivisions: u64) -> Option<Vec<u64>> {
+        self.cells
+            .iter()
+            .zip(&self.caps)
+            .map(|(cell, cap)| {
+                if u64::from(cell.rank) >= subdivisions {
+                    return None;
+                }
+                if cell.saturated {
+                    cap.checked_mul(subdivisions)
+                } else {
+                    cell.whole
+                        .checked_mul(subdivisions)?
+                        .checked_add(u64::from(cell.rank))
+                }
+            })
+            .collect()
+    }
+
+    /// Choose a concrete common delay from `before` into this symbolic
+    /// class. The bounds come from every clock, including the race clock.
+    #[implements("FR-202-AC-8", "FR-204-AC-9")]
+    pub(super) fn delay_from(&self, before: &[Rational], scale: u64) -> Option<Rational> {
+        if before.len() != self.cells.len() || scale == 0 {
+            return None;
+        }
+        let unit = Rational::from_integer(Integer::from(scale));
+        let mut lower = Rational::from_integer(Integer::from(0_u64));
+        let mut lower_open = false;
+        let mut upper: Option<(Rational, bool)> = None;
+        for ((cell, cap), value) in self.cells.iter().zip(&self.caps).zip(before) {
+            let (left, left_open, right) = if cell.saturated {
+                (cap.checked_sub(1)?, true, None)
+            } else if cell.rank == 0 {
+                (cell.whole, false, Some((cell.whole, false)))
+            } else {
+                (cell.whole, true, Some((cell.whole.checked_add(1)?, true)))
+            };
+            let left = Rational::from_integer(Integer::from(left))
+                .div(&unit)?
+                .sub(value);
+            if left > lower {
+                lower = left;
+                lower_open = left_open;
+            } else if left == lower {
+                lower_open |= left_open;
+            }
+            if let Some((right, open)) = right {
+                let right = Rational::from_integer(Integer::from(right))
+                    .div(&unit)?
+                    .sub(value);
+                match &mut upper {
+                    Some((current, current_open)) if *current == right => *current_open |= open,
+                    Some((current, current_open)) if right < *current => {
+                        *current = right;
+                        *current_open = open;
+                    }
+                    None => upper = Some((right, open)),
+                    _ => {}
+                }
+            }
+        }
+        let delay = match upper {
+            Some((upper, upper_open))
+                if upper < lower || upper == lower && (lower_open || upper_open) =>
+            {
+                return None
+            }
+            Some((upper, _)) if lower_open => lower
+                .add(&upper)
+                .div(&Rational::from_integer(2_u64.into()))?,
+            _ if !lower_open => lower,
+            None => lower.add(&Rational::from_integer(1_u64.into())),
+            Some(_) => return None,
+        };
+        let values = before
+            .iter()
+            .map(|value| value.add(&delay))
+            .collect::<Vec<_>>();
+        (Self::from_valuation(&values, &self.caps, scale)? == *self).then_some(delay)
+    }
+
     /// The integer vertices of the closure, derived from this checker's
     /// independently ranked cells.
     #[implements("FR-922-AC-5")]
@@ -408,6 +529,71 @@ impl CheckerRegion {
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-204-AC-9", "FR-202-AC-8")]
+    fn a_race_class_replays_from_the_actual_fraction_and_projects_away_its_timer() {
+        let third = Rational::new(1_u64.into(), 3_u64.into()).expect("one third");
+        let before = vec![third, Rational::from_integer(0_u64.into())];
+        let start = CheckerRegion::from_valuation(&before[..1], &[3], 1)
+            .and_then(|region| region.with_race_clock(2))
+            .expect("a fresh race clock");
+        let open = start.successor();
+        assert_eq!(
+            open.delay_from(&before, 1),
+            Some(Rational::new(1_u64.into(), 3_u64.into()).expect("one third"))
+        );
+        let boundary = open.successor();
+        assert_eq!(
+            boundary.delay_from(&before, 1),
+            Some(Rational::new(2_u64.into(), 3_u64.into()).expect("two thirds"))
+        );
+        assert_eq!(
+            boundary
+                .without_race_clock()
+                .expect("model projection")
+                .places(),
+            vec![ClockPlace::Integer(1)]
+        );
+        assert_eq!(
+            start.places(),
+            vec![
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+                ClockPlace::Integer(0)
+            ]
+        );
+    }
+
+    #[test]
+    #[trace("FR-204-AC-11")]
+    fn an_unbounded_race_class_is_open_and_never_recovers_a_saturated_fraction() {
+        let start = CheckerRegion::from_places(&[1], &[ClockPlace::Saturated])
+            .and_then(|region| region.with_race_clock(1))
+            .expect("one saturated model clock");
+        let future = start.successor();
+        assert!(!future.instant());
+        assert_eq!(future.successor(), future);
+        assert_eq!(
+            future
+                .without_race_clock()
+                .expect("model projection")
+                .packed(3),
+            Some(vec![3])
+        );
+        assert_eq!(
+            future.delay_from(
+                &[
+                    Rational::from_integer(2_u64.into()),
+                    Rational::from_integer(0_u64.into())
+                ],
+                1
+            ),
+            Some(Rational::from_integer(1_u64.into()))
+        );
+    }
     use serde_json::Value;
 
     fn parse(text: &str) -> ClockPlace {

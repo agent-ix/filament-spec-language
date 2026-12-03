@@ -310,6 +310,8 @@ pub struct PackageRun<'a> {
     pub budget: filament_contract_model::NativeJoinBudget,
     /// Which proofs settle `proved`.
     pub certification: fsl_replay::CertificationPolicy,
+    /// The caller-selected function invocation identity.
+    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// One item as the package's name tables resolve it.
@@ -476,7 +478,18 @@ pub fn settle_package_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, None, negotiate, cancel)
+    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Analyze)
+}
+
+/// [`settle_package_run`] with the `prove` operation identity and its shared
+/// `aggregate`/`registry` outcome members.
+#[implements("FSpec-FR-833-AC-2")]
+pub fn settle_prove_package_run(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<SettledRun, PackageRunError> {
+    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Prove)
 }
 
 /// Settle the value-validity records owned by a package call (FR-961).
@@ -488,7 +501,13 @@ pub fn settle_package_call(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, Some((function, call_items)), negotiate, cancel)
+    settle_package_run_inner(
+        run,
+        Some((function, call_items)),
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+    )
 }
 
 #[ix_trace_rs::string_edge]
@@ -497,12 +516,14 @@ pub fn settle_package_call(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-57")]
 #[implements("FR-620-AC-5", "FR-620-AC-10")]
+#[implements("FR-620-AC-17")]
 #[implements("FR-1048-AC-4")]
 fn settle_package_run_inner(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, PackageRunError> {
     let PackageRun {
         package,
@@ -515,6 +536,7 @@ fn settle_package_run_inner(
         limits,
         mut budget,
         certification,
+        invocation,
     } = run;
     let explicit_items = items.is_some();
     let defaults = items
@@ -541,6 +563,24 @@ fn settle_package_run_inner(
     } else {
         resolve_names(package, items)?
     };
+    let needs_invocation = named.iter().any(|named| {
+        matches!(
+            named,
+            Named::Deadlock { .. } | Named::ProtocolFreedom { .. }
+        )
+    });
+    if needs_invocation
+        && invocation
+            .as_ref()
+            .is_none_or(|reference| !reference.is_named())
+    {
+        return Err(AnalyzeDocumentError::Refused(if invocation.is_some() {
+            super::super::AnalyzeRefusal::InvocationInvalid
+        } else {
+            super::super::AnalyzeRefusal::InvocationRequired
+        })
+        .into());
+    }
     let runnable = named
         .iter()
         .any(|named| !matches!(named, Named::Settled(_)));
@@ -643,6 +683,7 @@ fn settle_package_run_inner(
                         subject: &subject,
                         registry: &registry,
                         explicit_items,
+                        invocation: invocation.as_ref(),
                     },
                 )
             })
@@ -664,6 +705,7 @@ fn settle_package_run_inner(
         subject: &subject,
         registry: &registry,
         explicit_items,
+        invocation: invocation.as_ref(),
     };
     let mut resolved = Vec::with_capacity(named.len());
     let mut routes: BTreeMap<RequestIndex, Route<'_>> = BTreeMap::new();
@@ -1096,6 +1138,7 @@ fn settle_package_run_inner(
             family: &family,
             inputs: &premise_inputs,
             declared_mismatches: &declared_mismatches,
+            invocation: invocation.as_ref(),
         };
         for item in &negotiated {
             let route = routes.remove(&item.item.request_index);
@@ -1171,6 +1214,7 @@ fn settle_package_run_inner(
         &item_routes,
         &simulated,
         engines,
+        operation,
     )?)
 }
 
@@ -1885,6 +1929,7 @@ struct ClaimReads<'r, 'a> {
     subject: &'r SubjectSelection,
     registry: &'r Registry,
     explicit_items: bool,
+    invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
@@ -2204,7 +2249,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }));
         }
         let mut form = temporal_settings(&temporal);
-        let clause_subject = PackageClauseSubject::new(
+        let clause_subject = PackageClauseSubject::new_with_invocation(
             input,
             self.package_bytes,
             self.supply,
@@ -2216,6 +2261,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
+            self.invocation.cloned(),
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
@@ -3966,6 +4012,7 @@ struct WorkInputs<'w, 'a> {
     /// Interface mismatches recomputed from each selected admitted package
     /// composition for external-provider verdict admission.
     declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
+    invocation: Option<&'w fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 impl<'a> WorkInputs<'_, 'a> {
@@ -4159,6 +4206,7 @@ impl<'a> WorkInputs<'_, 'a> {
                         form,
                         protocol,
                         index: item.request_index,
+                        invocation: self.invocation.cloned(),
                     },
                 )
             }
@@ -4166,7 +4214,7 @@ impl<'a> WorkInputs<'_, 'a> {
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
-                PackageDeadlockSubject::new(
+                PackageDeadlockSubject::new_with_invocation(
                     self.input,
                     self.package_bytes,
                     self.supply,
@@ -4174,6 +4222,7 @@ impl<'a> WorkInputs<'_, 'a> {
                     self.limits,
                     &item.claim,
                     form,
+                    self.invocation.cloned(),
                 )
                 .item(item.request_index)
             }

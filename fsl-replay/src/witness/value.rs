@@ -13,6 +13,9 @@ use std::fmt;
 
 use filament_exact::Integer;
 
+#[cfg(test)]
+mod owned_operation_tests;
+
 /// A quantity's magnitude: its rational or decimal form (FR-070).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum QuantityMagnitude {

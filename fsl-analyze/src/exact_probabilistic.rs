@@ -26,6 +26,8 @@
 //! independently from the checked claim.
 
 mod build;
+mod class_rows;
+pub(crate) use class_rows::target as race_class_target;
 mod digital;
 
 /// Derive the timed context and scaled horizon for a finite timed measure.
@@ -264,7 +266,7 @@ pub fn decide_reset_process_for_test(
 ) -> Result<(Vec<Rational>, Vec<Option<usize>>), UnboundedError> {
     decide_reset_process(product, terminal, objective, limits, cancel)
 }
-pub use fsl_replay::FreeDelayRow;
+pub use fsl_replay::{ClassDelta, FreeDelay, FreeDelayRow};
 pub use reward_interval::{decide_expected_reward_threshold, ExpectedRewardOutcome};
 pub(crate) use route::{
     every_delay_free, every_delay_given, region_product, timed_route, TimedRoute,
@@ -276,9 +278,10 @@ pub use unbounded::polling_dense_elimination;
 pub(crate) use unbounded::same_action;
 pub use unbounded::{
     avoiding_policy, decide_always, decide_expected_reward, decide_long_run_mdp,
-    decide_long_run_workload, decide_reachability, decide_reachability_threshold, decide_until,
-    decide_until_threshold, ComponentValue, ExtRational, GainBias, LongRunResult, UnboundedError,
-    UnboundedObjective, UnboundedOutcome, UnboundedResult,
+    decide_long_run_workload, decide_proper_terminal_expectation, decide_reachability,
+    decide_reachability_threshold, decide_until, decide_until_threshold, ComponentValue,
+    ExtRational, GainBias, LongRunResult, UnboundedError, UnboundedObjective, UnboundedOutcome,
+    UnboundedResult,
 };
 pub(crate) use unbounded::{
     charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
@@ -291,7 +294,8 @@ pub use witness::{
 pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 pub(crate) use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
+    WitnessWork,
 };
 
 pub(crate) fn timed_region_route(
@@ -633,15 +637,15 @@ impl Ord for ProbKey {
 /// What an MDP chooses at a state, or the one move of a DTMC state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProductAction {
+    /// The conditional-reading reset action: return to the instance's initial
+    /// waiting state with probability one.
+    Reset,
     /// A scheduled identity (FR-187): the operation, its receiver and its
     /// non-random arguments.
     Identity(ScheduledIdentity),
     /// The resolution of a draw with several post-states: the complete
     /// target key (SCH-2).
     PostState(Box<ProbKey>),
-    /// The FR-196 reset process returns from a waiting end component to its
-    /// instance's initial product key.
-    Reset,
     /// The untimed terminal stutter step (ADR-018 SM-4).
     TerminalStutter,
     /// A timed product's ordinary running delay by one digital unit
@@ -917,6 +921,9 @@ pub enum ProductRefusal {
     /// The original typed refusal while preparing backend reference evidence.
     #[error(transparent)]
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
+    /// A native key operation stopped under the original document allowance.
+    #[error(transparent)]
+    Document(Box<fsl_replay::ProbabilityDocumentError>),
     /// A contract conjunction was undecided at a state (FR-187). Boxed to
     /// keep `ProductRefusal`, and every `Result` carrying it, small.
     #[error("a successor is undecided: {0:?}")]
@@ -978,14 +985,6 @@ pub enum ProductRefusal {
     ZeroWeightWindow {
         /// The path to the state whose window has no value.
         path: Box<UndefinedPath>,
-    },
-    /// A tie at a race's least delay under every scheduler on the region
-    /// route, whose tie decision states (FR-204 "Ties under every scheduler")
-    /// the region product does not build yet.
-    #[error("an every-scheduler tie on the region route is not built")]
-    RegionTie {
-        /// The product key of the racing state.
-        state: Box<ProbKey>,
     },
     /// A workload state where FR-204's `WorkloadResolve` reading and ADR-026
     /// SD-1 and SD-3 give different verdicts (FR-204 "remaining scope").

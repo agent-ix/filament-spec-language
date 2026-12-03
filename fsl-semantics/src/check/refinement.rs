@@ -193,7 +193,6 @@ impl Default for RefinementSupport {
 }
 
 /// Why a refinement declaration was refused.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum RefinementCause {
     /// The `using` alias does not select the infinite-trace profile:
     /// `unknown_profile`/`wrong-selection-role`.
@@ -332,7 +331,6 @@ pub enum RefinementCause {
 
 /// A refusal of a refinement declaration, at the span of the row or name it
 /// is about.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct RefinementRefusal {
     /// The declared name of the refinement.
     pub refinement: String,
