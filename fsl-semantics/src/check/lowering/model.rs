@@ -2110,7 +2110,7 @@ impl AdmittedModel {
             text.push_str(", ");
         }
         text.push_str(&base);
-        text.extend(std::iter::repeat_n('>', maps.len()));
+        text.extend(std::iter::repeat('>').take(maps.len()));
         Some(text)
     }
 

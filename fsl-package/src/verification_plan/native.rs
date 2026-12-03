@@ -335,12 +335,16 @@ impl<'d> Fold for IdentityReader<'d> {
                     }),
                     _ => Err(invalid(format!("unknown field `{name}` in plan identity"))),
                 };
-                result?;
+                if let Err(error) = result {
+                    return Err(error);
+                }
                 IdentityFrame::Done
             }
             ReadIdentity::Segment(node) => match node.node() {
                 Node::String(name) => {
-                    self.push(VerificationPlanPathSegment::Name(name.into()))?;
+                    if let Err(error) = self.push(VerificationPlanPathSegment::Name(name.into())) {
+                        return Err(error);
+                    }
                     IdentityFrame::Done
                 }
                 Node::Object(_) => {

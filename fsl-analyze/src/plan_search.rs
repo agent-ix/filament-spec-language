@@ -1630,7 +1630,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }))
                         }
                         fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
-                            Err(Stop::Cause(family_incomplete_stop(outcome).expect(
+                            Err(Stop::Cause(family_incomplete_stop(&outcome).expect(
                                 "family-incomplete outcome maps to a semantic stop",
                             )))
                         }
@@ -1826,7 +1826,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }))
                         }
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
-                            family_incomplete_stop(outcome)
+                            family_incomplete_stop(&outcome)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
                         ClauseOutcome::KernelRefused(_)

@@ -233,14 +233,20 @@ impl Collected {
     }
 
     fn contains(&self, member: &WitnessMember) -> bool {
-        let (keys, automaton) = member.identity();
-        let identity = (
-            keys.iter()
+        let identity = member.identity();
+        let bucket_key = (
+            identity
+                .0
+                .iter()
                 .map(crate::simulation::StateKey::identity_hash)
                 .collect(),
-            automaton,
+            identity.1,
         );
-        self.buckets.get(&identity).is_some_and(|bucket| {
+        self.contains_at(&bucket_key, member)
+    }
+
+    fn contains_at(&self, bucket_key: &(Vec<u64>, usize), member: &WitnessMember) -> bool {
+        self.buckets.get(bucket_key).is_some_and(|bucket| {
             bucket
                 .iter()
                 .any(|existing| existing.identity() == member.identity())
@@ -248,15 +254,20 @@ impl Collected {
     }
 
     fn insert(&mut self, member: WitnessMember) {
-        let (keys, automaton) = member.identity();
-        let identity = (
-            keys.iter()
+        let identity = member.identity();
+        let bucket_key = (
+            identity
+                .0
+                .iter()
                 .map(crate::simulation::StateKey::identity_hash)
                 .collect(),
-            automaton,
+            identity.1,
         );
-        let bucket = self.buckets.entry(identity).or_default();
-        bucket.push(member);
+        self.insert_at(bucket_key, member);
+    }
+
+    fn insert_at(&mut self, bucket_key: (Vec<u64>, usize), member: WitnessMember) {
+        self.buckets.entry(bucket_key).or_default().push(member);
         self.len += 1;
     }
 
@@ -694,5 +705,42 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
             successors,
             findings,
         })
+    }
+}
+
+#[cfg(test)]
+mod collected_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    fn member(key: &[u8]) -> WitnessMember {
+        WitnessMember::restored(
+            Vec::new(),
+            StateId::new(0),
+            Rc::new(Partner::Initial {
+                indices: Vec::new(),
+                state_keys: vec![crate::simulation::StateKey::from_canonical_bytes(
+                    key.to_vec(),
+                )],
+            }),
+        )
+    }
+
+    #[test]
+    #[trace("FR-184-AC-2")]
+    fn collected_distinguishes_full_identities_in_a_forced_bucket_collision() {
+        let first = member(b"a");
+        let second = member(b"b");
+        let forced_bucket = (vec![0], 0);
+        let mut collected = Collected::new();
+        assert!(!collected.contains_at(&forced_bucket, &first));
+        collected.insert_at(forced_bucket.clone(), first.clone());
+        assert!(collected.contains_at(&forced_bucket, &first));
+        assert!(!collected.contains_at(&forced_bucket, &second));
+        collected.insert_at(forced_bucket, second.clone());
+        assert_eq!(collected.len(), 2);
+        let ordered = collected.into_ordered_members();
+        assert_eq!(ordered[0].identity(), first.identity());
+        assert_eq!(ordered[1].identity(), second.identity());
     }
 }

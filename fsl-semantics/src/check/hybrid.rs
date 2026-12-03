@@ -562,10 +562,10 @@ impl<'a> Fold for CopyTerm<'a> {
             HybridTerm::Conditional(..) => HybridTerm::Conditional(operand(), operand(), operand()),
             HybridTerm::Call(function, _) => {
                 let mut arguments = Vec::new();
-                for argument in next {
+                while let Some(argument) = next.next() {
                     arguments.push(argument);
                 }
-                HybridTerm::Call(*function, arguments)
+                HybridTerm::Call(function.clone(), arguments)
             }
             HybridTerm::Variable(_)
             | HybridTerm::ActivationVariable(_)

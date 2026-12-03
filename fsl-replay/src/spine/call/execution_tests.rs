@@ -23,7 +23,6 @@ use fsl_foundation::{Setting, SourceIdentity};
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;
 use std::cell::Cell;
-use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};

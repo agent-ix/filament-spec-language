@@ -379,12 +379,10 @@ impl Chain {
 
 /// The S3 slot keys of the declaration at `node`, by slot index, and the
 /// composition's slots.
-type DeclaredSlotKeys = Vec<Option<(SlotKey, Vec<u64>)>>;
-
 fn declared_keys(
     package: &CheckedPackage,
     node: &NodeKey,
-) -> (DeclaredSlotKeys, Vec<CompositionSlot>) {
+) -> (Vec<Option<(SlotKey, Vec<u64>)>>, Vec<CompositionSlot>) {
     let graph = package.graph();
     if let Some(guarantee) = graph
         .implementation_guarantees()

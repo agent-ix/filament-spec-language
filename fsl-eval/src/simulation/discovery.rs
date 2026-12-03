@@ -174,15 +174,14 @@ fn is_choice<T, S>(
 where
     T: quire_canonical::Encode,
 {
-    let mut first = None;
+    let mut seen: HashSet<(Vec<u8>, &StateKey)> = HashSet::new();
     for successor in successors {
-        let transition = canonical_bytes(&successor.transition, identity)?;
-        if let Some((first_transition, first_key)) = &first {
-            if first_transition != &transition || *first_key != &successor.key {
-                return Ok(true);
-            }
-        } else {
-            first = Some((transition, &successor.key));
+        seen.insert((
+            canonical_bytes(&successor.transition, identity)?,
+            &successor.key,
+        ));
+        if seen.len() > 1 {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -435,14 +434,9 @@ pub fn enumerate_request<S: TransitionSystem<InitialError = std::convert::Infall
 }
 
 /// The position of `key` among `keys`, interning it on first sight.
-fn index(key: &StateKey, keys: &mut super::StateKeyMap<usize>, next: &mut usize) -> usize {
-    if let Some(index) = keys.get(key) {
-        return *index;
-    }
-    let index = *next;
-    *next += 1;
-    keys.insert(key.clone(), index);
-    index
+fn index(key: &StateKey, keys: &mut HashMap<StateKey, usize>) -> usize {
+    let next = keys.len();
+    *keys.entry(key.clone()).or_insert(next)
 }
 
 /// The coverage of `traces`, each drawn from `system`: the run re-walks each
@@ -460,8 +454,7 @@ pub fn sampled_coverage<S: TransitionSystem<InitialError = std::convert::Infalli
     identity: IdentityLimits,
 ) -> Result<Coverage, EncodingRefusal> {
     let initial = sorted_initial(system, identity)?;
-    let mut keys = super::StateKeyMap::default();
-    let mut key_count = 0;
+    let mut keys: HashMap<StateKey, usize> = HashMap::new();
     let mut transitions: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut edges: HashSet<(usize, usize, usize)> = HashSet::new();
     let mut choices: HashSet<usize> = HashSet::new();
@@ -469,7 +462,7 @@ pub fn sampled_coverage<S: TransitionSystem<InitialError = std::convert::Infalli
         let Some(start) = initial.iter().find(|state| state.key == trace.initial) else {
             continue;
         };
-        let mut at = index(&start.key, &mut keys, &mut key_count);
+        let mut at = index(&start.key, &mut keys);
         let mut state = None;
         let mut steps = trace.steps.iter();
         loop {
@@ -493,7 +486,7 @@ pub fn sampled_coverage<S: TransitionSystem<InitialError = std::convert::Infalli
             let bytes = canonical_bytes(&next.transition, identity)?;
             let next_transition = transitions.len();
             let transition = *transitions.entry(bytes).or_insert(next_transition);
-            let post = index(&next.key, &mut keys, &mut key_count);
+            let post = index(&next.key, &mut keys);
             edges.insert((at, transition, post));
             at = post;
             state = Some(next.state);

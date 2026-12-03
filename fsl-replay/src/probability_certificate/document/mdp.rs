@@ -994,7 +994,6 @@ fn expected_reward_infinite_states(
     }
 }
 
-#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 struct ExpectedRewardInput<'a, 'limits, 'control> {
     graph: &'a CheckerGraph,
     objective: ProbabilityObjective,
@@ -1007,6 +1006,7 @@ struct ExpectedRewardInput<'a, 'limits, 'control> {
     cx: &'a mut Context<'limits, 'control>,
 }
 
+#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
 fn check_expected_reward_exact(
     input: ExpectedRewardInput<'_, '_, '_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {

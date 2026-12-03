@@ -752,9 +752,11 @@ fn reward_ranks(
                     if !universal {
                         candidate = lower;
                     }
-                } else if equal && !universal {
-                    if let Some(rank) = lower {
-                        candidate = Some(candidate.map_or(rank, |previous| previous.min(rank)));
+                } else if equal {
+                    if !universal {
+                        if let Some(rank) = lower {
+                            candidate = Some(candidate.map_or(rank, |previous| previous.min(rank)));
+                        }
                     }
                 }
                 if universal {

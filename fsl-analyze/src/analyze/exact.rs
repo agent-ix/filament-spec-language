@@ -2344,6 +2344,35 @@ fn mean_time_reachable_before_target(product: &ProbProduct, targets: &[bool]) ->
     Some(included)
 }
 
+fn same_mean_time_choice(
+    left: &crate::exact_probabilistic::ProductAction,
+    right: &crate::exact_probabilistic::ProductAction,
+) -> bool {
+    use crate::exact_probabilistic::ProductAction;
+    match (left, right) {
+        (ProductAction::Reset, ProductAction::Reset) => true,
+        (ProductAction::Identity(left), ProductAction::Identity(right)) => left == right,
+        (ProductAction::PostState(_), ProductAction::PostState(_))
+        | (ProductAction::TerminalStutter, ProductAction::TerminalStutter)
+        | (ProductAction::UnitDelay, ProductAction::UnitDelay)
+        | (ProductAction::EnterIdleDelay, ProductAction::EnterIdleDelay)
+        | (ProductAction::IdleDelay, ProductAction::IdleDelay)
+        | (ProductAction::IdleObserve, ProductAction::IdleObserve) => true,
+        (
+            ProductAction::WorkloadResolve {
+                identity: left_identity,
+                delay: left_delay,
+            },
+            ProductAction::WorkloadResolve {
+                identity: right_identity,
+                delay: right_delay,
+            },
+        ) => left_identity == right_identity && left_delay == right_delay,
+        (ProductAction::FreeDelays(left), ProductAction::FreeDelays(right)) => left == right,
+        _ => false,
+    }
+}
+
 #[implements("FR-203-AC-29", "FR-203-AC-30", "FR-203-AC-31", "FR-203-AC-32")]
 #[implements("FR-204-AC-2")]
 #[implements("FR-204-AC-24", "FR-204-AC-25")]
@@ -4369,12 +4398,10 @@ fn run(
                 claim,
                 &item,
                 &certificate,
-                proof_document::InfiniteProofOptions {
-                    positive_infinity_values: &positive_infinity_values,
-                    limits: document_limits,
-                    cancel,
-                    work: Some(&work),
-                },
+                &positive_infinity_values,
+                document_limits,
+                cancel,
+                Some(&work),
             )?,
         };
         let document = document.with_positive_infinity_values(positive_infinity_values.clone());

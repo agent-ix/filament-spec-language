@@ -4139,7 +4139,7 @@ fn shortest_partition_path(
         }
     };
     let mut queue = VecDeque::new();
-    let mut visited = crate::simulation::StateKeySet::default();
+    let mut visited = HashSet::new();
     for item in initial {
         if visited.insert(item.key.clone()) {
             queue.push_back(PartitionPath {

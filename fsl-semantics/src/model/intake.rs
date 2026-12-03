@@ -41,9 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::convert::Infallible;
-#[cfg(test)]
-use std::ops::ControlFlow;
-use std::ops::{Deref, DerefMut};
+use std::ops::{ControlFlow, Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -810,7 +808,7 @@ impl PackageDocument {
                 "package document bundle has no ir member".to_owned(),
             )
         })?;
-        let tree = value_from_json(ir).map_err(view_refusal)?;
+        let tree = value_from_json(&ir).map_err(view_refusal)?;
         let mut document = Self {
             tree,
             semantic_validation: Ok(()),
@@ -1437,7 +1435,6 @@ fn allocation_failed(requested: usize) -> ModelRefusal {
 }
 
 /// A value that holds no other value.
-#[cfg(test)]
 enum Scalar<'d> {
     Null,
     Bool(bool),
@@ -1456,7 +1453,6 @@ enum BuildFault<E> {
 }
 
 /// How [`Builder`] closes one node at its exit.
-#[cfg(test)]
 enum Shape {
     /// A scalar: its value was pushed at enter.
     Leaf,
@@ -1469,7 +1465,6 @@ enum Shape {
 /// [`build`]'s walk (ADR-030): a node's exit closes it from the values its
 /// children's exits left on `results`, so a tree of any depth builds on a
 /// constant native stack.
-#[cfg(test)]
 struct Builder<'d, T, E, S, A, O> {
     scalar: S,
     array: A,
@@ -1478,7 +1473,6 @@ struct Builder<'d, T, E, S, A, O> {
     nodes: std::marker::PhantomData<(&'d (), E)>,
 }
 
-#[cfg(test)]
 impl<T, E, S, A, O> Builder<'_, T, E, S, A, O> {
     /// The last `count` finished values, in document order.
     fn take(&mut self, count: usize) -> Vec<T> {
@@ -1487,7 +1481,6 @@ impl<T, E, S, A, O> Builder<'_, T, E, S, A, O> {
     }
 }
 
-#[cfg(test)]
 impl<'d, T, E, S, A, O> filament_walk::Walk for Builder<'d, T, E, S, A, O>
 where
     S: FnMut(Scalar<'d>) -> Result<T, E>,
@@ -1553,7 +1546,6 @@ where
 /// container from its finished children, in document order. The first
 /// `scalar` error ends the build, after `discard` has taken every finished
 /// value the walk holds.
-#[cfg(test)]
 fn build<'d, T, E>(
     root: quire_canonical::NodeRef<'d>,
     scalar: impl FnMut(Scalar<'d>) -> Result<T, E>,
@@ -1578,7 +1570,6 @@ fn build<'d, T, E>(
 }
 
 /// `node` as `agent-ix-semantic-ir`'s `Json`, each number by its lexeme.
-#[cfg(test)]
 fn json_of(
     node: quire_canonical::NodeRef<'_>,
 ) -> Result<agent_ix_semantic_ir::json::Json, BuildFault<std::convert::Infallible>> {
@@ -1662,7 +1653,6 @@ fn value_from_json(root: &agent_ix_semantic_ir::json::Json) -> Result<Value, Bui
 /// `node` as a `serde_json::Value`, or the first number lexeme `serde_json`
 /// cannot represent. The tree drops through [`quire_canonical::drop_value`]:
 /// `Value`'s own drop recurses once per level.
-#[cfg(test)]
 fn value_of(node: quire_canonical::NodeRef<'_>) -> Result<Value, BuildFault<&str>> {
     build(
         node,

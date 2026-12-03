@@ -785,3 +785,64 @@ mod tests {
         assert_eq!(code.cause(), "allocation-failed");
     }
 }
+
+#[cfg(test)]
+mod identity_collection_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::hash::{Hash, Hasher};
+    use std::io::Write;
+
+    #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+    struct CollidingKey(u8);
+
+    impl Hash for CollidingKey {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            0_u8.hash(state);
+        }
+    }
+
+    #[test]
+    #[trace("FR-101-AC-1")]
+    fn identity_map_handles_collisions_replacement_length_and_order() {
+        let mut map = IdentityMap::default();
+        assert_eq!(map.insert(CollidingKey(3), "three"), None);
+        assert_eq!(map.insert(CollidingKey(1), "one"), None);
+        assert_eq!(map.insert(CollidingKey(2), "two"), None);
+        assert_eq!(map.len(), 3);
+        assert_eq!(map.get(&CollidingKey(2)), Some(&"two"));
+        assert_eq!(map.insert(CollidingKey(2), "deux"), Some("two"));
+        assert_eq!(map.len(), 3);
+        assert_eq!(
+            map.iter().iter().map(|(key, _)| key.0).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(map.get(&CollidingKey(2)), Some(&"deux"));
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn state_key_map_lookup_survives_lazy_file_key_materialization() {
+        let mut file = tempfile::tempfile().expect("temporary key spool");
+        file.write_all(b"prefix-key-suffix")
+            .expect("write test key bytes");
+        let key = StateKey::from_file_range(Arc::new(file), 7, 3).expect("valid range");
+        let StateKeyStorage::FileRange { cached, .. } = key.0.as_ref() else {
+            panic!("file-backed key retains its range");
+        };
+        let mut map = StateKeyMap::default();
+        assert_eq!(map.insert(key.clone(), 7), None);
+        assert_eq!(
+            map.get(&StateKey::from_canonical_bytes(b"key".to_vec())),
+            Some(&7)
+        );
+        assert!(cached.get().is_none(), "lookup streams the file range");
+        assert_eq!(key.as_bytes(), b"key");
+        assert!(
+            cached.get().is_some(),
+            "explicit byte access materializes lazily"
+        );
+        assert_eq!(map.get(&key), Some(&7));
+        assert_eq!(map.len(), 1);
+    }
+}

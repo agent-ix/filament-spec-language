@@ -1325,21 +1325,12 @@ pub fn analyze_with_providers_and_limits(
         limits,
         caller,
         negotiate,
-        ProviderExecution {
-            providers,
-            options,
-            cancel,
-            operation: fsl_replay::Operation::Analyze,
-        },
+        providers,
+        options,
+        cancel,
+        fsl_replay::Operation::Analyze,
         None,
     )
-}
-
-pub(super) struct ProviderExecution<'a> {
-    pub(super) providers: Vec<Engine>,
-    pub(super) options: &'a ProviderOptions,
-    pub(super) cancel: &'a Cancel,
-    pub(super) operation: fsl_replay::Operation,
 }
 
 pub(super) fn run_with_operation(
@@ -1347,15 +1338,12 @@ pub(super) fn run_with_operation(
     limits: RunLimits,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
-    execution: ProviderExecution<'_>,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
     certification_override: Option<fsl_replay::CertificationPolicy>,
 ) -> std::result::Result<RunResult, Box<RunError>> {
-    let ProviderExecution {
-        providers,
-        options,
-        cancel,
-        operation,
-    } = execution;
     let (entry, family) = if operation == fsl_replay::Operation::Prove {
         (
             super::limits::LimitedOperation::Prove,
@@ -1395,12 +1383,10 @@ pub(super) fn run_with_operation(
             input,
             caller,
             negotiate,
-            ProviderExecution {
-                providers,
-                options,
-                cancel,
-                operation,
-            },
+            providers,
+            options,
+            cancel,
+            operation,
         )?;
         result.sources = crate::Sources::from_sources(intake.sources.iter().cloned());
         Ok(result)
@@ -1443,14 +1429,11 @@ fn run_input(
     input: AnalyzeInput,
     caller: &CommandLimits,
     negotiate: &dyn Negotiate,
-    execution: ProviderExecution<'_>,
+    providers: Vec<Engine>,
+    options: &ProviderOptions,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
 ) -> Result<RunResult> {
-    let ProviderExecution {
-        providers,
-        options,
-        cancel,
-        operation,
-    } = execution;
     // The registry is fixed before the program is read, so a provider that
     // cannot register refuses the request before any stage runs.
     let engines = engines_with(providers, options)?;

@@ -15,6 +15,7 @@
 //! expansion here.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -276,7 +277,7 @@ where
     // State identity is the full canonical key, so equality cannot collapse
     // distinct states through a key hash collision; an ordered map compares
     // keys with `memcmp` rather than hashing every byte of every key.
-    let mut known = super::super::StateKeyMap::default();
+    let mut known: BTreeMap<StateKey, usize> = BTreeMap::new();
     let nodes: RwLock<Vec<Node<S, T, R>>> = RwLock::new(Vec::new());
     let mut frontier = Vec::new();
     let mut workers = 1;
@@ -285,7 +286,7 @@ where
                  parent: Option<(usize, T)>,
                  nodes: &mut Vec<Node<S, T, R>>,
                  frontier: &mut Vec<usize>,
-                 known: &mut super::super::StateKeyMap<usize>,
+                 known: &mut BTreeMap<StateKey, usize>,
                  capture: &C| {
         if let Some(&index) = known.get(&key) {
             return Ok(index);

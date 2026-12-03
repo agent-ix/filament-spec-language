@@ -61,7 +61,7 @@ pub const CLAUSE_TRANSCRIPT: &str = "<<<assertion|model_check|clause|>>>";
 pub const DEFAULT_MAX_CANDIDATES: u64 = 1_000_000;
 
 /// The budgets of one authored-clause run.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct ClauseLimits {
     /// FR-101's `max_states` and `max_transitions`.
     pub limits: Limits,
@@ -79,15 +79,6 @@ impl Default for ClauseLimits {
             max_candidates: DEFAULT_MAX_CANDIDATES,
         }
     }
-}
-
-/// Limits and caller-selected function invocation identity for one clause run.
-#[derive(Clone, Debug)]
-pub struct ClauseInvocation {
-    /// The clause's execution limits.
-    pub run: ClauseLimits,
-    /// The invocation to use when replaying a function-target counterexample.
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// Why no clause item was made.
@@ -954,10 +945,8 @@ impl<'a> PackageClauseSubject<'a> {
             binding,
             limits,
             claim,
-            ClauseInvocation {
-                run,
-                invocation: None,
-            },
+            run,
+            None,
         )
     }
 
@@ -971,9 +960,9 @@ impl<'a> PackageClauseSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
-        invocation: ClauseInvocation,
+        run: ClauseLimits,
+        invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Result<Self, ClauseItemRefusal> {
-        let ClauseInvocation { run, invocation } = invocation;
         let key = claim.node();
         let input = package.input();
         input

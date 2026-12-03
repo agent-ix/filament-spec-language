@@ -13,14 +13,6 @@ use ix_trace_rs::implements;
 
 use super::{CommandLimits, RunError, RunLimits};
 
-/// Caller-controlled certification override and cancellation for one prove run.
-pub struct ProveRunOptions<'a> {
-    /// An explicit override; `None` preserves the request and profile defaults.
-    pub require_certified: Option<bool>,
-    /// The cancellation token for the run.
-    pub cancel: &'a Cancel,
-}
-
 /// A settled `prove` request with its schema-validated FR-286 document.
 #[derive(Debug)]
 pub struct ProveResult {
@@ -99,23 +91,14 @@ pub fn prove_with_providers_and_limits(
     cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
     prove_with_providers_and_limits_and_certification(
-        path,
-        limits,
-        caller,
-        negotiate,
-        providers,
-        options,
-        ProveRunOptions {
-            require_certified: None,
-            cancel,
-        },
+        path, limits, caller, negotiate, providers, options, None, cancel,
     )
 }
 
-/// [`prove_with_providers_and_limits`] with caller-selected certification and
-/// cancellation. `None` preserves the request member and assurance-profile
-/// default; `Some` has the same precedence as the native request's explicit
-/// member.
+/// [`prove_with_providers_and_limits`] with a caller-selected
+/// `require_certified` override. `None` preserves the request member and
+/// assurance-profile default; `Some` has the same precedence as the native
+/// request's explicit member.
 #[implements("FSpec-FR-833-AC-14")]
 pub fn prove_with_providers_and_limits_and_certification(
     path: &Path,
@@ -124,12 +107,9 @@ pub fn prove_with_providers_and_limits_and_certification(
     negotiate: &dyn Negotiate,
     providers: Vec<Engine>,
     options: &ProviderOptions,
-    run: ProveRunOptions<'_>,
+    require_certified: Option<bool>,
+    cancel: &Cancel,
 ) -> Result<ProveResult, Box<RunError>> {
-    let ProveRunOptions {
-        require_certified,
-        cancel,
-    } = run;
     let certification = require_certified.map(|required| {
         if required {
             fsl_replay::CertificationPolicy::RequireCertified
@@ -142,12 +122,10 @@ pub fn prove_with_providers_and_limits_and_certification(
         limits,
         caller,
         negotiate,
-        super::analyze::ProviderExecution {
-            providers,
-            options,
-            cancel,
-            operation: fsl_replay::Operation::Prove,
-        },
+        providers,
+        options,
+        cancel,
+        fsl_replay::Operation::Prove,
         certification,
     )?;
     let bytes = run.value.to_bytes().map_err(|_| {

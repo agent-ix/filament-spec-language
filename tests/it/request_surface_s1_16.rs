@@ -1599,7 +1599,7 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
     );
     let (exit, emitted) = run_with_library(
         &unit,
-        library,
+        &library,
         (
             "verification_plan",
             json!({"plan":"Release","emit":true,"execute":true,"seed":7}),
@@ -1626,7 +1626,7 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
 
     let (exit, direct) = run_with_library(
         app_header,
-        library,
+        &library,
         (
             "model_based_test",
             json!({"clause":node_id,"seed":7,"max_cases":20}),
@@ -1642,7 +1642,7 @@ fn qsl3967_imported_callable_node_ids_round_trip_from_plan_emission_to_direct_te
 
     let (exit, refusal) = run_with_library(
         app_header,
-        library,
+        &library,
         (
             "model_based_test",
             json!({"clause":{"package":"lib","path":[],"ordinal":0},
@@ -4995,29 +4995,29 @@ fn package_window_adapter_controls(
         let mut unaffected = 0;
         for (position, label) in holds.iter().zip(labels) {
             let expected_region = &expected_use_regions[position];
-            let Some(affected) = affected.filter(|affected| *affected != *position) else {
+            if affected.is_none() || affected == Some(*position) {
                 assert!(
                     matches!(replay::render_clause_atom(checked.package(), &missing, "StampedPulse", *position), Err(ref refusal) if matches!(**refusal, replay::RunRefusal::SourceNotSupplied { .. })),
                     "the affected consuming use must refuse its missing or split-endpoint source"
                 );
-                continue;
-            };
-            let selected = &expected_use_regions[&affected];
-            let disjoint =
-                expected_region.end() < selected.end() || expected_region.start() > selected.end();
-            if disjoint {
-                let rendered = replay::render_clause_atom(
-                    checked.package(),
-                    &missing,
-                    "StampedPulse",
-                    *position,
-                )
-                .expect("an unaffected disjoint consuming use still has its caller text");
-                assert_eq!(
-                    (rendered.name.as_str(), &rendered.region),
-                    (*label, expected_region)
-                );
-                unaffected += 1;
+            } else {
+                let selected = &expected_use_regions[&affected.unwrap()];
+                let disjoint = expected_region.end() <= selected.end() - 1
+                    || expected_region.start() >= selected.end() + 1;
+                if disjoint {
+                    let rendered = replay::render_clause_atom(
+                        checked.package(),
+                        &missing,
+                        "StampedPulse",
+                        *position,
+                    )
+                    .expect("an unaffected disjoint consuming use still has its caller text");
+                    assert_eq!(
+                        (rendered.name.as_str(), &rendered.region),
+                        (*label, expected_region)
+                    );
+                    unaffected += 1;
+                }
             }
         }
         if affected.is_some() && holds.len() > 1 {

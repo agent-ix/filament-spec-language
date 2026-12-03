@@ -42,14 +42,6 @@ pub(super) const DEADLOCK_TRANSCRIPT: &str = "<<<assertion|model_check|deadlock|
 /// and the replay reads only the item's node and occurrence key.
 const DERIVED_TARGET: &str = "derived_item";
 
-/// The temporal form and caller-selected replay invocation for one derived item.
-pub struct DeadlockInvocation<'a> {
-    /// The derived item's checked temporal settings.
-    pub form: &'a TemporalItem,
-    /// The invocation to use when replaying a function-target counterexample.
-    pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
-}
-
 /// The letters of a derived item: it has no `holds` atom and no activation,
 /// so a read of either is a fault of the engine, never a reading.
 pub(crate) struct NoLetters;
@@ -268,10 +260,8 @@ impl<'a> PackageDeadlockSubject<'a> {
             binding,
             limits,
             claim,
-            DeadlockInvocation {
-                form,
-                invocation: None,
-            },
+            form,
+            None,
         )
     }
 
@@ -284,9 +274,9 @@ impl<'a> PackageDeadlockSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
-        invocation: DeadlockInvocation<'_>,
+        form: &TemporalItem,
+        invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
     ) -> Self {
-        let DeadlockInvocation { form, invocation } = invocation;
         Self {
             input: package.input(),
             owner: package,

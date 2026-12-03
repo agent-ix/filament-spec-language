@@ -345,10 +345,7 @@ mod tests {
         assert!(matches!(
             funded(
                 u64::MAX,
-                IdentityLimits {
-                    input_bytes: 1,
-                    ..IdentityLimits::default()
-                },
+                IdentityLimits { input_bytes: 1 },
                 crate::AccountingLimits::default().0,
                 &cancel,
                 |scope| project(scope, operation, &receiver, 0, source),

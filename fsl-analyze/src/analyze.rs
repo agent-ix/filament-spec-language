@@ -95,10 +95,9 @@ pub use crate::contract_check::contract_item;
 pub use crate::value_check::value_item;
 pub(crate) use clause_item::{replay_protocol_over, ProtocolReplayInputs, ReplayShape};
 pub use clause_item::{
-    ClauseInvocation, ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject,
-    CLAUSE_TRANSCRIPT,
+    ClauseItemRefusal, ClauseLimits, ClauseSubject, PackageClauseSubject, CLAUSE_TRANSCRIPT,
 };
-pub use derived_item::{deadlock_model_item, DeadlockInvocation, PackageDeadlockSubject};
+pub use derived_item::{deadlock_model_item, PackageDeadlockSubject};
 pub(crate) use derived_item::{derived_target, NoLetters};
 #[cfg(not(feature = "test-support"))]
 pub(crate) use exact::claim_identity;

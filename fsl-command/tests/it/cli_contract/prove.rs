@@ -108,10 +108,8 @@ fn prove_source_route_writes_the_shared_request_and_terminal_document() {
         &crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
-        command::ProveRunOptions {
-            require_certified: Some(true),
-            cancel: &Cancel::new(),
-        },
+        Some(true),
+        &Cancel::new(),
     )
     .expect("native prove reads the FR-520 members and settles the claim");
     assert_prove_result(&result);
@@ -144,10 +142,8 @@ fn caller_certification_does_not_hide_an_invalid_request_member() {
         &crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
-        command::ProveRunOptions {
-            require_certified: Some(true),
-            cancel: &Cancel::new(),
-        },
+        Some(true),
+        &Cancel::new(),
     )
     .expect_err("a non-boolean request member remains a refusal");
     let document = serde_json::to_value(error.outcome_document(fsl_replay::Operation::Prove))
@@ -186,10 +182,8 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         &crate::negotiation::Fr290,
         Vec::new(),
         &ProviderOptions::default(),
-        command::ProveRunOptions {
-            require_certified: Some(true),
-            cancel: &Cancel::new(),
-        },
+        Some(true),
+        &Cancel::new(),
     )
     .expect("native prove reads and settles the admitted handoff with caller certification");
     assert_prove_result(&result);

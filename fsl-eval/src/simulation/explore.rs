@@ -3,7 +3,7 @@
 //! system, in FR-101's canonical order.
 
 use std::any::Any;
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use filament_semantic_value::catalog::CatalogCode;
@@ -515,10 +515,7 @@ pub(crate) fn explore<S: TransitionSystem>(
         });
     }
 
-    let mut visited = super::StateKeySet::default();
-    for item in &initial {
-        visited.insert(item.key.clone());
-    }
+    let mut visited: HashSet<StateKey> = initial.iter().map(|item| item.key.clone()).collect();
     let mut queue: VecDeque<Queued<S::State>> = initial
         .into_iter()
         .map(|item| Queued {
