@@ -529,16 +529,10 @@ fn fault(what: &'static str) -> ClauseRefusal {
 }
 
 /// A physical construction failure advances no clause state and caches no verdict.
-fn construction_result(report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
-    match report {
-        ClauseRunReport {
-            disposition:
-                ClauseDisposition::TemporalRefusal(super::TemporalTraceRefusal::NativeConstruction(
-                    outcome,
-                )),
-            ..
-        } => Err(ClauseRefusal::NativeConstruction(outcome)),
-        report => Ok(report),
+fn construction_result(mut report: ClauseRunReport) -> Result<ClauseRunReport, ClauseRefusal> {
+    match report.disposition.take_native_construction() {
+        Some(outcome) => Err(ClauseRefusal::NativeConstruction(outcome)),
+        None => Ok(report),
     }
 }
 

@@ -903,6 +903,26 @@ impl ClauseDisposition {
         }
     }
 
+    /// Move a native construction failure out before discarding this disposition.
+    /// The hollow replacement is destroyed only; it is never a semantic output.
+    pub(crate) fn take_native_construction(
+        &mut self,
+    ) -> Option<fsl_eval::simulation::model::ClauseOutcome> {
+        let mut current = self;
+        while let Self::ConsumingSlot { original, .. } = current {
+            current = original.as_mut();
+        }
+        match current {
+            Self::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
+                Some(core::mem::replace(
+                    outcome,
+                    fsl_eval::simulation::model::ClauseOutcome::NotBoolean,
+                ))
+            }
+            _ => None,
+        }
+    }
+
     /// Move an admission failure out before this disposition is discarded or
     /// replaced. The hollow fault is never an emitted result.
     #[implements("FR-356-AC-14")]
