@@ -27,6 +27,7 @@ use filament_exact::{
     RationalDomain, RoundingMode, TextProfile, TextType, UnitId, ValueType, VariantId,
 };
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 
 use crate::checked_v2::wire_graph;
@@ -838,7 +839,92 @@ fn interval_from(json: &Json) -> Result<IntegerInterval, Bad> {
         .or_else(|_| malformed("an empty interval"))
 }
 
+struct WriteValueTypes<'k, 'v, K: TypeKeys> {
+    joins: &'k K,
+    value: PhantomData<&'v ValueType>,
+}
+
+enum WriteTypeFrame {
+    Option,
+    Collection(Json, Option<CardinalityBound>),
+    Map(Option<CardinalityBound>),
+}
+
+impl<'v, K: TypeKeys> Fold for WriteValueTypes<'_, 'v, K> {
+    type Node = &'v ValueType;
+    type Frame = WriteTypeFrame;
+    type Out = Json;
+    type Err = Bad;
+
+    #[implements("FR-531-AC-17", "FR-531-AC-18")]
+    fn enter(
+        &mut self,
+        value: &'v ValueType,
+        kids: &mut Kids<'_, '_, &'v ValueType>,
+    ) -> Result<Entered<WriteTypeFrame, Json>, Bad> {
+        Ok(match value {
+            ValueType::Option(element) => {
+                kids.push(element);
+                Entered::Open(WriteTypeFrame::Option)
+            }
+            ValueType::Collection(collection) => {
+                let kind = spelled(&KINDS, collection.kind())?;
+                kids.push(collection.element());
+                Entered::Open(WriteTypeFrame::Collection(kind, collection.bound()))
+            }
+            ValueType::Map(map) => {
+                kids.push(map.key());
+                kids.push(map.values());
+                Entered::Open(WriteTypeFrame::Map(map.bound()))
+            }
+            leaf => Entered::Done(flat_value_type(self.joins, leaf)?),
+        })
+    }
+
+    #[implements("FR-531-AC-17", "FR-531-AC-18")]
+    fn exit(&mut self, frame: WriteTypeFrame, kids: &mut [Json]) -> Result<Json, Bad> {
+        let mut taken = kids
+            .iter_mut()
+            .map(|kid| core::mem::replace(kid, Json::Null));
+        let Some(first) = taken.next() else {
+            return malformed("a nested type");
+        };
+        Ok(match frame {
+            WriteTypeFrame::Option => object(vec![("kind", text("option")), ("element", first)]),
+            WriteTypeFrame::Collection(kind, bound) => object(vec![
+                ("kind", text("collection")),
+                ("collection", kind),
+                ("element", first),
+                ("bound", cardinality(bound)),
+            ]),
+            WriteTypeFrame::Map(bound) => {
+                let Some(values) = taken.next() else {
+                    return malformed("a map value type");
+                };
+                object(vec![
+                    ("kind", text("map")),
+                    ("key", first),
+                    ("values", values),
+                    ("bound", cardinality(bound)),
+                ])
+            }
+        })
+    }
+}
+
+#[implements("FR-531-AC-17", "FR-531-AC-18")]
 fn value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad> {
+    fold(
+        &mut WriteValueTypes {
+            joins,
+            value: PhantomData,
+        },
+        value,
+    )
+}
+
+#[implements("FR-531-AC-17", "FR-531-AC-18")]
+fn flat_value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad> {
     let simple = |tag: &str| Ok(object(vec![("kind", text(tag))]));
     match value {
         ValueType::Boolean => simple("boolean"),
@@ -886,27 +972,9 @@ fn value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad> {
             ("profile", spelled(&PROFILES, shape.profile())?),
         ])),
         ValueType::Enum(shape) => enum_shape(joins, shape),
-        ValueType::Option(element) => Ok(object(vec![
-            ("kind", text("option")),
-            ("element", value_type(joins, element)?),
-        ])),
         ValueType::Composite(key) => Ok(object(vec![
             ("kind", text("composite")),
             ("node", joins.write_key(key)?),
-        ])),
-        ValueType::Collection(collection) => Ok(object(vec![
-            ("kind", text("collection")),
-            ("collection", spelled(&KINDS, collection.kind())?),
-            ("element", value_type(joins, collection.element())?),
-            (
-                "bound",
-                collection.bound().map_or(Json::Null, |bound| {
-                    object(vec![
-                        ("minimum", Json::Int(bound.minimum())),
-                        ("maximum", Json::Int(bound.maximum())),
-                    ])
-                }),
-            ),
         ])),
         ValueType::Reference(id) => Ok(object(vec![
             ("kind", text("reference")),
@@ -927,12 +995,9 @@ fn value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad> {
             ("min", bound_quantity(joins, bounded.min())?),
             ("max", bound_quantity(joins, bounded.max())?),
         ])),
-        ValueType::Map(map) => Ok(object(vec![
-            ("kind", text("map")),
-            ("key", value_type(joins, map.key())?),
-            ("values", value_type(joins, map.values())?),
-            ("bound", cardinality(map.bound())),
-        ])),
+        ValueType::Option(_) | ValueType::Collection(_) | ValueType::Map(_) => {
+            malformed("a leaf value type")
+        }
     }
 }
 
@@ -2680,6 +2745,132 @@ mod stack_safety {
         })
     }
 
+    /// The former writer's three recursive branches; leaf encodings are
+    /// unchanged and shared with the iterative writer.
+    fn recursive_value_type(joins: &impl TypeKeys, value: &ValueType) -> Result<Json, Bad> {
+        match value {
+            ValueType::Option(element) => Ok(object(vec![
+                ("kind", text("option")),
+                ("element", recursive_value_type(joins, element)?),
+            ])),
+            ValueType::Collection(collection) => Ok(object(vec![
+                ("kind", text("collection")),
+                ("collection", spelled(&KINDS, collection.kind())?),
+                (
+                    "element",
+                    recursive_value_type(joins, collection.element())?,
+                ),
+                ("bound", cardinality(collection.bound())),
+            ])),
+            ValueType::Map(map) => Ok(object(vec![
+                ("kind", text("map")),
+                ("key", recursive_value_type(joins, map.key())?),
+                ("values", recursive_value_type(joins, map.values())?),
+                ("bound", cardinality(map.bound())),
+            ])),
+            leaf => flat_value_type(joins, leaf),
+        }
+    }
+
+    #[trace("FR-531-AC-17", "FR-531-AC-18", "TC-1331")]
+    #[test]
+    fn value_type_writer_matches_recursive_bytes_and_ordered_members() {
+        let mut cases = (0..12)
+            .map(|depth| {
+                value_type_from(&OriginalKeys, &nested_type(depth)).expect("the generated type")
+            })
+            .collect::<Vec<_>>();
+        for (_, kind) in KINDS {
+            for bound in [None, Some(CardinalityBound::new(1, 4).unwrap())] {
+                cases.push(ValueType::collection(CollectionType::new(
+                    kind,
+                    ValueType::option(ValueType::Boolean),
+                    bound,
+                )));
+                cases.push(ValueType::map(
+                    MapType::new(
+                        ValueType::String,
+                        ValueType::collection(CollectionType::new(kind, ValueType::Integer, bound)),
+                        bound,
+                    )
+                    .unwrap(),
+                ));
+            }
+        }
+        for value in cases {
+            let encoded = value_type(&OriginalKeys, &value).unwrap();
+            let prior = recursive_value_type(&OriginalKeys, &value).unwrap();
+            assert_eq!(encoded, prior);
+            assert_eq!(
+                serde_json::to_vec(&encoded).unwrap(),
+                serde_json::to_vec(&prior).unwrap()
+            );
+        }
+    }
+
+    #[trace("FR-531-AC-17", "FR-531-AC-18", "TC-1331")]
+    #[test]
+    fn value_type_writer_preserves_key_visit_and_first_refusal_order() {
+        struct RecordingKeys {
+            calls: std::cell::RefCell<Vec<String>>,
+            denied: Option<&'static str>,
+        }
+        impl TypeKeys for RecordingKeys {
+            fn write_key(&self, key: &NodeKey) -> Result<Json, Bad> {
+                self.calls.borrow_mut().push(key.package().to_owned());
+                if self.denied == Some(key.package()) {
+                    return malformed(format!("denied {}", key.package()));
+                }
+                OriginalKeys.write_key(key)
+            }
+
+            fn read_key(&self, json: &Json) -> Result<NodeKey, Bad> {
+                OriginalKeys.read_key(json)
+            }
+        }
+        let key = |name| {
+            NodeKey::new(name, vec![filament_exact::PathSegment::Text("T".into())], 0).unwrap()
+        };
+        let value = ValueType::map(
+            MapType::new(
+                ValueType::Composite(key("first")),
+                ValueType::collection(CollectionType::new(
+                    CollectionKind::Sequence,
+                    ValueType::option(ValueType::Composite(key("second"))),
+                    None,
+                )),
+                None,
+            )
+            .unwrap(),
+        );
+        for denied in [None, Some("first"), Some("second")] {
+            let current = RecordingKeys {
+                calls: std::cell::RefCell::new(Vec::new()),
+                denied,
+            };
+            let prior = RecordingKeys {
+                calls: std::cell::RefCell::new(Vec::new()),
+                denied,
+            };
+            let actual = value_type(&current, &value);
+            let expected = recursive_value_type(&prior, &value);
+            match (actual, expected) {
+                (Ok(actual), Ok(expected)) => assert_eq!(actual, expected),
+                (Err(actual), Err(expected)) => {
+                    assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
+                }
+                _ => panic!("the writer and prior form must return the same outcome"),
+            }
+            let expected_calls = if denied == Some("first") {
+                vec!["first"]
+            } else {
+                vec!["first", "second"]
+            };
+            assert_eq!(*current.calls.borrow(), expected_calls);
+            assert_eq!(*current.calls.borrow(), *prior.calls.borrow());
+        }
+    }
+
     /// The walk reads ordinary nested types, and refuses a malformed one at
     /// the same place, as the recursive form did.
     #[test]
@@ -2763,9 +2954,55 @@ mod stack_safety {
         assert!(members.is_empty());
     }
 
+    #[trace("FR-531-AC-17", "FR-531-AC-18", "TC-1331")]
+    #[test]
+    fn original_value_type_encodes_100000_mixed_type_layers_on_a_two_mib_stack() {
+        const LEVELS: usize = 100_000;
+        let input = (0..LEVELS).fold(ValueType::Boolean, |inner, level| match level % 3 {
+            0 => ValueType::option(inner),
+            1 => ValueType::collection(CollectionType::new(CollectionKind::Sequence, inner, None)),
+            _ => ValueType::map(MapType::new(ValueType::String, inner, None).unwrap()),
+        });
+        let encoded = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .name("mixed-original-value-type-writer".to_owned())
+                .stack_size(2 * 1024 * 1024)
+                .spawn_scoped(scope, || OriginalValueType::of(&input))
+                .expect("the writer thread starts")
+                .join()
+                .expect("the mixed-type writer returns without overflowing")
+        })
+        .expect("the complete mixed Exact type writes");
+        let mut current = &encoded.0;
+        for level in (0..LEVELS).rev() {
+            let (tag, members) = current
+                .tagged(VALUE_TYPES)
+                .expect("the complete type grammar");
+            current = match level % 3 {
+                0 => {
+                    assert_eq!(tag, "option");
+                    members[0]
+                }
+                1 => {
+                    assert_eq!(tag, "collection");
+                    assert_eq!(members[0].text().unwrap(), "sequence");
+                    assert!(matches!(members[2], Json::Null));
+                    members[1]
+                }
+                _ => {
+                    assert_eq!(tag, "map");
+                    assert_eq!(members[0].tagged(VALUE_TYPES).unwrap().0, "string");
+                    assert!(matches!(members[2], Json::Null));
+                    members[1]
+                }
+            };
+        }
+        assert_eq!(current.tagged(VALUE_TYPES).unwrap().0, "boolean");
+    }
+
     /// A value type nested 100,000 levels deep through options, sequences
-    /// and map values reads on a 512 KiB stack. `ValueType` belongs to
-    /// `filament-exact`, whose own drop recurses, so the test leaks it.
+    /// and map values reads on a 512 KiB stack. Exact's `ValueType` and the
+    /// local JSON tree both release their children iteratively.
     #[test]
     fn value_type_from_reads_a_deep_type_on_a_small_stack() {
         on_small_stack(|| {
