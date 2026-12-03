@@ -275,7 +275,7 @@ impl From<&native::CheckCause> for CheckCause {
             native::CheckCause::ModelIncomplete(f0) => Self::ModelIncomplete(*f0),
             native::CheckCause::TypeAdmission { code, cause, limit } => Self::TypeAdmission {
                 code: *code,
-                cause: *cause,
+                cause,
                 limit: limit.clone(),
             },
             native::CheckCause::EmptyPackage {
@@ -294,7 +294,7 @@ impl From<&native::CheckCause> for CheckCause {
             } => Self::UnitBound {
                 member: member.clone(),
                 constraint: constraint.clone(),
-                keyword: *keyword,
+                keyword,
                 bound: bound.clone(),
                 expected: expected.clone(),
             },
@@ -354,7 +354,7 @@ impl From<&native::CheckCause> for CheckCause {
                 Self::PopulationFormOutsideRefinement
             }
             native::CheckCause::PopulationFormNotChecked { what } => {
-                Self::PopulationFormNotChecked { what: *what }
+                Self::PopulationFormNotChecked { what }
             }
             native::CheckCause::IntegerOutsideI128(f0) => Self::IntegerOutsideI128(f0.clone()),
             native::CheckCause::MalformedUuidLiteral { argument } => Self::MalformedUuidLiteral {
@@ -1556,7 +1556,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 boundary,
                 span,
             } => Self::ObserveOnlyAction {
-                action: *action,
+                action,
                 boundary: boundary.clone(),
                 span: *span,
             },
@@ -1582,9 +1582,9 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 actual,
                 span,
             } => Self::WrongKind {
-                site: *site,
+                site,
                 admitted: admitted.clone(),
-                actual: *actual,
+                actual,
                 span: *span,
             },
             native::ProtocolAnchorCause::ChannelMismatch {
@@ -1626,7 +1626,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 span,
             } => Self::Unimplemented {
                 name: name.clone(),
-                construct: *construct,
+                construct,
                 span: *span,
             },
             native::ProtocolAnchorCause::JoinFunctionMissing {
@@ -1646,7 +1646,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             } => Self::JoinFunctionKind {
                 parallel: parallel.clone(),
                 function: function.clone(),
-                kind: *kind,
+                kind,
                 span: *span,
             },
             native::ProtocolAnchorCause::RefusedDependency {
@@ -1689,7 +1689,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             } => Self::WrongProfileKind {
                 alias: alias.clone(),
                 selected: selected.clone(),
-                required: *required,
+                required,
                 span: *span,
             },
             native::ProtocolAnchorCause::MissingRoleType {
@@ -1710,7 +1710,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             } => Self::ConnectionAdmission {
                 connection: connection.clone(),
                 code: *code,
-                cause: *cause,
+                cause,
                 detail: detail.clone(),
                 span: *span,
             },
@@ -1974,7 +1974,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             } => Self::AwaitedForm {
                 node: node.clone(),
                 event: event.clone(),
-                form: *form,
+                form,
                 profile: profile.clone(),
                 span: *span,
             },
@@ -1994,7 +1994,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 node,
                 span,
             } => Self::MissingTemporalProfile {
-                construct: *construct,
+                construct,
                 node: node.clone(),
                 span: *span,
             },
@@ -2046,8 +2046,8 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             } => Self::RelationshipExport {
                 relationship: relationship.clone(),
                 name: name.clone(),
-                required: *required,
-                actual: *actual,
+                required,
+                actual,
                 export: export.clone(),
                 span: *span,
             },
@@ -2070,8 +2070,8 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             } => Self::ChannelConnectionExport {
                 channel: channel.clone(),
                 name: name.clone(),
-                required: *required,
-                actual: *actual,
+                required,
+                actual,
                 export: export.clone(),
                 span: *span,
             },
@@ -2114,7 +2114,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 span,
             } => Self::RelatedConnection {
                 name: name.clone(),
-                message: *message,
+                message,
                 span: *span,
             },
             native::ProtocolAnchorCause::MissingRelated { node, name, span } => {
@@ -2146,7 +2146,7 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
             native::ProtocolAnchorCause::RequirementKind { name, kind, span } => {
                 Self::RequirementKind {
                     name: name.clone(),
-                    kind: *kind,
+                    kind,
                     span: *span,
                 }
             }
@@ -2386,14 +2386,14 @@ impl From<&native::RefinementCause> for RefinementCause {
                 profile: profile.clone(),
             },
             native::RefinementCause::UnsupportedRowForm { layer } => {
-                Self::UnsupportedRowForm { layer: *layer }
+                Self::UnsupportedRowForm { layer }
             }
             native::RefinementCause::AbstractRelationships {
                 form,
                 refinement,
                 profile,
             } => Self::AbstractRelationships {
-                form: *form,
+                form,
                 refinement: refinement.clone(),
                 profile: profile.clone(),
             },
