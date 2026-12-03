@@ -679,6 +679,7 @@ fn fresh_mode_goal_name(source: &str) -> String {
 /// no provider for hybrid temporal satisfaction.
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3", "FR-1011-AC-1", "FR-1021-AC-1")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunResult> {
     let HybridPlanRun {
         directory,
@@ -1013,6 +1014,7 @@ pub(super) fn run(context: HybridPlanRun<'_, '_>) -> super::Result<super::RunRes
 }
 
 #[implements("FSpec-FR-819-AC-3")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run_unsupported_if_missing_provider(
     package: &str,
     declaration: &str,

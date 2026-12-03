@@ -718,6 +718,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3")]
+#[implements("FR-1037-AC-4")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
@@ -1108,6 +1109,7 @@ impl CandidateEvaluator for SourceEvaluator<'_> {
 }
 
 #[implements("FR-255-AC-32", "FR-255-AC-33", "FR-255-AC-51")]
+#[implements("FR-1037-AC-4")]
 fn run_package_synthesis(
     directory: &Path,
     request: &super::wire::Request,
@@ -1393,6 +1395,7 @@ fn select_claim<'p>(
 }
 
 /// Attach the completed strict read to an immediate synthesis admission refusal.
+#[implements("FR-1037-AC-3", "FR-1037-AC-4")]
 pub(super) fn after_package_read(mut refusal: super::RunCause) -> super::RunCause {
     if let super::RunCause::SynthesisRequest { last_stage, .. } = &mut refusal {
         *last_stage = Some(fsl_replay::OutcomeStage::S5);
