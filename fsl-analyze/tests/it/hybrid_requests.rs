@@ -1219,16 +1219,17 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
     );
 }
 
-/// FR-1021-AC-3: the plan's `Fill`/`Drain` validation item reaches the
-/// provider with its dwell and horizon as exact Rational objects, and a trace
-/// bound written as `"8"` refuses `invalid_result`/`wrong-value-kind` first.
+/// FR-1021-AC-1 and FR-1021-AC-3: the provider receives the candidate with its
+/// exact Rational schedule, and the exact checker keeps the authored guard
+/// crossing at dwell eight.
 #[test]
-#[trace("TC-3035", "FR-1021-AC-3")]
-fn a_plan_validation_item_carries_rational_objects() {
+#[trace("TC-3035", "FR-1021-AC-1", "FR-1021-AC-3")]
+fn a_plan_validation_item_uses_the_exact_rational_guard_crossing() {
     let workspace = Workspace::new("tc-3035-hybrid-plan");
     let unit = r#"language "ix:native" edition "1-draft";
 profile p = "filament.temporal.infinite-trace/v1";
 hybrid Tank using p {
+  initial { mode Fill when { h = 0 }; }
   mode Fill invariant { h <= 10 } flow { h' = 1; }
     transition to Drain when { h >= 8 } reset { h = h };
   mode Drain invariant { h >= 0 } flow { h' = -2; }
@@ -1240,7 +1241,7 @@ synthesis Reach using p grammar Tank domain Lengths
     let program = workspace.write("unit.native", unit.as_bytes());
     let request = workspace.write(
         "request.json",
-        &json!({"format": "native-run/1", "request": {
+        json!({"format": "native-run/1", "request": {
             "models": [],
             "program": {"source": {"file": "unit.native", "authority": "test",
                 "identity": "tc-3035-hybrid-plan", "document": "HybridPlan", "formal_revision": 1}},
@@ -1279,11 +1280,27 @@ synthesis Reach using p grammar Tank domain Lengths
     assert_eq!(outcome["synthesis"]["plan"]["states"][0]["mode"], "Fill");
     assert_eq!(outcome["synthesis"]["plan"]["states"][1]["mode"], "Drain");
     assert_eq!(
-        *observed.lock().expect("provider observation is readable"),
-        Some(json!({
-            "steps": [{"delay": {"numerator": "8", "denominator": "1"}, "operation": 1}],
-            "elapsed": {"numerator": "8", "denominator": "1"}
-        }))
+        outcome["synthesis"]["objective"]["value"],
+        json!({"type": "rational", "numerator": "8", "denominator": "1"})
+    );
+    let provider_schedule = observed
+        .lock()
+        .expect("provider observation is readable")
+        .clone()
+        .expect("the provider received the checked candidate schedule");
+    assert_eq!(
+        provider_schedule["steps"][0]["delay"],
+        json!({"numerator": "8", "denominator": "1"})
+    );
+    assert_eq!(
+        provider_schedule["elapsed"],
+        json!({"numerator": "8", "denominator": "1"})
+    );
+    assert!(
+        provider_schedule["steps"][0]["operation"]
+            .as_u64()
+            .is_some(),
+        "the provider operation is an index in the candidate model"
     );
 
     let malformed_engine = recording_hybrid_engine(
@@ -1315,7 +1332,7 @@ synthesis Reach using p grammar Tank domain Lengths
     grid_request["request"]["synthesis"]["dwell_grid"] =
         json!({"type": "rational", "numerator": "3", "denominator": "1"});
     let grid_request = workspace.write("grid-request.json", grid_request.to_string().as_bytes());
-    let grid_result = fsl_command::command::run_with_providers(
+    let coarse_grid_result = fsl_command::command::run_with_providers(
         &grid_request,
         &crate::analyze_cli_support::Fr290,
         vec![Engine::hybrid_reference().expect("the reference provider registers")],
@@ -1323,16 +1340,14 @@ synthesis Reach using p grammar Tank domain Lengths
         &filament_exact::Cancel::new(),
     )
     .expect("a missed exact dwell grid is an incomplete plan outcome");
-    let grid_outcome: Value = serde_json::from_str(&grid_result.value.to_string())
-        .expect("the grid-exhausted result is JSON");
-    assert_eq!(grid_result.exit_code, 22, "{grid_outcome}");
-    assert_eq!(grid_outcome["synthesis"]["status"], "incomplete");
+    let coarse_grid_outcome: Value = serde_json::from_str(&coarse_grid_result.value.to_string())
+        .expect("the coarse-grid result is JSON");
+    assert_eq!(coarse_grid_result.exit_code, 0, "{coarse_grid_outcome}");
+    assert_eq!(coarse_grid_outcome["synthesis"]["status"], "feasible");
     assert_eq!(
-        grid_outcome["synthesis"]["cause"],
-        json!({
-            "type": "grid-exhausted",
-            "dwell_grid": {"type": "rational", "numerator": "3", "denominator": "1"}
-        })
+        coarse_grid_outcome["synthesis"]["plan"]["steps"][0]["delay"],
+        json!({"type": "rational", "numerator": "9", "denominator": "1"}),
+        "the next admissible dwell-grid point after the guard threshold is feasible"
     );
 
     let cancel_seen = Arc::new(AtomicBool::new(false));
@@ -1356,6 +1371,129 @@ synthesis Reach using p grammar Tank domain Lengths
     assert_eq!(
         cancelled_outcome["synthesis"]["cause"],
         json!({"type": "cancelled", "source": "requested"})
+    );
+}
+
+/// FR-1021-AC-1: the plan feasibility check uses the exact guard crossing
+/// for a distinct bound, rather than accepting the first dwell-grid point.
+#[test]
+#[trace("FR-1021-AC-1")]
+fn a_hybrid_plan_uses_the_guard_crossing_for_a_distinct_bound() {
+    let workspace = Workspace::new("fr-1021-ac-1-hybrid-plan-bound-five");
+    let unit = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+hybrid Tank using p {
+  initial { mode Fill when { h = 0 }; }
+  mode Fill invariant { h <= 10 } flow { h' = 1; }
+    transition to Drain when { h >= 5 } reset { h = h };
+  mode Drain invariant { h >= 0 } flow { h' = -2; }
+}
+type Lengths = Int[0, 1];
+synthesis Reach using p grammar Tank domain Lengths
+  satisfies { Reach.final.mode = Tank::Mode::Drain };
+"#;
+    workspace.write("unit.native", unit.as_bytes());
+    let request = workspace.write(
+        "request.json",
+        json!({"format": "native-run/1", "request": {
+            "models": [],
+            "program": {"source": {"file": "unit.native", "authority": "test",
+                "identity": "fr-1021-ac-1-hybrid-plan-bound-five", "document": "HybridPlan", "formal_revision": 1}},
+            "synthesis": {"declaration": "Reach", "dwell_grid": {
+                "type": "rational", "numerator": "1", "denominator": "1"}}
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+
+    let observed = Arc::new(Mutex::new(None));
+    let engine = recording_hybrid_engine(
+        Arc::clone(&observed),
+        false,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let result = fsl_command::command::run_with_providers(
+        &request,
+        &crate::analyze_cli_support::Fr290,
+        vec![engine],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the hybrid plan runs through its registered provider");
+    let outcome: Value =
+        serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
+    assert_eq!(result.exit_code, 0, "{outcome}");
+    assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
+    assert_eq!(
+        outcome["synthesis"]["plan"]["steps"][0]["delay"],
+        json!({"type": "rational", "numerator": "5", "denominator": "1"}),
+        "the selected dwell reaches the authored h >= 5 guard: {outcome}"
+    );
+    assert_eq!(
+        outcome["synthesis"]["objective"]["value"],
+        json!({"type": "rational", "numerator": "5", "denominator": "1"})
+    );
+}
+
+/// FR-1021-AC-1: an already-satisfied final-mode goal remains feasible for
+/// the empty schedule after adding the terminal-layer witness interval.
+#[test]
+#[trace("FR-1021-AC-1")]
+fn a_hybrid_plan_keeps_an_empty_final_mode_schedule_feasible() {
+    let workspace = Workspace::new("fr-1021-ac-1-hybrid-plan-empty");
+    let unit = r#"language "ix:native" edition "1-draft";
+profile p = "filament.temporal.infinite-trace/v1";
+hybrid Tank using p {
+  initial { mode Fill when { h = 0 }; }
+  mode Fill invariant { h <= 10 } flow { h' = 1; }
+    transition to Drain when { h >= 5 } reset { h = h };
+  mode Drain invariant { h >= 0 } flow { h' = -2; }
+}
+type Lengths = Int[0, 0];
+synthesis Reach using p grammar Tank domain Lengths
+  satisfies { Reach.final.mode = Tank::Mode::Fill };
+"#;
+    workspace.write("unit.native", unit.as_bytes());
+    let request = workspace.write(
+        "request.json",
+        json!({"format": "native-run/1", "request": {
+            "models": [],
+            "program": {"source": {"file": "unit.native", "authority": "test",
+                "identity": "fr-1021-ac-1-hybrid-plan-empty", "document": "HybridPlan", "formal_revision": 1}},
+            "synthesis": {"declaration": "Reach", "dwell_grid": {
+                "type": "rational", "numerator": "1", "denominator": "1"}}
+        }})
+        .to_string()
+        .as_bytes(),
+    );
+
+    let observed = Arc::new(Mutex::new(None));
+    let engine = recording_hybrid_engine(
+        Arc::clone(&observed),
+        false,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let result = fsl_command::command::run_with_providers(
+        &request,
+        &crate::analyze_cli_support::Fr290,
+        vec![engine],
+        &fsl_analyze::provider::ProviderOptions::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .expect("the empty hybrid plan runs through its registered provider");
+    let outcome: Value =
+        serde_json::from_str(&result.value.to_string()).expect("the native-run result is JSON");
+    assert_eq!(result.exit_code, 0, "{outcome}");
+    assert_eq!(outcome["synthesis"]["status"], "feasible", "{outcome}");
+    assert_eq!(outcome["synthesis"]["plan"]["length"], 0, "{outcome}");
+    assert_eq!(
+        outcome["synthesis"]["plan"]["steps"],
+        json!([]),
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["synthesis"]["objective"]["value"],
+        json!({"type": "rational", "numerator": "0", "denominator": "1"})
     );
 }
 

@@ -9,7 +9,8 @@ use std::fmt;
 use filament_exact::{Cancel, Integer, NodeKey, Rational};
 use fsl_semantics::check::wire_id::WireGraph;
 use fsl_semantics::check::{
-    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, ModeIndex, VariableIndex,
+    CheckedHybridClaim, CheckedHybridModel, CompareOp, HybridTerm, LogicOp, ModeIndex,
+    VariableIndex,
 };
 use fsl_semantics::CheckedGraph;
 use ix_trace_rs::implements;
@@ -67,8 +68,9 @@ pub struct HybridPlanSolveRequest<'a> {
     pub wire: &'a WireGraph,
     /// The hybrid model selected by the synthesis grammar.
     pub model: &'a CheckedHybridModel,
-    /// The checked synthesis request whose satisfaction expression is the
-    /// generated plan goal/policy.
+    /// The checked identity whose satisfaction expression is the generated
+    /// plan goal/policy. The hybrid plan route uses its generated temporal
+    /// goal clause; finite-domain plan synthesis uses the synthesis node.
     pub synthesis: &'a NodeKey,
     /// The exact dwell and target-mode sequence being validated.
     pub schedule: &'a HybridPlanSchedule,
@@ -152,7 +154,13 @@ impl HybridPlanAnswer {
             .exact_certificate
             .as_ref()
             .ok_or_else(|| trace_refusal("/certificate".to_owned(), RefusalCode::MissingMember))?;
-        check_exact_plan_certificate(request, certificate)
+        check_exact_hybrid_plan_certificate(
+            request.graph,
+            request.model,
+            request.schedule,
+            request.goal_mode,
+            certificate,
+        )
     }
 }
 
@@ -305,6 +313,7 @@ fn point(value: &crate::hybrid_replay::Interval) -> Option<&Rational> {
     }
 }
 
+#[implements("FR-1021-AC-3")]
 fn mode_at_boundary(
     guard: &HybridTerm,
     before: &crate::hybrid_replay::HybridBox,
@@ -312,12 +321,71 @@ fn mode_at_boundary(
     rates: &[Rational],
     dwell: &Rational,
 ) -> bool {
-    let HybridTerm::Compare(operator, left, right) = guard else {
+    if contains_unsupported_boundary_logic(guard) {
         return false;
-    };
-    let (variable, constant, operator) = match (left.as_ref(), right.as_ref()) {
+    }
+    let mut pending = vec![guard];
+    while let Some(term) = pending.pop() {
+        match term {
+            HybridTerm::Logic(LogicOp::And, left, right) => {
+                pending.push(right);
+                pending.push(left);
+            }
+            HybridTerm::Compare(operator, left, right)
+                if comparison_at_boundary(*operator, left, right, before, after, rates, dwell) =>
+            {
+                return true;
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
+#[implements("FR-1021-AC-3")]
+fn contains_unsupported_boundary_logic(term: &HybridTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(term) = pending.pop() {
+        match term {
+            HybridTerm::Logic(LogicOp::And, left, right) => {
+                pending.push(left);
+                pending.push(right);
+            }
+            HybridTerm::Logic(LogicOp::Or | LogicOp::Implies, _, _) => return true,
+            HybridTerm::Compare(_, left, right) | HybridTerm::Arithmetic(_, left, right) => {
+                pending.push(left);
+                pending.push(right);
+            }
+            HybridTerm::Negate(child) | HybridTerm::Not(child) => pending.push(child),
+            HybridTerm::Conditional(condition, when_true, when_false) => {
+                pending.push(condition);
+                pending.push(when_true);
+                pending.push(when_false);
+            }
+            HybridTerm::Call(_, arguments) => pending.extend(arguments),
+            HybridTerm::Variable(_)
+            | HybridTerm::ActivationVariable(_)
+            | HybridTerm::Capture(_)
+            | HybridTerm::Constant(_)
+            | HybridTerm::Boolean(_) => {}
+        }
+    }
+    false
+}
+
+#[implements("FR-1021-AC-3")]
+fn comparison_at_boundary(
+    operator: CompareOp,
+    left: &HybridTerm,
+    right: &HybridTerm,
+    before: &crate::hybrid_replay::HybridBox,
+    after: &crate::hybrid_replay::HybridBox,
+    rates: &[Rational],
+    dwell: &Rational,
+) -> bool {
+    let (variable, constant, operator) = match (left, right) {
         (HybridTerm::Variable(variable), HybridTerm::Constant(constant)) => {
-            (*variable, constant, *operator)
+            (*variable, constant, operator)
         }
         (HybridTerm::Constant(constant), HybridTerm::Variable(variable)) => {
             let operator = match operator {
@@ -361,22 +429,30 @@ fn mode_at_boundary(
 }
 
 #[implements("FR-1021-AC-3")]
-fn check_exact_plan_certificate(
-    request: &HybridPlanSolveRequest<'_>,
+/// Check an exact candidate schedule against its checked hybrid model.
+///
+/// Unlike [`HybridPlanAnswer::check_exact_certificate`], this entry point
+/// accepts the certificate's checked inputs directly and does not require a
+/// provider request or synthesis node identity.
+pub fn check_exact_hybrid_plan_certificate(
+    graph: &CheckedGraph,
+    model: &CheckedHybridModel,
+    schedule: &HybridPlanSchedule,
+    goal_mode: ModeIndex,
     certificate: &HybridPlanCertificate,
-) -> Result<(), CertificateRefusal> {
+) -> Result<(), crate::HybridCertificateRefusal> {
     use crate::hybrid_replay::{
         box_advance, box_tube, HybridReplayMeter, ModelReader as HybridModelReader, Tri,
     };
 
-    if request.schedule.dwells.len() != request.schedule.target_modes.len()
-        || request.schedule.dwells.len() != certificate.transitions.len()
-        || request.schedule.elapsed().is_none()
+    if schedule.dwells.len() != schedule.target_modes.len()
+        || schedule.dwells.len() != certificate.transitions.len()
+        || schedule.elapsed().is_none()
     {
         return Err(certificate_refusal("/certificate/schedule"));
     }
     let mut meter = HybridReplayMeter::new(1_000_000);
-    let mut reader = HybridModelReader::new(request.graph, request.model, &mut meter)
+    let mut reader = HybridModelReader::new(graph, model, &mut meter)
         .map_err(|_| certificate_refusal("/certificate/model"))?;
     if reader.initial_entries() != 1 {
         return Err(certificate_refusal("/certificate/initial_entry"));
@@ -384,22 +460,20 @@ fn check_exact_plan_certificate(
     if certificate.initial_entry >= reader.initial_entries() {
         return Err(certificate_refusal("/certificate/initial_entry"));
     }
-    let mut state =
-        exact_hybrid_plan_initial_state(request.graph, request.model, certificate.initial_entry)
-            .ok_or_else(|| certificate_refusal("/certificate/initial_entry"))?
-            .into_iter()
-            .map(crate::hybrid_replay::Interval::point)
-            .collect::<Vec<_>>();
+    let mut state = exact_hybrid_plan_initial_state(graph, model, certificate.initial_entry)
+        .ok_or_else(|| certificate_refusal("/certificate/initial_entry"))?
+        .into_iter()
+        .map(crate::hybrid_replay::Interval::point)
+        .collect::<Vec<_>>();
     let mut mode = reader.initial_mode(certificate.initial_entry);
 
-    for (step, (dwell, &transition)) in request
-        .schedule
+    for (step, (dwell, &transition)) in schedule
         .dwells
         .iter()
         .zip(&certificate.transitions)
         .enumerate()
     {
-        let target = request.schedule.target_modes[step].get();
+        let target = schedule.target_modes[step].get();
         if reader.target(mode, transition) != target {
             return Err(certificate_refusal(&format!(
                 "/certificate/transitions/{step}"
@@ -445,7 +519,7 @@ fn check_exact_plan_certificate(
                 )));
             }
         }
-        let guard = &request.model.modes[mode].transitions[transition].guard;
+        let guard = &model.modes[mode].transitions[transition].guard;
         if !mode_at_boundary(guard, &before, &state, &exact_rates, dwell)
             || reader
                 .guard_reading(mode, transition, &state)
@@ -463,7 +537,7 @@ fn check_exact_plan_certificate(
         mode = target;
         state = fired.post;
     }
-    if mode != request.goal_mode.get() {
+    if mode != goal_mode.get() {
         return Err(certificate_refusal("/certificate/final_mode"));
     }
     Ok(())
@@ -534,9 +608,14 @@ fn rational_wire(value: &Rational) -> Value {
 #[cfg(test)]
 mod plan_schedule_tests {
     use filament_exact::{Integer, Rational};
+    use fsl_semantics::check::{CompareOp, HybridTerm, LogicOp, VariableIndex};
     use ix_trace_rs::trace;
 
-    use super::{HybridPlanAnswer, HybridPlanSchedule, HybridPlanVerdict, ModeIndex, RefusalCode};
+    use super::{
+        mode_at_boundary, HybridPlanAnswer, HybridPlanSchedule, HybridPlanVerdict, ModeIndex,
+        RefusalCode,
+    };
+    use crate::hybrid_replay::Interval;
 
     #[test]
     #[trace("FR-1021-AC-3")]
@@ -557,6 +636,75 @@ mod plan_schedule_tests {
                 "elapsed": {"numerator": "8", "denominator": "1"},
             })
         );
+    }
+
+    #[test]
+    #[trace("FR-1021-AC-3")]
+    fn a_conjunctive_guard_requires_a_supported_boundary_crossing() {
+        let zero = Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap();
+        let one = Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap();
+        let eight = Rational::new(Integer::from(8_i64), Integer::from(1_i64)).unwrap();
+        let variable = HybridTerm::Variable(VariableIndex::new(0));
+        let crossing = HybridTerm::Compare(
+            CompareOp::Ge,
+            Box::new(variable),
+            Box::new(HybridTerm::Constant(eight.clone())),
+        );
+        let before = vec![Interval {
+            lower: Some(zero.clone()),
+            upper: Some(zero),
+        }];
+        let after = vec![Interval {
+            lower: Some(eight.clone()),
+            upper: Some(eight.clone()),
+        }];
+
+        let conjunction = HybridTerm::Logic(
+            LogicOp::And,
+            Box::new(crossing),
+            Box::new(HybridTerm::Boolean(true)),
+        );
+        assert!(mode_at_boundary(
+            &conjunction,
+            &before,
+            &after,
+            std::slice::from_ref(&one),
+            &eight
+        ));
+
+        let disjunction = HybridTerm::Logic(
+            LogicOp::Or,
+            Box::new(HybridTerm::Compare(
+                CompareOp::Ge,
+                Box::new(HybridTerm::Variable(VariableIndex::new(0))),
+                Box::new(HybridTerm::Constant(eight.clone())),
+            )),
+            Box::new(HybridTerm::Boolean(false)),
+        );
+        assert!(!mode_at_boundary(
+            &disjunction,
+            &before,
+            &after,
+            std::slice::from_ref(&one),
+            &eight
+        ));
+
+        let implication = HybridTerm::Logic(
+            LogicOp::Implies,
+            Box::new(HybridTerm::Boolean(true)),
+            Box::new(HybridTerm::Compare(
+                CompareOp::Ge,
+                Box::new(HybridTerm::Variable(VariableIndex::new(0))),
+                Box::new(HybridTerm::Constant(eight.clone())),
+            )),
+        );
+        assert!(!mode_at_boundary(
+            &implication,
+            &before,
+            &after,
+            std::slice::from_ref(&one),
+            &eight
+        ));
     }
 
     #[test]
