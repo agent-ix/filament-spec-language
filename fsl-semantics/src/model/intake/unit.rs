@@ -33,6 +33,7 @@ use crate::model::type_invariant::ClauseRole;
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_forms::Expression;
+use ix_trace_rs::implements;
 
 /// One `model` declaration of a unit, admitted at I1: its alias, the span
 /// of its declaration and its domain package's effective view.
@@ -631,6 +632,7 @@ enum SelectedExactRowsError {
 }
 
 /// The alias-free producer shared by source-unit intake and snapshot intake.
+#[implements("FR-086-AC-6")]
 fn normalize_with_exact_rows(
     package: &DomainPackage,
     meter: &mut NormalizationMeter,
@@ -652,6 +654,7 @@ fn normalize_with_exact_rows(
     Ok((view, rows))
 }
 
+#[implements("FR-086-AC-6")]
 pub(crate) fn normalize_model_with_provenance(
     package: &DomainPackage,
     limits: ModelNormalizationLimits,
@@ -865,6 +868,7 @@ pub fn admit_unit(
 
 /// [`admit_unit`] under the caller's [`Cancel`] handle, polled at every
 /// normalization charge (FR-276).
+#[implements("FR-086-AC-6")]
 pub fn admit_unit_with_cancel(
     selections: &[ModelSelection],
     packages: &PackageInput,
