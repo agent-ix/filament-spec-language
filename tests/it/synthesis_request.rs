@@ -330,11 +330,24 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
         "models": [], "synthesis": member,
     }});
     if package {
-        let packages = fsl_semantics::model::intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("no model documents");
-        let bytes = package_bytes(unit.expect("package source"), &packages);
-        std::fs::write(directory.path().join("package.json"), bytes).expect("package file");
-        request["request"]["package"] = json!({"file": "package.json"});
+        std::fs::write(
+            directory.path().join("unit.native"),
+            unit.expect("package source"),
+        )
+        .expect("program file");
+        let compile = json!({"format": "native-compile/1", "request": {
+            "models": [], "program": {"source": source("unit.native")},
+            "output": {"package": "package.json"},
+            "handoff": {"directory": "handoff", "package_name": "w60-unit",
+                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+        }});
+        let path = directory.path().join("compile.json");
+        std::fs::write(&path, serde_json::to_vec(&compile).expect("compile JSON"))
+            .expect("compile request file");
+        fsl_command::command::compile(&path).expect("the original equality handoff compiles");
+        std::fs::remove_file(directory.path().join("unit.native")).expect("remove source");
+        request["request"]["package"] =
+            json!({"file": "package.json", "equality": "handoff/equality.json"});
     } else {
         if let Some(unit) = unit {
             std::fs::write(directory.path().join("unit.native"), unit).expect("program file");
