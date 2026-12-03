@@ -317,6 +317,7 @@ fn check_limit_of(cause: &CheckCause) -> Option<ReachedLimit> {
         CheckCause::TypeAdmission { limit, .. } => limit.as_deref().map(ReachedLimit::of),
         CheckCause::EmptyPackage { .. } => None,
         CheckCause::DuplicateClockDeclaration(_) => None,
+        CheckCause::DuplicateMapKey => None,
         CheckCause::AmbiguousClockDeclaration(_) => None,
         // `check_limit` unwraps these before it calls this.
         CheckCause::TypeInvariant(_) | CheckCause::Terminal(_) | CheckCause::Refinement(_) => None,

@@ -1211,6 +1211,158 @@ fn an_uncounted_cycle_that_keeps_an_interval_open_refutes_it_under_adversarial_s
     assert_eq!(case.label("P", &letters, &outcome), ResultLabel::Refuted);
 }
 
+/// FR-205-AC-16: unread business-effect ordinals remain in concrete keys
+/// but are omitted from the cycle quotient; a checked read keeps them.
+#[trace("TC-650", "FR-205-AC-16")]
+#[test]
+fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
+    let run = "sequence Main { repeat Loop by w visible () while { true } sequence Body { \
+        attempt Pay by w on M::Cell::touch contracts [TouchPre] as (p: Boolean) { true }; \
+        effect Paid of Main::Loop::Body::Pay as (paid: M::Cell) { true }; \
+    } }";
+    let body = contracts("self.v = 0")
+        + &protocol("Charge", "", run, "d")
+        + &claim("always holds(k.v = 0)").replace("using tb over", "using t0 over");
+    let case = Case::new(&body);
+    let subject = case.subject("Charge");
+    let system = sc_system(&subject);
+    let effect = case
+        .checked
+        .graph()
+        .protocol("Charge")
+        .expect("the protocol checks")
+        .controls
+        .controls
+        .iter()
+        .find(|control| control.kind == filament_semantic_value::protocol::ProtocolNodeKind::Effect)
+        .expect("the Paid effect node checks")
+        .node;
+    let mut state = system
+        .try_initial()
+        .expect("initial states settle")
+        .into_iter()
+        .next()
+        .expect("an initial state");
+    loop {
+        let expansion = system.successors(&state).expect("the protocol expands");
+        if expansion.successors.iter().any(|(step, _)| {
+            step.kind() == StepKind::Attempt
+                && step.node().is_some_and(|node| node.ends_with("/Pay"))
+        }) {
+            break;
+        }
+        state = expansion
+            .successors
+            .into_iter()
+            .next()
+            .expect("the protocol reaches Pay")
+            .1;
+    }
+    let mut effect_states = vec![state.clone()];
+    let mut ordinals = Vec::new();
+    let mut effect_edges = Vec::new();
+    for _ in 0..2 {
+        loop {
+            let expansion = system.successors(&state).expect("the protocol expands");
+            let mut successors = expansion.successors;
+            if let Some(index) = successors
+                .iter()
+                .position(|(step, _)| step.business_effect().is_some())
+            {
+                let (step, next) = successors.remove(index);
+                let occurrence = step.business_effect().expect("effect identity");
+                ordinals.push(occurrence.ordinal());
+                effect_edges.push((state.clone(), step, next.clone()));
+                state = next;
+                break;
+            }
+            state = successors
+                .into_iter()
+                .next()
+                .expect("the next loop step is enabled")
+                .1;
+        }
+        loop {
+            let expansion = system.successors(&state).expect("the protocol expands");
+            if expansion.successors.iter().any(|(step, _)| {
+                step.kind() == StepKind::Attempt
+                    && step.node().is_some_and(|node| node.ends_with("/Pay"))
+            }) {
+                effect_states.push(state.clone());
+                break;
+            }
+            state = expansion
+                .successors
+                .into_iter()
+                .next()
+                .expect("the repeat returns to Pay")
+                .1;
+        }
+    }
+    assert_eq!(ordinals, [0, 1]);
+    let concrete_keys: Vec<_> = effect_states
+        .iter()
+        .map(|state| system.canonical_state_key(state).expect("concrete key"))
+        .collect();
+    assert_ne!(concrete_keys[0], concrete_keys[1]);
+    assert_ne!(concrete_keys[1], concrete_keys[2]);
+
+    let unread = sc_system(&subject)
+        .with_cycle_keys(std::collections::BTreeSet::new())
+        .with_effect_identity_reads(std::collections::BTreeSet::new());
+    let read = sc_system(&subject)
+        .with_cycle_keys(std::collections::BTreeSet::new())
+        .with_effect_identity_reads(std::collections::BTreeSet::from([effect]));
+    assert_eq!(
+        unread
+            .loop_state_key(&effect_states[0])
+            .expect("unread cycle key"),
+        unread
+            .loop_state_key(&effect_states[1])
+            .expect("unread cycle key")
+    );
+    assert_eq!(
+        unread
+            .loop_state_key(&effect_states[1])
+            .expect("unread cycle key"),
+        unread
+            .loop_state_key(&effect_states[2])
+            .expect("unread cycle key")
+    );
+    assert_ne!(
+        read.loop_state_key(&effect_states[0])
+            .expect("read cycle key"),
+        read.loop_state_key(&effect_states[1])
+            .expect("read cycle key")
+    );
+    assert_ne!(
+        read.loop_state_key(&effect_states[1])
+            .expect("read cycle key"),
+        read.loop_state_key(&effect_states[2])
+            .expect("read cycle key")
+    );
+    let (_, first_effect, _) = &effect_edges[0];
+    let (repeated_source, _, repeated_target) = &effect_edges[1];
+    let lifted = unread
+        .concrete_cycle_step(repeated_source, first_effect, repeated_target)
+        .expect("the repeated effect edge lifts");
+    let (lifted, _) = lifted.expect("the no-channel cycle helper returns a concrete edge");
+    assert_eq!(
+        lifted
+            .business_effect()
+            .expect("the concrete business effect")
+            .ordinal(),
+        1
+    );
+    assert_eq!(
+        first_effect
+            .business_effect()
+            .expect("first effect")
+            .ordinal(),
+        0
+    );
+}
+
 /// Offer `certificate` to the core checker as the proof of `case`'s claim.
 fn closure_check(
     case: &Case,

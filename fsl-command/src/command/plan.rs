@@ -157,6 +157,7 @@ pub(super) fn run_bytes(
             Ok(wire::Library {
                 identity: library.identity,
                 refinement_internals: library.refinement_internals,
+                integer_division: None,
                 source: library.source,
             })
         })

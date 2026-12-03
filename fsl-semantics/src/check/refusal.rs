@@ -2915,6 +2915,8 @@ impl TryFrom<Setting> for CheckingLimitKind {
             | Setting::IntakeInputBytes
             | Setting::ReplayInputBytes
             | Setting::FormatOutputBytes
+            | Setting::GenerateOutputBytes
+            | Setting::GenerateWorkUnits
             | Setting::RenderOutputBytes
             | Setting::PrepareCompileWorkUnits
             | Setting::PrepareCodeBytes
@@ -3329,6 +3331,8 @@ pub enum CheckCause {
     },
     /// `refused { code: ill_typed }` with its FR-272 cause.
     IllTyped(IllTypedCause),
+    /// FR-144: a map literal repeats a key whose value is known while typing.
+    DuplicateMapKey,
     /// FR-986: `null` outside a record field value is never a value.
     NullExpression,
     /// An undeclared case of a declared variant type or source enum, classified as
@@ -4425,7 +4429,7 @@ impl CheckCause {
     /// checked-in `CheckCause::code` location) -- this is the one family
     /// `Cause` enum's `catalog_code()`-shaped mapping (ADR-012 §5.1 S4) FSL
     /// has today.
-    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9", "FSpec-FR-144-AC-35")]
     #[deny(clippy::wildcard_enum_match_arm)]
     #[deny(clippy::match_wildcard_for_single_variants)]
     pub fn code(&self) -> Code {
@@ -4456,6 +4460,7 @@ impl CheckCause {
             Self::EmptyPackage { .. } => Code::MissingDeclaration,
             Self::TypeCheckAllocation(_) | Self::TypeCheckCapacity(_) => Code::ResourceExhausted,
             Self::IllTyped(_)
+            | Self::DuplicateMapKey
             | Self::NullExpression
             | Self::UndeclaredVariantCase { .. }
             | Self::OperandTypeMismatch { .. }
@@ -4530,7 +4535,7 @@ impl CheckCause {
     }
 
     /// The closed cause tag, where the code has one.
-    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9")]
+    #[implements("FR-363-AC-2", "FR-363-AC-5", "FR-363-AC-9", "FSpec-FR-144-AC-35")]
     pub fn cause(&self) -> Option<&'static str> {
         match self {
             Self::UntypedMember(_) => Some("operator-ineligible"),
@@ -4560,6 +4565,7 @@ impl CheckCause {
             Self::TypeCheckAllocation(_) => Some("allocation-failed"),
             Self::TypeCheckCapacity(_) => Some("reservation-size-overflow"),
             Self::IllTyped(cause) => cause.tag(),
+            Self::DuplicateMapKey => Some("duplicate-member"),
             Self::NullExpression => Some("type-mismatch"),
             Self::UndeclaredVariantCase { .. } => Some("type-mismatch"),
             Self::OperandTypeMismatch { .. } => Some("type-mismatch"),

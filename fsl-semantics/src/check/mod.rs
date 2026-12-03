@@ -101,6 +101,7 @@ pub use composition::{
     CompositionName, CompositionPremise, CompositionRefusal, CompositionSlot, CompositionSlotKey,
     CompositionSpans, CompositionSupply, ItemPlacement, MalformedMember, ReadClause, ReadComponent,
     ReadComposition, ReadGuaranteeMember, ReadPremise, ReadSupply,
+    GUARANTEE_POWERSET_COMPOSITION_PROFILE,
 };
 pub use dispatch_link::PendingLinks;
 pub use extension::{ExtensionCause, NamedDeclaration};
@@ -1016,6 +1017,9 @@ pub struct FslCheckedGraph {
     /// FR-001: the checked unit's `RawSourceRef`, for the lock's `sources`
     /// entry.
     source: fsl_foundation::source::provenance::RawSourceRef,
+    /// FR-530: header profile selections resolved by declaration-level `using`
+    /// aliases, including component composition profiles.
+    profile_selections: Vec<fsl_foundation::selection::AuthoredProfileSelection>,
     sources: Vec<fsl_foundation::source::provenance::RawSourceRef>,
     /// Per-declaration source references for a multi-unit checked package.
     source_owners: BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
@@ -1372,6 +1376,7 @@ impl DebugWith for FslCheckedGraph {
             use_captures: _,
             graph_identity: _,
             source,
+            profile_selections: _,
             sources,
             source_owners,
             function_sources,
@@ -7801,6 +7806,9 @@ impl PackageDeclarations {
         // Source slots retain every authored clause. Attach the positions
         // captured by the canonical sort, never a lookup by alias or key.
         for checked in &mut checked_protocols {
+            checked.terminal_node = lowered_protocol_members
+                .get(&checked.name)
+                .and_then(|members| members.terminal.clone());
             let mut ordinals = BTreeMap::new();
             for related in &mut checked.slots.related {
                 let ordinal = ordinals.entry(related.node).or_insert(0usize);
@@ -9159,6 +9167,7 @@ impl PackageDeclarations {
         let mut graph = FslCheckedGraph {
             graph_identity: CheckedGraphIdentity::fresh(),
             source,
+            profile_selections: self.profile_selections,
             sources: self.sources,
             source_owners: self.source_owners,
             function_sources: self.function_sources,

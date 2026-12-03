@@ -1540,7 +1540,7 @@ enum Operands<'n> {
     Two(&'n NodeId, &'n NodeId),
     Three(&'n NodeId, &'n NodeId, &'n NodeId),
     Each(&'n [NodeId]),
-    /// A map's source-ordered key/value operands.
+    /// A map's source-ordered key/value operands, flattened key then value.
     Map(&'n [(NodeId, NodeId)]),
     FirstThenEach(&'n NodeId, &'n [NodeId]),
     /// A dispatch call's receiver, then its arguments.
@@ -5176,7 +5176,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
-    #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65")]
+    #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65", "FSpec-FR-322-AC-659")]
     fn lower_node<'n>(
         &mut self,
         node: CheckedNode<'n>,
@@ -6752,6 +6752,7 @@ impl<'a> Lowering<'a> {
     /// Descend into `frame`'s next operand, or key its node once every
     /// operand is lowered.
     #[implements("FR-531-AC-65")]
+    #[implements("FSpec-FR-322-AC-659")]
     fn next_operand<'n>(
         &mut self,
         mut frame: Box<OperandsFrame<'n>>,
@@ -6891,8 +6892,8 @@ impl<'a> Lowering<'a> {
                     .chunks_exact(2)
                     .map(|pair| {
                         MemberTerm::Group(GroupTerm::new(vec![
-                            GroupMember::Leaf(pair[0].term.clone()),
-                            GroupMember::Leaf(pair[1].term.clone()),
+                            GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
+                            GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
                         ]))
                     })
                     .collect();
@@ -7297,6 +7298,7 @@ impl<'a> Lowering<'a> {
     /// Hand the lowered `term` to `frame`, which descends into its next
     /// operand or keys its own node.
     #[implements("FR-531-AC-65")]
+    #[implements("FSpec-FR-322-AC-659")]
     fn accept_term<'n>(
         &mut self,
         frame: LowerFrame<'n>,
@@ -7956,8 +7958,10 @@ impl<'a> Lowering<'a> {
             | Value::Reference(_)
             | Value::ClockReference(_)
             | Value::Population(_)
-            | Value::UnavailableSequenceOccurrence
-            | Value::Union(_) => return Err(fault(location, KeyFault::UnbuiltLiteral)),
+            | Value::Union(_)
+            | Value::UnavailableSequenceOccurrence => {
+                return Err(fault(location, KeyFault::UnbuiltLiteral));
+            }
             Value::Map(_) => return Err(Self::unbuilt_map_literal(location)),
             Value::Uuid(value) => LiteralValue::Uuid(*value),
             Value::Timestamp(value) => LiteralValue::Timestamp(*value),
@@ -9646,8 +9650,8 @@ mod stack_safe {
                         .chunks_exact(2)
                         .map(|pair| {
                             MemberTerm::Group(GroupTerm::new(vec![
-                                GroupMember::Leaf(pair[0].term.clone()),
-                                GroupMember::Leaf(pair[1].term.clone()),
+                                GroupMember::Binding(Binding::new("key", pair[0].term.clone())),
+                                GroupMember::Binding(Binding::new("value", pair[1].term.clone())),
                             ]))
                         })
                         .collect();

@@ -1480,6 +1480,14 @@ fn expressions(g: &mut Grammar) {
             x("]"),
         ]),
     );
+    g.insert(
+        P::MapEntry,
+        s(vec![r(P::Expression), x("->"), r(P::Expression)]),
+    );
+    g.insert(
+        P::MapValue,
+        s(vec![x("map"), x("["), opt(list(|| r(P::MapEntry))), x("]")]),
+    );
     g.insert(P::FieldValue, s(vec![ident(), x(":"), r(P::Expression)]));
     g.insert(
         P::RecordValue,
@@ -1633,6 +1641,7 @@ fn expressions(g: &mut Grammar) {
             r(P::ExactNumber),
             r(P::FloatValue),
             r(P::CollectionValue),
+            r(P::MapValue),
             r(P::RecordValue),
             r(P::TupleValue),
             s(vec![
@@ -3718,6 +3727,7 @@ fn guarantee(g: &mut Grammar) {
 /// hyphenated single spellings. At least two `component` members are grammar,
 /// so a declaration with one is a syntax defect at the token that should have
 /// begun the second.
+#[implements("FR-530-AC-11")]
 fn composition(g: &mut Grammar) {
     g.insert(
         P::CompositionDeclaration,
@@ -3731,6 +3741,7 @@ fn composition(g: &mut Grammar) {
                 literal("refinement-transfer"),
                 literal("interface"),
             ]),
+            opt(s(vec![literal("using"), ident()])),
             x("{"),
             r(P::CompositionComponent),
             r(P::CompositionComponent),

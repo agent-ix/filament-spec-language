@@ -1358,6 +1358,12 @@ impl TimeInvariant {
         self.context.clone()
     }
 
+    /// Borrow the object type `self` ranges over without copying its identity.
+    #[implements("FR-204-AC-45")]
+    pub fn context_ref(&self) -> &EffectiveId {
+        &self.context
+    }
+
     /// The `when` predicate's alternatives: one with no presences for a
     /// predicate that reads no `Option<Clock>` presence, else its
     /// disjunctive form over those presences (FR-230 "Presence bit").

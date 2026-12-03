@@ -750,6 +750,11 @@ pub enum ExprNode {
         /// Element expressions in source order.
         elements: Vec<ExprId>,
     },
+    /// `map[key -> value, ...]`, a constant map literal.
+    Map {
+        /// Entries in source order, each key before its value.
+        entries: Vec<(ExprId, ExprId)>,
+    },
     /// `convert<T>(e)`.
     Convert {
         /// The target type.
@@ -1049,6 +1054,10 @@ impl ExprNode {
                 })
                 .collect(),
             Self::Collection { elements, .. } => elements.clone(),
+            Self::Map { entries } => entries
+                .iter()
+                .flat_map(|(key, value)| [*key, *value])
+                .collect(),
             Self::Query { source, body, .. } => vec![*source, *body],
             Self::Accumulate {
                 source,
@@ -1153,6 +1162,7 @@ impl ExprNode {
             | Self::Call { .. }
             | Self::Record { .. }
             | Self::Collection { .. }
+            | Self::Map { .. }
             | Self::Contains { .. }
             | Self::Select { .. }
             | Self::RemoveOne { .. }
@@ -1236,6 +1246,7 @@ impl ExprNode {
             | Self::Call { .. }
             | Self::Record { .. }
             | Self::Collection { .. }
+            | Self::Map { .. }
             | Self::Contains { .. }
             | Self::Select { .. }
             | Self::RemoveOne { .. }
@@ -1407,6 +1418,12 @@ impl ExprNode {
                         one(value);
                     }
                 }
+            }
+            Self::Map { entries } => {
+                entries.iter_mut().for_each(|(key, value)| {
+                    one(key);
+                    one(value);
+                });
             }
             #[cfg(seam_probe)]
             Self::__SeamProbe => unreachable!("never constructed outside the probe build"),
@@ -1772,6 +1789,18 @@ impl Expression {
             .map(|element| append(&mut nodes, element))
             .collect();
         nodes.push(ExprNode::Collection { kind, elements });
+        Self { nodes }
+    }
+
+    /// `map[key -> value, ...]`.
+    #[implements("FSpec-FR-144-AC-35")]
+    pub fn map(entries: Vec<(Self, Self)>) -> Self {
+        let mut nodes = Vec::new();
+        let entries = entries
+            .into_iter()
+            .map(|(key, value)| (append(&mut nodes, key), append(&mut nodes, value)))
+            .collect();
+        nodes.push(ExprNode::Map { entries });
         Self { nodes }
     }
 

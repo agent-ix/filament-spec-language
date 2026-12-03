@@ -320,6 +320,10 @@ pub struct AnalyzeInput {
     /// The caller-selected identity for function-target replay, when the
     /// selected items can produce one (FSL FR-620).
     pub invocation: Option<fsl_foundation::witness::InvocationDocumentRef>,
+    /// FSpec FR-822's run-wide protocol observation boundary.
+    boundary: Option<String>,
+    /// Request-wide independent diagnostic grants.
+    diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
     /// The caller's domain-package selections, compile request members and
     /// libraries, compiled as FR-027 compiles them.
     compile: wire::CompileRequest,
@@ -401,6 +405,8 @@ struct PackageSelection {
     items: Option<Vec<ItemSelection>>,
     deadline_ms: Option<u64>,
     certification_override: Option<CertificationPolicy>,
+    boundary: Option<String>,
+    diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
 }
 
 /// FR-531 "Denial is its own typed refusal": a denied identity join names the
@@ -502,6 +508,8 @@ fn run_package_with<R>(
         items,
         deadline_ms,
         certification_override,
+        boundary: _,
+        diagnostics: _,
     } = selection;
     let AdmittedHandoff {
         package: admitted,
@@ -514,6 +522,7 @@ fn run_package_with<R>(
         identity_bytes,
         equality_bytes,
         dependencies,
+        model_sources: _,
     } = admitted;
     let package = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(&package_bytes)
@@ -1051,6 +1060,8 @@ fn read<'d>(
             items: request.items,
             deadline_ms: request.deadline_ms,
             certification_override: certification,
+            boundary: request.boundary,
+            diagnostics: request.diagnostics,
         })));
     }
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -1106,9 +1117,233 @@ fn read<'d>(
             certification_override: certification,
             integer_division,
             invocation,
+            boundary: request.boundary,
+            diagnostics: request.diagnostics,
         }),
         intake,
     ))
+}
+
+/// Admit the shared source/package members of `native-generate/1` through the
+/// existing Analyze request reader and its bounded `Intake`. The generation
+/// item list is removed before this call because its FR-290 shape is owned by
+/// the generate lifecycle, not by Analyze's item reader.
+#[implements("FR-280-AC-12", "FSpec-FR-834-AC-9")]
+pub(super) fn admit_generate_inputs(
+    directory: &Path,
+    document: &serde_json::Value,
+    limits: RunLimits,
+    caller: &CommandLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<super::generate::GenerateAdmittedInputs> {
+    let mut analyze_document = crate::unique_json::Deep::copy(document);
+    let Some(envelope) = analyze_document.as_object_mut() else {
+        return Err(invalid("request", "request document must be an object"));
+    };
+    envelope.insert(
+        "format".to_owned(),
+        serde_json::Value::String(
+            fsl_foundation::wire_format::WireFormat::AnalyzeRequest
+                .as_str()
+                .to_owned(),
+        ),
+    );
+    let Some(request) = envelope
+        .get_mut("request")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return Err(invalid("request", "request must be an object"));
+    };
+    request.remove("items");
+    let bytes = crate::unique_json::Deep::text_of(&analyze_document)?;
+    let readout = read(
+        directory,
+        &bytes,
+        limits,
+        caller,
+        super::request_shape::Family::Analyze,
+    )?;
+    match readout {
+        Readout::Source(input, mut intake) => {
+            let model_selections = input.compile.models.unwrap_or_default();
+            let mut model_sources = Vec::new();
+            for (index, model) in model_selections.iter().enumerate() {
+                model_sources
+                    .push(intake.source(&model.source, &format!("models[{index}].source"))?);
+            }
+            let package_input = super::package_input_from_selected_models(
+                intake.parser_context(),
+                &model_selections,
+                &model_sources,
+            );
+            let package_input = package_input.map_err(|cause| match cause {
+                RunCause::ClauseRequest { member, reason } if member == "models" => {
+                    RunCause::AnalyzeRequest { member, reason }
+                }
+                cause => cause,
+            })?;
+            let models = model_selections
+                .into_iter()
+                .zip(model_sources)
+                .map(|(model, source)| super::generate::GenerateModelSource {
+                    format: model.format,
+                    source,
+                })
+                .collect();
+            let mut libraries = Vec::new();
+            for (index, library) in input
+                .compile
+                .libraries
+                .unwrap_or_default()
+                .into_iter()
+                .enumerate()
+            {
+                let source =
+                    intake.source(&library.source, &format!("libraries[{index}].source"))?;
+                let integer_division = super::read_integer_division(
+                    library.integer_division.as_ref(),
+                    &format!("libraries[{index}].integer_division"),
+                )?;
+                libraries.push(super::generate::GenerateLibrarySource {
+                    identity: library.identity,
+                    source,
+                    refinement_internals: library.refinement_internals,
+                    integer_division,
+                });
+            }
+            let extension_catalog =
+                super::extension_catalog(&input.compile.extensions, &mut intake)?;
+            let dependency_input =
+                fsl_replay::spine::DependencyInput::new(libraries.iter().map(|library| {
+                    fsl_replay::spine::SuppliedLibrary {
+                        identity: library.identity.clone(),
+                        source: library.source.source().identity().clone(),
+                        path: library.source.source().path().to_owned(),
+                        bytes: library.source.source().text().as_bytes().to_vec(),
+                    }
+                }))
+                .and_then(|dependencies| {
+                    dependencies.with_refinement_internals(libraries.iter().filter_map(|library| {
+                        library
+                            .refinement_internals
+                            .clone()
+                            .map(|value| (library.identity.clone(), value))
+                    }))
+                })
+                .and_then(|dependencies| {
+                    dependencies.with_integer_division(libraries.iter().filter_map(|library| {
+                        library
+                            .integer_division
+                            .map(|law| (library.identity.clone(), law))
+                    }))
+                })
+                .map_err(|refusal| invalid("libraries", refusal.to_string()))?;
+            let profile_limits = fsl_semantics::library::bundle::PackageLimits::default();
+            let parsed_program = if fsl_semantics::model::intake::is_model_unit_source(
+                input.source.source().text().as_bytes(),
+            ) {
+                None
+            } else {
+                Some(
+                    fsl_replay::spine::parse_selecting_extensions_context(
+                        &fsl_replay::spine::ParseRequest {
+                            source: input.source.source().identity(),
+                            path: input.source.source().path(),
+                            bytes: input.source.source().text().as_bytes(),
+                        },
+                        fsl_replay::spine::ProfileCatalogInput {
+                            catalog: &extension_catalog,
+                            limits: profile_limits,
+                        },
+                        caller.spine().source,
+                        cancel,
+                        intake.parser_context(),
+                    )
+                    .map(|parsed| parsed.into_value()),
+                )
+            };
+            let boundary = super::generate::GenerateBoundary::parse(input.boundary.as_deref())
+                .ok_or_else(|| {
+                    invalid(
+                        "boundary",
+                        "boundary must be `model-state` or `observe-only`",
+                    )
+                })?;
+            Ok(super::generate::GenerateAdmittedInputs::Source(Box::new(
+                super::generate::GenerateSourceInputs {
+                    package_name: super::package_name(input.source.source().identity()),
+                    spine_limits: caller.spine(),
+                    program: input.source,
+                    parsed_program,
+                    models,
+                    libraries,
+                    dependency_input,
+                    package_input,
+                    documents: input.documents,
+                    subject: input.subject,
+                    memory: input.memory,
+                    limits: input.limits,
+                    deadline_ms: input.deadline_ms,
+                    invocation: input.invocation,
+                    certification: input.certification_override,
+                    boundary,
+                    diagnostics: input.diagnostics,
+                    refinement_internals: input.compile.refinement_internals,
+                    integer_division: input.integer_division,
+                    extension_catalog,
+                    profile_limits,
+                    clocks: input.compile.clocks,
+                    check_mode: input.compile.check_mode,
+                },
+            )))
+        }
+        Readout::Package(selection) => {
+            let PackageSelection {
+                admitted,
+                members,
+                memory,
+                deadline_ms,
+                certification_override,
+                boundary,
+                diagnostics,
+                ..
+            } = *selection;
+            let boundary = super::generate::GenerateBoundary::parse(boundary.as_deref())
+                .ok_or_else(|| {
+                    invalid(
+                        "boundary",
+                        "boundary must be `model-state` or `observe-only`",
+                    )
+                })?;
+            let members = *members;
+            Ok(super::generate::GenerateAdmittedInputs::Package(Box::new(
+                super::generate::GeneratePackageInputs {
+                    package_name: admitted.package.name().to_owned(),
+                    package: std::sync::Arc::new(admitted.package),
+                    package_bytes: admitted.package_bytes,
+                    identity_rows: admitted.identities,
+                    equality_rows: admitted.equality,
+                    dependencies: admitted.dependencies,
+                    package_input: admitted.supplied,
+                    native_join_budget: admitted.budget,
+                    hybrid_read: None,
+                    definition_catalog: admitted.definition_catalog,
+                    models: admitted.model_sources,
+                    documents: members.documents,
+                    subject: members.subject,
+                    memory,
+                    limits: members.limits,
+                    deadline_ms,
+                    invocation: members.invocation,
+                    certification: certification_override,
+                    boundary,
+                    diagnostics,
+                    identity_bytes: admitted.identity_bytes,
+                    equality_bytes: admitted.equality_bytes,
+                },
+            )))
+        }
+    }
 }
 
 /// Validate the outer realizability carrier before typed item deserialization.
@@ -1692,6 +1927,8 @@ fn run_input_with<R>(
         certification_override,
         integer_division,
         invocation,
+        boundary: _,
+        diagnostics: _,
     } = input;
     let routed = RoutedItems {
         documents,
@@ -2058,6 +2295,15 @@ fn admit_package<'d>(
         }
         cause => cause,
     })?;
+    let model_sources = request
+        .models
+        .iter()
+        .zip(documents)
+        .map(|(model, source)| super::generate::GenerateModelSource {
+            format: model.format.clone(),
+            source,
+        })
+        .collect();
     let definition_catalog = super::extension_catalog(&request.extensions, &mut intake)?;
     let loaded = super::handoff::admit(
         &mut intake,
@@ -2080,6 +2326,7 @@ fn admit_package<'d>(
             identity_bytes: loaded.identity_bytes,
             equality_bytes: loaded.equality_bytes,
             dependencies: loaded.dependencies,
+            model_sources,
         },
         intake,
     ))
@@ -2106,6 +2353,8 @@ struct AdmittedHandoff {
     identity_bytes: Vec<u8>,
     /// The handoff's equality file bytes, when present.
     equality_bytes: Option<Vec<u8>>,
+    /// The selected model sources already read to admit the package supply.
+    model_sources: Vec<super::generate::GenerateModelSource>,
 }
 
 /// The handoff directory a `package` selection names, beneath the request's

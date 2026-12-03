@@ -349,6 +349,11 @@ source_cases! {
     carried_quantity_sum => sourced!("carried-quantity-sum", &["filament.op.collection.sum.carried_quantity"], &[("scalar_type", "carried_quantity")]),
     rational_narrow => sourced!("rational-narrow", &["filament.op.rational.narrow"], &[]),
     source_dispatch => sourced!("source-dispatch", &["filament.op.model.dispatch_call"], &[]),
+    map_value => sourced!(
+        "map-value",
+        &[],
+        &[("composite_type", "map"), ("value", "map_value")]
+    ),
     string_keyed_map => sourced!("string-keyed-map", &[], &[("composite_type", "map")]),
     synthesis_request => sourced!("synthesis-request", &[], &[("claim", "synthesis_request")]),
     dimension_equivalence => sourced!("dimension-equivalence", &[], &[("scalar_type", "dimension_equivalence")]),
@@ -1832,7 +1837,12 @@ fn source_mapped_operations_have_cases_and_all_cases_are_admitted() {
 }
 
 #[test]
-#[trace("FR-350-AC-24", "FSpec-FR-322-AC-567")]
+#[trace(
+    "FR-350-AC-24",
+    "FSpec-FR-322-AC-567",
+    "FSpec-FR-322-AC-659",
+    "FSpec-TC-2091"
+)]
 fn every_source_mapped_node_form_has_a_case_or_registry_entry() {
     let gaps = without_source(&source_coverage_node_forms());
     assert!(
@@ -1992,7 +2002,13 @@ fn no_source_emits_a_listed_id() {
 /// listed entries are printed; `FSPEC_FULL_QUALIFICATION` fails the run while
 /// any of them remains.
 #[test]
-#[trace("TC-3218", "FR-350-AC-24", "FR-350-AC-25")]
+#[trace(
+    "TC-3218",
+    "FR-350-AC-24",
+    "FR-350-AC-25",
+    "FSpec-FR-322-AC-659",
+    "FSpec-TC-2091"
+)]
 fn conformance_catalog_source_coverage() {
     let catalog = catalog_identities();
     for (case, package) in compiled_cases() {

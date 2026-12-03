@@ -793,8 +793,10 @@ impl CompileRefusal {
             Self::Check { .. } | Self::CheckDiagnostics { .. } => SpineStage::Check,
             Self::Link(_) | Self::Emit(..) | Self::Omitted(_) => SpineStage::Emit,
             Self::Limit(limit) => match limit.setting() {
-                // Formatting, rendering and backend prepare are never compile stages.
+                // Formatting, rendering, generation and backend prepare are never compile stages.
                 Setting::FormatOutputBytes
+                | Setting::GenerateOutputBytes
+                | Setting::GenerateWorkUnits
                 | Setting::ExportOutputBytes
                 | Setting::ExportNodes
                 | Setting::ExportWorkUnits

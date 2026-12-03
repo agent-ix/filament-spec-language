@@ -411,6 +411,7 @@ CheckCause::ProtocolObligation(f0 f0_left f0_right (node ObligationCause edge),)
 CheckCause::DispatchLink(f0 f0_left f0_right (leaf),),
 }
 units {
+CheckCause::DuplicateMapKey,
 CheckCause::NullExpression,
 CheckCause::MissingSelf,
 CheckCause::ObjectReadInValueInvariant,

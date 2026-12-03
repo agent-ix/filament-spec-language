@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Caller admission for model identity construction, separate from transport.
 
+use ix_trace_rs::implements;
+
 use filament_exact::{CancelCause, Integer, IntegerDecimalBudget, ReservationDenied};
 
 use crate::simulation::EncodingRefusal;
+
+mod copy;
+pub(super) use copy::{
+    admit_object_mut, admit_rational_clone, admit_reference_clone, admit_state_clone,
+    admit_transition_clone, admit_value_clone, declaration as admit_declaration_clone,
+    text as admit_text_clone,
+};
 
 /// Cumulative caller admission shared by raw model-state keys in an operation.
 ///
@@ -101,6 +110,7 @@ impl From<crate::simulation::protocol::ProtocolRefusal> for ModelKeyExpansionErr
 }
 
 pub(super) trait KeyPolicy {
+    fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop>;
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop>;
     fn work(&self, units: u64) -> Result<(), crate::simulation::ExpansionStop>;
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop;
@@ -139,6 +149,22 @@ pub(super) struct KeyScope<'a> {
     pub refused: std::cell::RefCell<Option<ModelKeyError>>,
 }
 impl KeyScope<'_> {
+    /// Resolve admission-only operations using this same caller's retained cause.
+    #[implements("FR-204-AC-45")]
+    pub fn finish_key<T>(
+        &self,
+        result: Result<T, crate::simulation::ExpansionStop>,
+    ) -> Result<T, ModelKeyError> {
+        if let Some(error) = self.refused.borrow_mut().take() {
+            return Err(error);
+        }
+        self.cancel.poll();
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(ModelKeyError::Cancelled(cause));
+        }
+        result.map_err(|_| ModelKeyError::Unsupported("model copy admission"))
+    }
+
     pub fn finish<T>(
         &self,
         result: Result<T, crate::simulation::ExpansionStop>,
@@ -154,6 +180,23 @@ impl KeyScope<'_> {
     }
 }
 impl KeyPolicy for KeyScope<'_> {
+    #[implements("FR-204-AC-45")]
+    fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop> {
+        self.cancel.poll();
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(self.fail(ModelKeyError::Cancelled(cause)));
+        }
+        self.budget
+            .borrow_mut()
+            .integer(value)
+            .map_err(|_| self.fail(ModelKeyError::Denied))?;
+        self.cancel.poll();
+        if let Some(cause) = self.cancel.tripped() {
+            return Err(self.fail(ModelKeyError::Cancelled(cause)));
+        }
+        Ok(())
+    }
+
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop> {
         self.cancel.poll();
         if let Some(cause) = self.cancel.tripped() {

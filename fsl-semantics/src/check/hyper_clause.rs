@@ -3265,6 +3265,7 @@ fn check_match(
                 | ExprNode::Index { .. }
                 | ExprNode::Record { .. }
                 | ExprNode::Collection { .. }
+                | ExprNode::Map { .. }
                 | ExprNode::Convert { .. }
                 | ExprNode::Query { .. }
                 | ExprNode::Flatten(_)
@@ -3693,6 +3694,7 @@ fn is_opaque(node: &ExprNode) -> bool {
         | ExprNode::Let { .. }
         | ExprNode::Record { .. }
         | ExprNode::Collection { .. }
+        | ExprNode::Map { .. }
         | ExprNode::Convert { .. }
         | ExprNode::Query { .. }
         | ExprNode::Flatten(_)
@@ -3954,6 +3956,7 @@ fn leaf_payload(node: &ExprNode, swap: Swap<'_>) -> (Vec<u8>, Vec<u8>) {
         | ExprNode::Let { .. }
         | ExprNode::Record { .. }
         | ExprNode::Collection { .. }
+        | ExprNode::Map { .. }
         | ExprNode::Convert { .. }
         | ExprNode::Query { .. }
         | ExprNode::Flatten(_)

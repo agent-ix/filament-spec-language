@@ -10,6 +10,7 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{CheckedHybridClaim, CompareOp, HybridActivation};
+use ix_trace_rs::implements;
 
 use super::super::exact::{signal_of, Converter, Formula};
 use super::super::expand::{result_kind, Exp, ResultKind, TermLocus};
@@ -54,6 +55,9 @@ pub(super) struct Reading {
     pub(super) segment: usize,
     pub(super) lo: Rational,
     pub(super) hi: Option<Rational>,
+    /// Whether `hi` is part of this reading. At a certified mandatory jump,
+    /// the post-jump reading owns the shared model-time endpoint.
+    pub(super) hi_closed: bool,
     pub(super) vals: Vec<(Tri, Def)>,
 }
 
@@ -227,6 +231,7 @@ impl ClaimEval {
 
     /// The signal of each atom: at every instant of a segment the meet of
     /// the readings of the segment holding there.
+    #[implements("FSpec-FR-652-AC-14")]
     pub(super) fn signals(
         &self,
         readings: &[Reading],
@@ -265,7 +270,13 @@ impl ClaimEval {
                                     .iter()
                                     .filter(|reading| {
                                         reading.lo <= at
-                                            && reading.hi.as_ref().is_none_or(|hi| at <= *hi)
+                                            && reading.hi.as_ref().is_none_or(|hi| {
+                                                if reading.hi_closed {
+                                                    at <= *hi
+                                                } else {
+                                                    at < *hi
+                                                }
+                                            })
                                     })
                                     .map(|reading| reading.vals[atom].0)
                                     .peekable();

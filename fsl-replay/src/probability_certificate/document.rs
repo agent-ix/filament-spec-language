@@ -45,6 +45,12 @@ pub use measure::{
     read_measure_probability_certificate, write_measure_probability_certificate, MeasureObjective,
     MeasurePayoffKind, MeasureProbabilityDocument,
 };
+mod activation;
+pub(super) use activation::read_general_activation_with_budget;
+pub use activation::{
+    read_general_activation_probability_certificate,
+    write_general_activation_probability_certificate,
+};
 mod fairness;
 pub(super) mod instances;
 #[cfg(feature = "test-support")]
@@ -62,8 +68,11 @@ pub use instances::{OnEachInstances, OnEachOutcome};
 pub(super) mod general_long_run;
 mod key;
 pub use general_long_run::{
-    read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
-    GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
+    read_general_long_run_probability_certificate,
+    read_general_long_run_reset_probability_certificate,
+    write_general_long_run_probability_certificate,
+    write_general_long_run_reset_probability_certificate, GeneralLongRunControl,
+    GeneralLongRunDocument, ProbabilityLimitReading,
 };
 pub use key::digital_probability_product_key_with_delay;
 pub(super) use key::{same_model_state_key, same_product_key};
@@ -108,6 +117,9 @@ mod timed;
 #[cfg(feature = "test-support")]
 pub use timed::timed_certificate_route;
 pub use timed::{digital_key_clocks, is_digital_timed_key, timed_certificate_model_state};
+pub(in crate::probability_certificate) use timed::{
+    first_free_undefined_race, timed_prefix_without_operation,
+};
 pub(super) use timed::{
     is_elapsed_quantile_claim, is_timed_witness_claim, is_window_claim, replay_elapsed_subsystem,
     replay_mean_subsystem, replay_timed_witness, replay_window_subsystem, replay_window_undefined,
@@ -137,7 +149,8 @@ pub(crate) use key::is_model_state_key;
 pub(crate) use key::ModelKeyScope;
 pub(super) use key::{
     activated_product_key, activated_product_key_with_budget, formula_product_key_with_budget,
-    model_product_key, model_product_key_with_budget,
+    model_product_key, model_product_key_with_budget, pending_product_key_with_budget,
+    reset_product_key_with_budget,
 };
 
 const PROFILE: &str = "filament.probability-objective/reachability/v1";
@@ -1581,7 +1594,6 @@ impl quire_canonical::Reservation for CancellableReadReservation<'_> {
 }
 
 #[allow(clippy::too_many_arguments)]
-#[ix_trace_rs::string_edge]
 #[implements("FR-877-AC-6", "FR-921-AC-16")]
 #[implements("FR-877-AC-5", "FR-877-AC-16")]
 fn read_document_profile(
@@ -1594,6 +1606,33 @@ fn read_document_profile(
     storage: &mut u64,
     positive_infinity_values: Option<&mut Vec<ProbabilityProductKey>>,
 ) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
+    read_document_profile_in_role(
+        bytes,
+        limits,
+        cancel,
+        meter,
+        cyclic_mdp,
+        fairness,
+        storage,
+        positive_infinity_values,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[ix_trace_rs::string_edge]
+#[implements("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
+fn read_document_profile_in_role(
+    bytes: &[u8],
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    meter: &mut filament_exact::Meter,
+    cyclic_mdp: bool,
+    fairness: Option<&mut Vec<fairness::Record>>,
+    storage: &mut u64,
+    positive_infinity_values: Option<&mut Vec<ProbabilityProductKey>>,
+    general_activation: bool,
+) -> Result<ProbabilityCertificateDocument, ProbabilityDocumentError> {
     let allow_fair = fairness.is_some();
     poll(cancel)?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > limits.bytes {
@@ -1603,26 +1642,40 @@ fn read_document_profile(
             u64::try_from(bytes.len()).unwrap_or(u64::MAX),
         ));
     }
-    let mut reservation = CancellableReadReservation {
-        cancel,
-        bound: limits.storage_bytes,
-        charged: 0,
-        refused: None,
-    };
-    let parsed = match quire_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation)
-    {
-        Ok(parsed) => parsed,
-        Err(quire_canonical::ReadError::ReservationDenied { .. }) => {
-            if let Some(cause) = cancel.cause() {
-                return Err(ProbabilityDocumentError::Cancelled(cause));
-            }
-            return Err(exceeded(
-                ProbabilityDocumentLimit::StorageBytes,
-                limits.storage_bytes,
-                reservation.refused.unwrap_or(u64::MAX),
-            ));
-        }
-        Err(_) => return Err(ProbabilityDocumentError::Malformed),
+    let parsed = if general_activation {
+        let mut admission =
+            ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+        admission
+            .read_identity(
+                bytes,
+                filament_semantic_value::identity_limits::IdentityLimits {
+                    input_bytes: limits.bytes,
+                },
+            )
+            .map_err(|error| admission.refusal(error))?
+    } else {
+        let mut reservation = CancellableReadReservation {
+            cancel,
+            bound: limits.storage_bytes,
+            charged: 0,
+            refused: None,
+        };
+        let parsed =
+            match quire_canonical::read_with_reservation(bytes, limits.bytes, &mut reservation) {
+                Ok(parsed) => parsed,
+                Err(quire_canonical::ReadError::ReservationDenied { .. }) => {
+                    if let Some(cause) = cancel.cause() {
+                        return Err(ProbabilityDocumentError::Cancelled(cause));
+                    }
+                    return Err(exceeded(
+                        ProbabilityDocumentLimit::StorageBytes,
+                        limits.storage_bytes,
+                        reservation.refused.unwrap_or(u64::MAX),
+                    ));
+                }
+                Err(_) => return Err(ProbabilityDocumentError::Malformed),
+            };
+        parsed
     };
     // Catch cancellation requested after the reader's final growth charge
     // and before any decoded document member can be accepted or exposed.
@@ -1773,6 +1826,9 @@ fn read_document_profile(
     drop(parsed);
     let wire: WireDocument =
         serde_json::from_slice(bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
+    if general_activation && wire.kind != "exact" {
+        return Err(ProbabilityDocumentError::MalformedMember("kind"));
+    }
     if !fair_profile && canonical(&wire, limits.bytes)? != bytes {
         return Err(ProbabilityDocumentError::Noncanonical);
     }
@@ -1918,7 +1974,16 @@ fn read_document_profile(
             .as_deref()
             .unwrap_or_default()
             .iter()
-            .map(|key| decode_key(key, limits))
+            .map(|key| {
+                activation::decode_profile_key(
+                    key,
+                    limits,
+                    cancel,
+                    meter,
+                    storage,
+                    general_activation,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?,
     )?;
     if cyclic_mdp && !cyclic_state_profile && wire.objective.optimization == "workload" {
@@ -1943,7 +2008,16 @@ fn read_document_profile(
         wire.objective
             .targets
             .iter()
-            .map(|key| decode_key(key, limits))
+            .map(|key| {
+                activation::decode_profile_key(
+                    key,
+                    limits,
+                    cancel,
+                    meter,
+                    storage,
+                    general_activation,
+                )
+            })
             .collect::<Result<Vec<_>, _>>()?,
     )?;
     if failures
@@ -1957,7 +2031,14 @@ fn read_document_profile(
     let mut value_keys = Vec::new();
     for row in wire.values {
         poll(cancel)?;
-        let state = decode_key(&row.state, limits)?;
+        let state = activation::decode_profile_key(
+            &row.state,
+            limits,
+            cancel,
+            meter,
+            storage,
+            general_activation,
+        )?;
         value_keys.push(state.clone());
         match row.value {
             WireExpectedValue::Rational(value) => values.push(ExactProbabilityValue {
@@ -1975,7 +2056,8 @@ fn read_document_profile(
                 },
             }),
             WireExpectedValue::PositiveInfinity(marker)
-                if marker.positive_infinity
+                if !general_activation
+                    && marker.positive_infinity
                     && wire.kind == "exact"
                     && reward_profile
                     && matches!(
@@ -1986,6 +2068,24 @@ fn read_document_profile(
                 infinity_keys.push(state);
             }
             WireExpectedValue::PositiveInfinity(_) => {
+                return Err(ProbabilityDocumentError::MalformedMember("values"));
+            }
+        }
+    }
+    // The activation role retains its original strict row ordering. The
+    // ordinary mixed finite/infinite reward role checks its combined value keys.
+    if general_activation {
+        for pair in values.windows(2) {
+            let mut admission =
+                ProbabilityKeyAdmission::new(meter, storage, limits.storage_bytes, cancel);
+            let scope = ModelKeyScope::new(
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &mut admission,
+                cancel,
+            );
+            let order = scope.compare(pair[0].state.as_bytes(), pair[1].state.as_bytes());
+            drop(scope);
+            if !order.map_err(|error| admission.refusal(error))?.is_lt() {
                 return Err(ProbabilityDocumentError::MalformedMember("values"));
             }
         }
@@ -2008,7 +2108,17 @@ fn read_document_profile(
         if row.rank > MAX_COUNT {
             return Err(ProbabilityDocumentError::Malformed);
         }
-        ranking.push((decode_key(&row.state, limits)?, row.rank));
+        ranking.push((
+            activation::decode_profile_key(
+                &row.state,
+                limits,
+                cancel,
+                meter,
+                storage,
+                general_activation,
+            )?,
+            row.rank,
+        ));
     }
     ordered(ranking.iter().map(|(state, _)| state.clone())).map_err(|error| {
         if cyclic_mdp {
@@ -2021,7 +2131,14 @@ fn read_document_profile(
     let mut policy = Vec::new();
     for row in wire.policy.unwrap_or_default() {
         poll(cancel)?;
-        let state = decode_key(&row.state, limits)?;
+        let state = activation::decode_profile_key(
+            &row.state,
+            limits,
+            cancel,
+            meter,
+            storage,
+            general_activation,
+        )?;
         let choice = row.choice.get().as_bytes().to_vec();
         let parsed = quire_canonical::read_bounded(&choice, limits.bytes, limits.storage_bytes)
             .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
@@ -2037,10 +2154,11 @@ fn read_document_profile(
         .map_err(|_| ProbabilityDocumentError::MalformedMember("policy"))?;
     poll(cancel)?;
     Ok(ProbabilityCertificateDocument {
-        cyclic_dtmc: matches!(
-            wire.objective.profile.as_str(),
-            CYCLIC_PROFILE | CYCLIC_REWARD_PROFILE | CYCLIC_STATE_PROFILE
-        ),
+        cyclic_dtmc: general_activation
+            || matches!(
+                wire.objective.profile.as_str(),
+                CYCLIC_PROFILE | CYCLIC_REWARD_PROFILE | CYCLIC_STATE_PROFILE
+            ),
         identity,
         targets,
         event: wire.objective.event,

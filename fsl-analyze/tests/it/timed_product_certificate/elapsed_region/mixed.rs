@@ -112,28 +112,7 @@ fn race(claims: &str) -> World {
 }
 
 fn race_from(claims: &str, b_from: u32) -> World {
-    model(
-        &timed_world::document(
-            &["x"],
-            &[
-                ("start", &["phase", "inflight", "x"]),
-                ("a", &["phase", "late"]),
-                ("b", &["phase", "late"]),
-            ],
-        ),
-        &"pre Start using v on M::Call::start { self.phase = 0 }\n\
-         post Started using v on M::Call::start { self.phase = 1 and self.inflight = true and self.x = 0 ms }\n\
-         delay M::Call::start ~ discrete { 0 ms: 1 };\n\
-         pre A using v on M::Call::a { self.phase = 1 }\n\
-         post AFinished using v on M::Call::a { self.phase = 2 and self.late = true }\n\
-         delay M::Call::a ~ discrete { 1 ms: 1, 3 ms: 1 };\n\
-         pre B using v on M::Call::b { self.phase = 1 and self.x >= 1 ms }\n\
-         post BFinished using v on M::Call::b { self.phase = 2 and self.late = true }\n\
-         time invariant Racing when { self.phase = 1 } { self.x <= 3 ms }\n\
-         workload All on M { weight Call::start = 1; weight Call::a = 1; weight Call::b = 1; }\n"
-             .replace("self.x >= 1 ms", &format!("self.x >= {b_from} ms")),
-        claims,
-    )
+    timed_world::mixed_elapsed_race_world(super::super::PROFILES, claims, b_from)
 }
 
 #[trace("FR-877-AC-20", "FR-921-AC-34", "FR-921-AC-35")]

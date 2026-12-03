@@ -623,6 +623,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     let body = &nodes[position]["body"];
     assert_eq!(body["term"], "component_composition");
     assert_eq!(body["rule"], "assume-guarantee");
+    assert!(body["composition_profile"].is_null());
     let list = |name: &str| body[name].as_array().unwrap_or_else(|| panic!("{name}"));
     let names: Vec<&str> = list("components")
         .iter()
@@ -668,6 +669,64 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
         crate::EmitLimits::fixture(),
     )
     .expect("IR admits the composition against its component packages");
+}
+
+#[trace("FR-530-AC-11", "FSpec-TC-985", "FSpec-FR-322-AC-660")]
+#[test]
+fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
+    const PROFILE: &str = "filament.composition.guarantee-powerset/v1";
+    let declaration = format!(
+        "compose Sys rule assume-guarantee using powerset {{ {COMPONENTS}{CASE_ONE_MEMBERS} }}"
+    );
+    let source = unit(&declaration).replace(
+        "profile q = \"filament.value.complete/v1\";",
+        "profile q = \"filament.value.complete/v1\";\n\
+         profile powerset = \"filament.composition.guarantee-powerset/v1\";",
+    );
+    let world = World::new();
+    let package = compile_with(&source, &[&world.producer, &world.consumer])
+        .unwrap_or_else(|failure| panic!("selected composition profile compiles: {failure:?}"));
+    assert_eq!(
+        sole(&package)
+            .composition_profile()
+            .expect("source alias resolves")
+            .identity(),
+        PROFILE
+    );
+
+    let emission = emit_checked(&package).expect("selected composition profile emits");
+    let wire = raw_wire(&emission);
+    let body = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("nodes")
+        .iter()
+        .find(|node| node["semantic_form"] == "component_composition")
+        .expect("composition node")["body"]
+        .clone();
+    assert_eq!(
+        body["composition_profile"],
+        json!({"authority": "agent-ix", "identity": PROFILE})
+    );
+    let selections = wire["lock"]["profile_selections"]
+        .as_array()
+        .expect("profile selections");
+    assert!(selections.contains(&json!({
+        "role": "composition_profile",
+        "definition": {"authority": "agent-ix", "identity": PROFILE}
+    })));
+    let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let models =
+        fsl_semantics::model::intake::package_input([bytes.as_slice()]).expect("the model package");
+    crate::checked_v2::read_import_view(
+        &package,
+        &emission,
+        library(),
+        &models,
+        &mut crate::checked_v2::AdmittedPackages::default(),
+        crate::checked_v2::V2ReadLimits::fixture(),
+        crate::EmitLimits::fixture(),
+    )
+    .expect("strict admission retains the selected body and lock binding");
 }
 
 /// Composition metadata and member coordinates survive strict admission of

@@ -245,6 +245,9 @@ pub(super) struct Library {
     /// FR-147/FR-099: this library's unchecked internal-list value.
     #[serde(default, deserialize_with = "present_json_value")]
     pub refinement_internals: Option<serde_json::Value>,
+    /// FR-520: this library's integer-division law.
+    #[serde(default, deserialize_with = "present_json_value")]
+    pub integer_division: Option<serde_json::Value>,
     #[serde(deserialize_with = "from_object")]
     pub source: SourceFile,
 }
@@ -730,6 +733,9 @@ pub(super) struct AnalyzeRequest {
     /// absent when the selected items cannot emit such a replay.
     #[serde(default, deserialize_with = "present_json_value")]
     pub invocation: Option<serde_json::Value>,
+    /// FSpec FR-822's run-wide protocol observe boundary.
+    #[serde(default)]
+    pub boundary: Option<String>,
     /// FSpec FR-520/331: the explicit independent diagnostic grants.
     #[serde(default, deserialize_with = "diagnostics")]
     pub diagnostics: Option<fsl_foundation::budget::RequestDiagnostics>,
@@ -767,6 +773,69 @@ pub(super) struct AnalyzeRequest {
     pub limits: AnalyzeLimits,
     #[serde(default, deserialize_with = "deadline")]
     pub deadline_ms: Option<u64>,
+}
+
+/// FSpec FR-834's strict `native-generate/1` request shape. Shared input
+/// members are retained for the existing source/package admission path; the
+/// generation-specific item members are closed here.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "serde reads this request-shape probe; generate retains the admitted document"
+)]
+pub(super) struct GenerateRequestWire {
+    #[serde(default)]
+    pub program: Option<serde_json::Value>,
+    #[serde(default)]
+    pub package: Option<serde_json::Value>,
+    #[serde(default)]
+    pub models: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub libraries: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub extensions: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub refinement_internals: Option<serde_json::Value>,
+    #[serde(default)]
+    pub integer_division: Option<serde_json::Value>,
+    #[serde(default)]
+    pub documents: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub memory: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub subject: Option<serde_json::Value>,
+    #[serde(default)]
+    pub boundary: Option<String>,
+    pub items: Vec<GenerateItemWire>,
+    #[serde(default)]
+    pub limits: Option<serde_json::Value>,
+    #[serde(default)]
+    pub deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub invocation: Option<serde_json::Value>,
+    #[serde(default)]
+    pub require_certified: Option<serde_json::Value>,
+    #[serde(default)]
+    pub diagnostics: Option<serde_json::Value>,
+    #[serde(default)]
+    pub kani: Option<serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+#[expect(
+    dead_code,
+    reason = "serde reads these fields only for the request-shape probe"
+)]
+pub(super) struct GenerateItemWire {
+    pub claim: String,
+    pub kind: String,
+    pub target: String,
+    #[serde(default)]
+    pub backend: Option<String>,
+    #[serde(default)]
+    pub required: Option<bool>,
 }
 
 /// Exact FR-012 four-label reference selected by the analyze caller.

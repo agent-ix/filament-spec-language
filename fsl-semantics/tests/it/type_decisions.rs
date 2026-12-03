@@ -13,8 +13,8 @@ use fsl_forms::build_unit;
 use fsl_foundation::Span;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::check::{
-    ApplicationTerm, AssemblyRefusal, BodyTerm, LeafTerm, MemberTerm, PackageDeclarations,
-    SemanticCheckRefusal,
+    ApplicationTerm, AssemblyRefusal, BodyTerm, GroupMember, LeafTerm, MemberTerm, NodeTag,
+    PackageDeclarations, SemanticCheckRefusal,
 };
 #[cfg(feature = "test-support")]
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -475,6 +475,63 @@ fn a_map_key_and_value_are_checked_against_the_map_type() {
     assert_checks(&format!(
         "function f using v({MAP_SIGNATURE}): Integer pure {{ size(m) }}"
     ));
+}
+
+/// FR-322-AC-659 / TC-2091: a source map literal lowers as a value node whose
+/// `map_value` body keeps each key and value paired in source order.
+#[trace("FSpec-FR-322-AC-659", "FSpec-TC-2091")]
+#[test]
+fn a_source_map_literal_lowers_to_a_map_value_node() {
+    let graph = check("function f using v(): Map<Integer, Integer> pure { map[1 -> 2, 3 -> 4] }")
+        .unwrap_or_else(|refusals| panic!("the map literal checks: {refusals:?}"));
+    let maps: Vec<_> = graph
+        .semantic_graph()
+        .nodes()
+        .filter(|node| node.semantic_form() == "map_value")
+        .collect();
+    let [map_value] = maps.as_slice() else {
+        panic!("one map_value node: {maps:?}");
+    };
+    assert_eq!(map_value.node_tag(), NodeTag::Value);
+    let map_type = map_value
+        .semantic_type()
+        .expect("the map value names its semantic map type");
+    assert_eq!(
+        graph
+            .semantic_graph()
+            .node(map_type)
+            .expect("the map type node")
+            .semantic_form(),
+        "map"
+    );
+    let BodyTerm::Aggregate(body) = map_value.body() else {
+        panic!("map_value has an aggregate body: {:?}", map_value.body());
+    };
+    assert_eq!(body.members.len(), 2, "one group per source map entry");
+    for member in &body.members {
+        let MemberTerm::Group(pair) = member else {
+            panic!("each map entry is a key/value group: {member:?}");
+        };
+        assert_eq!(pair.members.len(), 2, "each entry keeps key then value");
+        for member in &pair.members {
+            let GroupMember::Leaf(LeafTerm::Reference { target }) = member else {
+                panic!("each source key and value references its value node: {member:?}");
+            };
+            assert_eq!(
+                graph
+                    .semantic_graph()
+                    .node(
+                        target
+                            .admitted()
+                            .expect("admitted literal reference")
+                            .clone()
+                    )
+                    .expect("the literal value node")
+                    .node_tag(),
+                NodeTag::Value
+            );
+        }
+    }
 }
 
 /// FR-680-AC-7 (TC-2973): a checked tuple position read names its tuple by

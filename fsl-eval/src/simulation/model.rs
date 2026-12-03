@@ -223,12 +223,11 @@ pub use contract::{
 };
 pub use contracts::{verdict, Verdict};
 use encode::declaration_text;
-pub use encode::parse_reference;
 pub use encode::{
     canonical_json, declaration_identity_text, encode_reference, package_value_json,
-    reference_canonical_text, run_declaration_name, run_value_bytes, typed_value_json,
-    typed_value_json_with_enum_members, value_json, ModelKey, RunValueBudget, RunValueContext,
-    SingleOwnerRunBudget,
+    parse_reference, reference_canonical_text, run_declaration_name, run_value_bytes,
+    typed_value_json, typed_value_json_with_enum_members, value_json, ModelKey, RunValueBudget,
+    RunValueContext, SingleOwnerRunBudget,
 };
 pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
@@ -2911,6 +2910,124 @@ impl<'a> ModelSystem<'a> {
         Ok(crate::simulation::StateKey::from_canonical_bytes(bytes))
     }
 
+    /// Copy only this state's owned storage under original caller admission.
+    /// Immutable model populations and structural identity Arcs stay shared.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_state_with_budget(
+        &self,
+        state: &ModelSimState,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ModelSimState, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_state_clone(state, Some(&scope)).map(|()| state.clone());
+        scope.finish_key(result)
+    }
+
+    /// Copy an existing reference after admitting its owned identity storage.
+    /// Structural NodeKey Arcs remain shared as in ordinary Clone.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals. As with the
+    /// other native copy adapters, admission precedes ordinary Clone; this
+    /// method does not turn its host allocations into fallible allocations.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_reference_with_budget(
+        &self,
+        reference: &ObjectReference,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<ObjectReference, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result =
+            key_budget::admit_reference_clone(reference, Some(&scope)).map(|()| reference.clone());
+        scope.finish_key(result)
+    }
+
+    /// Copy a transition's complete operation, receiver and ordered argument texts
+    /// under the caller's original admission.
+    ///
+    /// # Errors
+    /// Original caller storage, work and cancellation refusals. Admission
+    /// precedes ordinary Clone; its host allocations remain infallible.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_transition_with_budget(
+        &self,
+        transition: &filament_semantic_value::model_transition::ModelTransition,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_semantic_value::model_transition::ModelTransition, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_transition_clone(transition, Some(&scope))
+            .map(|()| transition.clone());
+        scope.finish_key(result)
+    }
+
+    /// Copy an existing value's owned payloads; immutable value Arcs remain shared.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_value_with_budget(
+        &self,
+        value: &filament_exact::Value,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_exact::Value, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_value_clone(value, Some(&scope)).map(|()| value.clone());
+        scope.finish_key(result)
+    }
+
+    /// Copy an existing exact rational after admission of its two owned integers.
+    ///
+    /// # Errors
+    /// Original storage, work, integer representation and cancellation refusals.
+    #[implements("FR-204-AC-45")]
+    pub fn clone_rational_with_budget(
+        &self,
+        value: &filament_exact::Rational,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_exact::Rational, ModelKeyError> {
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = key_budget::admit_rational_clone(value, Some(&scope)).map(|()| value.clone());
+        scope.finish_key(result)
+    }
+
     /// Canonical raw model identity bytes under cumulative caller admission.
     ///
     /// `identity` bounds raw identity bytes, independently of any certificate
@@ -3294,6 +3411,49 @@ impl<'a> ModelSystem<'a> {
         )
     }
 
+    /// Encode the original complete scheduled transition, without a draw.
+    /// Opaque canonical clock-selector arguments remain unchanged.
+    ///
+    /// # Errors
+    /// Original identity, caller storage/work, cancellation and encoding refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn scheduled_transition_key_bytes_with_budget(
+        &self,
+        scheduled: &ModelTransition,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::scheduled_transition_bytes(scheduled, identity, budget, cancel)
+    }
+
+    /// Encode a current draw using its already admitted complete Schedule.
+    /// The caller retains the Schedule of this same original invocation;
+    /// this representation operation does not authenticate source membership.
+    /// Random-value projection and the complete drawn body use the original
+    /// pending-key codec and this caller's cumulative admission.
+    ///
+    /// # Errors
+    /// Original canonical input, identity, caller and cancellation refusals.
+    #[implements("FR-196-AC-25", "FR-204-AC-45")]
+    pub fn pending_schedule_key_bytes_with_budget(
+        &self,
+        schedule: &[u8],
+        random: &[filament_exact::Value],
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<u8>, ModelKeyError> {
+        encode::bounded::pending_schedule_bytes(
+            schedule,
+            random,
+            self.typing(),
+            identity,
+            budget,
+            cancel,
+        )
+    }
+
     /// The object a transition applies to, when it names one.
     pub fn transition_receiver(transition: &ModelTransition) -> Option<ObjectReference> {
         transition.receiver().and_then(encode::parse_reference)
@@ -3352,6 +3512,158 @@ impl<'a> ModelSystem<'a> {
             .flatten()
             .find(|application| application.declaring == declaring && application.name == name)
             .map(|application| application.text.as_str())
+    }
+
+    /// Borrow an operation's existing declaration text under the original
+    /// caller's work and cancellation prefix. No declaration is cloned.
+    ///
+    /// # Errors
+    /// The original work or cancellation refusal, before the denied visit.
+    #[implements("FR-204-AC-45")]
+    pub fn operation_text_with_budget(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<&str>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let mut applications = self.applications.values().flatten();
+            loop {
+                scope.work(1)?;
+                let Some(application) = applications.next() else {
+                    return Ok(None);
+                };
+                if Self::operation_declaration_order(
+                    &application.declaring,
+                    application.name.as_str(),
+                    declaring,
+                    name,
+                    &scope,
+                )?
+                .is_eq()
+                {
+                    return Ok(Some(application.text.as_str()));
+                }
+            }
+        })();
+        scope.finish_key(result)
+    }
+
+    /// The same canonical operation list as [`Self::operations`], with its
+    /// vector and each owning effective identity copied under the caller.
+    ///
+    /// # Errors
+    /// Original storage, work, cancellation or native allocation refusal.
+    #[implements("FR-204-AC-45")]
+    pub fn operations_with_budget(
+        &self,
+        identity: IdentityLimits,
+        budget: &mut dyn ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Vec<(EffectiveId, &str, &str)>, ModelKeyError> {
+        use key_budget::KeyPolicy;
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(budget),
+            cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = (|| {
+            let mut operations = Vec::new();
+            let mut applications = self.applications.values().flatten();
+            loop {
+                scope.work(1)?;
+                let Some(application) = applications.next() else {
+                    break;
+                };
+                key_budget::reserve(Some(&scope), &mut operations, 1)?;
+                let declaring = application
+                    .declaring
+                    .try_clone_with(&mut |bytes| {
+                        scope.work(u64::try_from(bytes).unwrap_or(u64::MAX).saturating_add(1))?;
+                        scope.admit(bytes)
+                    })
+                    .map_err(|error| match error {
+                        filament_exact::IdentityCopyError::Policy(stop) => stop,
+                        filament_exact::IdentityCopyError::Allocation { requested } => scope.fail(
+                            crate::simulation::EncodingRefusal::Allocation { requested }.into(),
+                        ),
+                        filament_exact::IdentityCopyError::Capacity { .. } => {
+                            scope.fail(ModelKeyError::SizeOverflow)
+                        }
+                    })?;
+                operations.push((
+                    declaring,
+                    application.name.as_str(),
+                    application.text.as_str(),
+                ));
+            }
+            key_budget::sort(&scope, &mut operations, |left, right| {
+                Self::operation_declaration_order(&left.0, left.1, &right.0, right.1, &scope)
+            })?;
+            let mut kept = 0;
+            for at in 0..operations.len() {
+                scope.work(1)?;
+                if kept == 0
+                    || !Self::operation_declaration_order(
+                        &operations[kept - 1].0,
+                        operations[kept - 1].1,
+                        &operations[at].0,
+                        operations[at].1,
+                        &scope,
+                    )?
+                    .is_eq()
+                {
+                    operations.swap(kept, at);
+                    kept += 1;
+                }
+            }
+            operations.truncate(kept);
+            Ok(operations)
+        })();
+        scope.finish_key(result)
+    }
+
+    /// Effective identities compare their original declaration chains, then
+    /// operation names, exactly as their ordinary Ord implementations do.
+    #[implements("FR-204-AC-45")]
+    fn operation_declaration_order(
+        left: &EffectiveId,
+        left_name: &str,
+        right: &EffectiveId,
+        right_name: &str,
+        policy: &dyn key_budget::KeyPolicy,
+    ) -> Result<std::cmp::Ordering, crate::simulation::ExpansionStop> {
+        let mut left = left.owner_chain().iter();
+        let mut right = right.owner_chain().iter();
+        loop {
+            policy.work(1)?;
+            match (left.next(), right.next()) {
+                (Some(left), Some(right)) => {
+                    let package =
+                        policy.compare(left.package().as_bytes(), right.package().as_bytes())?;
+                    if !package.is_eq() {
+                        return Ok(package);
+                    }
+                    let node = policy.compare(left.node().as_bytes(), right.node().as_bytes())?;
+                    if !node.is_eq() {
+                        return Ok(node);
+                    }
+                }
+                (None, None) => return policy.compare(left_name.as_bytes(), right_name.as_bytes()),
+                (None, Some(_)) => return Ok(std::cmp::Ordering::Less),
+                (Some(_), None) => return Ok(std::cmp::Ordering::Greater),
+            }
+        }
     }
 
     /// Every transition identity of `state`, enabled or not, in canonical

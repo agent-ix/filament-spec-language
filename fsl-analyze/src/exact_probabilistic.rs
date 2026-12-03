@@ -291,7 +291,7 @@ pub use unbounded::{
 };
 pub(crate) use unbounded::{
     charge_refinement_work, decide_delay_long_run_mdp, decide_general_delay_long_run_mdp,
-    decide_long_run_mdp_with_meter, Graph,
+    decide_long_run_mdp_with_meter, decide_proper_terminal, Graph,
 };
 pub use witness::{
     action_steps, entry_choice, induced_chain, policy_action, produce_witness, witness_scheduler,
@@ -300,8 +300,7 @@ pub use witness::{
 pub(crate) use witness::{choices_at, ProducedRandomizedWitness};
 pub(crate) use witness::{produce_partial_rejecting_witness, PartialRejectingWitnessInput};
 pub(crate) use witness::{
-    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping,
-    WitnessWork,
+    produce_quantile_witness, produce_randomized_witness, produce_witness_stopping, WitnessWork,
 };
 
 pub(crate) fn timed_region_route(
@@ -643,8 +642,8 @@ impl Ord for ProbKey {
 /// What an MDP chooses at a state, or the one move of a DTMC state.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProductAction {
-    /// The conditional-reading reset action: return to the instance's initial
-    /// waiting state with probability one.
+    /// The conditional reset process returns to its original initial root.
+    /// It is never an operation or choice of the original timed source.
     Reset,
     /// A scheduled identity (FR-187): the operation, its receiver and its
     /// non-random arguments.
@@ -817,8 +816,15 @@ pub enum PredicateRole {
 
 /// One model step of a path.
 #[derive(Clone, Debug)]
+#[implements("FR-196-AC-13", "FR-202-AC-25")]
 pub struct PathStep {
-    /// The scheduled identity; none for the terminal stutter step.
+    /// The original native scheduler decision that owns `choice`. Expanded
+    /// automatic race hops have no decision source of their own.
+    pub choice_source: Option<Box<ProbKey>>,
+    /// The original timed product choice, including automatic and forced
+    /// tied continuations. Untimed paths retain their existing projection.
+    pub choice: Option<ProductAction>,
+    /// The scheduled identity; none for a silent timed or terminal stutter step.
     pub action: Option<ScheduledIdentity>,
     /// The drawn random values; none for the terminal stutter step.
     pub draw: Option<Vec<Value>>,

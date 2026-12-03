@@ -3,7 +3,7 @@
 
 use super::measure;
 use super::*;
-use crate::timed::{clock_constraints, follow_carries};
+use crate::timed::clock_constraints;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use num_traits::{One, ToPrimitive};
@@ -23,7 +23,7 @@ mod class_race;
 mod elapsed;
 mod source_action;
 pub(in crate::probability_certificate) use elapsed::{
-    check_general_long_run, replay_general_long_run,
+    check_general_long_run, first_free_undefined_race, replay_general_long_run,
 };
 mod mean_bounds;
 mod mean_policy;
@@ -31,6 +31,7 @@ pub(in crate::probability_certificate) use mean_policy::replay as replay_mean_su
 mod region;
 mod residual;
 mod run;
+pub(in crate::probability_certificate) use run::timed_prefix_without_operation;
 mod tail;
 mod window;
 #[cfg(feature = "test-support")]
@@ -7186,22 +7187,48 @@ fn admit_workload(
     Ok(())
 }
 
+/// Borrow the original declaration's support through the caller's native
+/// operation matcher. No conditioning or selected Given vector participates.
+#[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
+pub(super) fn discrete_delay_ref_with<'a, C, E>(
+    system: &'a ModelSystem<'_>,
+    operation: &str,
+    context: &mut C,
+    mut matches: impl FnMut(&mut C, &filament_exact::EffectiveId, &str, &str) -> Result<bool, E>,
+    mut work: impl FnMut(&mut C, usize) -> Result<(), E>,
+) -> Result<Option<&'a [(Rational, Rational)]>, E> {
+    for delay in system.input().probabilistic.delays() {
+        work(context, 1)?;
+        let named = delay.operation();
+        if matches(context, named.declaring(), named.name(), operation)? {
+            return Ok(match delay.distribution() {
+                filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
+                    Some(values.as_slice())
+                }
+                _ => None,
+            });
+        }
+    }
+    Ok(None)
+}
+
+#[implements("FR-204-AC-9", "FR-204-AC-11")]
 fn discrete_delay(system: &ModelSystem<'_>, operation: &str) -> Option<Vec<(Rational, Rational)>> {
-    system
-        .input()
-        .probabilistic
-        .delays()
-        .iter()
-        .find(|delay| {
-            let named = delay.operation();
-            system.operation_text(named.declaring().clone(), named.name()) == Some(operation)
-        })
-        .and_then(|delay| match delay.distribution() {
-            filament_checked::model::probabilistic::DelayDistribution::Discrete(values) => {
-                Some(values.clone())
-            }
-            _ => None,
-        })
+    let result = discrete_delay_ref_with(
+        system,
+        operation,
+        &mut (),
+        |_, declaring, name, expected| {
+            Ok::<_, std::convert::Infallible>(
+                system.operation_text(declaring.clone(), name) == Some(expected),
+            )
+        },
+        |_, _| Ok(()),
+    );
+    match result {
+        Ok(support) => support.map(|support| support.to_vec()),
+        Err(never) => match never {},
+    }
 }
 
 /// The race over given draws for a window region
@@ -9261,12 +9288,43 @@ fn one() -> Rational {
 /// Each clock place's cap (FR-196 "Canonical probability product key"): one
 /// plus the largest scaled constant its value is compared with, in its clock
 /// field or in one a collection write carries it into.
+#[implements("FR-196-AC-6", "FR-204-AC-45")]
 fn place_caps(
     timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
     scale: u64,
 ) -> Result<Vec<u64>, ProbabilityDocumentError> {
+    place_caps_with_admission(timed, scale, &mut |_, _| Ok(()))
+}
+
+#[implements("FR-196-AC-6", "FR-204-AC-45")]
+pub(super) fn place_caps_with_admission(
+    timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+    scale: u64,
+    admit: &mut impl FnMut(usize, usize) -> Result<(), ProbabilityDocumentError>,
+) -> Result<Vec<u64>, ProbabilityDocumentError> {
+    admit(
+        1,
+        timed
+            .model()
+            .clocks()
+            .len()
+            .saturating_mul(std::mem::size_of::<u64>()),
+    )?;
     let mut largest = vec![0_u64; timed.model().clocks().len()];
-    for constraint in clock_constraints(timed) {
+    for constraint in crate::timed::clock_constraints_with_budget(timed, admit)? {
+        let numeric_bytes = constraint
+            .bound()
+            .numerator()
+            .magnitude_bits()
+            .checked_add(64)
+            .zip(Some(constraint.bound().denominator().magnitude_bits()))
+            .and_then(|(numerator, denominator)| {
+                numerator.div_ceil(32).checked_add(denominator.div_ceil(32))
+            })
+            .and_then(|words| words.checked_mul(4))
+            .and_then(|bytes| usize::try_from(bytes).ok())
+            .ok_or(ProbabilityDocumentError::KeySizeOverflow)?;
+        admit(1, numeric_bytes)?;
         let constant =
             time_units(constraint.bound(), scale).ok_or(ProbabilityDocumentError::Unsupported)?;
         let entry = largest
@@ -9274,7 +9332,14 @@ fn place_caps(
             .ok_or(ProbabilityDocumentError::Unsupported)?;
         *entry = (*entry).max(constant);
     }
-    follow_carries(timed, &mut largest);
+    crate::timed::follow_carries_with_budget(timed, &mut largest, admit)?;
+    admit(
+        timed.places().len(),
+        timed
+            .places()
+            .len()
+            .saturating_mul(std::mem::size_of::<u64>()),
+    )?;
     timed
         .places()
         .iter()

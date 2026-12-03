@@ -946,6 +946,28 @@ pub(crate) struct VisibilityRead {
 }
 
 impl ProtocolTransition {
+    /// Compare cycle edges without treating an unread business-effect
+    /// ordinal as part of the edge identity. The concrete candidate returned
+    /// by cycle lifting still carries its original occurrence.
+    #[implements("FR-205-AC-16")]
+    pub(super) fn same_cycle_edge(&self, other: &Self) -> bool {
+        let left = self.clone();
+        let mut right = other.clone();
+        if let (Some(left_effect), Some(right_effect)) =
+            (&left.business_effect, &right.business_effect)
+        {
+            if left_effect.instance == right_effect.instance
+                && left_effect.node == right_effect.node
+                && left_effect.path == right_effect.path
+            {
+                if let Some(right_effect) = &mut right.business_effect {
+                    right_effect.ordinal = left_effect.ordinal;
+                }
+            }
+        }
+        left == right
+    }
+
     /// Map message and delivery labels in an identity; reporting metadata stays concrete.
     pub(super) fn relabel_cycle_labels(
         &self,

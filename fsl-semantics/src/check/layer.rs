@@ -378,6 +378,7 @@ pub(super) fn expression_form(node: &ExprNode, predicates: &BTreeSet<&str>) -> O
         ExprNode::Case(_)
         | ExprNode::Record { .. }
         | ExprNode::Collection { .. }
+        | ExprNode::Map { .. }
         | ExprNode::Float32(_)
         | ExprNode::Float64(_)
         | ExprNode::Convert { .. }

@@ -120,6 +120,283 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
+    #[implements("FR-204-AC-45")]
+    fn copy_bound(
+        value: &Integer,
+        scope: &crate::probability_certificate::ModelKeyScope<'_>,
+    ) -> Result<Integer, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        scope.integer(value)?;
+        let footprint = value.copy_footprint();
+        scope.work(
+            footprint
+                .limbs
+                .checked_add(1)
+                .ok_or(ModelKeyError::SizeOverflow)?,
+        )?;
+        scope.reserve(footprint.bytes)?;
+        value.try_clone().map_err(|error| match error {
+            filament_exact::IntegerCopyError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+        })
+    }
+
+    /// Copy the existing encoded cells under the caller's original admission.
+    /// Inline integers have no heap payload; large integers reserve their actual
+    /// owned limbs before the fallible copy. This does not fund zone arithmetic.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn clone_with_budget(
+        &self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.cells.len())?;
+        let mut cells = scope.vector(self.cells.len())?;
+        for cell in &self.cells {
+            cells.push(match cell {
+                None => None,
+                Some(value) => Some(Self::copy_bound(value, &scope)?),
+            });
+        }
+        Ok(Self {
+            dim: self.dim,
+            cells,
+        })
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    pub(crate) fn universe_with_budget(
+        dim: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        Self::universe_domains_with_budget(dim, 0, budget, cancel)
+    }
+
+    /// The same admitted universe, with only source origins `1..source_end`
+    /// permitted to be signed. Proposals and the winner remain nonnegative.
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    pub(crate) fn universe_with_signed_origins_with_budget(
+        dim: usize,
+        source_end: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        if source_end > dim {
+            return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
+                "source origin domain",
+            ));
+        }
+        Self::universe_domains_with_budget(dim, source_end, budget, cancel)
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn universe_domains_with_budget(
+        dim: usize,
+        source_end: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(count.checked_add(dim).ok_or(ModelKeyError::SizeOverflow)?)?;
+        if dim != 0 {
+            scope.integer(&Integer::one())?;
+        }
+        let mut cells = scope.vector(count)?;
+        cells.resize(count, None);
+        Ok(Self::universe_in(dim, cells, source_end))
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    pub(crate) fn reindex_with_budget(
+        &self,
+        clocks: &[usize],
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Result<Self, ZoneError>, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.integer(&Integer::one())?;
+        scope.work(self.dim)?;
+        for index in 0..self.dim {
+            if let Some(value) = self.cell(index, index) {
+                scope.integer(value)?;
+            }
+        }
+        self.reindex_in(
+            clocks,
+            |dim| scope.vector(dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?),
+            |value| Self::copy_bound(value, &scope),
+            |amount| scope.work(amount),
+        )
+    }
+
+    /// Forget strictness in a nonempty canonical DBM. Its numerical bounds
+    /// already satisfy every triangle inequality, which remains true after
+    /// strictness is forgotten; another shortest-path closure is unnecessary.
+    #[implements("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    pub(crate) fn nonempty_closed_hull(
+        &self,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Option<Self>, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let scope = crate::probability_certificate::ModelKeyScope::new(
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget,
+            cancel,
+        );
+        scope.work(self.dim)?;
+        let one = Integer::one();
+        scope.integer(&one)?;
+        for index in 0..self.dim {
+            if let Some(value) = self.cell(index, index) {
+                scope.integer(value)?;
+            }
+        }
+        if self.is_empty() {
+            return Ok(None);
+        }
+        let mut cells = scope.vector(self.cells.len())?;
+        for cell in &self.cells {
+            scope.work(1)?;
+            cells.push(match cell {
+                None => None,
+                Some(value) if value.is_even() => {
+                    scope.integer(value)?;
+                    // An even e has bits(e + 1) <= max(bits(e), 1), including
+                    // negative e. Both input policies are admitted above.
+                    let limbs = value.magnitude_bits().div_ceil(32).max(1);
+                    scope.work(
+                        usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                            .map_err(|_| ModelKeyError::SizeOverflow)?,
+                    )?;
+                    let result = value.add_reserved(&one, &mut scope.exact_reservation());
+                    scope.poll()?;
+                    let value = result.map_err(|error| match error {
+                        filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
+                        filament_exact::IntegerReserveError::Allocation { requested } => {
+                            ModelKeyError::Encoding(
+                                fsl_eval::simulation::EncodingRefusal::Allocation { requested },
+                            )
+                        }
+                    })?;
+                    scope.integer(&value)?;
+                    Some(value)
+                }
+                Some(value) => Some(Self::copy_bound(value, &scope)?),
+            });
+        }
+        Ok(Some(Self {
+            dim: self.dim,
+            cells,
+        }))
+    }
+    /// Decode the same encoded bound under an original model-key caller.
+    /// The reserved Exact primitives allocate their own actual output blocks;
+    /// no intermediate owned integer is copied before its admission.
+    #[implements("FR-204-AC-45")]
+    pub(crate) fn bound_with_budget(
+        &self,
+        i: usize,
+        j: usize,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<
+        Result<Option<(Integer, bool)>, ZoneError>,
+        fsl_eval::simulation::model::ModelKeyError,
+    > {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
+        {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.work(1)?;
+        }
+        if let Err(error) = self.check_clock(i).and_then(|()| self.check_clock(j)) {
+            return Ok(Err(error));
+        }
+        let Some(encoded) = self.cell(i, j) else {
+            return Ok(Ok(None));
+        };
+        let reserved = |error| match error {
+            filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
+            filament_exact::IntegerReserveError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_eval::simulation::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+        };
+        let is_strict = {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.integer(encoded)?;
+            encoded.is_even()
+        };
+        let adjusted = if is_strict {
+            None
+        } else {
+            let minus_one = Integer::from(-1_i64);
+            {
+                let scope =
+                    crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+                scope.integer(&minus_one)?;
+                let limbs = encoded.magnitude_bits().div_ceil(32).max(1);
+                scope.work(
+                    usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                        .map_err(|_| ModelKeyError::SizeOverflow)?,
+                )?;
+            }
+            Some(
+                encoded
+                    .add_reserved(&minus_one, budget)
+                    .map_err(&reserved)?,
+            )
+        };
+        let twice = adjusted.as_ref().unwrap_or(encoded);
+        let two = Integer::from(2_u64);
+        {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.integer(twice)?;
+            scope.integer(&two)?;
+            let limbs = twice.magnitude_bits().div_ceil(32).max(1);
+            scope.work(
+                usize::try_from(limbs.checked_mul(4).ok_or(ModelKeyError::SizeOverflow)?)
+                    .map_err(|_| ModelKeyError::SizeOverflow)?,
+            )?;
+        }
+        let divisor = filament_exact::NonZeroInteger::try_from(&two).expect("two is nonzero");
+        let value = twice
+            .exact_div_reserved(divisor, budget)
+            .map_err(reserved)?;
+        {
+            let scope =
+                crate::probability_certificate::ModelKeyScope::new(identity, budget, cancel);
+            scope.integer(&value)?;
+            scope.poll()?;
+        }
+        Ok(Ok(Some((value, is_strict))))
+    }
+
     /// The existing bound decoding through reserved owner integer operations.
     pub(crate) fn bound_with<E: From<crate::ReferenceCodecError>>(
         &self,
@@ -395,14 +672,19 @@ impl<W: Exact> Zone<W> {
     }
 
     /// The zone of every valuation with every clock non-negative.
+    #[implements("FSpec-FR-725-AC-16")]
     pub fn universe(dim: usize) -> Self {
-        let mut zone = Self {
-            dim,
-            cells: vec![None; dim * dim],
-        };
+        Self::universe_in(dim, vec![None; dim * dim], 0)
+    }
+
+    #[implements("FSpec-FR-725-AC-16")]
+    fn universe_in(dim: usize, cells: Vec<Cell<W>>, source_end: usize) -> Self {
+        let mut zone = Self { dim, cells };
         for k in 0..dim {
             zone.cells[k * dim + k] = zero_le();
-            zone.cells[k] = zero_le();
+            if k == 0 || k >= source_end {
+                zone.cells[k] = zero_le();
+            }
         }
         zone
     }
@@ -449,32 +731,57 @@ impl<W: Exact> Zone<W> {
     /// Reindex a closed zone to a list of clocks in the old zone. The
     /// reference clock stays first; repeated indices intentionally alias
     /// one valuation in the resulting product.
+    #[implements("FSpec-FR-725-AC-16")]
     pub fn reindex(&self, clocks: &[usize]) -> Result<Self, ZoneError> {
+        let result = self.reindex_in::<std::convert::Infallible>(
+            clocks,
+            |dim| Ok(Vec::with_capacity(dim * dim)),
+            |value| Ok(value.clone()),
+            |_| Ok(()),
+        );
+        match result {
+            Ok(result) => result,
+            Err(never) => match never {},
+        }
+    }
+
+    #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
+    fn reindex_in<E>(
+        &self,
+        clocks: &[usize],
+        mut vector: impl FnMut(usize) -> Result<Vec<Cell<W>>, E>,
+        mut copy: impl FnMut(&W) -> Result<W, E>,
+        mut work: impl FnMut(usize) -> Result<(), E>,
+    ) -> Result<Result<Self, ZoneError>, E> {
+        work(clocks.len())?;
         if clocks.first() != Some(&0) {
-            return Err(ZoneError::MissingReferenceClock);
+            return Ok(Err(ZoneError::MissingReferenceClock));
         }
         for &clock in clocks {
-            self.check_clock(clock)?;
-        }
-        let dim = clocks.len();
-        let mut zone = Self {
-            dim,
-            cells: vec![None; dim * dim],
-        };
-        if self.is_empty() {
-            zone.cells.fill(Some(W::of(-2)));
-            return Ok(zone);
-        }
-        for (i, &old_i) in clocks.iter().enumerate() {
-            for (j, &old_j) in clocks.iter().enumerate() {
-                zone.cells[i * dim + j] = if old_i == old_j {
-                    zero_le()
-                } else {
-                    self.cell(old_i, old_j).clone()
-                };
+            if let Err(error) = self.check_clock(clock) {
+                return Ok(Err(error));
             }
         }
-        Ok(zone)
+        let dim = clocks.len();
+        let mut cells = vector(dim)?;
+        work(self.dim)?;
+        let empty = self.is_empty();
+        for &old_i in clocks {
+            for &old_j in clocks {
+                work(1)?;
+                cells.push(if empty {
+                    Some(copy(&W::of(-2))?)
+                } else if old_i == old_j {
+                    Some(copy(&W::of(1))?)
+                } else {
+                    self.cell(old_i, old_j)
+                        .as_ref()
+                        .map(&mut copy)
+                        .transpose()?
+                });
+            }
+        }
+        Ok(Ok(Self { dim, cells }))
     }
 
     /// Add clocks fixed at zero, retaining all existing clock relations.
@@ -594,44 +901,6 @@ impl<W: Exact> Zone<W> {
         (0..self.dim).any(|k| tighter(self.cell(k, k), &zero_le()))
     }
 
-    /// Close a nonempty strict cell topologically. An empty strict cell
-    /// contributes no boundary, even when relaxing its atoms would be nonempty.
-    /// The caller admits matrix storage before this operation.
-    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-16")]
-    pub(crate) fn nonempty_closed_hull<E>(
-        &self,
-        mut charge: impl FnMut(u64) -> Result<(), E>,
-    ) -> Result<Option<Self>, E> {
-        charge(1)?;
-        if self.is_empty() {
-            return Ok(None);
-        }
-        let dim = u64::try_from(self.dim).unwrap_or(u64::MAX);
-        charge(
-            dim.saturating_mul(dim)
-                .saturating_mul(dim)
-                .saturating_add(dim.saturating_mul(dim)),
-        )?;
-        let mut result = Self {
-            dim: self.dim,
-            cells: self
-                .cells
-                .iter()
-                .map(|cell| {
-                    cell.as_ref().map(|bound| {
-                        if bound.even() {
-                            bound.plus(&W::of(1))
-                        } else {
-                            bound.clone()
-                        }
-                    })
-                })
-                .collect(),
-        };
-        result.close();
-        Ok(Some(result))
-    }
-
     /// Canonical form by shortest-path closure; an empty zone takes the
     /// one empty form.
     pub fn close(&mut self) {
@@ -659,6 +928,7 @@ impl<W: Exact> Zone<W> {
 
     /// Intersect a canonical zone with `x_i - x_j ≺ value` (`strict` for
     /// `<`), leaving it canonical.
+    #[implements("FR-245-AC-4")]
     pub fn constrain(
         &mut self,
         i: usize,
@@ -666,8 +936,30 @@ impl<W: Exact> Zone<W> {
         value: &W,
         strict_bound: bool,
     ) -> Result<(), ZoneError> {
-        self.check_clock(i)?;
-        self.check_clock(j)?;
+        self.constrain_with(
+            i,
+            j,
+            value,
+            strict_bound,
+            |zone| Ok(zone.clone()),
+            |error| error,
+        )
+    }
+
+    /// The same intersection, requesting a copy only when closure needs one.
+    /// Redundant or immediately inconsistent bounds do not copy the matrix.
+    #[implements("FR-245-AC-4", "FR-204-AC-45")]
+    pub(crate) fn constrain_with<E>(
+        &mut self,
+        i: usize,
+        j: usize,
+        value: &W,
+        strict_bound: bool,
+        mut fork: impl FnMut(&Self) -> Result<Self, E>,
+        shape: impl Fn(ZoneError) -> E,
+    ) -> Result<(), E> {
+        self.check_clock(i).map_err(&shape)?;
+        self.check_clock(j).map_err(&shape)?;
         let new = Some(if strict_bound {
             strict(value)
         } else {
@@ -681,7 +973,7 @@ impl<W: Exact> Zone<W> {
             return Ok(());
         }
         let dim = self.dim;
-        let previous = self.clone();
+        let previous = fork(self)?;
         for a in 0..dim {
             for b in 0..dim {
                 let via = plus(&plus(previous.cell(a, i), &new), previous.cell(j, b));
@@ -1766,3 +2058,185 @@ mod region_tests;
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod funded_bound_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn signed_source_universe_preserves_ordinary_matrix_prefix_and_stop_order() {
+        use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+        use fsl_eval::simulation::model::ModelKeyError;
+        let cancel = filament_exact::Cancel::new();
+        let build = |signed: Option<usize>, ceiling| {
+            let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+                .with_cancel(cancel.clone());
+            let mut storage = 41;
+            let mut admission =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, ceiling, &cancel);
+            let result = match signed {
+                Some(end) => {
+                    Zone::universe_with_signed_origins_with_budget(4, end, &mut admission, &cancel)
+                }
+                None => Zone::universe_with_budget(4, &mut admission, &cancel),
+            }
+            .map_err(|error| admission.refusal(error));
+            drop(admission);
+            (result, storage)
+        };
+        let (ordinary, spent) = build(None, 8_000_000);
+        let ordinary = ordinary.unwrap();
+        for end in [0, 1] {
+            let (same, used) = build(Some(end), 8_000_000);
+            assert_eq!(
+                same.unwrap(),
+                ordinary,
+                "no signed origins preserves every original matrix cell"
+            );
+            assert_eq!(
+                used, spent,
+                "the original admitted allocation schedule remains identical"
+            );
+        }
+        let (signed, used) = build(Some(3), spent);
+        let mut signed = signed.unwrap();
+        assert_eq!(used, spent);
+        assert_eq!(signed.bound(0, 1).unwrap(), None);
+        assert_eq!(signed.bound(0, 2).unwrap(), None);
+        assert_eq!(
+            signed.bound(0, 3).unwrap(),
+            Some((Integer::from(0_u64), false))
+        );
+        signed
+            .constrain(1, 0, &Integer::from(-1000_i64), false)
+            .unwrap();
+        assert!(
+            !signed.is_empty(),
+            "source origins may be negative without making proposals negative"
+        );
+        let mut ordinary = ordinary;
+        ordinary
+            .constrain(1, 0, &Integer::from(-1000_i64), false)
+            .unwrap();
+        assert!(
+            ordinary.is_empty(),
+            "the original universe still requires nonnegative clocks"
+        );
+        let (denied, retained) = build(Some(3), spent - 1);
+        assert!(matches!(
+            denied,
+            Err(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        assert_eq!(
+            retained, 41,
+            "one original matrix reservation is refused before growth"
+        );
+        assert!(
+            build(Some(5), 8_000_000).0.is_err(),
+            "the signed domain cannot reach outside the native matrix"
+        );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let (stopped, retained) = build(Some(3), 41);
+        assert!(matches!(
+            stopped,
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+        assert_eq!(retained, 41);
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+            .with_cancel(cancel.clone());
+        let mut retained = 41;
+        let mut admission =
+            crate::ProbabilityKeyAdmission::new(&mut meter, &mut retained, 41, &cancel);
+        assert!(matches!(
+            Zone::universe_with_signed_origins_with_budget(4, 3, &mut admission, &cancel),
+            Err(ModelKeyError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn zone_bound_decode_keeps_large_strict_values_and_original_spent_prefix() {
+        use crate::{ProbabilityDocumentError, ProbabilityDocumentLimit};
+        use fsl_eval::simulation::model::ModelKeyError;
+        for (strict, negative) in [(true, false), (false, false), (true, true), (false, true)] {
+            let large = Integer::from_big(num_bigint::BigInt::from(1_u64) << 200_usize);
+            let mut zone = Zone::universe(2);
+            let (left, right, value) = if negative {
+                (0, 1, large.neg())
+            } else {
+                (1, 0, large)
+            };
+            zone.constrain(left, right, &value, strict).unwrap();
+            let cancel = filament_exact::Cancel::new();
+            let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
+                .with_cancel(cancel.clone());
+            let mut storage = 0;
+            let copied = {
+                let mut admission = crate::ProbabilityKeyAdmission::new(
+                    &mut meter,
+                    &mut storage,
+                    8_000_000,
+                    &cancel,
+                );
+                let copied = zone.clone_with_budget(&mut admission, &cancel).unwrap();
+                assert_eq!(
+                    copied
+                        .bound_with_budget(left, right, &mut admission, &cancel)
+                        .unwrap()
+                        .unwrap(),
+                    zone.bound(left, right).unwrap()
+                );
+                assert_eq!(
+                    copied
+                        .bound_with_budget(0, 1, &mut admission, &cancel)
+                        .unwrap()
+                        .unwrap(),
+                    zone.bound(0, 1).unwrap()
+                );
+                assert!(copied
+                    .bound_with_budget(2, 0, &mut admission, &cancel)
+                    .unwrap()
+                    .is_err());
+                copied
+            };
+            let spent = storage;
+            assert!(spent > 0);
+            let mut denied =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+            let error = copied
+                .bound_with_budget(left, right, &mut denied, &cancel)
+                .unwrap_err();
+            assert!(
+                matches!(denied.refusal(error), ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes, bound, actual,
+            } if bound == spent && actual > spent)
+            );
+            drop(denied);
+            assert_eq!(
+                storage, spent,
+                "the native limb reservation stops before growth"
+            );
+            cancel.cancel(filament_exact::CancelCause::Deadline);
+            let mut denied =
+                crate::ProbabilityKeyAdmission::new(&mut meter, &mut storage, spent, &cancel);
+            assert!(matches!(
+                copied.bound_with_budget(left, right, &mut denied, &cancel),
+                Err(ModelKeyError::Cancelled(
+                    filament_exact::CancelCause::Deadline
+                ))
+            ));
+            drop(denied);
+            assert_eq!(storage, spent);
+        }
+    }
+}

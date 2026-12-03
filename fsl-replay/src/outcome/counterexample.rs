@@ -3365,7 +3365,6 @@ mod tests {
         "FR-237-AC-12",
         "FR-364-AC-2"
     )]
-
     #[test]
     fn task_queue_growth_uses_the_existing_model_counterexample_shape() {
         let release = step(1).transition;

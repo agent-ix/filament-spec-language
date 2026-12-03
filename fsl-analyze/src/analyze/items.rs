@@ -964,9 +964,9 @@ pub fn derived_protocol_item<'a, S>(
         }
     };
     let models = match (&obligation.kind, kind) {
-        (ObligationKind::ProtocolDeadlockFreedom { models }, ItemKind::DeadlockFreedom)
-        | (ObligationKind::RaceFreedom { models }, ItemKind::RaceFreedom) => models,
-        (ObligationKind::ProtocolLoopInvariant { models, repeat }, ItemKind::LoopInvariant) => {
+        (ObligationKind::ProtocolDeadlockFreedom { models, .. }, ItemKind::DeadlockFreedom)
+        | (ObligationKind::RaceFreedom { models, .. }, ItemKind::RaceFreedom) => models,
+        (ObligationKind::ProtocolLoopInvariant { models, repeat, .. }, ItemKind::LoopInvariant) => {
             if !matches!(item.request.item, ModelCheckItem::LoopInvariant { repeat: found } if found == *repeat)
                 || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopInvariant { repeat: found } if found == *repeat)
             {
@@ -974,7 +974,10 @@ pub fn derived_protocol_item<'a, S>(
             }
             models
         }
-        (ObligationKind::ProtocolLoopTermination { models, repeat }, ItemKind::LoopTermination) => {
+        (
+            ObligationKind::ProtocolLoopTermination { models, repeat, .. },
+            ItemKind::LoopTermination,
+        ) => {
             if !matches!(item.request.item, ModelCheckItem::LoopTermination { repeat: found } if found == *repeat)
                 || !matches!(item.certificate.item, fsl_replay::OwnedCheckItem::LoopTermination { repeat: found } if found == *repeat)
             {

@@ -78,6 +78,7 @@ pub fn corpus() -> Vec<(&'static str, String)> {
                     "function enumValue using Complete (): M::Color pure { M::Color::Red }\n",
                     "function tupleValue using Complete (): M::Pair pure { M::Pair(1, 2) }\n",
                     "function values using Complete (): Sequence<Integer>[0, 10] pure { sequence[1, 2, 3] }\n",
+                    "function mapValue using Complete (): Map<Integer, Integer> pure { map[1 -> 2, 3 -> 4] }\n",
                     "function recordValue using Complete (): Reading pure { Reading{amount: decimal(-12, 2), label: \"x\"} }\n",
                     "function folded using Complete (): Integer pure { fold<M::Integer>(acc, item in sequence[1, 2]: acc + item, identity: 0) }\n",
                     "predicate Good using Complete (x: Int[-10, 10]): Boolean { convert<Integer>(x) >= 0 and contains(set[1, 2], x) }\n",
