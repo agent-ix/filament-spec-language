@@ -1049,7 +1049,13 @@ fn is_fsl_subject(subject: &Subject) -> bool {
     )
 }
 
-#[implements("FR-350-AC-27", "FR-567-AC-12")]
+#[implements(
+    "FR-350-AC-27",
+    "FR-567-AC-12",
+    "FR-1062-AC-3",
+    "FR-1063-AC-2",
+    "FR-1063-AC-3"
+)]
 fn execute_vector_with_analysis(
     vector: &Vector,
     root: &Path,
@@ -1058,20 +1064,15 @@ fn execute_vector_with_analysis(
     schemas: &adapters::Schemas,
     analysis: Option<&dyn crate::qualify::NativeAnalysis>,
 ) -> (VectorReport, Option<Vec<u8>>) {
-    let parser_context = fsl_cst::ParserContext::new();
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        adapters::execute(
-            vector,
-            root,
-            limits,
-            overrides,
-            schemas,
-            &parser_context,
-            analysis,
-        )
-    }))
-    .unwrap_or_else(|payload| Err(adapters::Failure::panic(payload)));
-    settle_execution(vector, result)
+    adapters::with_settlement(
+        vector,
+        root,
+        limits,
+        overrides,
+        schemas,
+        analysis,
+        |result| settle_execution(vector, result),
+    )
 }
 
 #[implements("FR-350-AC-27", "FR-567-AC-12", "FR-1061-AC-5", "FR-1061-AC-6")]

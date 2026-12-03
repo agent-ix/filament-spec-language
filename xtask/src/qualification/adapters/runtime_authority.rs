@@ -24,7 +24,7 @@ use fsl_semantics::{
 use ix_trace_rs::implements;
 
 use super::super::Expected;
-use super::{Execution, Failure, InputFile, InputKind, Inputs, Partition};
+use super::{panic_to_tool, Execution, Failure, InputFile, InputKind, Inputs, Partition};
 
 /// Native failures remain typed and separate from malformed fixture ingress.
 #[derive(Debug, thiserror::Error)]
@@ -41,7 +41,7 @@ pub(super) enum OwnerRefusal {
 /// The inner result retains semantic owner failures; the outer result is ingress.
 #[allow(clippy::too_many_arguments)]
 #[implements("FR-1062-AC-1", "FR-1062-AC-2", "FR-1060-AC-1", "FR-1060-AC-2")]
-pub(super) fn admit(
+fn admit<R>(
     inputs: &Inputs<'_>,
     request_file: &InputFile,
     request_bytes: &[u8],
@@ -51,56 +51,86 @@ pub(super) fn admit(
     budget: &mut NativeJoinBudget,
     locus: NativeJoinLocus,
     cancel: &Cancel,
-) -> Result<Result<AdmittedPlanAuthority, OwnerRefusal>, Failure> {
-    let input = input::PlanInput::read(request_bytes)
-        .map_err(|error| Failure::decode("/fixture", error))?;
-    let references = input
+    complete: impl FnOnce(
+        Result<Result<AdmittedPlanAuthority, OwnerRefusal>, Failure>,
+        &NativeJoinBudget,
+    ) -> R,
+) -> R {
+    macro_rules! ingress {
+        ($operation:expr) => {
+            match panic_to_tool(|| $operation) {
+                Ok(value) => value,
+                Err(failure) => return complete(Err(failure), budget),
+            }
+        };
+    }
+    let input =
+        ingress!(input::PlanInput::read(request_bytes)
+            .map_err(|error| Failure::decode("/fixture", error)));
+    let references = ingress!(input
         .references()
-        .map_err(|error| Failure::decode("/fixture/events", error))?;
-    let directory =
-        super::listed_request_directory(inputs, request_file, request_bytes, &references)?;
+        .map_err(|error| Failure::decode("/fixture/events", error)));
+    let directory = ingress!(super::listed_request_directory(
+        inputs,
+        request_file,
+        request_bytes,
+        &references
+    ));
     let relative = Path::new(&request_file.path)
         .parent()
         .unwrap_or(Path::new(""));
-    let root = directory.path().join(relative);
+    let root_path = directory.path().join(relative);
     let read = |path: &str| {
-        fs::read(root.join(path)).map_err(|error| Failure::io(path, error.to_string()))
+        fs::read(root_path.join(path)).map_err(|error| Failure::io(path, error.to_string()))
     };
-    let program = read(&input.program)?;
-    let model_bytes = input
+    let program = ingress!(read(&input.program));
+    let model_bytes = ingress!(input
         .models
         .iter()
         .map(|path| read(path))
-        .collect::<Result<Vec<_>, _>>()?;
-    let progress = read(&input.progress)?;
-    let events = input.events.as_str().map(read).transpose()?;
-    let (checked_source, checked_claim) = input
+        .collect::<Result<Vec<_>, _>>());
+    let progress = ingress!(read(&input.progress));
+    let events = ingress!(input.events.as_str().map(read).transpose());
+    let (checked_source, checked_claim) = ingress!(input
         .checked_selection()
-        .map_err(|error| Failure::decode("/fixture/checked_claim", error))?;
-    let package = LibraryName::new(&input.package)
-        .map_err(|error| Failure::decode("/fixture/package", error.to_string()))?;
-    let packages = match intake::package_input(model_bytes.iter().map(Vec::as_slice)) {
+        .map_err(|error| Failure::decode("/fixture/checked_claim", error)));
+    let package = ingress!(LibraryName::new(&input.package)
+        .map_err(|error| Failure::decode("/fixture/package", error.to_string())));
+    let packages = match ingress!(Ok(intake::package_input(
+        model_bytes.iter().map(Vec::as_slice)
+    ))) {
         Ok(packages) => packages,
-        Err(error) => return Ok(Err(OwnerRefusal::Model(error))),
+        Err(error) => return complete(Ok(Err(OwnerRefusal::Model(error))), budget),
     };
-    let root = match input.emit(&program, &packages, &package, compilation, cancel) {
+    let root = match ingress!(Ok(input.emit(
+        &program,
+        &packages,
+        &package,
+        compilation,
+        cancel
+    ))) {
         Ok(root) => root,
-        Err(error) => return Ok(Err(OwnerRefusal::Root(error))),
+        Err(error) => return complete(Ok(Err(OwnerRefusal::Root(error))), budget),
     };
-    Ok(admit_plan_authority(
+    let native = ingress!(Ok(admit_plan_authority(
         root,
         &checked_source,
         &checked_claim,
         ProgressInput {
             request: &progress,
             events: events.as_deref(),
-            limits: observation,
+            limits: observation
         },
         validation,
         budget,
         locus,
     )
-    .map_err(OwnerRefusal::Authority))
+    .map_err(OwnerRefusal::Authority)));
+    let report = complete(Ok(native), budget);
+    // Original bytes, selections, native models and staging survive settlement.
+    drop(packages);
+    drop(directory);
+    report
 }
 
 /// Locate exactly one bounded fixture input and reject mixed native/call modes.
@@ -176,21 +206,34 @@ pub(super) fn observation_limits(bounds: [usize; 13]) -> filament_observation::a
 
 /// Complete fixture execution uses the existing full-value comparator.
 #[implements("FR-1062-AC-1", "FR-1062-AC-2", "FR-1062-AC-3")]
-pub(super) fn execute(
+pub(super) fn with_settlement<R>(
     inputs: &Inputs<'_>,
     file: &InputFile,
     bytes: &[u8],
     expected: &Expected,
     compilation: SpineLimits,
-) -> Result<Execution, Failure> {
+    settle: impl Fn(
+        Result<Execution, Failure>,
+        Option<&Result<AdmittedPlanAuthority, OwnerRefusal>>,
+        Option<&NativeJoinBudget>,
+    ) -> R,
+) -> R {
     if !matches!(expected, Expected::Value { .. }) {
-        return Err(Failure::decode(
-            "/expected",
-            "typed authority fixtures require a complete expected value observation",
-        ));
+        return settle(
+            Err(Failure::decode(
+                "/expected",
+                "typed authority fixtures require a complete expected value observation",
+            )),
+            None,
+            None,
+        );
     }
-    let input =
-        input::PlanInput::read(bytes).map_err(|message| Failure::decode("/fixture", message))?;
+    let input = match panic_to_tool(|| {
+        input::PlanInput::read(bytes).map_err(|message| Failure::decode("/fixture", message))
+    }) {
+        Ok(input) => input,
+        Err(failure) => return settle(Err(failure), None, None),
+    };
     let observation = observation_limits(input.authority_limits);
     let [read_bytes, nodes, edges, occurrences, diagnostics, work] = input.read_limits;
     let validation = PlanAuthorityValidationCaps {
@@ -211,7 +254,7 @@ pub(super) fn execute(
         form: "fsl_authority_selection",
     };
     let cancel = Cancel::new();
-    let native = admit(
+    let report = admit(
         inputs,
         file,
         bytes,
@@ -221,13 +264,26 @@ pub(super) fn execute(
         &mut budget,
         locus,
         &cancel,
-    )?;
-    let actual = super::runtime_authority_observation::observe(&native, &budget)?;
-    Ok(Execution {
-        actual,
-        bytes: None,
-        partition: Partition::Result,
-    })
+        |result, budget| match result {
+            Err(failure) => settle(Err(failure), None, Some(budget)),
+            Ok(native) => {
+                let projected = panic_to_tool(|| {
+                    super::runtime_authority_observation::observe(&native, budget).map(|actual| {
+                        Execution {
+                            actual,
+                            bytes: None,
+                            partition: Partition::Result,
+                        }
+                    })
+                });
+                let report = settle(projected, Some(&native), Some(budget));
+                drop(native);
+                report
+            }
+        },
+    );
+    drop(budget);
+    report
 }
 
 #[cfg(test)]

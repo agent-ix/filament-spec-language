@@ -16,7 +16,7 @@ use super::super::Expected;
 use super::runtime_query_components_input::ComponentsInput;
 use super::runtime_query_context_input::{ContextInput, NativeRefusal};
 use super::runtime_query_input::QuerySelectionInput;
-use super::{Execution, Failure, InputFile, InputKind, Inputs, Partition};
+use super::{panic_to_tool, Execution, Failure, InputFile, InputKind, Inputs, Partition};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -247,15 +247,30 @@ fn read(bytes: &[u8]) -> Result<QueryInput, Failure> {
 }
 
 #[implements("FR-1063-AC-1")]
-pub(super) fn evaluate(
+fn evaluate<R>(
     inputs: &Inputs<'_>,
     file: &InputFile,
     bytes: &[u8],
-) -> Result<Result<query::Evaluation, QueryRefusal>, Failure> {
-    let input = read(bytes)?;
-    let context_input = ContextInput::read(provision(inputs, file, &input.context)?)?;
-    let components_input = ComponentsInput::read(provision(inputs, file, &input.components)?)?;
-    let producer = relative(&input.context, &context_input.producer)?;
+    complete: impl Fn(
+        Result<Result<query::Evaluation, QueryRefusal>, Failure>,
+        Option<Context<'_>>,
+        Option<&bundle::LineageView>,
+    ) -> R,
+) -> R {
+    macro_rules! ingress {
+        ($operation:expr) => {
+            match panic_to_tool(|| $operation) {
+                Ok(value) => value,
+                Err(failure) => return complete(Err(failure), None, None),
+            }
+        };
+    }
+    let input = ingress!(read(bytes));
+    let context_bytes = ingress!(provision(inputs, file, &input.context));
+    let context_input = ingress!(ContextInput::read(context_bytes));
+    let components_bytes = ingress!(provision(inputs, file, &input.components));
+    let components_input = ingress!(ComponentsInput::read(components_bytes));
+    let producer = ingress!(relative(&input.context, &context_input.producer));
     let mut references = vec![
         input.context.clone(),
         input.components.clone(),
@@ -263,41 +278,43 @@ pub(super) fn evaluate(
         input.lineage.clone(),
         producer.clone(),
     ];
-    let component_paths = components_input.references();
     let mut component_references = Vec::new();
-    for path in component_paths {
-        let reference = relative(&input.components, &path)?;
+    for path in components_input.references() {
+        let reference = ingress!(relative(&input.components, &path));
         references.push(reference.clone());
         component_references.push((path, reference));
     }
-    // Every selected provision is original listed data. Shared staging performs
-    // the final complete duplicate/path/closure admission before owner calls.
     for reference in &references {
-        let _ = provision(inputs, file, reference)?;
+        ingress!(provision(inputs, file, reference));
     }
-    let directory = super::listed_request_directory(inputs, file, bytes, &references)?;
-    let request_path = super::safe_input_path(&file.path, "/input/files")?;
+    let directory = ingress!(super::listed_request_directory(
+        inputs,
+        file,
+        bytes,
+        &references
+    ));
+    let request_path = ingress!(super::safe_input_path(&file.path, "/input/files"));
     let root = directory
         .path()
         .join(request_path.parent().unwrap_or(Path::new("")));
     let open = |reference: &str| {
         fs::read(root.join(reference)).map_err(|error| Failure::io(reference, error.to_string()))
     };
-    let producer_bytes = open(&producer)?;
-    let original_bundle = open(&input.bundle)?;
-    let original_lineage = open(&input.lineage)?;
+    let producer_bytes = ingress!(open(&producer));
+    let original_bundle = ingress!(open(&input.bundle));
+    let original_lineage = ingress!(open(&input.lineage));
     let mut component_bytes = BTreeMap::new();
     for (path, reference) in component_references {
-        component_bytes.insert(path, open(&reference)?);
+        component_bytes.insert(path, ingress!(open(&reference)));
     }
     let limits = super::runtime_authority::observation_limits(input.authority_limits);
-    let outcome = match context_input.admit(&producer_bytes, limits)? {
+    let outcome = match ingress!(context_input.admit(&producer_bytes, limits)) {
         Ok(outcome) => outcome,
-        Err(error) => return Ok(Err(QueryRefusal::Construction(error))),
+        Err(error) => return complete(Ok(Err(QueryRefusal::Construction(error))), None, None),
     };
     let observation = match outcome {
         AdmissionOutcome::Available { observation } => observation,
-        other => return Ok(Err(QueryRefusal::Observation(other))),
+        other => return complete(Ok(Err(QueryRefusal::Observation(other))), None, None),
     };
     let (authority, subject, revision) = context_input.selections();
     let context = Context::new(
@@ -307,15 +324,6 @@ pub(super) fn evaluate(
         revision,
         None,
     );
-    let components = match components_input.build(context, limits, &component_bytes)? {
-        Ok(components) => components,
-        Err(error) => return Ok(Err(QueryRefusal::Components(error))),
-    };
-    let selection = bundle::Selection::new(components, vec![]);
-    let head = match bundle::read(&original_bundle, context, &selection, None, limits) {
-        Ok(head) => head,
-        Err(error) => return Ok(Err(QueryRefusal::Bundle(error))),
-    };
     let [max_input_bytes, max_members, max_arithmetic_steps, max_work, max_state_bytes, max_output_bytes] =
         input.query_limits;
     let query_limits = query::Limits {
@@ -326,15 +334,62 @@ pub(super) fn evaluate(
         max_state_bytes,
         max_output_bytes,
     };
-    Ok(fsl_conformance::runtime_authority::evaluate_query(
-        &original_lineage,
-        &head,
-        &[],
-        limits,
-        &input.query.0,
-        query_limits,
-    )
-    .map_err(QueryRefusal::LineageOrQuery))
+    let report = components_input.build(context, limits, &component_bytes, |components| {
+        let components = match components {
+            Err(failure) => return complete(Err(failure), Some(context), None),
+            Ok(Err(error)) => {
+                return complete(
+                    Ok(Err(QueryRefusal::Components(error))),
+                    Some(context),
+                    None,
+                )
+            }
+            Ok(Ok(components)) => components,
+        };
+        let selection = bundle::Selection::new(components, vec![]);
+        let head = match panic_to_tool(|| {
+            Ok(bundle::read(
+                &original_bundle,
+                context,
+                &selection,
+                None,
+                limits,
+            ))
+        }) {
+            Err(failure) => return complete(Err(failure), Some(context), None),
+            Ok(Err(error)) => {
+                return complete(Ok(Err(QueryRefusal::Bundle(error))), Some(context), None)
+            }
+            Ok(Ok(head)) => head,
+        };
+        // Perform the original shared composition's actual two owner calls in
+        // this retained frame, so neither native lineage nor context escapes it.
+        let lineage =
+            match panic_to_tool(|| Ok(bundle::read_lineage(&original_lineage, &head, &[], limits)))
+            {
+                Err(failure) => return complete(Err(failure), Some(context), None),
+                Ok(Err(error)) => {
+                    return complete(
+                        Ok(Err(QueryRefusal::LineageOrQuery(error))),
+                        Some(context),
+                        None,
+                    )
+                }
+                Ok(Ok(lineage)) => lineage,
+            };
+        let native = panic_to_tool(|| {
+            Ok(query::evaluate(&lineage, &input.query.0, query_limits)
+                .map_err(QueryRefusal::LineageOrQuery))
+        });
+        let report = complete(native, Some(context), Some(&lineage));
+        drop(lineage);
+        drop(head);
+        drop(selection);
+        report
+    });
+    drop(observation);
+    drop(directory);
+    report
 }
 
 #[implements("FR-1063-AC-1")]
@@ -384,20 +439,48 @@ pub(super) fn request<'a>(
 }
 
 #[implements("FR-1063-AC-2", "FR-1063-AC-3")]
-pub(super) fn execute(
+pub(super) fn with_settlement<R>(
     inputs: &Inputs<'_>,
     file: &InputFile,
     bytes: &[u8],
     expected: &Expected,
-) -> Result<Execution, Failure> {
+    settle: impl Fn(
+        Result<Execution, Failure>,
+        Option<&Result<query::Evaluation, QueryRefusal>>,
+        Option<Context<'_>>,
+        Option<&bundle::LineageView>,
+    ) -> R,
+) -> R {
     if !matches!(expected, Expected::Value { .. }) {
-        return Err(Failure::decode(
-            "/expected",
-            "query fixtures require a complete expected value",
-        ));
+        return settle(
+            Err(Failure::decode(
+                "/expected",
+                "query fixtures require a complete expected value",
+            )),
+            None,
+            None,
+            None,
+        );
     }
-    let native = evaluate(inputs, file, bytes)?;
-    match &native {
+    evaluate(
+        inputs,
+        file,
+        bytes,
+        |result, context, lineage| match result {
+            Err(failure) => settle(Err(failure), None, context, lineage),
+            Ok(native) => {
+                let projected = panic_to_tool(|| observe(&native));
+                let report = settle(projected, Some(&native), context, lineage);
+                drop(native);
+                report
+            }
+        },
+    )
+}
+
+#[implements("FR-1063-AC-2", "FR-1063-AC-3")]
+fn observe(native: &Result<query::Evaluation, QueryRefusal>) -> Result<Execution, Failure> {
+    match native {
         Ok(evaluation) => {
             let bytes = evaluation.bytes().to_vec();
             let wire = std::str::from_utf8(&bytes)

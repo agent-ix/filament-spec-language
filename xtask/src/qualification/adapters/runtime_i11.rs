@@ -9,7 +9,7 @@ use ix_trace_rs::implements;
 
 use super::super::runtime_i11::NativeI11Caller;
 use super::super::{ConsumerType, Expected, Operation, Vector};
-use super::{Execution, Failure, InputFile, InputKind, Inputs, Partition};
+use super::{panic_to_tool, Execution, Failure, InputFile, InputKind, Inputs, Partition};
 
 #[implements("FR-1061-AC-6")]
 fn request<'a>(inputs: &'a Inputs<'_>) -> Result<Option<(&'a InputFile, &'a [u8])>, Failure> {
@@ -187,10 +187,4 @@ fn serialize_observation(observation: &impl serde::Serialize) -> Result<Executio
         bytes: Some(bytes),
         partition: Partition::Result,
     })
-}
-
-#[implements("FR-1061-AC-6")]
-fn panic_to_tool<T>(run: impl FnOnce() -> Result<T, Failure>) -> Result<T, Failure> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(run))
-        .unwrap_or_else(|payload| Err(Failure::panic(payload)))
 }

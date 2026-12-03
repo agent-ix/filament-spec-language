@@ -355,12 +355,30 @@ impl ComponentsInput {
     /// Derive real documents and strictly read every original provision with the
     /// same selections. Native failures leave this boundary unchanged.
     #[implements("FR-1063-AC-1", "FR-1063-AC-3")]
-    pub(super) fn build(
+    pub(super) fn build<R>(
         &self,
         context: Context<'_>,
         limits: Limits,
         files: &BTreeMap<String, Vec<u8>>,
-    ) -> Result<Result<Vec<bundle::Component>, authority::Error>, Failure> {
+        complete: impl FnOnce(Result<Result<Vec<bundle::Component>, authority::Error>, Failure>) -> R,
+    ) -> R {
+        macro_rules! ingress {
+            ($operation:expr) => {
+                match super::panic_to_tool(|| $operation) {
+                    Ok(value) => value,
+                    Err(failure) => return complete(Err(failure)),
+                }
+            };
+        }
+        macro_rules! native {
+            ($operation:expr) => {
+                match super::panic_to_tool(|| Ok($operation)) {
+                    Ok(Ok(value)) => value,
+                    Ok(Err(error)) => return complete(Ok(Err(error))),
+                    Err(failure) => return complete(Err(failure)),
+                }
+            };
+        }
         // Resolve the complete closure before any native semantic work.
         let read = |path: &str| {
             files.get(path).map(Vec::as_slice).ok_or_else(|| {
@@ -370,221 +388,317 @@ impl ComponentsInput {
                 )
             })
         };
-        let capture_bytes = read(&self.capture.bytes)?;
-        let progress_bytes = read(&self.progress.bytes)?;
-        let closure_bytes = read(&self.closure.bytes)?;
-        let completeness_bytes = read(&self.completeness.bytes)?;
-        let activation_bytes = read(&self.activation.bytes)?;
-        let position_bytes = read(&self.position.bytes)?;
-        let population_bytes = read(&self.population.bytes)?;
-        let clock_bytes = read(&self.clock.bytes)?;
-        let partial_bytes = read(&self.partial.bytes)?;
-        let availability_bytes = read(&self.availability.bytes)?;
-        let observation_bytes = self
+        let capture_bytes = ingress!(read(&self.capture.bytes));
+        let progress_bytes = ingress!(read(&self.progress.bytes));
+        let closure_bytes = ingress!(read(&self.closure.bytes));
+        let completeness_bytes = ingress!(read(&self.completeness.bytes));
+        let activation_bytes = ingress!(read(&self.activation.bytes));
+        let position_bytes = ingress!(read(&self.position.bytes));
+        let population_bytes = ingress!(read(&self.population.bytes));
+        let clock_bytes = ingress!(read(&self.clock.bytes));
+        let partial_bytes = ingress!(read(&self.partial.bytes));
+        let availability_bytes = ingress!(read(&self.availability.bytes));
+        let observation_bytes = ingress!(self
             .observations
             .iter()
             .map(|recipe| read(&recipe.bytes))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>());
 
-        let native = || {
-            let (trigger, anchor, bindings) = &self.capture.selection;
-            let capture_selection = authority::capture::Selection::new(
-                Identity::new(trigger),
-                anchor.0.native(),
-                bindings
-                    .iter()
-                    .map(|(capture, binding, record)| {
-                        authority::capture::Binding::new(
-                            Identity::new(capture),
-                            Identity::new(binding),
-                            Identity::new(record),
-                        )
-                    })
-                    .collect(),
-            );
-            let capture = authority::capture::derive(context, &capture_selection, limits)?;
-            let capture_view =
-                authority::capture::read(capture_bytes, context, &capture_selection, limits)?;
-
-            let (clock, sources, boundary, state, trigger, selected_cutoff, restoration) =
-                &self.progress.selection;
-            let progress_selection = authority::progress::Selection::new(
-                authority::clock::Selection::new(Identity::new(&clock.0), Identity::new(&clock.1)),
-                identities(sources),
-                boundary.0.native(),
-                state.0,
-                Identity::new(trigger),
-                cutoff(selected_cutoff),
-                Identity::new(restoration),
-            );
-            let progress = authority::progress::derive(context, &progress_selection, limits)?;
-            let progress_view =
-                authority::progress::read(progress_bytes, context, &progress_selection, limits)?;
-
-            let (clock, revision, sources, boundary, state) = &self.closure.selection;
-            let closure_selection = authority::closure::Selection::new(
-                Identity::new(clock),
-                Identity::new(revision),
-                identities(sources),
-                boundary.0.native(),
-                state.0,
-            );
-            let closure = authority::closure::derive(context, &closure_selection, limits)?;
-            let closure_view =
-                authority::closure::read(closure_bytes, context, &closure_selection, limits)?;
-
-            let (boundary_identity, boundary, facts) = &self.completeness.selection;
-            let completeness_selection = authority::completeness::Selection::new(
-                Identity::new(boundary_identity),
-                boundary.0.native(),
-                facts
-                    .iter()
-                    .map(|(member, record, status)| {
-                        authority::completeness::Fact::new(
-                            Identity::new(member),
-                            record.as_ref().map(Identity::new),
-                            status.0,
-                        )
-                    })
-                    .collect(),
-            );
-            let completeness =
-                authority::completeness::derive(context, &completeness_selection, limits)?;
-            let completeness_view = authority::completeness::read(
-                completeness_bytes,
-                context,
-                &completeness_selection,
-                limits,
-            )?;
-
-            let selected = &self.activation.selection.0;
-            let (obligation, binding, trigger, record) = &selected.trigger;
-            let captures = selected
-                .captures
+        let (trigger, anchor, bindings) = &self.capture.selection;
+        let capture_selection = authority::capture::Selection::new(
+            Identity::new(trigger),
+            anchor.0.native(),
+            bindings
                 .iter()
-                .map(|(capture, record, value_type, value, provenance)| {
-                    authority::activation::Capture::new(
+                .map(|(capture, binding, record)| {
+                    authority::capture::Binding::new(
                         Identity::new(capture),
+                        Identity::new(binding),
                         Identity::new(record),
-                        Identity::new(value_type),
-                        value.clone(),
-                        Identity::new(provenance),
                     )
                 })
-                .collect();
-            let activation_selection = authority::activation::Selection::new(
-                authority::activation::ActivationSelection::new(
-                    Identity::new(obligation),
-                    Identity::new(binding),
-                    Identity::new(trigger),
+                .collect(),
+        );
+        let capture = native!(authority::capture::derive(
+            context,
+            &capture_selection,
+            limits
+        ));
+        let capture_view = native!(authority::capture::read(
+            capture_bytes,
+            context,
+            &capture_selection,
+            limits
+        ));
+
+        let (clock, sources, boundary, state, trigger, selected_cutoff, restoration) =
+            &self.progress.selection;
+        let progress_selection = authority::progress::Selection::new(
+            authority::clock::Selection::new(Identity::new(&clock.0), Identity::new(&clock.1)),
+            identities(sources),
+            boundary.0.native(),
+            state.0,
+            Identity::new(trigger),
+            cutoff(selected_cutoff),
+            Identity::new(restoration),
+        );
+        let progress = native!(authority::progress::derive(
+            context,
+            &progress_selection,
+            limits
+        ));
+        let progress_view = native!(authority::progress::read(
+            progress_bytes,
+            context,
+            &progress_selection,
+            limits
+        ));
+
+        let (clock, revision, sources, boundary, state) = &self.closure.selection;
+        let closure_selection = authority::closure::Selection::new(
+            Identity::new(clock),
+            Identity::new(revision),
+            identities(sources),
+            boundary.0.native(),
+            state.0,
+        );
+        let closure = native!(authority::closure::derive(
+            context,
+            &closure_selection,
+            limits
+        ));
+        let closure_view = native!(authority::closure::read(
+            closure_bytes,
+            context,
+            &closure_selection,
+            limits
+        ));
+
+        let (boundary_identity, boundary, facts) = &self.completeness.selection;
+        let completeness_selection = authority::completeness::Selection::new(
+            Identity::new(boundary_identity),
+            boundary.0.native(),
+            facts
+                .iter()
+                .map(|(member, record, status)| {
+                    authority::completeness::Fact::new(
+                        Identity::new(member),
+                        record.as_ref().map(Identity::new),
+                        status.0,
+                    )
+                })
+                .collect(),
+        );
+        let completeness = native!(authority::completeness::derive(
+            context,
+            &completeness_selection,
+            limits
+        ));
+        let completeness_view = native!(authority::completeness::read(
+            completeness_bytes,
+            context,
+            &completeness_selection,
+            limits,
+        ));
+
+        let selected = &self.activation.selection.0;
+        let (obligation, binding, trigger, record) = &selected.trigger;
+        let captures = selected
+            .captures
+            .iter()
+            .map(|(capture, record, value_type, value, provenance)| {
+                authority::activation::Capture::new(
+                    Identity::new(capture),
                     Identity::new(record),
-                    interval(&selected.interval, limits)?,
-                    captures,
-                ),
-                authority::activation::ProgressSelection::new(
-                    interval(&selected.deadline, limits)?,
-                    interval(&selected.progress, limits)?,
-                ),
-                interval(&selected.event, limits)?,
-                interval(&selected.cutoff, limits)?,
-                authority::activation::AuthorityProofs::new(
-                    &capture_view,
-                    selected.proofs[0].then_some(&progress_view),
-                    selected.proofs[1].then_some(&closure_view),
-                    selected.proofs[2].then_some(&completeness_view),
-                )?,
-            )
-            .with_contributions(
-                contribution(&selected.contributions.0),
-                contribution(&selected.contributions.1),
-            );
-            let activation = authority::activation::derive(context, &activation_selection, limits)?;
-            authority::activation::read(activation_bytes, context, &activation_selection, limits)?;
-
-            let (ledger, clock, revision, positions) = &self.position.selection;
-            let position_selection = authority::position::Selection::new(
-                Identity::new(ledger),
-                Identity::new(clock),
-                Identity::new(revision),
-                positions
-                    .iter()
-                    .map(|(position, record)| {
-                        authority::position::Position::new(*position, Identity::new(record))
-                    })
-                    .collect(),
-            );
-            let position = authority::position::derive(context, &position_selection, limits)?;
-            authority::position::read(position_bytes, context, &position_selection, limits)?;
-            let population = authority::population::derive(context, limits)?;
-            authority::population::read(population_bytes, context, limits)?;
-
-            let (clock, revision) = &self.clock.selection;
-            let clock_selection =
-                authority::clock::Selection::new(Identity::new(clock), Identity::new(revision));
-            let clock = authority::clock::derive(context, &clock_selection, limits)?;
-            authority::clock::read(clock_bytes, context, &clock_selection, limits)?;
-
-            let (record, possibilities, selected_interval, ingestion) = &self.partial.selection;
-            let partial_selection = authority::partial::Selection::new(
+                    Identity::new(value_type),
+                    value.clone(),
+                    Identity::new(provenance),
+                )
+            })
+            .collect();
+        let activation_selection = authority::activation::Selection::new(
+            authority::activation::ActivationSelection::new(
+                Identity::new(obligation),
+                Identity::new(binding),
+                Identity::new(trigger),
                 Identity::new(record),
-                authority::partial::PossibilitySet::new(
-                    possibilities.0,
-                    possibilities.1,
-                    possibilities.2 .0,
-                )?,
-                interval(selected_interval, limits)?,
-                ingestion.map(|time| time.0),
-            );
-            let partial = authority::partial::derive(context, &partial_selection, limits)?;
-            authority::partial::read(partial_bytes, context, &partial_selection, limits)?;
+                native!(interval(&selected.interval, limits)),
+                captures,
+            ),
+            authority::activation::ProgressSelection::new(
+                native!(interval(&selected.deadline, limits)),
+                native!(interval(&selected.progress, limits)),
+            ),
+            native!(interval(&selected.event, limits)),
+            native!(interval(&selected.cutoff, limits)),
+            native!(authority::activation::AuthorityProofs::new(
+                &capture_view,
+                selected.proofs[0].then_some(&progress_view),
+                selected.proofs[1].then_some(&closure_view),
+                selected.proofs[2].then_some(&completeness_view),
+            )),
+        )
+        .with_contributions(
+            contribution(&selected.contributions.0),
+            contribution(&selected.contributions.1),
+        );
+        let activation = native!(authority::activation::derive(
+            context,
+            &activation_selection,
+            limits
+        ));
+        let activation_view = native!(authority::activation::read(
+            activation_bytes,
+            context,
+            &activation_selection,
+            limits
+        ));
 
-            let (required, available, producer, contract) = &self.availability.selection;
-            let availability_selection = authority::availability::Selection::new(
-                identities(required),
-                identities(available),
-                producer.native(),
-                contract.native(),
-            );
-            let availability =
-                authority::availability::derive(context, &availability_selection, limits)?;
-            authority::availability::read(
-                availability_bytes,
-                context,
-                &availability_selection,
-                limits,
-            )?;
+        let (ledger, clock, revision, positions) = &self.position.selection;
+        let position_selection = authority::position::Selection::new(
+            Identity::new(ledger),
+            Identity::new(clock),
+            Identity::new(revision),
+            positions
+                .iter()
+                .map(|(position, record)| {
+                    authority::position::Position::new(*position, Identity::new(record))
+                })
+                .collect(),
+        );
+        let position = native!(authority::position::derive(
+            context,
+            &position_selection,
+            limits
+        ));
+        let position_view = native!(authority::position::read(
+            position_bytes,
+            context,
+            &position_selection,
+            limits
+        ));
+        let population = native!(authority::population::derive(context, limits));
+        let population_view = native!(authority::population::read(
+            population_bytes,
+            context,
+            limits
+        ));
 
-            let mut components = [
-                (bundle::ComponentRole::Population, &population),
-                (bundle::ComponentRole::Position, &position),
-                (bundle::ComponentRole::Clock, &clock),
-                (bundle::ComponentRole::Partial, &partial),
-                (bundle::ComponentRole::Capture, &capture),
-                (bundle::ComponentRole::Progress, &progress),
-                (bundle::ComponentRole::Activation, &activation),
-                (bundle::ComponentRole::Closure, &closure),
-                (bundle::ComponentRole::Completeness, &completeness),
-                (bundle::ComponentRole::Availability, &availability),
-            ]
-            .into_iter()
-            .map(|(role, document)| bundle::Component::from_document(role, document))
-            .collect::<Result<Vec<_>, authority::Error>>()?;
-            for (recipe, bytes) in self.observations.iter().zip(observation_bytes) {
-                let (record, selected_cutoff) = &recipe.selection;
-                let selection = authority::observation::Selection::new(
-                    Identity::new(record),
-                    cutoff(selected_cutoff),
-                );
-                let document = authority::observation::derive(context, &selection, limits)?;
-                authority::observation::read(bytes, context, &selection, limits)?;
-                components.push(bundle::Component::from_document(
-                    bundle::ComponentRole::Observation,
-                    &document,
-                )?);
-            }
-            Ok(components)
-        };
-        Ok(native())
+        let (clock, revision) = &self.clock.selection;
+        let clock_selection =
+            authority::clock::Selection::new(Identity::new(clock), Identity::new(revision));
+        let clock = native!(authority::clock::derive(context, &clock_selection, limits));
+        let clock_view = native!(authority::clock::read(
+            clock_bytes,
+            context,
+            &clock_selection,
+            limits
+        ));
+
+        let (record, possibilities, selected_interval, ingestion) = &self.partial.selection;
+        let partial_selection = authority::partial::Selection::new(
+            Identity::new(record),
+            native!(authority::partial::PossibilitySet::new(
+                possibilities.0,
+                possibilities.1,
+                possibilities.2 .0,
+            )),
+            native!(interval(selected_interval, limits)),
+            ingestion.map(|time| time.0),
+        );
+        let partial = native!(authority::partial::derive(
+            context,
+            &partial_selection,
+            limits
+        ));
+        let partial_view = native!(authority::partial::read(
+            partial_bytes,
+            context,
+            &partial_selection,
+            limits
+        ));
+
+        let (required, available, producer, contract) = &self.availability.selection;
+        let availability_selection = authority::availability::Selection::new(
+            identities(required),
+            identities(available),
+            producer.native(),
+            contract.native(),
+        );
+        let availability = native!(authority::availability::derive(
+            context,
+            &availability_selection,
+            limits
+        ));
+        let availability_view = native!(authority::availability::read(
+            availability_bytes,
+            context,
+            &availability_selection,
+            limits,
+        ));
+
+        let mut components = native!([
+            (bundle::ComponentRole::Population, &population),
+            (bundle::ComponentRole::Position, &position),
+            (bundle::ComponentRole::Clock, &clock),
+            (bundle::ComponentRole::Partial, &partial),
+            (bundle::ComponentRole::Capture, &capture),
+            (bundle::ComponentRole::Progress, &progress),
+            (bundle::ComponentRole::Activation, &activation),
+            (bundle::ComponentRole::Closure, &closure),
+            (bundle::ComponentRole::Completeness, &completeness),
+            (bundle::ComponentRole::Availability, &availability),
+        ]
+        .into_iter()
+        .map(|(role, document)| bundle::Component::from_document(role, document))
+        .collect::<Result<Vec<_>, authority::Error>>());
+        let mut observation_documents = Vec::new();
+        let mut observation_views = Vec::new();
+        for (recipe, bytes) in self.observations.iter().zip(observation_bytes) {
+            let (record, selected_cutoff) = &recipe.selection;
+            let selection = authority::observation::Selection::new(
+                Identity::new(record),
+                cutoff(selected_cutoff),
+            );
+            let document = native!(authority::observation::derive(context, &selection, limits));
+            let view = native!(authority::observation::read(
+                bytes, context, &selection, limits
+            ));
+            components.push(native!(bundle::Component::from_document(
+                bundle::ComponentRole::Observation,
+                &document,
+            )));
+            observation_documents.push(document);
+            observation_views.push(view);
+        }
+        let report = complete(Ok(Ok(components)));
+        drop(observation_views);
+        drop(observation_documents);
+        drop((
+            capture_view,
+            progress_view,
+            closure_view,
+            completeness_view,
+            activation_view,
+            position_view,
+            population_view,
+            clock_view,
+            partial_view,
+            availability_view,
+        ));
+        drop((
+            capture,
+            progress,
+            closure,
+            completeness,
+            activation,
+            position,
+            population,
+            clock,
+            partial,
+            availability,
+        ));
+        report
     }
 }
 

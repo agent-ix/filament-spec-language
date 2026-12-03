@@ -13,7 +13,10 @@ use fsl_replay::spine::SpineLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::super::super::{json_equal, Expected};
+use super::super::super::{
+    json_equal, settle_execution, ConsumerType, Expected, Input, Operation, Subject, Vector,
+    VectorApplicability, VectorOutcome,
+};
 use super::super::{InputFile, InputKind, Inputs};
 
 #[test]
@@ -118,25 +121,60 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             )
         })
         .unwrap();
-    let execution = super::execute(
+    let vector = Vector {
+        id: "authority-component-lifetime".into(),
+        capability_id: "V1-RUN-006".into(),
+        class: "positive".into(),
+        mutation_of: None,
+        subject: Subject {
+            consumer_type: ConsumerType::Runtime,
+            operation: Operation::Run,
+        },
+        applicability: VectorApplicability {
+            consumer_types: vec![ConsumerType::Runtime],
+        },
+        input: Input { files: vec![] },
+        expected: expected.clone(),
+    };
+    let (report, _) = super::with_settlement(
         &inputs,
         selected_file,
         selected_bytes,
         &expected,
         compilation,
-    )
-    .unwrap_or_else(|failure| {
-        panic!(
-            "fixture ingress: {}",
-            serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
-        )
-    });
+        |execution, native, budget| {
+            let native = native.expect("the actual native authority result is alive");
+            let admitted = native
+                .as_ref()
+                .expect("the positive component is actually admitted");
+            let budget = budget.expect("the original paid ledger is alive");
+            let original_order = admitted.admitted_order().as_ptr();
+            let original_progress = admitted.progress().bytes().as_ptr();
+            let original_association = admitted.progress_context().as_ptr();
+            let original_charge = budget.consumed();
+            let original_read = budget.read_storage_consumed();
+            let report = settle_execution(&vector, execution);
+            assert_eq!(report.0.outcome, VectorOutcome::Passed);
+            // These real owner borrows remain usable after full comparison and
+            // construction of the actual VectorReport, not only projection.
+            assert_eq!(admitted.admitted_order().as_ptr(), original_order);
+            assert_eq!(admitted.progress().bytes().as_ptr(), original_progress);
+            assert_eq!(admitted.progress_context().as_ptr(), original_association);
+            assert_eq!(
+                admitted.checked_tick_period().unwrap().numerator.as_ref(),
+                "2"
+            );
+            assert_eq!(budget.consumed(), original_charge);
+            assert_eq!(budget.read_storage_consumed(), original_read);
+            report
+        },
+    );
     let Expected::Value { value } = expected else {
         unreachable!()
     };
-    assert!(json_equal(&value, &execution.actual));
+    assert!(json_equal(&value, &report.actual));
     assert_eq!(
-        execution.actual["payload"]["checked_tick_period"],
+        report.actual["payload"]["checked_tick_period"],
         json!({"numerator":"2","denominator":"1"})
     );
     for pointer in [
@@ -152,7 +190,7 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
         let mut changed = value.clone();
         *changed.pointer_mut(pointer).unwrap() =
             Value::String("different-independent-expectation".into());
-        assert!(!json_equal(&changed, &execution.actual), "{pointer}");
+        assert!(!json_equal(&changed, &report.actual), "{pointer}");
     }
     // Full listed-closure staging fails before any owner can accept the bytes.
     let unlisted = Inputs {
@@ -164,12 +202,17 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             .collect(),
         unreadable_bytes: vec![],
     };
-    assert!(super::execute(
+    assert!(super::with_settlement(
         &unlisted,
         &files[0],
         &descriptor,
         &Expected::Value { value },
-        compilation
+        compilation,
+        |execution, native, budget| {
+            assert!(native.is_none());
+            assert!(budget.is_some());
+            execution
+        },
     )
     .is_err());
 }
