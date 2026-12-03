@@ -352,7 +352,7 @@ impl BoundedTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// [`KeyRefusal::Canonical`] when the key exceeds the identity byte
     /// budget; no truncated key is produced. [`KeyRefusal::Unreachable`] for
     /// [`BoundedState::Idle`] of a clause that is not `on each`.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -420,9 +420,10 @@ impl BoundedTranslation {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-259-AC-7", "FR-259-AC-8")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, BoundedState), KeyRefusal> {
-        let document =
-            quire_canonical::read(octets, self.max_bytes).map_err(|_| KeyRefusal::Malformed)?;
+        let document = quire_canonical::read(octets, self.max_bytes)
+            .map_err(|error| KeyRefusal::read_error(error, self.max_bytes))?;
         if canonical(document.root(), self.max_bytes)? != octets {
             return Err(KeyRefusal::NotCanonical);
         }

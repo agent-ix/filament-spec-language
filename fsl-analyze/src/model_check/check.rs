@@ -1322,8 +1322,7 @@ fn check_safety<'a>(
                 request.temporal_clock_selections,
                 cancel,
                 SubjectKind::Ordinary,
-                max_automaton_states,
-                request.limits.identity,
+                &request.limits,
             ) {
                 Ok(instances) => (instances, None),
                 Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
@@ -1679,8 +1678,7 @@ pub(crate) fn check_protocol_retaining(
             request.temporal_clock_selections,
             cancel,
             SubjectKind::Protocol,
-            max_automaton_states,
-            request.limits.identity,
+            &request.limits,
         );
         match instances {
             Ok(instances) => (instances, None),

@@ -163,7 +163,7 @@ impl BuchiStates {
     /// # Errors
     ///
     /// [`KeyRefusal::WrongForm`] when the state's alternative is not this
-    /// context's; [`KeyRefusal::Encoding`] when the key exceeds the identity
+    /// context's; [`KeyRefusal::Canonical`] when the key exceeds the identity
     /// byte budget; any other [`KeyRefusal`] when the facts, normalized as
     /// for a safety branch, are a state this context would refuse.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]

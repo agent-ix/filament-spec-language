@@ -237,7 +237,7 @@ impl StateContext {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the complete context exceeds `max_bytes`.
+    /// [`KeyRefusal::Canonical`] when the complete context exceeds `max_bytes`.
     #[implements("FR-338-AC-4")]
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn canonical_bytes(&self, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
@@ -555,7 +555,7 @@ impl KeyRefusal {
     }
 
     #[implements("FR-259-AC-7", "FR-259-AC-8")]
-    fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> Self {
+    pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> Self {
         match error {
             quire_canonical::ReadError::Limit(limit) => Self::Canonical(EncodingRefusal::Limit(
                 fsl_foundation::diagnostic::LimitExceeded::new(
@@ -589,7 +589,7 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// [`KeyRefusal::Canonical`] when the context does not encode within the
     /// identity byte budget.
     pub fn deadlock_freedom() -> Result<Self, KeyRefusal> {
         Self::deadlock_freedom_with_limits(IdentityLimits::default())
@@ -609,7 +609,7 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// [`KeyRefusal::Canonical`] when the context does not encode within the
     /// identity byte budget.
     pub fn race_freedom() -> Result<Self, KeyRefusal> {
         Self::race_freedom_with_limits(IdentityLimits::default())
@@ -630,7 +630,7 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// [`KeyRefusal::Canonical`] when the context does not encode within the
     /// identity byte budget.
     pub fn state_invariant(occurrence: OccurrenceKey) -> Result<Self, KeyRefusal> {
         Self::state_invariant_with_limits(occurrence, IdentityLimits::default())
@@ -719,7 +719,6 @@ impl SafetyTranslation {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-
     fn new_with_limits(
         item: SafetyItem,
         context: &StateContext,
@@ -751,7 +750,7 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// [`KeyRefusal::Canonical`] when the key exceeds the identity byte
     /// budget; no truncated key is produced.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
@@ -1054,7 +1053,6 @@ impl SafetyStates {
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-
     fn clause_with_property_form(
         clause: &CheckedTemporalClause,
         context: &StateContext,
@@ -1092,7 +1090,7 @@ impl SafetyStates {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// [`KeyRefusal::Canonical`] when the key exceeds the identity byte
     /// budget; no truncated key is produced. Any other [`KeyRefusal`] when the
     /// facts, after the earliest-deadline, furthest-extent, offset-union and
     /// obligation-free-subsumption normalization, are a state this context

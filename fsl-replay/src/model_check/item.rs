@@ -344,8 +344,10 @@ impl ModelCheckItem<'_> {
             temporal_clock_selections,
             cancel,
             subject_kind,
-            max_automaton_states,
-            IdentityLimits::default(),
+            &super::limits::ModelCheckLimits {
+                max_automaton_states,
+                ..Default::default()
+            },
         )
     }
 
@@ -358,8 +360,7 @@ impl ModelCheckItem<'_> {
         temporal_clock_selections: &[fsl_package::TemporalClockSelection],
         cancel: &Cancel,
         subject_kind: SubjectKind,
-        max_automaton_states: u64,
-        identity: IdentityLimits,
+        limits: &super::limits::ModelCheckLimits,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
             subject,
@@ -368,14 +369,13 @@ impl ModelCheckItem<'_> {
             cancel,
             Some(Tp4 {
                 subject_kind,
-                max_automaton_states,
+                max_automaton_states: limits.max_automaton_states,
             }),
-            identity,
+            limits.identity,
         )
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-
     fn build_instances(
         &self,
         subject: &ModelSubject<'_>,

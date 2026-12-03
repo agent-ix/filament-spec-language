@@ -2712,3 +2712,39 @@ fn sibling_state_algebras_apply_the_same_explicit_identity_allowance() {
         Ok(key)
     });
 }
+
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-338-AC-5")]
+#[test]
+fn bounded_admission_preserves_exact_caller_byte_refusal() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::BoundedTranslation;
+    use fsl_eval::simulation::EncodingRefusal;
+    use fsl_foundation::Setting;
+
+    let bounded = fixture(EVENT, "c: Counter", "on origin", "eventually[0,2] holds(p)");
+    let context = StateContext::clause(&bounded.clause, occurrence(0), Vec::new());
+    let default = BoundedTranslation::clause(&bounded.clause, &context).unwrap();
+    let state = default.start(true);
+    let key = default.key(state).unwrap();
+    let n = u64::try_from(key.as_bytes().len()).unwrap();
+    let exact = BoundedTranslation::clause_with_limits(
+        &bounded.clause,
+        &context,
+        IdentityLimits { input_bytes: n },
+    )
+    .unwrap();
+    assert_eq!(exact.admit(key.as_bytes()).unwrap(), (key.clone(), state));
+    let short = BoundedTranslation::clause_with_limits(
+        &bounded.clause,
+        &context,
+        IdentityLimits { input_bytes: n - 1 },
+    )
+    .unwrap();
+    let error = short.admit(key.as_bytes()).unwrap_err();
+    let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) = error else {
+        panic!("{error:?}")
+    };
+    assert_eq!(limit.setting(), Setting::IdentityInputBytes);
+    assert_eq!(limit.configured_bound(), n - 1);
+    assert_eq!(limit.actual(), u128::from(n));
+}

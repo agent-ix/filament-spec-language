@@ -302,8 +302,7 @@ pub(super) fn check<'a>(
                             request.temporal_clock_selections,
                             cancel,
                             SubjectKind::Ordinary,
-                            request.limits.max_automaton_states,
-                            request.limits.identity,
+                            &request.limits,
                         )
                     },
                 },
@@ -456,8 +455,7 @@ where
                         temporal_clock_selections,
                         cancel,
                         SubjectKind::Protocol,
-                        options.limits.max_automaton_states,
-                        options.limits.identity,
+                        &options.limits,
                     )
                 },
             },

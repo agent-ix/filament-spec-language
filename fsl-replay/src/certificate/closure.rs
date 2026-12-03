@@ -737,8 +737,7 @@ fn check_system<S: SubjectSystem>(
         temporal_clock_selections,
         cancel,
         subject_kind,
-        limits.max_automaton_states,
-        limits.identity,
+        limits,
     ) {
         Ok(instances) => instances,
         Err(ItemRefusal::ClauseRoot(ClauseRootRefusal::Cancelled(cause))) => {
