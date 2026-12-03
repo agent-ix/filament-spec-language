@@ -538,7 +538,7 @@ fn non_interference_proves_and_refutes() {
             json!({"items": [{"claim": "NonInterference"}]}),
         ));
         let item = run.item(0);
-        assert_eq!(label(&item), expected);
+        assert_eq!(item["record"]["result"], expected, "{}", run.document());
         let accounting = &item["accounting"];
         assert_eq!(accounting["request_index"], 0);
         assert_eq!(accounting["settled_by"], "result");

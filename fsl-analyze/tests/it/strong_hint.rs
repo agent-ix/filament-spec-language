@@ -377,9 +377,17 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     assert_eq!(warnings.len(), 1, "{item}");
     let actual: fsl_replay::RecordedWarning = serde_json::from_value(warnings[0].clone())
         .expect("the canonical warning owner reads its native projection");
-    let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(actual) = actual else {
+    let fsl_replay::RecordedWarning::StrongFairnessWouldExclude(mut actual) = actual else {
         panic!("the real fairness warning family");
     };
+    let system = fixture.system();
+    let operations =
+        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
+    actual.identity = actual.identity.map(|identity| {
+        operations
+            .restore(identity)
+            .expect("the public operation resolves against this actual model")
+    });
     assert_eq!(
         &actual, hint,
         "the resolved constraint, transition identity and position survive"
@@ -402,9 +410,6 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     decoded
         .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
         .expect("warning identities stay in the actual item graph scope");
-    let system = fixture.system();
-    let operations =
-        fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
     let unchanged = fsl_replay::replay_model_trace_document(
         &item["counterexample"],
         fsl_replay::TraceAlphabet::Model,

@@ -179,6 +179,21 @@ fn every_supplied_member_observed_and_premised_proves_the_recording() {
     let item = run.item(0);
     assert_eq!(label(&item), "proved", "{item}");
     assert_eq!(item["global"]["complete"], true, "{item}");
+    let joins: Vec<_> = item["obligations"]
+        .as_array()
+        .expect("public obligations")
+        .iter()
+        .filter(|entry| entry["obligation"]["node"] == "R::Main::Both")
+        .collect();
+    assert_eq!(
+        joins.len(),
+        1,
+        "one assessed join retains its identity: {item}"
+    );
+    assert_eq!(joins[0]["obligation"]["kind"], "control");
+    assert_eq!(joins[0]["verdict"], "satisfied");
+    assert_eq!(joins[0]["basis"], "observed");
+    assert_eq!(item["record"]["obligations"], item["obligations"]);
     for node in [LEFT, RIGHT] {
         for identity in ["x", "y"] {
             assert_eq!(
