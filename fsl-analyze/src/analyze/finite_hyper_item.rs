@@ -106,11 +106,10 @@ pub(super) fn item<'a>(
             }
             let expression = package.graph().finite_hyper_expression(form.clause.name());
             let Some(expression) = expression else {
-                return EngineReport::Refused(Refusal::Declined(
-                    fsl_replay::ProofRefusalCause::InvalidInput,
-                    fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::MissingDeclaration),
-                    CatalogCode::new("missing_declaration", "missing-name"),
-                ));
+                return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                )));
             };
             let types = package.graph().scope().types();
             let record_fields: Vec<_> = expression
