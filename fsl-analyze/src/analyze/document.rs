@@ -4839,6 +4839,7 @@ pub fn with_admitted_analyze<'a, R>(
 
 #[implements("FR-620-AC-18")]
 #[implements("FR-620-AC-19")]
+#[implements("FR-286-AC-40", "FR-940-AC-61")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -4891,7 +4892,40 @@ fn with_settlement<'a, R>(
         .admit_source_items(package, &binding, selections, &items)
         .map_err(AnalyzeDocumentError::Refused)?;
     refuse_clock_claim_items(package, &items)?;
-    let source_input = fsl_eval::simulation::model::ModelCheckInput::source(package);
+    let source_read = crate::provider::read_package_with_graph(
+        package,
+        binding.packages,
+        limits.emit,
+        limits.read,
+        &super::clause_item::clock_selections(package, &provision),
+    );
+    let source_read = match source_read {
+        (Err(crate::provider::NotAdmitted::Refused(refusal)), _) => {
+            return Err(AnalyzeDocumentError::Refused(
+                super::AnalyzeRefusal::Package(refusal),
+            ));
+        }
+        (Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)), _) => {
+            return Err(AnalyzeDocumentError::Refused(
+                super::AnalyzeRefusal::HostAllocationFailed(failure),
+            ));
+        }
+        read => read,
+    };
+    // Reduction admission and later settlement share the original prepared
+    // owners and native-join allowance, after the native package admission.
+    let mut analysis = super::RunInput::source(package);
+    analysis.invocation = invocation.clone();
+    analysis.model = analysis.model.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
+        super::reference_output::identity_limits(&limits),
+    );
+    analysis
+        .model
+        .prepare_normalized_models(binding.packages, limits.normalization)
+        .map_err(|failure| {
+            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
+        })?;
     let Negotiation {
         components,
         gates,
@@ -4904,7 +4938,7 @@ fn with_settlement<'a, R>(
         items,
         negotiate,
         &ItemReads {
-            admit: &|item| admit_reductions(&source_input, &binding, &limits, item),
+            admit: &|item| admit_reductions(&analysis.model, &binding, &limits, item),
             owner: &|claim| {
                 package
                     .graph()
@@ -4997,21 +5031,6 @@ fn with_settlement<'a, R>(
                 .ok_or_else(|| AnalyzeDocumentError::Fault)
         })
         .collect::<Result<BTreeMap<_, _>, _>>()?;
-    // The engines, later SMT replay and simulations share the original
-    // operation's normalization owners and native-join allowance.
-    let mut analysis = super::RunInput::source(package);
-    analysis.invocation = invocation.clone();
-    analysis
-        .model
-        .prepare_normalized_models(binding.packages, limits.normalization)
-        .map_err(|failure| {
-            AnalyzeDocumentError::Refused(super::AnalyzeRefusal::Binding(failure))
-        })?;
-    analysis.model = analysis.model.with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(limits.read.native_join_budget())),
-        super::reference_output::identity_limits(&limits),
-    );
-    let source_input = analysis.model.clone();
     let negotiated = &negotiated;
     let binding = &binding;
     let provision = &provision;
@@ -5026,8 +5045,9 @@ fn with_settlement<'a, R>(
             limits: &limits,
             cancel,
             certification,
+            source_read: Some(source_read),
         },
-        |emission, analyze| {
+        |emission, source_input, analyze| {
             let execute = Box::new(move || {
                 let mut outcome = analyze().map_err(analysis_failure)?.into_value();
                 // The evidence slice names exactly the cvc5 temporal SMT outcomes. Validate

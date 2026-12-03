@@ -92,6 +92,7 @@ pub fn run(
             limits,
             cancel,
             certification,
+            source_read: None,
         },
     ) {
         Ok(staged) => {
