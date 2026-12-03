@@ -652,9 +652,9 @@ fn timed_exact_primary_limits_exclude_auxiliary_time_lock_defaults() {
     let document = analyze(&request).document();
     let item = &document["items"][0];
     assert_eq!(label(item), "refuted", "{item}");
-    assert_eq!(item["certificate"]["accepted"], true, "{item}");
+    assert_eq!(item["replay"]["reproduced"], true, "{item}");
     assert_eq!(
-        item["certificate"]["document"]["objective"]["timed"]["route"], "region",
+        item["counterexample"]["evidence"]["type"], "path-set",
         "{item}"
     );
     let accounting = &item["accounting"];
