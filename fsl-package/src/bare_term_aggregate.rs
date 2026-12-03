@@ -108,11 +108,8 @@ pub(super) fn read<W: FormWork>(
             else {
                 return Err(malformed().into());
             };
-            let level = filament_exact::Rational::new(
-                numerator.to_string().parse().map_err(|_| malformed())?,
-                denominator.to_string().parse().map_err(|_| malformed())?,
-            )
-            .map_err(|_| malformed())?;
+            let level =
+                filament_exact::Rational::new(numerator, denominator).map_err(|_| malformed())?;
             AggregateKind::Quantile(level)
         }
         _ => return Err(malformed().into()),
