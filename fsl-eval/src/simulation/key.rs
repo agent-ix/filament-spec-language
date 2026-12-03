@@ -12,6 +12,7 @@ use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Limits};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::os::unix::fs::FileExt;
@@ -252,6 +253,162 @@ impl StateKey {
             out.push(char::from(HEX[usize::from(byte & 0x0f)]));
         }
         out
+    }
+}
+
+/// State-key maps use the same ordered identity implementation as every
+/// other full-key index. The tree keeps traversal ordered without collecting
+/// or sorting the full index before the caller reads its first item.
+pub type StateKeyMap<V> = IdentityMap<StateKey, V>;
+
+/// A set of full canonical state identities.
+#[derive(Debug, Default)]
+pub struct StateKeySet(StateKeyMap<()>);
+
+impl StateKeySet {
+    /// Number of distinct canonical keys stored in the set.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the set contains no canonical keys.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Keys in canonical state-key order.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &StateKey> + ExactSizeIterator + '_ {
+        self.0.keys()
+    }
+
+    /// Return whether the full canonical key is present.
+    pub fn contains(&self, key: &StateKey) -> bool {
+        self.0.get(key).is_some()
+    }
+
+    /// Insert the key, returning whether it was newly present.
+    pub fn insert(&mut self, key: StateKey) -> bool {
+        self.0.insert(key, ()).is_none()
+    }
+}
+
+/// An ordered index for immutable identities, including identities containing
+/// lazy state-key caches. The tree is the single owner of equality and order.
+#[derive(Debug)]
+pub struct IdentityMap<K, V> {
+    entries: BTreeMap<K, V>,
+}
+
+impl<K, V> Default for IdentityMap<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+        }
+    }
+}
+
+impl<K: Ord, V> IdentityMap<K, V> {
+    /// Return the value for `key`, if it exists.
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.entries.get(key)
+    }
+
+    /// Return whether `key` is present.
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Return the mutable value for `key`, if it exists.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.entries.get_mut(key)
+    }
+
+    /// Insert `value`, returning the previous value for an equal key.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        self.entries.insert(key, value)
+    }
+
+    /// Number of distinct keys.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the map contains no keys.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+impl<K: Ord, V> FromIterator<(K, V)> for IdentityMap<K, V> {
+    fn from_iter<T: IntoIterator<Item = (K, V)>>(iter: T) -> Self {
+        Self {
+            entries: iter.into_iter().collect(),
+        }
+    }
+}
+
+impl<K: Ord, V> IdentityMap<K, V> {
+    /// Consume the map in identity order without an intermediate allocation.
+    pub fn into_values(self) -> impl DoubleEndedIterator<Item = V> + ExactSizeIterator {
+        self.entries.into_values()
+    }
+}
+
+impl<K: Ord, V> IdentityMap<K, V> {
+    /// Entries in identity order, yielded without an eager scratch vector.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&K, &V)> + ExactSizeIterator + '_ {
+        self.entries.iter()
+    }
+
+    /// Keys in identity order.
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &K> + ExactSizeIterator + '_ {
+        self.entries.keys()
+    }
+
+    /// Mutable entries in identity order.
+    pub fn iter_mut(
+        &mut self,
+    ) -> impl DoubleEndedIterator<Item = (&K, &mut V)> + ExactSizeIterator + '_ {
+        self.entries.iter_mut()
+    }
+}
+
+/// A set of identities that may contain lazy state-key caches.
+#[derive(Debug)]
+pub struct IdentitySet<K>(IdentityMap<K, ()>);
+
+impl<K> Default for IdentitySet<K> {
+    fn default() -> Self {
+        Self(IdentityMap::default())
+    }
+}
+
+impl<K: Ord> IdentitySet<K> {
+    /// Return whether `key` is present.
+    pub fn contains(&self, key: &K) -> bool {
+        self.0.get(key).is_some()
+    }
+
+    /// Insert `key`, returning whether it was newly present.
+    pub fn insert(&mut self, key: K) -> bool {
+        self.0.insert(key, ()).is_none()
+    }
+
+    /// Number of distinct keys.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the set contains no keys.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<K: Ord> IdentitySet<K> {
+    /// Keys in identity order.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &K> + ExactSizeIterator + '_ {
+        self.0.keys()
     }
 }
 
@@ -518,5 +675,59 @@ mod tests {
             .expect("an allocation failure has a catalog code");
         assert_eq!(code.code(), "resource_exhausted");
         assert_eq!(code.cause(), "allocation-failed");
+    }
+}
+
+#[cfg(test)]
+mod identity_collection_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use std::io::Write;
+
+    #[derive(Debug, Eq, Ord, PartialEq, PartialOrd)]
+    struct CollidingKey(u8);
+
+    #[test]
+    #[trace("FR-101-AC-1")]
+    fn identity_map_handles_distinct_keys_replacement_length_and_order() {
+        let mut map = IdentityMap::default();
+        assert_eq!(map.insert(CollidingKey(3), "three"), None);
+        assert_eq!(map.insert(CollidingKey(1), "one"), None);
+        assert_eq!(map.insert(CollidingKey(2), "two"), None);
+        assert_eq!(map.len(), 3);
+        assert_eq!(map.get(&CollidingKey(2)), Some(&"two"));
+        assert_eq!(map.insert(CollidingKey(2), "deux"), Some("two"));
+        assert_eq!(map.len(), 3);
+        assert_eq!(
+            map.iter().map(|(key, _)| key.0).collect::<Vec<_>>(),
+            [1, 2, 3]
+        );
+        assert_eq!(map.get(&CollidingKey(2)), Some(&"deux"));
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34", "FR-126-AC-35")]
+    fn state_key_map_lookup_survives_lazy_file_key_materialization() {
+        let mut file = tempfile::tempfile().expect("temporary key spool");
+        file.write_all(b"prefix-key-suffix")
+            .expect("write test key bytes");
+        let key = StateKey::from_file_range(Arc::new(file), 7, 3).expect("valid range");
+        let StateKeyStorage::FileRange { cached, .. } = key.0.as_ref() else {
+            panic!("file-backed key retains its range");
+        };
+        let mut map = StateKeyMap::default();
+        assert_eq!(map.insert(key.clone(), 7), None);
+        assert_eq!(
+            map.get(&StateKey::from_canonical_bytes(b"key".to_vec())),
+            Some(&7)
+        );
+        assert!(cached.get().is_none(), "lookup streams the file range");
+        assert_eq!(key.as_bytes(), b"key");
+        assert!(
+            cached.get().is_some(),
+            "explicit byte access materializes lazily"
+        );
+        assert_eq!(map.get(&key), Some(&7));
+        assert_eq!(map.len(), 1);
     }
 }

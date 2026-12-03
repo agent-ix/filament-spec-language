@@ -4,8 +4,6 @@
 //! the import to its library, and refuses each ADR-015 D-1
 //! case with no package.
 
-use std::collections::BTreeMap;
-
 use fsl_cst::HostCause;
 use fsl_foundation::diagnostic::LimitKind;
 use fsl_foundation::Setting;

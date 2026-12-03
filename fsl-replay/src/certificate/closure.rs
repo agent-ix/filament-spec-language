@@ -89,12 +89,12 @@ use fsl_eval::simulation::protocol::{
     ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
     ProtocolSystem, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
     SubjectSystem, SubjectTransition, TransitionSystem, ZeroProgress, ZeroProgressError,
     BOUND_POSITIONS,
 };
+use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
@@ -780,8 +780,8 @@ fn check_system<S: SubjectSystem>(
     // Admission reads at most one entry per product state the state budget
     // admits for each instance, and polls the handle at every entry.
     let entries = limits.limits.max_states.saturating_mul(instances.len());
-    let mut members = BTreeSet::new();
-    let mut models = BTreeSet::new();
+    let mut members = IdentitySet::default();
+    let mut models = StateKeySet::default();
     let mut refused: Option<ProductStateRef> = None;
     for (read, state) in proof.closure.states.iter().enumerate() {
         if let Err(halt) = poll(cancel) {
@@ -844,8 +844,8 @@ fn check_system<S: SubjectSystem>(
         reached: 0,
         edges: 0,
         keys: BTreeSet::new(),
-        limited: BTreeSet::new(),
-        instance_limited: BTreeSet::new(),
+        limited: StateKeySet::default(),
+        instance_limited: StateKeySet::default(),
         recording: proof.components.map(|_| Recording::new(limits.identity)),
     };
     let run = check.run(&mut instances);
@@ -939,7 +939,7 @@ struct MonitoredRun<'k> {
     monitor: Monitor<PropertyAutomaton>,
     keys: &'k SafetyStates,
     binding: &'k fsl_eval::model_subject::ModelInstance,
-    visited: BTreeSet<(StateKey, StateId)>,
+    visited: IdentitySet<(StateKey, StateId)>,
 }
 
 /// A product state of a TP-3 instance, as the run tells two apart.
@@ -954,7 +954,7 @@ struct MonitoredPending<S: SubjectSystem> {
 
 /// The reached product states of one TP-4 instance, with the recording
 /// index each has.
-type Reached = BTreeMap<(StateKey, StateId), usize>;
+type Reached = IdentityMap<(StateKey, StateId), usize>;
 
 /// A product state of a bounded instance, as the run tells two apart.
 type BoundedKey = (StateKey, BoundedState, u64);
@@ -991,12 +991,12 @@ struct BoundedRun<'i> {
     translation: &'i BoundedTranslation,
     letters: &'i dyn ModelLetters,
     binding: &'i fsl_eval::model_subject::ModelInstance,
-    visited: BTreeSet<BoundedKey>,
+    visited: IdentitySet<BoundedKey>,
     /// The atom at each model state read so far; `None` is undefined.
-    readings: BTreeMap<StateKey, Option<bool>>,
+    readings: StateKeyMap<Option<bool>>,
     /// The `on each` activation at each model state read so far; `None` is
     /// undefined.
-    guards: BTreeMap<StateKey, Option<bool>>,
+    guards: StateKeyMap<Option<bool>>,
 }
 
 /// One expansion of a subject's state, and what a method bound left of it
@@ -1021,17 +1021,17 @@ struct Check<'c, S: SubjectSystem> {
     meter: ScalarLimits,
     budgets: Budgets,
     cancel: &'c Cancel,
-    members: &'c BTreeSet<ProductStateRef>,
-    models: &'c BTreeSet<StateKey>,
+    members: &'c IdentitySet<ProductStateRef>,
+    models: &'c StateKeySet,
     reached: usize,
     edges: usize,
     keys: BTreeSet<AutomatonStateKey>,
     /// The reached model states whose expansion cut a step at the memory
     /// bound (ADR-025 MB-3).
-    limited: BTreeSet<StateKey>,
+    limited: StateKeySet,
     /// The reached model states whose expansion left an `activate` step
     /// unexpanded at the instance bound (ADR-027 AE-4).
-    instance_limited: BTreeSet<StateKey>,
+    instance_limited: StateKeySet,
     /// The product graph a component check partitions (FR-339): the reached
     /// states, the edges computed between them and each state's enabled
     /// transitions. Only a component certificate's check records it.
@@ -1129,7 +1129,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         translation: &SafetyTranslation,
         initial: &[Initial<S>],
     ) -> Step<()> {
-        let mut visited = BTreeSet::new();
+        let mut visited = StateKeySet::default();
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             let before = None;
@@ -1195,7 +1195,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         if let Some(recording) = &mut self.recording {
             recording.begin_instance();
         }
-        let mut visited = Reached::new();
+        let mut visited = Reached::default();
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             self.poll()?;
@@ -1348,7 +1348,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 .map_err(|error| self.automaton_error(error))?,
             keys,
             binding,
-            visited: BTreeSet::new(),
+            visited: IdentitySet::default(),
         };
         let start = run
             .monitor
@@ -1816,9 +1816,9 @@ impl<S: SubjectSystem> Check<'_, S> {
             translation,
             letters: *letters,
             binding,
-            visited: BTreeSet::new(),
-            readings: BTreeMap::new(),
-            guards: BTreeMap::new(),
+            visited: IdentitySet::default(),
+            readings: StateKeyMap::default(),
+            guards: StateKeyMap::default(),
         };
         let mut queue = VecDeque::new();
         let mut zero = ZeroEdges::<S, BoundedKey>::new();
@@ -2197,7 +2197,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         state_key: StateKey,
         before: Option<SafetyState>,
         missing: CertificateRule,
-        visited: &mut BTreeSet<StateKey>,
+        visited: &mut StateKeySet,
     ) -> Step<Option<Pending<S>>> {
         if matches!(
             self.item,
