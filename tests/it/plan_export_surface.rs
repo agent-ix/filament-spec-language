@@ -4784,7 +4784,7 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths
 /// Native Float operation arguments retain the model slot's scalar identity
 /// in the emitted precondition capture.
 #[test]
-#[trace("FSpec-FR-804-AC-9")]
+#[trace("FR-569-AC-12", "FSpec-FR-610-AC-5")]
 fn float32_and_float64_operation_argument_slots_admit() {
     for width in ["Float32", "Float64"] {
         let directory = tempfile::tempdir().unwrap();
@@ -4878,8 +4878,10 @@ fn float32_and_float64_native_result_order_uses_bit_identity() {
 
         let finite_results = format!(
             "filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
+             filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
+             filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{})) or \
              filament::value::ieee::bitIdentical(result, {literal}(bits: 0x{}))",
-            bit_patterns[0], bit_patterns[1]
+            bit_patterns[0], bit_patterns[1], bit_patterns[2], bit_patterns[3]
         );
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n\

@@ -284,7 +284,12 @@ impl Lowering<'_> {
     /// Lower and key the state clause `clause`, recording its `claim`
     /// occurrence at its root and, for a `pre` or `post` clause, one
     /// `anchor` occurrence of the operation's anchor node.
-    #[implements("FR-531-AC-65", "FSpec-FR-804-AC-9")]
+    #[implements(
+        "FR-531-AC-65",
+        "FR-569-AC-12",
+        "FSpec-FR-610-AC-5",
+        "FSpec-FR-804-AC-9"
+    )]
     pub(crate) fn state_clause(
         &mut self,
         clause: &StateClauseInput<'_>,
