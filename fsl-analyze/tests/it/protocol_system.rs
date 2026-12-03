@@ -729,6 +729,60 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
     );
 }
 
+/// FR-205-AC-9: aliases that select the same model use the same typed
+/// selection identity for their whole-model roles.
+#[trace("TC-650", "FR-205-AC-9", "FSpec-FR-425-AC-13")]
+#[test]
+fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
+    let body = format!(
+        "model N = \"test/fill\";\n{}protocol Fill using pp over (k: M::Cell) on origin {{\n\
+         role w on M; role u on N;\n\
+         run sequence Main {{ \
+         attempt A by w on M::Cell::touch contracts [TouchPre] as (a: Boolean) {{ true }}; \
+         attempt B by u on N::Cell::touch contracts [TouchPre] as (b: Boolean) {{ true }}; \
+         }}\nfinish Done as (d: Boolean) {{ d }};\n}}",
+        contracts("self.v = 0"),
+    );
+    let first = document();
+    let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
+    let mut documents = Documents::new();
+    documents.packages = fsl_semantics::model::intake::package_input([first.as_slice()])
+        .expect("the model admits once and both aliases select it");
+    let initial = vec![documents.start("s0", &[("c", 0)])];
+    let case = Case {
+        body,
+        documents,
+        initial,
+        checked,
+        capacities: Vec::new(),
+    };
+    let mut protocol_subject = case.subject("Fill");
+    protocol_subject.roles.clear();
+    let system = sc_system(&protocol_subject);
+    let state = system
+        .try_initial()
+        .expect("the same-model aliases admit")
+        .into_iter()
+        .next()
+        .expect("an initial state");
+    let (bytes, _) = system.state_key(&state).expect("the key encodes");
+    let key = json_of(&bytes);
+    let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
+        .as_array()
+        .expect("the role entries")
+        .iter()
+        .map(|entry| {
+            (
+                entry["key"]["role"].as_str().expect("role name"),
+                entry["value"].clone(),
+            )
+        })
+        .collect();
+    let expected = json!({"type": "model-binding", "selection": "test/fill"});
+    assert_eq!(roles["w"], expected);
+    assert_eq!(roles["u"], expected);
+}
+
 /// Part of FR-205-AC-1 (TC-650): the `Fill` subject builds; naming an
 /// absent protocol refuses `invalid_runtime_input`/`invalid-value`, leaving
 /// `w` unbound refuses `invalid_runtime_input`/`wrong-role-mapping`, and
