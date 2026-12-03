@@ -3490,6 +3490,11 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         mut totals: Totals,
         mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
+        if let Some(accounting) = accounting.as_deref_mut() {
+            crate::analyze::accounting::update(accounting, |record| {
+                record.set_limit("max_candidates", self.request.max_candidates)
+            });
+        }
         let count = NonZeroUsize::new(self.bindings.len())
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
         let mut fold = InstanceFold::new(count);

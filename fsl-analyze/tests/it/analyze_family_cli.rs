@@ -530,13 +530,16 @@ fn non_interference_proves_and_refutes() {
         let (unit, model, snapshots) =
             request_files_over_starts(vault, false, &STARTS, &non_interference(EQUAL_INPUTS));
         let ws = Workspace::new(&format!("family-hyper-{expected}"));
+        let mut invocation = crate::analyze_cli_support::function_invocation();
+        invocation["authority"] = json!("test");
+        invocation["identity"] = json!(format!("hyper-{expected}"));
         let run = analyze(&request_over(
             &ws,
             &unit,
             &model,
             &snapshots,
             json!({"items": [{"claim": "NonInterference"}],
-                "invocation":{"authority":"test","identity":format!("hyper-{expected}")}}),
+                "invocation":invocation}),
         ));
         let item = run.item(0);
         assert_eq!(item["record"]["result"], expected, "{}", run.document());

@@ -4157,6 +4157,7 @@ where
     fn capture_search_entry(&mut self) {
         if let Some(accounting) = self.accounting.as_deref_mut() {
             crate::analyze::accounting::update(accounting, |record| {
+                record.set_limit("max_candidates", self.max_candidates)?;
                 if let Some(bytes) = self.spill_memory_ceiling_bytes {
                     record.set_spill_memory_ceiling(bytes)?;
                 }
