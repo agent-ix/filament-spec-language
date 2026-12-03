@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned selection and construction of checked union values.
 
+use super::bare_cursor::Cursor;
 use super::frames::Frame;
 use super::stop::{fault, Halt};
 use filament_checked::node::NodeKind;
 use filament_exact::{retain_composite, Meter, NodeKey, Value};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::stop::outcome_into_stop;
-use fsl_semantics::source::CheckedNode;
 
 pub(super) fn construct(
     types: &TypeEnvironment,
@@ -33,12 +33,12 @@ pub(super) fn construct(
     ))?)
 }
 
-pub(super) fn select<'a>(
+pub(super) fn select<'a, C: Cursor<'a>>(
     types: &TypeEnvironment,
-    node: CheckedNode<'a>,
+    node: C,
     scrutinee: Value,
     frame: &mut Frame,
-) -> Result<CheckedNode<'a>, Halt> {
+) -> Result<C, Halt> {
     let NodeKind::Case {
         declaration, arms, ..
     } = node.kind()

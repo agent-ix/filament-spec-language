@@ -3,7 +3,9 @@
 
 use ix_trace_rs::implements;
 
-use filament_checked::model::scope::CheckedScopeView;
+use super::bare_cursor::Cursor;
+use super::bare_cursor::World;
+use super::hyper::Stack;
 use filament_checked::node::{Arithmetic, IntegerDivisionOperator, NodeKind};
 use filament_eval::modulo as integer_modulo;
 use filament_exact::{
@@ -16,15 +18,14 @@ use filament_exact::{
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use filament_semantic_value::quantity::{evaluate_quantity_unit, QuantityOperation, UnitScope};
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
-use fsl_semantics::source::CheckedNode;
 use fsl_semantics::value::divide as integer_divide;
 
 use super::stop::{fault as invariant, Halt};
 
 pub(super) struct Scalar<'a, 'run> {
-    pub(super) scope: &'a CheckedScopeView,
+    pub(super) scope: World<'a>,
     pub(super) units: &'run mut UnitScope<'a>,
-    pub(super) values: &'run mut Vec<Value>,
+    pub(super) stack: Stack<'a, 'run>,
     pub(super) losses: &'run mut Vec<LocatedLoss>,
     pub(super) meter: &'run mut Meter,
 }
@@ -33,13 +34,13 @@ fn unresolved_unit() -> Halt {
     invariant("quantity-unit-unresolved-past-admission")
 }
 
-impl Scalar<'_, '_> {
+impl<'a> Scalar<'a, '_> {
     /// Classify scalar operations without assigning any outcome to other
     /// operation families. The complete body driver dispatches those families.
     #[implements("FR-049-AC-3", "FR-049-AC-6")]
-    pub(super) fn apply(
+    pub(super) fn apply<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'_>,
+        node: C,
         division_domain: Option<IntegerInterval>,
     ) -> Result<Option<Value>, Halt> {
         let value = match node.kind() {
@@ -429,9 +430,7 @@ impl Scalar<'_, '_> {
     }
 
     fn pop(&mut self) -> Result<Value, Halt> {
-        self.values
-            .pop()
-            .ok_or_else(|| invariant("evaluation-value-stack-underflow"))
+        self.stack.pop()
     }
 
     fn pop_integer(&mut self) -> Result<Integer, Halt> {
@@ -455,18 +454,19 @@ impl Scalar<'_, '_> {
         }
     }
 
-    fn record(&mut self, node: CheckedNode<'_>, loss: ValueLoss) -> Result<(), Halt> {
-        let location = node.location();
-        self.losses.push(LocatedLoss {
-            location: location.clone(),
-            loss,
-        });
+    fn record<C: Cursor<'a>>(&mut self, node: C, loss: ValueLoss) -> Result<(), Halt> {
+        if let Some(location) = node.location() {
+            self.losses.push(LocatedLoss {
+                location: location.clone(),
+                loss,
+            });
+        }
         Ok(())
     }
 
-    fn decimal(
+    fn decimal<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'_>,
+        node: C,
         operation: DecimalOperation<'_>,
         target: &DecimalType,
     ) -> Result<Value, Halt> {

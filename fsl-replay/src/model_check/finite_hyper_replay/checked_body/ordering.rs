@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned recognition of the checked IEEE ordering expansion.
 
+use super::bare_cursor::Cursor;
 use filament_checked::node::{Connective, NodeKind, Slot};
 use filament_exact::{IeeeValue, IeeeWidth, Value};
-use fsl_semantics::source::CheckedNode;
 
 #[derive(Clone, Copy)]
 pub(super) enum Position {
@@ -23,7 +23,7 @@ impl Position {
         }
     }
 
-    pub(super) fn right(self, operand: CheckedNode<'_>) -> Position {
+    pub(super) fn right<'a, C: Cursor<'a>>(self, operand: C) -> Position {
         match self {
             Self::Ordering => Self::Tail,
             Self::Tail if matches!(operand.kind(), NodeKind::Not(_)) => Self::NotPart,
@@ -47,7 +47,7 @@ enum OperandRead {
     Literal(IeeeValue),
 }
 
-fn operand_read(node: CheckedNode<'_>) -> Option<OperandRead> {
+fn operand_read<'a, C: Cursor<'a>>(node: C) -> Option<OperandRead> {
     match node.kind() {
         NodeKind::Local(slot) => Some(OperandRead::Local(*slot)),
         NodeKind::Literal(literal) => match &literal.0 {
@@ -59,8 +59,8 @@ fn operand_read(node: CheckedNode<'_>) -> Option<OperandRead> {
 }
 
 /// Whether `node` is `numeric_equal(a, b)` whose operands read `a` and `b`.
-fn numeric_equal_of(
-    node: CheckedNode<'_>,
+fn numeric_equal_of<'a, C: Cursor<'a>>(
+    node: C,
     a: &Option<OperandRead>,
     b: &Option<OperandRead>,
 ) -> bool {
@@ -75,7 +75,7 @@ fn numeric_equal_of(
 /// `or(total(x, y), ne(x, y))` tail, with `x` and `y` each one local or
 /// literal read. Read from node kinds, operator identities and operand reads
 /// only, so the source and the package route decide alike.
-pub(super) fn composition(node: CheckedNode<'_>) -> bool {
+pub(super) fn composition<'a, C: Cursor<'a>>(node: C) -> bool {
     let NodeKind::Connective(Connective::And, _, parts, tail) = node.kind() else {
         return false;
     };

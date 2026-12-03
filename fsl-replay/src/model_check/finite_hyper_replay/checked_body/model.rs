@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned value-family model observations over the original environment.
 
+use super::bare_cursor::Cursor;
+use super::bare_cursor::World;
 use super::collections::charge_visit;
+use super::hyper::Stack;
 use super::stop::{fault as invariant, Halt};
 use super::{composite, slot_admission};
 use filament_checked::key::DeclarationKey;
@@ -25,16 +28,14 @@ use fsl_eval::value::{
 use fsl_semantics::model::{
     object_environment::ObjectEnvironment, observation::OutOfRange, population::PopulationBinding,
 };
-use fsl_semantics::source::CheckedNode;
 use fsl_semantics::value::model_query::{evaluate_all_instances, evaluate_lookup, ModelQueryHalt};
-use fsl_semantics::CheckedGraph;
 use std::collections::{BTreeSet, VecDeque};
 
 pub(super) struct Model<'a, 'run> {
-    pub(super) graph: &'a CheckedGraph,
+    pub(super) world: World<'a>,
     pub(super) objects: &'a ObjectEnvironment,
     pub(super) meter: &'run mut Meter,
-    pub(super) values: &'run mut Vec<Value>,
+    pub(super) stack: Stack<'a, 'run>,
 }
 
 fn query_refusal(refusal: fsl_semantics::model::normalize::ModelRefusal) -> ModelQueryRefusal {
@@ -163,7 +164,7 @@ pub(super) fn authored_bound_refusal(
     }))
 }
 impl<'a> Model<'a, '_> {
-    pub(super) fn apply(&mut self, node: CheckedNode<'a>) -> Result<Value, Halt> {
+    pub(super) fn apply<C: Cursor<'a>>(&mut self, node: C) -> Result<Value, Halt> {
         match node.kind() {
             NodeKind::Attribute {
                 field, optional, ..
@@ -180,7 +181,7 @@ impl<'a> Model<'a, '_> {
                 }
                 let (slot, witnessed) = self.admitted_slot(self.objects, &reference, field)?;
                 composite::project(
-                    self.graph.evaluator_scope().types(),
+                    self.world.types(),
                     slot,
                     *optional,
                     node.value_type(),
@@ -230,12 +231,7 @@ impl<'a> Model<'a, '_> {
                     .len()
                     .checked_add(1)
                     .ok_or_else(|| invariant("place-reference-child-count-overflow"))?;
-                let begin = self
-                    .values
-                    .len()
-                    .checked_sub(count)
-                    .ok_or_else(|| invariant("evaluation-value-stack-underflow"))?;
-                let operands = self.values.split_off(begin);
+                let operands = self.stack.pop_many(count)?;
                 if !matches!(operands.first(), Some(Value::Reference(_))) {
                     return Err(invariant("place-reference-owner-expected"));
                 }
@@ -275,7 +271,7 @@ impl<'a> Model<'a, '_> {
                 reference,
                 absence,
             } => {
-                let value = self.pop()?;
+                let value = self.stack.forwarded()?.0;
                 if let NodeKind::NamedPopulation {
                     population,
                     members,
@@ -354,9 +350,9 @@ impl<'a> Model<'a, '_> {
         }
     }
 
-    fn population_objects(
+    fn population_objects<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'a>,
+        node: C,
         population: &DeclarationKey,
     ) -> Result<Value, Halt> {
         let objects = self.objects_for(node)?;
@@ -371,9 +367,9 @@ impl<'a> Model<'a, '_> {
         Ok(outcome_into_stop(form(result_type, elements, self.meter))?)
     }
 
-    fn named_all_instances(
+    fn named_all_instances<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'a>,
+        node: C,
         population: &DeclarationKey,
         members: &[filament_exact::EffectiveId],
     ) -> Result<Value, Halt> {
@@ -384,7 +380,7 @@ impl<'a> Model<'a, '_> {
             return Err(invariant("all-instances-reference-element-expected"));
         };
         self.named_covers(members, target.clone())?;
-        let types = self.graph.evaluator_scope().types();
+        let types = self.world.types();
         let listed = self.named_members(node, population)?;
         let mut selected = Vec::new();
         for reference in listed {
@@ -406,7 +402,7 @@ impl<'a> Model<'a, '_> {
         members: &[filament_exact::EffectiveId],
         target: filament_exact::EffectiveId,
     ) -> Result<(), Halt> {
-        let types = self.graph.evaluator_scope().types();
+        let types = self.world.types();
         if members
             .iter()
             .any(|member| types.conforms(target.clone(), member.clone()))
@@ -423,9 +419,9 @@ impl<'a> Model<'a, '_> {
         .into())
     }
 
-    fn named_members(
+    fn named_members<C: Cursor<'a>>(
         &self,
-        node: CheckedNode<'a>,
+        node: C,
         population: &DeclarationKey,
     ) -> Result<&'a [ObjectReference], Halt> {
         let objects = self.objects_for(node)?;
@@ -435,9 +431,9 @@ impl<'a> Model<'a, '_> {
             .ok_or_else(|| invariant("named-population-unobserved"))
     }
 
-    fn named_lookup(
+    fn named_lookup<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'a>,
+        node: C,
         population: &DeclarationKey,
         members: &[filament_exact::EffectiveId],
         absence: filament_semantic_value::absence::AbsenceMode,
@@ -456,8 +452,7 @@ impl<'a> Model<'a, '_> {
         };
         self.named_covers(members, target.clone())?;
         if !self
-            .graph
-            .evaluator_scope()
+            .world
             .types()
             .conforms(reference.object_type().clone(), target.clone())
         {
@@ -557,9 +552,9 @@ impl<'a> Model<'a, '_> {
         Ok(())
     }
 
-    fn navigate(
+    fn navigate<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'a>,
+        node: C,
         relationship: &DeclarationKey,
         near: EndSide,
         unique: bool,
@@ -584,7 +579,7 @@ impl<'a> Model<'a, '_> {
             EndSide::Source => extents.targets(relationship, &receiver).collect(),
             EndSide::Target => extents.sources(relationship, &receiver).collect(),
         };
-        let types = self.graph.evaluator_scope().types();
+        let types = self.world.types();
         let manifest = extents
             .manifest(types)
             .map_err(|_| invariant("navigate-manifest-unavailable"))?;
@@ -633,9 +628,9 @@ impl<'a> Model<'a, '_> {
         }
     }
 
-    fn evaluate_reaches(
+    fn evaluate_reaches<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'a>,
+        node: C,
         source: &ObjectReference,
         target: &ObjectReference,
         edge: &FieldRef,
@@ -663,9 +658,9 @@ impl<'a> Model<'a, '_> {
         Ok(found)
     }
 
-    fn evaluate_reaches_end(
+    fn evaluate_reaches_end<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'a>,
+        node: C,
         source: &ObjectReference,
         target: &ObjectReference,
         relationship: &DeclarationKey,
@@ -682,7 +677,7 @@ impl<'a> Model<'a, '_> {
         let refuse =
             |cause: NavigationRefusal| Halt::Family(FamilyResult::Refused(Box::new(cause)));
         let extents = objects.extents();
-        let types = self.graph.evaluator_scope().types();
+        let types = self.world.types();
         let manifest = extents
             .map(|extents| extents.manifest(types))
             .transpose()
@@ -737,15 +732,14 @@ impl<'a> Model<'a, '_> {
         Ok(found)
     }
 
-    fn edge_targets(
+    fn edge_targets<C: Cursor<'a>>(
         &self,
-        node: CheckedNode<'a>,
+        node: C,
         current: &ObjectReference,
         edge: &FieldRef,
     ) -> Result<Vec<ObjectReference>, Halt> {
         let declared = self
-            .graph
-            .evaluator_scope()
+            .world
             .types()
             .attributes(current.object_type().clone())
             .ok_or_else(|| invariant("edge-attribute-declarations-unresolved"))?;
@@ -799,7 +793,7 @@ impl<'a> Model<'a, '_> {
         reference: &ObjectReference,
         field: &FieldRef,
     ) -> Result<(&'o FieldValue, bool), Halt> {
-        let types = self.graph.evaluator_scope().types();
+        let types = self.world.types();
         let refuse = || {
             Halt::Family(FamilyResult::Refused(Box::new(ObjectFieldIllTyped {
                 field: field.name.clone(),
@@ -861,15 +855,13 @@ impl<'a> Model<'a, '_> {
         }
     }
 
-    fn objects_for(&self, _node: CheckedNode<'a>) -> Result<&'a ObjectEnvironment, Halt> {
+    fn objects_for<C: Cursor<'a>>(&self, _node: C) -> Result<&'a ObjectEnvironment, Halt> {
         Ok(self.objects)
     }
     fn object_type_node(&self, id: filament_exact::EffectiveId) -> Option<String> {
-        self.graph.object_type_key(id).map(|key| key.node.clone())
+        self.world.object_type_node(id)
     }
     fn pop(&mut self) -> Result<Value, Halt> {
-        self.values
-            .pop()
-            .ok_or_else(|| invariant("evaluation-value-stack-underflow"))
+        self.stack.pop()
     }
 }

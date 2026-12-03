@@ -3,10 +3,12 @@
 
 use ix_trace_rs::implements;
 
+use super::bare_cursor::{Cursor, World};
 use super::carried_sum;
+use super::hyper::{Context, Stack};
 use super::ordering::{Application, Position};
 use super::stop::{fault, Halt};
-use super::{calls, collections, frames::Frame, ordering, scalar::Scalar, union, values::Values};
+use super::{collections, frames::Frame, ordering, scalar::Scalar, union, values::Values};
 use filament_checked::node::{Connective, NodeKind, Visit};
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult, LiveContext};
 use filament_exact::Undefined;
@@ -29,48 +31,48 @@ use fsl_semantics::{CheckedExpression, CheckedGraph};
 use std::mem;
 
 struct Package<'a> {
-    graph: &'a CheckedGraph,
+    world: World<'a>,
     units: UnitScope<'a>,
 }
 
-enum Task<'a> {
-    Eval(CheckedNode<'a>),
-    At(CheckedNode<'a>, Position),
-    Apply(CheckedNode<'a>, Application, Option<IntegerInterval>),
+enum Task<'a, N: Cursor<'a>> {
+    Eval(N),
+    At(N, Position),
+    Apply(N, Application, Option<IntegerInterval>),
     Bind(usize),
-    Branch(CheckedNode<'a>),
-    Short(CheckedNode<'a>, Option<Position>),
+    Branch(N),
+    Short(N, Option<Position>),
     Retain,
-    Select(CheckedNode<'a>),
+    Select(N),
     Element,
     Return,
     Guard {
-        node: CheckedNode<'a>,
+        node: N,
         function: usize,
         arguments: Vec<Value>,
         failure: filament_eval::PreconditionFailure,
     },
     Restore(Box<Package<'a>>),
-    Iterate(CheckedNode<'a>, Box<Iteration>),
-    Sequence(CheckedNode<'a>, Box<Sequence>),
+    Iterate(N, Box<Iteration>),
+    Sequence(N, Box<Sequence>),
 }
 
-pub(super) struct Driver<'a, 'run> {
-    graph: &'a CheckedGraph,
+pub(super) struct Driver<'a, 'run, N: Cursor<'a> = CheckedNode<'a>> {
+    world: World<'a>,
     objects: &'a ObjectEnvironment,
     meter: &'run mut filament_exact::Meter,
     live: &'run mut LiveContext,
     units: UnitScope<'a>,
     values: Vec<Value>,
+    provenance: Vec<bool>,
+    context: Option<&'run Context<'a>>,
     frames: Vec<Frame>,
-    tasks: Vec<Task<'a>>,
+    tasks: Vec<Task<'a, N>>,
     losses: Vec<LocatedLoss>,
-    imported: Vec<CheckedNode<'a>>,
+    imported: Vec<N>,
 }
 
-impl<'a, 'run> Driver<'a, 'run> {
-    /// The caller already admitted the expression root in its B2 session.
-    /// All nested activations borrow that same session's original live context.
+impl<'a, 'run> Driver<'a, 'run, CheckedNode<'a>> {
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn run(
         graph: &'a CheckedGraph,
@@ -91,7 +93,6 @@ impl<'a, 'run> Driver<'a, 'run> {
             live,
         )
     }
-
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     pub(super) fn function(
         graph: &'a CheckedGraph,
@@ -112,7 +113,6 @@ impl<'a, 'run> Driver<'a, 'run> {
             live,
         )
     }
-
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn root(
         graph: &'a CheckedGraph,
@@ -124,31 +124,102 @@ impl<'a, 'run> Driver<'a, 'run> {
         meter: &'run mut filament_exact::Meter,
         live: &'run mut LiveContext,
     ) -> Result<Evaluation, InternalFault> {
-        let mut units = UnitScope::new(graph.evaluator_scope().types().units());
-        formed.evaluator_view().seed(&mut units);
+        Self::cursor_root(
+            World::Source(graph),
+            root,
+            slots,
+            Some(formed),
+            arguments,
+            objects,
+            meter,
+            live,
+            None,
+        )
+    }
+}
+
+impl<'a, 'run, N: Cursor<'a>> Driver<'a, 'run, N> {
+    pub(super) fn hyper_root(
+        world: World<'a>,
+        root: N,
+        slots: usize,
+        arguments: Vec<Value>,
+        objects: &'a ObjectEnvironment,
+        meter: &'run mut filament_exact::Meter,
+        live: &'run mut LiveContext,
+        context: &'run Context<'a>,
+        _cancel: &filament_exact::Cancel,
+    ) -> Result<Evaluation, InternalFault> {
+        Self::cursor_root(
+            world,
+            root,
+            slots,
+            None,
+            arguments,
+            objects,
+            meter,
+            live,
+            Some(context),
+        )
+    }
+
+    fn cursor_root(
+        world: World<'a>,
+        root: N,
+        slots: usize,
+        formed: Option<&fsl_semantics::FormedUnits>,
+        arguments: Vec<Value>,
+        objects: &'a ObjectEnvironment,
+        meter: &'run mut filament_exact::Meter,
+        live: &'run mut LiveContext,
+        context: Option<&'run Context<'a>>,
+    ) -> Result<Evaluation, InternalFault> {
+        let mut units = UnitScope::new(world.types().units());
+        if let Some(formed) = formed {
+            formed.evaluator_view().seed(&mut units);
+        }
+        let flags = context.map_or_else(
+            || vec![false; slots.max(arguments.len())],
+            |context| context.root_flags(slots, arguments.len()),
+        );
         let mut driver = Self {
-            graph,
+            world,
             objects,
             meter,
             live,
             units,
             values: Vec::new(),
-            frames: vec![Frame::expression(slots, arguments)],
+            provenance: Vec::new(),
+            context,
+            frames: vec![Frame::expression(slots, arguments).with_provenance(flags)],
             tasks: vec![Task::Eval(root)],
             losses: Vec::new(),
             imported: Vec::new(),
         };
         let result = driver.drive(root);
-        // A stop can leave recursive activations pending. Close only charges
-        // opened by this driver, preserving the caller's original root charge.
         for frame in driver.frames.drain(..).rev() {
             frame.close(driver.live);
         }
         result
     }
 
+    fn stack(&mut self) -> Stack<'a, '_> {
+        Stack {
+            values: &mut self.values,
+            flags: &mut self.provenance,
+            context: self.context,
+        }
+    }
+    fn push(&mut self, value: Value) {
+        self.push_forwarded(value, false);
+    }
+    fn push_forwarded(&mut self, value: Value, flag: bool) {
+        self.values.push(value);
+        self.provenance.push(flag);
+    }
+
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn drive(&mut self, root: CheckedNode<'a>) -> Result<Evaluation, InternalFault> {
+    fn drive(&mut self, root: N) -> Result<Evaluation, InternalFault> {
         while let Some(task) = self.tasks.pop() {
             let site = match &task {
                 Task::Eval(n)
@@ -168,7 +239,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                     Halt::Fault(fault) => return Err(fault),
                     Halt::Family(result) => (
                         FamilyOutcome::FamilyEvaluated(result),
-                        Some(site.location().clone()),
+                        site.location().cloned(),
                     ),
                     Halt::Stop(Stop::Refused(filament_exact::Refusal::CheckedInvariant {
                         cause,
@@ -181,7 +252,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                     }
                     Halt::Stop(stop) => (
                         FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
-                        Some(site.location().clone()),
+                        site.location().cloned(),
                     ),
                     Halt::Located {
                         stop: Stop::Refused(filament_exact::Refusal::CheckedInvariant { cause }),
@@ -197,7 +268,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                         let location = self
                             .imported
                             .first()
-                            .map(|call| call.location().clone())
+                            .and_then(|call| call.location().cloned())
                             .or(location);
                         (
                             FamilyOutcome::Evaluated(outcome_from_stop(Err(stop))),
@@ -232,7 +303,7 @@ impl<'a, 'run> Driver<'a, 'run> {
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn step(&mut self, task: Task<'a>) -> Result<(), Halt> {
+    fn step(&mut self, task: Task<'a, N>) -> Result<(), Halt> {
         match task {
             Task::Eval(node) => self.eval(node),
             Task::At(node, position) => {
@@ -259,8 +330,10 @@ impl<'a, 'run> Driver<'a, 'run> {
             }
             Task::Apply(node, application, domain) => self.apply(node, application, domain),
             Task::Bind(slot) => {
-                let value = self.pop()?;
-                self.frame()?.bind(slot, value).map_err(Halt::Fault)?;
+                let (value, absent) = self.stack().forwarded()?;
+                self.frame()?
+                    .bind_forwarded(slot, value, absent)
+                    .map_err(Halt::Fault)?;
                 Ok(())
             }
             Task::Branch(node) => {
@@ -287,7 +360,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                 };
                 if let Some(value) = stopped {
                     let value = filament_exact::retain_boolean(value, self.meter)?;
-                    self.values.push(Value::Boolean(value));
+                    self.push(Value::Boolean(value));
                 } else {
                     self.tasks.push(Task::Retain);
                     let right = node.at(*right);
@@ -298,12 +371,12 @@ impl<'a, 'run> Driver<'a, 'run> {
             Task::Retain => {
                 let value = self.boolean()?;
                 let value = filament_exact::retain_boolean(value, self.meter)?;
-                self.values.push(Value::Boolean(value));
+                self.push(Value::Boolean(value));
                 Ok(())
             }
             Task::Select(node) => {
                 let value = self.pop()?;
-                let types = self.graph.evaluator_scope().types();
+                let types = self.world.types();
                 let body = union::select(types, node, value, self.frame()?)?;
                 self.tasks.push(Task::Eval(body));
                 Ok(())
@@ -317,7 +390,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                 Ok(())
             }
             Task::Guard {
-                node: _,
+                node,
                 function,
                 arguments,
                 failure,
@@ -332,19 +405,21 @@ impl<'a, 'run> Driver<'a, 'run> {
                         filament_eval::StateModelUndefined::PreconditionFalse(failure),
                     ))));
                 }
-                let callable = calls::local(self.graph, function).map_err(Halt::Fault)?;
-                let frame = match Frame::call(callable.slots, arguments, self.meter, self.live) {
+                let (body, slots) = node
+                    .callee(self.world.graph(), function)
+                    .ok_or_else(|| fault("evaluation-callable-unresolved"))?;
+                let frame = match Frame::call(slots, arguments, self.meter, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Incomplete(stop) => return Err(stop.into()),
                     _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame);
                 self.tasks.push(Task::Return);
-                self.tasks.push(Task::Eval(callable.body));
+                self.tasks.push(Task::Eval(body));
                 Ok(())
             }
             Task::Restore(package) => {
-                self.graph = package.graph;
+                self.world = package.world;
                 self.units = package.units;
                 self.imported.pop();
                 Ok(())
@@ -354,31 +429,40 @@ impl<'a, 'run> Driver<'a, 'run> {
         }
     }
 
-    fn push_operand(&mut self, node: CheckedNode<'a>, position: Option<Position>) {
+    fn push_operand(&mut self, node: N, position: Option<Position>) {
         self.tasks.push(match position {
             Some(position) => Task::At(node, position),
             None => Task::Eval(node),
         });
     }
 
-    fn eval(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
+    fn eval(&mut self, node: N) -> Result<(), Halt> {
         let position = ordering::composition(node).then_some(Position::Ordering);
         self.eval_at(node, position)
     }
 
-    fn eval_at(&mut self, node: CheckedNode<'a>, position: Option<Position>) -> Result<(), Halt> {
+    fn eval_at(&mut self, node: N, position: Option<Position>) -> Result<(), Halt> {
         match node.kind() {
             NodeKind::Literal(literal) => {
-                self.values.push(literal.0.clone());
+                self.push(literal.0.clone());
                 return Ok(());
             }
             NodeKind::Local(slot) => {
                 let value = self.frame()?.read(*slot).map_err(Halt::Fault)?.clone();
-                self.values.push(value);
+                let absent = self.frame()?.is_absent(*slot).map_err(Halt::Fault)?;
+                self.push_forwarded(value, absent);
                 return Ok(());
             }
-            NodeKind::ReferenceLiteral { .. } => {
-                return Err(fault("reference-literal-subject-binding-exists"))
+            NodeKind::ReferenceLiteral {
+                object_type,
+                identity,
+            } => {
+                let value = self
+                    .context
+                    .ok_or_else(|| fault("reference-literal-subject-binding-exists"))?
+                    .reference(node, self.world, object_type, identity)?;
+                self.push(value);
+                return Ok(());
             }
             NodeKind::Let {
                 slot, value, body, ..
@@ -500,32 +584,40 @@ impl<'a, 'run> Driver<'a, 'run> {
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn apply(
         &mut self,
-        node: CheckedNode<'a>,
+        node: N,
         application: Application,
         domain: Option<IntegerInterval>,
     ) -> Result<(), Halt> {
         if let Some(value) = (Scalar {
-            scope: self.graph.evaluator_scope(),
+            scope: self.world,
             units: &mut self.units,
-            values: &mut self.values,
+            stack: Stack {
+                values: &mut self.values,
+                flags: &mut self.provenance,
+                context: self.context,
+            },
             losses: &mut self.losses,
             meter: self.meter,
         })
         .apply(node, domain)?
         {
-            self.values.push(value);
+            self.push(value);
             return Ok(());
         }
         if let Some(value) = (Values {
-            scope: self.graph.evaluator_scope(),
+            scope: self.world,
             units: &mut self.units,
-            values: &mut self.values,
+            stack: Stack {
+                values: &mut self.values,
+                flags: &mut self.provenance,
+                context: self.context,
+            },
             losses: &mut self.losses,
             meter: self.meter,
         })
         .apply(node, application)?
         {
-            self.values.push(value);
+            self.push(value);
             return Ok(());
         }
         match node.kind() {
@@ -533,16 +625,18 @@ impl<'a, 'run> Driver<'a, 'run> {
                 function,
                 arguments,
             } => {
-                let callable = calls::local(self.graph, *function).map_err(Halt::Fault)?;
-                let arguments = self.arguments(arguments.len())?;
-                let frame = match Frame::call(callable.slots, arguments, self.meter, self.live) {
+                let (body, slots) = node
+                    .callee(self.world.graph(), *function)
+                    .ok_or_else(|| fault("evaluation-callable-unresolved"))?;
+                let (arguments, flags) = self.stack().arguments_forwarded(arguments.len())?;
+                let frame = match Frame::call(slots, arguments, self.meter, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Incomplete(stop) => return Err(stop.into()),
                     _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
-                self.frames.push(frame);
+                self.frames.push(frame.with_provenance(flags));
                 self.tasks.push(Task::Return);
-                self.tasks.push(Task::Eval(callable.body));
+                self.tasks.push(Task::Eval(body));
                 Ok(())
             }
             NodeKind::ImportedCall {
@@ -550,27 +644,32 @@ impl<'a, 'run> Driver<'a, 'run> {
                 function,
                 arguments,
             } => {
-                let (graph, callable) =
-                    calls::imported(self.graph, callee, *function).map_err(Halt::Fault)?;
-                let arguments = self.arguments(arguments.len())?;
-                let frame = match Frame::call(callable.slots, arguments, self.meter, self.live) {
+                let graph = self
+                    .world
+                    .imported(callee)
+                    .ok_or_else(|| fault("evaluation-imported-graph-unresolved"))?;
+                let (body, slots) = node
+                    .callee(Some(graph), *function)
+                    .ok_or_else(|| fault("evaluation-callable-unresolved"))?;
+                let (arguments, flags) = self.stack().arguments_forwarded(arguments.len())?;
+                let frame = match Frame::call(slots, arguments, self.meter, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Incomplete(stop) => return Err(stop.into()),
                     _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
-                self.frames.push(frame);
+                self.frames.push(frame.with_provenance(flags));
                 let old = Package {
-                    graph: self.graph,
+                    world: self.world,
                     units: mem::replace(
                         &mut self.units,
                         UnitScope::new(graph.evaluator_scope().types().units()),
                     ),
                 };
-                self.graph = graph;
+                self.world = World::Source(graph);
                 self.imported.push(node);
                 self.tasks.push(Task::Restore(Box::new(old)));
                 self.tasks.push(Task::Return);
-                self.tasks.push(Task::Eval(callable.body));
+                self.tasks.push(Task::Eval(body));
                 Ok(())
             }
             NodeKind::Query { .. } | NodeKind::Fold { .. } => self.start_iteration(node),
@@ -660,9 +759,7 @@ impl<'a, 'run> Driver<'a, 'run> {
             .ok_or_else(|| fault("evaluation-local-slot-unresolved"))
     }
     fn pop(&mut self) -> Result<Value, Halt> {
-        self.values
-            .pop()
-            .ok_or_else(|| fault("evaluation-value-stack-underflow"))
+        self.stack().pop()
     }
     fn boolean(&mut self) -> Result<bool, Halt> {
         let Value::Boolean(value) = self.pop()? else {
@@ -671,15 +768,10 @@ impl<'a, 'run> Driver<'a, 'run> {
         Ok(value)
     }
     fn arguments(&mut self, count: usize) -> Result<Vec<Value>, Halt> {
-        let begin = self
-            .values
-            .len()
-            .checked_sub(count)
-            .ok_or_else(|| fault("evaluation-value-stack-underflow"))?;
-        Ok(self.values.split_off(begin))
+        self.stack().pop_many(count)
     }
 
-    fn spec(node: CheckedNode<'a>) -> Result<Spec<'a>, Halt> {
+    fn spec(node: N) -> Result<Spec<'a>, Halt> {
         let shape = match node.kind() {
             NodeKind::Query { visit, .. } => Shape::Query(*visit),
             NodeKind::Fold { .. } => Shape::Fold,
@@ -694,7 +786,7 @@ impl<'a, 'run> Driver<'a, 'run> {
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn start_iteration(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
+    fn start_iteration(&mut self, node: N) -> Result<(), Halt> {
         let (identity, reduce) = match node.kind() {
             NodeKind::Fold { identity, .. } => (
                 if identity.is_some() {
@@ -725,7 +817,7 @@ impl<'a, 'run> Driver<'a, 'run> {
                 return Err(Halt::Family(FamilyResult::Undefined(Box::new(
                     fsl_eval::value::OnlyNotOneCause {
                         population: only_source_name(node.at(*source))?.to_owned(),
-                        location: Some(node.location().clone()),
+                        location: node.location().cloned(),
                         enclosing_row: None,
                     },
                 ))));
@@ -736,7 +828,7 @@ impl<'a, 'run> Driver<'a, 'run> {
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn iterate(&mut self, node: CheckedNode<'a>, mut state: Box<Iteration>) -> Result<(), Halt> {
+    fn iterate(&mut self, node: N, mut state: Box<Iteration>) -> Result<(), Halt> {
         let spec = Self::spec(node)?;
         if state.awaiting {
             let result = self.pop()?;
@@ -749,10 +841,8 @@ impl<'a, 'run> Driver<'a, 'run> {
             })? {
                 Absorbed::Continue => {}
                 Absorbed::Exit { found } => {
-                    self.values.push(collections::retain_scalar(
-                        Value::Boolean(found),
-                        self.meter,
-                    )?);
+                    let value = collections::retain_scalar(Value::Boolean(found), self.meter)?;
+                    self.push(value);
                     return Ok(());
                 }
             }
@@ -769,8 +859,8 @@ impl<'a, 'run> Driver<'a, 'run> {
                     }
                     state.accumulator = Some(zero);
                 }
-                self.values
-                    .push(collections::iteration_finish(*state, &spec, false, self.meter)?.value);
+                let value = collections::iteration_finish(*state, &spec, false, self.meter)?.value;
+                self.push(value);
             }
             Flow::Visit { element, .. } => {
                 let body = match node.kind() {
@@ -803,7 +893,7 @@ impl<'a, 'run> Driver<'a, 'run> {
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
-    fn sequence(&mut self, node: CheckedNode<'a>, mut state: Box<Sequence>) -> Result<(), Halt> {
+    fn sequence(&mut self, node: N, mut state: Box<Sequence>) -> Result<(), Halt> {
         let NodeKind::Seq { slot, body, .. } = node.kind() else {
             return Err(fault("seq-node-expected"));
         };
@@ -819,24 +909,22 @@ impl<'a, 'run> Driver<'a, 'run> {
             self.tasks.push(Task::Sequence(node, state));
             self.tasks.push(Task::Eval(node.at(*body)));
         } else {
-            self.values.push(collections::sequence_finish(
-                *state,
-                node.value_type(),
-                self.meter,
-            )?);
+            let value = collections::sequence_finish(*state, node.value_type(), self.meter)?;
+            self.push(value);
         }
         Ok(())
     }
-    fn record(&mut self, node: CheckedNode<'a>, loss: ValueLoss) -> Result<(), Halt> {
-        let location = node.location();
-        self.losses.push(LocatedLoss {
-            location: location.clone(),
-            loss,
-        });
+    fn record(&mut self, node: N, loss: ValueLoss) -> Result<(), Halt> {
+        if let Some(location) = node.location() {
+            self.losses.push(LocatedLoss {
+                location: location.clone(),
+                loss,
+            });
+        }
         Ok(())
     }
 
-    fn model(&mut self, node: CheckedNode<'a>) -> Result<(), Halt> {
+    fn model(&mut self, node: N) -> Result<(), Halt> {
         if let NodeKind::Dispatch {
             table,
             operation,
@@ -849,13 +937,14 @@ impl<'a, 'run> Driver<'a, 'run> {
                 return Err(fault("dispatch-reference-value-expected"));
             };
             let operation = self
-                .graph
-                .evaluator_scope()
+                .world
                 .dispatch_operations()
                 .get(*operation)
                 .ok_or_else(|| fault("dispatch-operation-unresolved"))?;
             let table = self
-                .graph
+                .world
+                .graph()
+                .ok_or_else(|| fault("dispatch-table-unresolved"))?
                 .evaluator_dispatch_tables()
                 .get(*table)
                 .ok_or_else(|| fault("dispatch-table-unresolved"))?;
@@ -875,14 +964,18 @@ impl<'a, 'run> Driver<'a, 'run> {
             full.push(Value::Reference(receiver.clone()));
             full.extend(arguments);
             if let Some(guard) = selected.precondition() {
-                let callable = calls::local(self.graph, guard).map_err(Halt::Fault)?;
-                let body = calls::local(self.graph, selected.body()).map_err(Halt::Fault)?;
+                let (body, slots) = node
+                    .callee(self.world.graph(), guard)
+                    .ok_or_else(|| fault("evaluation-callable-unresolved"))?;
+                let body_name = node
+                    .callee_name(self.world.graph(), selected.body())
+                    .ok_or_else(|| fault("evaluation-callable-unresolved"))?;
                 let failure = filament_eval::PreconditionFailure::new(
                     operation.member.clone(),
-                    body.name.to_owned(),
+                    body_name.to_owned(),
                     receiver,
                 );
-                let frame = match Frame::guard(callable.slots, full.clone(), self.live) {
+                let frame = match Frame::guard(slots, full.clone(), self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Incomplete(stop) => return Err(stop.into()),
                     _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
@@ -894,36 +987,44 @@ impl<'a, 'run> Driver<'a, 'run> {
                     arguments: full,
                     failure,
                 });
-                self.tasks.push(Task::Eval(callable.body));
+                self.tasks.push(Task::Eval(body));
             } else {
-                let callable = calls::local(self.graph, selected.body()).map_err(Halt::Fault)?;
-                let frame = match Frame::call(callable.slots, full, self.meter, self.live) {
+                let (body, slots) = node
+                    .callee(self.world.graph(), selected.body())
+                    .ok_or_else(|| fault("evaluation-callable-unresolved"))?;
+                let frame = match Frame::call(slots, full, self.meter, self.live) {
                     Outcome::Completed(frame) => frame,
                     Outcome::Incomplete(stop) => return Err(stop.into()),
                     _ => return Err(fault("evaluation-call-frame-outcome-invalid")),
                 };
                 self.frames.push(frame);
                 self.tasks.push(Task::Return);
-                self.tasks.push(Task::Eval(callable.body));
+                self.tasks.push(Task::Eval(body));
             }
             return Ok(());
         }
         let value = super::model::Model {
-            graph: self.graph,
-            objects: self.objects,
+            world: self.world,
+            objects: self
+                .context
+                .map_or(Ok(self.objects), |context| context.objects(node))?,
             meter: self.meter,
-            values: &mut self.values,
+            stack: Stack {
+                values: &mut self.values,
+                flags: &mut self.provenance,
+                context: self.context,
+            },
         }
         .apply(node)?;
-        self.values.push(value);
+        self.push(value);
         Ok(())
     }
 
     #[implements("FR-898-AC-6", "FR-049-AC-6")]
     fn sum(
         &mut self,
-        node: CheckedNode<'a>,
-        body: CheckedNode<'a>,
+        node: N,
+        body: N,
         total: Option<Value>,
         summand: Value,
     ) -> Result<Value, Halt> {
@@ -935,7 +1036,7 @@ impl<'a, 'run> Driver<'a, 'run> {
             let (value, loss) = stepped.map_err(|halt| match halt {
                 CollectionHalt::SumSeedOutOfDomain => Halt::Located {
                     stop: Stop::Undefined(Undefined::SumOutOfDomain),
-                    location: Some(body.location().clone()),
+                    location: body.location().cloned(),
                 },
                 other => other.into(),
             })?;
@@ -948,14 +1049,14 @@ impl<'a, 'run> Driver<'a, 'run> {
             if !sum_admits(value_type, &summand) {
                 return Err(Halt::Located {
                     stop: Stop::Undefined(Undefined::SumOutOfDomain),
-                    location: Some(body.location().clone()),
+                    location: body.location().cloned(),
                 });
             }
             return Ok(summand);
         };
         match (value_type, total, summand) {
             (ValueType::Float(float), Value::Float(total), Value::Float(summand)) => {
-                if !self.graph.evaluator_scope().has_ieee_profile() {
+                if !self.world.has_ieee_profile() {
                     return Err(invariant("ieee-profile-unresolved"));
                 }
                 let result = outcome_into_stop(
@@ -1010,7 +1111,7 @@ fn sum_admits(value_type: &ValueType, value: &Value) -> bool {
     }
 }
 
-fn declared_population<'a>(node: CheckedNode<'a>) -> Option<&'a str> {
+fn declared_population<'a, N: Cursor<'a>>(node: N) -> Option<&'a str> {
     match node.kind() {
         NodeKind::PopulationObjects { population } => Some(&population.node),
         NodeKind::AllInstances { population }
@@ -1021,7 +1122,7 @@ fn declared_population<'a>(node: CheckedNode<'a>) -> Option<&'a str> {
         _ => None,
     }
 }
-fn only_source_name<'a>(mut node: CheckedNode<'a>) -> Result<&'a str, Halt> {
+fn only_source_name<'a, N: Cursor<'a>>(mut node: N) -> Result<&'a str, Halt> {
     loop {
         if let Some(name) = declared_population(node) {
             return Ok(name);

@@ -17,7 +17,7 @@ use crate::execute::ReplayRefusal;
 use crate::model_check::replay::ModelTraceRefusal;
 
 mod data;
-mod checked_body;
+pub(crate) mod checked_body;
 pub use data::{PopulationDocument, PopulationTrace};
 
 /// Original inputs of one finite hyper claim. Semantic readings come only

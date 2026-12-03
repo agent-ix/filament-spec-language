@@ -10,6 +10,7 @@ use filament_semantic_value::catalog::InternalFault;
 /// Storage for one expression or function activation on the checker's task stack.
 pub(super) struct Frame {
     locals: Vec<Option<Value>>,
+    provenance: Vec<bool>,
     live_charge: Option<u64>,
 }
 
@@ -24,6 +25,7 @@ impl Frame {
         let mut locals: Vec<_> = arguments.into_iter().map(Some).collect();
         locals.resize(slots.max(locals.len()), None);
         Self {
+            provenance: vec![false; locals.len()],
             locals,
             live_charge: None,
         }
@@ -81,6 +83,7 @@ impl Frame {
             .locals
             .get_mut(slot)
             .ok_or_else(|| fault("evaluation-local-slot-unresolved"))?;
+        self.provenance[slot] = false;
         Ok(held.replace(value))
     }
 
@@ -95,6 +98,34 @@ impl Frame {
             .get_mut(slot)
             .ok_or_else(|| fault("evaluation-local-slot-unresolved"))?;
         *held = value;
+        self.provenance[slot] = false;
+        Ok(())
+    }
+
+    /// The absent-parameter provenance of a native local value.
+    pub(super) fn is_absent(&self, slot: usize) -> Result<bool, InternalFault> {
+        self.provenance
+            .get(slot)
+            .copied()
+            .ok_or_else(|| fault("evaluation-local-slot-unresolved"))
+    }
+
+    /// Root and helper frames retain flags only for the actual supplied values.
+    pub(super) fn with_provenance(mut self, flags: Vec<bool>) -> Self {
+        for (slot, flag) in self.provenance.iter_mut().zip(flags) {
+            *slot = flag;
+        }
+        self
+    }
+
+    pub(super) fn bind_forwarded(
+        &mut self,
+        slot: usize,
+        value: Value,
+        flag: bool,
+    ) -> Result<(), InternalFault> {
+        self.bind(slot, value)?;
+        self.provenance[slot] = flag;
         Ok(())
     }
 

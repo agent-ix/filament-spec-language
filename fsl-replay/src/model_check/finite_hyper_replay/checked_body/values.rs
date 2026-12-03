@@ -4,12 +4,14 @@
 use filament_eval::FamilyResult;
 use ix_trace_rs::implements;
 
+use super::bare_cursor::Cursor;
+use super::bare_cursor::World;
 use super::collections::{charge_element, retain_scalar};
 use super::composite::{construct_record, construct_tuple, present_slots};
+use super::hyper::Stack;
 use super::ordering::Application;
 use super::stop::{fault as invariant, Halt};
 use super::{collections, composite, maps, ordering, text, union};
-use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::node::{IndexedKind, NodeKind, OrderedKind};
 use filament_exact::{
     admit_quantity_result, compare_ieee, compare_text, convert_ieee_width, evaluate_boolean,
@@ -27,13 +29,12 @@ use filament_semantic_value::quantity::{
     compare_quantity, convert_quantity, ConvertedValue, QuantityTarget, UnitScope,
 };
 use filament_semantic_value::stop::{outcome_into_stop, Stop};
-use fsl_semantics::source::CheckedNode;
 use std::sync::Arc;
 
 pub(super) struct Values<'a, 'run> {
-    pub(super) scope: &'a CheckedScopeView,
+    pub(super) scope: World<'a>,
     pub(super) units: &'run mut UnitScope<'a>,
-    pub(super) values: &'run mut Vec<Value>,
+    pub(super) stack: Stack<'a, 'run>,
     pub(super) losses: &'run mut Vec<LocatedLoss>,
     pub(super) meter: &'run mut Meter,
 }
@@ -93,11 +94,11 @@ fn unresolved_unit() -> Halt {
     invariant("quantity-unit-unresolved-past-admission")
 }
 
-impl Values<'_, '_> {
+impl<'a> Values<'a, '_> {
     #[implements("FR-049-AC-3", "FR-049-AC-6")]
-    pub(super) fn apply(
+    pub(super) fn apply<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'_>,
+        node: C,
         application: Application,
     ) -> Result<Option<Value>, Halt> {
         let value = match node.kind() {
@@ -601,9 +602,9 @@ impl Values<'_, '_> {
         };
         Ok(Some(value))
     }
-    fn convert_to_float(
+    fn convert_to_float<C: Cursor<'a>>(
         &mut self,
-        node: CheckedNode<'_>,
+        node: C,
         value: &Value,
         target: FloatType,
     ) -> Result<Value, Halt> {
@@ -625,12 +626,13 @@ impl Values<'_, '_> {
         Ok(Value::Float(result.value()))
     }
 
-    fn record(&mut self, node: CheckedNode<'_>, loss: ValueLoss) -> Result<(), Halt> {
-        let location = node.location();
-        self.losses.push(LocatedLoss {
-            location: location.clone(),
-            loss,
-        });
+    fn record<C: Cursor<'a>>(&mut self, node: C, loss: ValueLoss) -> Result<(), Halt> {
+        if let Some(location) = node.location() {
+            self.losses.push(LocatedLoss {
+                location: location.clone(),
+                loss,
+            });
+        }
         Ok(())
     }
 
@@ -686,17 +688,10 @@ impl Values<'_, '_> {
         outcome_into_stop(order_numbers(operator, operands, self.meter)).map_err(Into::into)
     }
     fn pop(&mut self) -> Result<Value, Halt> {
-        self.values
-            .pop()
-            .ok_or_else(|| invariant("evaluation-value-stack-underflow"))
+        self.stack.pop()
     }
     fn pop_many(&mut self, count: usize) -> Result<Vec<Value>, Halt> {
-        let begin = self
-            .values
-            .len()
-            .checked_sub(count)
-            .ok_or_else(|| invariant("evaluation-value-stack-underflow"))?;
-        Ok(self.values.split_off(begin))
+        self.stack.pop_many(count)
     }
     fn pop_integer(&mut self) -> Result<Integer, Halt> {
         let Value::Integer(v) = self.pop()? else {
