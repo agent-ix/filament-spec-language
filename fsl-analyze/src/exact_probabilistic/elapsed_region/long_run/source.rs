@@ -573,6 +573,7 @@ where
     }
 
     /// Copy only the strings of an already selected native instance.
+    #[implements("FR-204-AC-45")]
     fn copy_owned_instance(
         instance: &ModelInstance,
         admission: &mut ProbabilityKeyAdmission<'_>,
@@ -583,6 +584,7 @@ where
         })
     }
 
+    #[implements("FR-196-AC-30", "FR-204-AC-45")]
     fn copy_post_key(
         instance: Option<&ModelInstance>,
         key: ProbabilityProductKey,
