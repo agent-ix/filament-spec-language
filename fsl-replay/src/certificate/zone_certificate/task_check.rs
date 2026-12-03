@@ -34,7 +34,7 @@ mod semantic;
 
 use semantic::{Funding, Stop as SemanticStop, TaskKernel};
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::rc::Rc;
 
@@ -369,6 +369,9 @@ fn identity_of(edge: &TaskEdge) -> QuotientIdentity {
 struct LocationData {
     info: LocationInfo,
     successors: Option<Successors>,
+    /// Each immutable successor has one checker-derived discrete key,
+    /// shared by all clock regions of this location.
+    target_keys: RefCell<Vec<Option<StateKey>>>,
 }
 
 struct Explorer<'t, 's, 'a, 'c> {
@@ -437,8 +440,17 @@ impl Explorer<'_, '_, '_, '_> {
 
     fn data(&mut self, location: &TaskLocation) -> Explored<(StateKey, Rc<LocationData>)> {
         let key = self.automaton.product_key(location)?;
-        if let Some(data) = self.cache.get(&key) {
-            return Ok((key, Rc::clone(data)));
+        let data = self.data_with_key(location, &key)?;
+        Ok((key, data))
+    }
+
+    fn data_with_key(
+        &mut self,
+        location: &TaskLocation,
+        key: &StateKey,
+    ) -> Explored<Rc<LocationData>> {
+        if let Some(data) = self.cache.get(key) {
+            return Ok(Rc::clone(data));
         }
         let info = self.automaton.location_info(location)?;
         let successors = if location.control().missed {
@@ -446,9 +458,18 @@ impl Explorer<'_, '_, '_, '_> {
         } else {
             Some(self.automaton.successors(location)?)
         };
-        let data = Rc::new(LocationData { info, successors });
+        let target_keys = semantic::funding::filled(
+            self.work,
+            successors.as_ref().map_or(0, |next| next.edges.len()),
+            None,
+        )?;
+        let data = Rc::new(LocationData {
+            info,
+            successors,
+            target_keys: RefCell::new(target_keys),
+        });
         self.cache.insert(key.clone(), Rc::clone(&data));
-        Ok((key, data))
+        Ok(data)
     }
 
     fn vertex(&mut self, location: &TaskLocation, key: &StateKey, zone: Zone) -> (usize, bool) {
@@ -532,12 +553,13 @@ impl Explorer<'_, '_, '_, '_> {
         }
         let location = self.locations[at].clone();
         let zone = self.quotient.vertices[at].zone.clone();
-        let (key, data) = self.data(&location)?;
+        let key = self.quotient.vertices[at].key.clone();
+        let data = self.data_with_key(&location, &key)?;
         let Some(successors) = &data.successors else {
             return Ok(());
         };
         self.delays(at, &location, &key, &zone, &data.info, queue)?;
-        for edge in &successors.edges {
+        for (edge_position, edge) in successors.edges.iter().enumerate() {
             let identity = self.identity(identity_of(edge));
             for alternative in edge.guard.alternatives() {
                 if !self.work.charge() {
@@ -575,7 +597,16 @@ impl Explorer<'_, '_, '_, '_> {
                 }
                 let effect = self.effect(alternative, &carries, &resets)?;
                 post.assign_clocks(&carries, &resets)?;
-                let (target_key, target) = self.data(&edge.target)?;
+                let known_key = data.target_keys.borrow()[edge_position].clone();
+                let target_key = match known_key {
+                    Some(key) => key,
+                    None => {
+                        let key = self.automaton.product_key(&edge.target)?;
+                        data.target_keys.borrow_mut()[edge_position] = Some(key.clone());
+                        key
+                    }
+                };
+                let target = self.data_with_key(&edge.target, &target_key)?;
                 let zero = Integer::zero();
                 for (clock, live) in target.info.live[..self.dim].iter().enumerate().skip(1) {
                     if !live {
