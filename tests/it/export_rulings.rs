@@ -207,6 +207,25 @@ fn assert_hybrid_closure_is_accounted(value: &Value, checked: &Value) {
                             module.matches(&format!("{name}(")).count() >= 2,
                             "a generated expression/formula is not consumed: {entry}"
                         );
+                        if node["node_tag"] == "value" && node["semantic_form"] == "literal" {
+                            let literal = match node["body"]["value_kind"].as_str() {
+                                Some("rational") => format!(
+                                    "({})",
+                                    node["body"]["value"].as_str().unwrap().replace('/', " / ")
+                                ),
+                                Some("boolean") => if node["body"]["value"].as_bool().unwrap() {
+                                    "TRUE"
+                                } else {
+                                    "FALSE"
+                                }
+                                .to_owned(),
+                                _ => panic!("the hybrid fixture has an unexpected literal: {node}"),
+                            };
+                            assert!(
+                                module.contains(&format!("{name}(s) == {literal}")),
+                                "{entry}: {module}"
+                            );
+                        }
                     }
                 }
             }
@@ -915,7 +934,7 @@ fn a_cause_names_its_node_by_canonical_text() {
 }
 
 #[test]
-#[trace("FSpec-TC-2040", "FSpec-FR-811-AC-7")]
+#[trace("FSpec-TC-2040", "FSpec-FR-811-AC-7", "FSpec-FR-193-AC-11")]
 fn an_unrepresented_claim_still_exports_its_model() {
     let mut member = tla(json!(["SlowEnough"]));
     member["minimum_fidelity"] = json!("any");
@@ -942,6 +961,17 @@ fn an_unrepresented_claim_still_exports_its_model() {
         module.contains("Init == (mode_Braking = \"Moving\" /\\ TRUE /\\ inv_Braking_N_Moving)"),
         "{module}"
     );
+    for bound in [
+        "(s.fld_v >= F_hybrid_",
+        "(s.fld_v <= F_hybrid_",
+        "(s.fld_a >= F_hybrid_",
+        "(s.fld_a <= F_hybrid_",
+    ] {
+        assert!(
+            module.contains(bound),
+            "Moving must exclude v=-1 and a=0: {bound}: {module}"
+        );
+    }
     assert!(
         module.contains("VARIABLES mode_Braking, v_Braking_N_v, v_Braking_N_a"),
         "{module}"
@@ -992,7 +1022,12 @@ fn an_unrepresented_claim_still_exports_its_model() {
 }
 
 #[test]
-#[trace("FSpec-FR-811-AC-7", "FSpec-FR-812-AC-7", "FR-1035-AC-2")]
+#[trace(
+    "FSpec-FR-811-AC-7",
+    "FSpec-FR-812-AC-7",
+    "FR-1035-AC-2",
+    "FSpec-FR-193-AC-11"
+)]
 fn a_hybrid_skeleton_preserves_initial_choices_guards_and_relational_resets() {
     let unit = BRAKING
         .replace(
