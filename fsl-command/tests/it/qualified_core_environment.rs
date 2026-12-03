@@ -243,7 +243,6 @@ fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
         .args([
             "--exact",
             test_name.as_str(),
-            "--format=json",
             "--nocapture",
             "--test-threads=1",
         ])
@@ -270,21 +269,16 @@ fn core_chain_and_counterexample_replay_ignore_ambient_environment() {
     assert!(output.stderr.is_empty(), "core stderr: {:?}", output.stderr);
 
     let stdout = std::str::from_utf8(&output.stdout).expect("test harness output is UTF-8");
-    let events: Vec<JsonValue> = stdout
-        .lines()
-        .map(|line| {
-            serde_json::from_str(line).expect("stdout contains only test-harness JSON events")
-        })
-        .collect();
-    assert_eq!(events.len(), 4, "no core stdout is interleaved: {events:?}");
-    assert_eq!(events[0]["type"], "suite");
-    assert_eq!(events[0]["event"], "started");
-    assert_eq!(events[1]["type"], "test");
-    assert_eq!(events[1]["event"], "started");
-    assert_eq!(events[2]["type"], "test");
-    assert_eq!(events[2]["event"], "ok");
-    assert_eq!(events[3]["type"], "suite");
-    assert_eq!(events[3]["event"], "ok");
+    let lines: Vec<_> = stdout.lines().collect();
+    assert_eq!(lines.len(), 4, "no core stdout is interleaved: {stdout:?}");
+    assert_eq!(lines[0], "running 1 test");
+    assert_eq!(lines[1], format!("test {test_name} ... ok"));
+    assert_eq!(lines[2], "");
+    assert!(
+        lines[3].starts_with("test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; ")
+            && lines[3].contains(" filtered out; finished in "),
+        "the child exits through the completed test harness: {stdout:?}"
+    );
 
     let child_outcomes: JsonValue = serde_json::from_slice(
         &std::fs::read(result_path).expect("the child completed its test body"),
