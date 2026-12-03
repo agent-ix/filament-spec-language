@@ -525,6 +525,35 @@ fn settle_package_run_inner(
     cancel: &Cancel,
     operation: fsl_replay::Operation,
 ) -> Result<SettledRun, PackageRunError> {
+    with_package_settlement(run, call, negotiate, cancel, operation, |admitted| {
+        admitted.execute().map(|(_, result)| result)
+    })?
+}
+
+/// Visit a package analyze operation after admission and negotiation, before execution.
+///
+/// The registry lent to the callback is the one used by this package operation.
+/// Caller operational failures can remain in the callback's return type.
+///
+/// # Errors
+/// Returns the original package, budget, subject or negotiation refusal.
+pub fn with_admitted_package_analyze<R>(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
+) -> Result<R, PackageRunError> {
+    with_package_settlement(run, None, negotiate, cancel, fsl_replay::Operation::Analyze, visit)
+}
+
+fn with_package_settlement<R>(
+    run: PackageRun<'_>,
+    call: Option<(&str, &[super::CallItem])>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+    operation: fsl_replay::Operation,
+    visit: impl FnOnce(super::AdmittedAnalyze<'_, PackageRunError>) -> R,
+) -> Result<R, PackageRunError> {
     let PackageRun {
         package,
         package_bytes,
@@ -1074,6 +1103,11 @@ fn settle_package_run_inner(
             return Err(PackageRunError::Pending((**pending).clone()));
         }
     }
+    let selected = negotiated.iter().filter_map(|item| {
+        item.disposition.target().map(|target| target.id().clone())
+    }).collect();
+    let requests = echoes.values().map(|echo| echo.request.clone()).collect();
+    let execute = Box::new(|| {
     let mut analyzed = Vec::with_capacity(negotiated.len());
     if let (Some(input), Some(model)) = (input.as_ref(), model_input.as_ref()) {
         // FR-624: the shared subject binding is admitted before any item
@@ -1216,6 +1250,8 @@ fn settle_package_run_inner(
         engines,
         operation,
     )?)
+    });
+    Ok(visit(super::AdmittedAnalyze::new(&registry, selected, requests, execute)))
 }
 
 /// The model package owning a temporal clause: its `over` object type's

@@ -2228,7 +2228,7 @@ pub use composition_item::{ComponentOwner, CompositionClaim};
 pub use held_identity::HeldIdentityError;
 
 pub use package_run::{
-    settle_package_call, settle_package_run, settle_prove_package_run, PackageRun, PackageRunError,
+    settle_package_call, settle_package_run, settle_prove_package_run, with_admitted_package_analyze, PackageRun, PackageRunError,
     PendingFamily, PendingPackageFamily,
 };
 
