@@ -23,6 +23,8 @@ fn active(node: &SourceNode) -> bool {
 
 /// Keep complete original controls and key bytes; this is a graph view, never
 /// a newly authored claim with a fresh origin or clock valuation.
+/// Legacy record/container estimates remain unqualified; only direct key
+/// octet copies below use the original byte admission.
 #[implements("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
 fn phase_graph(
     graph: &SourceGraph,
@@ -40,7 +42,7 @@ fn phase_graph(
         budget.retain(
             key.as_bytes()
                 .len()
-                .saturating_mul(3)
+                .saturating_mul(2)
                 .saturating_add(std::mem::size_of::<SourceNode>())
                 .saturating_add(node.frame.corner.len().saturating_mul(128)),
         )?;
@@ -95,14 +97,14 @@ fn phase_graph(
             edges = edges.saturating_add(action.successors.len());
             copied.actions.push(action.clone());
         }
-        nodes.insert(key.clone(), copied);
+        nodes.insert(budget.key_copy(key)?, copied);
     }
     let mut law_cells = BTreeMap::new();
     for (key, cell) in &graph.law_cells {
         budget.work(1)?;
         if is_active && nodes.contains_key(key) {
-            budget.retain(key.as_bytes().len().saturating_add(128))?;
-            law_cells.insert(key.clone(), cell.fork(budget)?);
+            budget.retain(128)?;
+            law_cells.insert(budget.key_copy(key)?, cell.fork(budget)?);
         }
     }
     let mut ready_plans = BTreeMap::new();
@@ -110,30 +112,28 @@ fn phase_graph(
         budget.work(1)?;
         if is_active && nodes.contains_key(key) {
             budget.retain(
-                key.as_bytes().len().saturating_add(
-                    plans
-                        .iter()
-                        .map(|key| key.as_bytes().len().saturating_add(128))
-                        .sum::<usize>(),
-                ),
+                plans
+                    .iter()
+                    .map(|key| key.as_bytes().len().saturating_add(128))
+                    .sum::<usize>(),
             )?;
-            ready_plans.insert(key.clone(), plans.clone());
+            ready_plans.insert(budget.key_copy(key)?, plans.clone());
         }
     }
     let mut zero_time_locks = BTreeSet::new();
     for key in &graph.zero_time_locks {
         budget.work(1)?;
         if nodes.contains_key(key) {
-            budget.retain(key.as_bytes().len().saturating_add(128))?;
-            zero_time_locks.insert(key.clone());
+            budget.retain(128)?;
+            zero_time_locks.insert(budget.key_copy(key)?);
         }
     }
     let mut source_locks = BTreeSet::new();
     for key in &graph.source_locks {
         budget.work(1)?;
         if nodes.contains_key(key) {
-            budget.retain(key.as_bytes().len().saturating_add(128))?;
-            source_locks.insert(key.clone());
+            budget.retain(128)?;
+            source_locks.insert(budget.key_copy(key)?);
         }
     }
     Ok(SourceGraph {
@@ -626,8 +626,8 @@ fn add_actual_waiting_ends(
         locks,
         |key, budget| {
             if !resettable.contains(key) {
-                budget.retain(key.as_bytes().len().saturating_add(128))?;
-                resettable.insert(key.clone());
+                budget.retain(128)?;
+                resettable.insert(budget.key_copy(key)?);
             }
             Ok(false)
         },
@@ -1151,6 +1151,243 @@ fn ratio(
 mod tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn native_product_key_copy_keeps_octets_spent_prefix_and_exact_byte_ceiling() {
+        workload_stop(0, true, |graph, _, _, _, budget| {
+            let key = &graph.roots[0].1;
+            let bytes = u64::try_from(key.as_bytes().len()).unwrap();
+            assert!(bytes > 0);
+            let prefix = *budget.storage;
+            assert!(
+                prefix > 0,
+                "the native source was acquired by this original caller"
+            );
+            budget.limits.storage_bytes = prefix + bytes - 1;
+            assert!(matches!(budget.key_copy(key), Err(Error::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual
+            }) if bound == prefix + bytes - 1 && actual == prefix + bytes));
+            assert_eq!(*budget.storage, prefix);
+            budget.limits.storage_bytes = prefix + bytes;
+            let copied = budget.key_copy(key).unwrap();
+            assert_eq!(copied.as_bytes(), key.as_bytes());
+            assert_ne!(copied.as_bytes().as_ptr(), key.as_bytes().as_ptr());
+            assert_eq!(
+                *budget.storage,
+                prefix + bytes,
+                "the native u8 reservation uses canonical INPUT octets exactly once"
+            );
+            let spent = *budget.storage;
+            assert!(matches!(budget.key_copy(key), Err(Error::Limit {
+                limit: crate::ProbabilityDocumentLimit::StorageBytes, bound, actual
+            }) if bound == spent && actual == spent + bytes));
+            assert_eq!(*budget.storage, spent);
+            assert_eq!(
+                copied.as_bytes(),
+                key.as_bytes(),
+                "refusal preserves both independent owned keys"
+            );
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn native_product_key_copy_stops_first_work_then_original_deadline() {
+        use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
+        workload_stop(0, true, |graph, _, _, _, budget| {
+            let key = &graph.roots[0].1;
+            assert!(!key.as_bytes().is_empty());
+            let remaining = budget
+                .limits
+                .accounting
+                .work_units
+                .checked_sub(budget.meter.consumed(LimitKind::WorkUnits))
+                .unwrap();
+            budget
+                .meter
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
+                .unwrap();
+            let spent = *budget.storage;
+            budget.limits.storage_bytes = spent;
+            let error = budget.key_copy(key).unwrap_err();
+            assert!(
+                matches!(error, Error::Accounting(record) if record.limit_kind == LimitKind::WorkUnits),
+                "copy work must stop before the starved storage reservation"
+            );
+            assert_eq!(*budget.storage, spent);
+            assert_eq!(
+                budget.meter.consumed(LimitKind::WorkUnits),
+                budget.limits.accounting.work_units
+            );
+            budget.cancel.cancel(CancelCause::Deadline);
+            budget.cancel.cancel(CancelCause::Requested);
+            assert!(matches!(
+                budget.key_copy(key),
+                Err(Error::Cancelled(CancelCause::Deadline))
+            ));
+            assert_eq!(
+                *budget.storage, spent,
+                "the native first poll precedes work and byte retention"
+            );
+        });
+    }
+
+    #[trace("FR-196-AC-15", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn native_phase_views_keep_complete_source_keys_and_selected_original_controls() {
+        workload_stop(0, true, |graph, timed, _, _, budget| {
+            for is_active in [false, true] {
+                let view = phase_graph(graph, timed, is_active, budget).unwrap();
+                let expected = graph
+                    .nodes
+                    .iter()
+                    .filter(|(_, node)| active(node) == is_active)
+                    .map(|(key, _)| key.as_bytes())
+                    .collect::<Vec<_>>();
+                let actual = view
+                    .nodes
+                    .keys()
+                    .map(ProbabilityProductKey::as_bytes)
+                    .collect::<Vec<_>>();
+                assert!(!expected.is_empty());
+                assert_eq!(actual, expected);
+                assert!(
+                    view.roots.is_empty(),
+                    "a phase view does not manufacture a new origin"
+                );
+                assert_eq!(view.residual_choice, graph.residual_choice);
+                for (key, node) in &view.nodes {
+                    let original = &graph.nodes[key];
+                    assert_eq!(node.control, original.control);
+                    assert_eq!(node.binding, original.binding);
+                    assert_eq!(node.activation, original.activation);
+                    assert_eq!(node.pending, original.pending);
+                    assert_eq!(node.tail, original.tail);
+                    assert_eq!(node.frame.state.anchor(), original.frame.state.anchor());
+                    assert_eq!(
+                        node.frame.state.reached_by(),
+                        original.frame.state.reached_by()
+                    );
+                    for action in &node.actions {
+                        assert!(original.actions.iter().any(|candidate| candidate.choice
+                            == action.choice
+                            && candidate.successors == action.successors
+                            && candidate.elapsed == action.elapsed
+                            && candidate.taken == action.taken
+                            && candidate.observed == action.observed));
+                        assert!(action
+                            .successors
+                            .iter()
+                            .all(|(target, probability)| probability <= &zero()
+                                || view.nodes.contains_key(target)));
+                    }
+                }
+                let expected_laws = graph
+                    .law_cells
+                    .keys()
+                    .filter(|key| is_active && view.nodes.contains_key(*key))
+                    .map(ProbabilityProductKey::as_bytes)
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    view.law_cells
+                        .keys()
+                        .map(ProbabilityProductKey::as_bytes)
+                        .collect::<Vec<_>>(),
+                    expected_laws
+                );
+                let expected_plans = graph
+                    .ready_plans
+                    .keys()
+                    .filter(|key| is_active && view.nodes.contains_key(*key))
+                    .map(ProbabilityProductKey::as_bytes)
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    view.ready_plans
+                        .keys()
+                        .map(ProbabilityProductKey::as_bytes)
+                        .collect::<Vec<_>>(),
+                    expected_plans
+                );
+                for (key, plans) in &view.ready_plans {
+                    assert_eq!(plans, &graph.ready_plans[key]);
+                }
+                for (original, retained) in [
+                    (&graph.zero_time_locks, &view.zero_time_locks),
+                    (&graph.source_locks, &view.source_locks),
+                ] {
+                    assert_eq!(
+                        retained
+                            .iter()
+                            .map(ProbabilityProductKey::as_bytes)
+                            .collect::<Vec<_>>(),
+                        original
+                            .iter()
+                            .filter(|key| view.nodes.contains_key(*key))
+                            .map(ProbabilityProductKey::as_bytes)
+                            .collect::<Vec<_>>()
+                    );
+                }
+            }
+        });
+    }
+
+    #[trace(
+        "FR-196-AC-16",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-421-AC-19"
+    )]
+    #[test]
+    fn native_owned_predecessors_and_waiting_ends_keep_original_reset_provenance() {
+        workload_stop(0, true, |graph, _, _, _, budget| {
+            assert_eq!(graph.roots.len(), 1);
+            let mut ends = BTreeSet::new();
+            add_actual_waiting_ends(graph, &graph.source_locks, &mut ends, budget).unwrap();
+            assert!(!ends.is_empty());
+            let count = ends.len();
+            add_actual_waiting_ends(graph, &graph.source_locks, &mut ends, budget).unwrap();
+            assert_eq!(ends.len(), count, "existing owned ends are not duplicated");
+            let targets = graph
+                .nodes
+                .iter()
+                .filter(|(_, node)| active(node))
+                .map(|(key, _)| key.clone())
+                .collect::<BTreeSet<_>>();
+            assert!(!targets.is_empty());
+            let can_activate = predecessors(graph, targets.clone(), budget).unwrap();
+            assert!(ends.iter().all(|key| can_activate.contains(key)));
+            let restricted =
+                continuation::predecessors_where(graph, targets.clone(), |_, _| false, budget)
+                    .unwrap();
+            assert_eq!(
+                restricted, targets,
+                "the actual native edge predicate controls owned predecessor selection"
+            );
+            let rows =
+                waiting_rows(graph, &can_activate, &ends, graph.roots.len(), budget).unwrap();
+            for key in &ends {
+                let original = &graph.nodes[key];
+                assert_eq!(
+                    original.activation.as_ref().map(|(_, phase)| *phase),
+                    Some(ActivationPhase::Waiting)
+                );
+                assert!(original.pending.is_none());
+                let rooted = root_key(key, graph.roots[0].0, graph.roots.len(), budget).unwrap();
+                assert_eq!(rooted.as_bytes(), key.as_bytes());
+                assert_eq!(rows[&rooted].source.as_bytes(), key.as_bytes());
+                assert_eq!(
+                    rows[&rooted].initial.as_bytes(),
+                    graph.roots[0].1.as_bytes()
+                );
+                assert_eq!(rows[&rooted].root, graph.roots[0].0);
+                assert!(
+                    rows[&rooted].reset && !rows[&rooted].forced,
+                    "a genuine observed Waiting end retains its optional original-root Reset"
+                );
+            }
+        });
+    }
 
     fn fixture_world() -> crate::timed_world::World {
         let document =

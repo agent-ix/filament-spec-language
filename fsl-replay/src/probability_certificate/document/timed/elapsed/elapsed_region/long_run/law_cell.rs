@@ -17,7 +17,7 @@ use crate::probability_certificate::document::timed::region::CheckerRegion;
 use crate::probability_certificate::document::{
     ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits,
 };
-use crate::ClockPlace;
+use crate::{ClockPlace, ProbabilityProductKey};
 
 type Error = ProbabilityDocumentError;
 
@@ -329,6 +329,15 @@ impl Budget<'_> {
         })();
         drop(scope);
         result.map_err(|error| admission.refusal(error))
+    }
+
+    /// Copy existing canonical key octets through the original byte owner.
+    pub(super) fn key_copy(
+        &mut self,
+        key: &ProbabilityProductKey,
+    ) -> Result<ProbabilityProductKey, Error> {
+        let bytes = self.copy_slice::<u8>(key.as_bytes())?;
+        Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
     }
 
     #[implements("FR-204-AC-45")]

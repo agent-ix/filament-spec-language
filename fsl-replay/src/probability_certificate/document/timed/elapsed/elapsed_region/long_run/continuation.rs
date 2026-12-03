@@ -38,8 +38,10 @@ pub(super) fn predecessors_where(
     let reached = predecessors_borrowed_where(graph, borrowed, keep, budget)?;
     let mut owned = BTreeSet::new();
     for key in reached {
-        budget.retain(key.as_bytes().len().saturating_add(128))?;
-        owned.insert(key.clone());
+        // The legacy tree reservation remains unqualified; admit the actual
+        // input key octets separately at their original copy position.
+        budget.retain(128)?;
+        owned.insert(budget.key_copy(key)?);
     }
     Ok(owned)
 }
