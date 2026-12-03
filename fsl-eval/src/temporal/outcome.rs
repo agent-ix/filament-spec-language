@@ -87,6 +87,9 @@ impl TemporalOutcome {
 /// Why a trace cannot be read at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalRefusal {
+    /// A source identity read stopped with its original canonical cause.
+    #[error(transparent)]
+    Encoding(crate::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,

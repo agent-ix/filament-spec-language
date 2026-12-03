@@ -204,6 +204,7 @@ impl From<Incomplete> for Stop {
 impl From<LetterStop> for Stop {
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::Encoding(error) => Self::Refused(TemporalRefusal::Encoding(error)),
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::Window(refusal) => Self::Refused(TemporalRefusal::Window(refusal)),

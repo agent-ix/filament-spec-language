@@ -193,15 +193,6 @@ pub trait SubjectSystem:
     /// # Errors
     ///
     /// [`EncodingRefusal`] when the key has no RFC 8785 encoding.
-    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
-    fn initial_for_check_with_identity<'a>(
-        &'a self,
-        max_states: usize,
-        symmetry: &'a crate::simulation::SymmetryGroup,
-        identity: IdentityLimits,
-    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
-        self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
-    }
 
     fn state_key(
         &self,
@@ -427,6 +418,16 @@ impl SubjectSystem for ModelSystem<'_> {
         symmetry: &'a crate::simulation::SymmetryGroup,
     ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
         self.generated_initial_for_check(max_states, Some(symmetry))
+    }
+
+    #[implements("FR-259-AC-6", "FR-259-AC-7", "FR-126-AC-26")]
+    fn initial_for_check_with_identity<'a>(
+        &'a self,
+        max_states: usize,
+        symmetry: &'a crate::simulation::SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> impl Iterator<Item = Result<Self::State, InitialStateRefusal>> + 'a {
+        self.generated_initial_for_check_with_identity(max_states, Some(symmetry), identity)
     }
 
     fn state_key(

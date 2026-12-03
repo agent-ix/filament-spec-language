@@ -149,6 +149,7 @@ impl From<AtomStop> for LetterStop {
     #[implements("FR-090-AC-27")]
     fn from(stop: AtomStop) -> Self {
         match stop {
+            AtomStop::Encoding(error) => Self::Encoding(error),
             AtomStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             AtomStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             AtomStop::Fault(fault) => Self::Fault(fault),

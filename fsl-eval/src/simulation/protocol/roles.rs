@@ -205,7 +205,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         self.by_owner_typed(instance, owner, only, gathered, step)
     }
 
-    pub(super) fn by_owner_typed<E: From<ExpansionStop>>(
+    pub(super) fn by_owner_typed<E: From<ExpansionStop> + From<ProtocolRefusal>>(
         &self,
         instance: &Instance,
         owner: Option<usize>,
