@@ -438,7 +438,9 @@ impl ProductClosureRefusal {
         match self {
             Self::NativeConstruction(stop) => stop.allocation_requested,
             Self::Admission(failure) => failure.allocation_requested(),
-            Self::Stopped(_) | Self::Input(_) | Self::Recompute(_) => None,
+            Self::Stopped(_) | Self::FamilyIncomplete(_) | Self::Input(_) | Self::Recompute(_) => {
+                None
+            }
         }
     }
 }

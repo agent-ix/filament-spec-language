@@ -195,7 +195,6 @@ pub fn settle_statistical(
                 value: *value,
                 required: Some(required.clone()),
             })),
-            StatisticalStop::Expansion(stop) => expansion_stop(stop, subject),
             StatisticalStop::FamilyIncomplete(cause) => {
                 StatisticalRecord::of(TerminalValue::Incomplete(
                     IncompleteCause::FamilySemanticIncomplete(Box::new(cause.clone())),

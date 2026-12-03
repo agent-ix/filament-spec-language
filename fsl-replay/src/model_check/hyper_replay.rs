@@ -1556,6 +1556,11 @@ fn first_closed_undefined(
     executions: &[&ClosedExecution],
 ) -> Result<Option<ClosedFirst>, ReplayRefusal> {
     let judged = match judge_closed_tuple(inputs, executions) {
+        ClosedVerdict::NativeConstruction(original) => {
+            return Err(ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::NativeConstruction(original),
+            ));
+        }
         ClosedVerdict::Undefined(found) => Some(ClosedFound {
             // The state keys and variables are read once the components'
             // states are known.
@@ -2059,6 +2064,11 @@ fn closed(
     if !exists {
         let tuple: Vec<&ClosedExecution> = executions.iter().collect();
         return Ok(match judge_closed_tuple(&inputs, &tuple) {
+            ClosedVerdict::NativeConstruction(original) => {
+                return Err(ReplayRefusal::ObservedTemporalRefusal(
+                    fsl_eval::temporal::TemporalRefusal::NativeConstruction(original),
+                ));
+            }
             ClosedVerdict::Violated { at } => reproduced(at),
             ClosedVerdict::Holds => {
                 ModelTraceSettlement::Inconclusive(disagreement(Category::Success))
