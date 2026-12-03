@@ -373,13 +373,24 @@ mod tests {
     #[test]
     #[trace("FR-1063-AC-1", "FR-1063-AC-2")]
     fn raw_original_facts_reach_real_producer_reference_membership_and_observation_admission() {
-        let recipe = ContextInput::read(&serde_json::to_vec(&recipe()).unwrap()).unwrap();
+        let recipe =
+            ContextInput::read(&serde_json::to_vec(&recipe()).unwrap()).unwrap_or_else(|failure| {
+                panic!(
+                    "fixture ingress: {}",
+                    serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+                )
+            });
         let producer = include_bytes!(
             "../../../../fsl-conformance/tests/fixtures/runtime_query/producer.json"
         );
         let request = recipe
             .request(producer, authority::Limits::owner_max())
-            .unwrap()
+            .unwrap_or_else(|failure| {
+                panic!(
+                    "fixture ingress: {}",
+                    serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+                )
+            })
             .unwrap();
         assert_eq!(request.records.len(), 2);
         assert_eq!(request.records[0].event_time_nanos, 0);
@@ -415,7 +426,13 @@ mod tests {
     fn unknown_relationship_retains_the_original_reference_owner_refusal() {
         let mut raw = recipe();
         raw["relationship_declaration"] = json!("foreign-declaration");
-        let recipe = ContextInput::read(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        let recipe =
+            ContextInput::read(&serde_json::to_vec(&raw).unwrap()).unwrap_or_else(|failure| {
+                panic!(
+                    "fixture ingress: {}",
+                    serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+                )
+            });
         let result = recipe
             .admit(
                 include_bytes!(
@@ -423,7 +440,12 @@ mod tests {
                 ),
                 authority::Limits::owner_max(),
             )
-            .unwrap();
+            .unwrap_or_else(|failure| {
+                panic!(
+                    "fixture ingress: {}",
+                    serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+                )
+            });
         assert!(
             matches!(result, Err(NativeRefusal::Reference(ReferenceRefusal::UnknownRelationshipDeclaration { identity })) if identity == "foreign-declaration")
         );
@@ -442,12 +464,21 @@ mod tests {
             assert!(timestamp(value).is_err());
         }
         assert_eq!(
-            timestamp("170141183460469231731687303715884105727").unwrap(),
+            timestamp("170141183460469231731687303715884105727").unwrap_or_else(|failure| panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            )),
             i128::MAX
         );
         let mut raw = recipe();
         raw["members"][0][1] = json!(99);
-        let recipe = ContextInput::read(&serde_json::to_vec(&raw).unwrap()).unwrap();
+        let recipe =
+            ContextInput::read(&serde_json::to_vec(&raw).unwrap()).unwrap_or_else(|failure| {
+                panic!(
+                    "fixture ingress: {}",
+                    serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+                )
+            });
         assert!(recipe
             .request(
                 include_bytes!(

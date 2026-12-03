@@ -357,7 +357,12 @@ mod tests {
         let native = Err(OwnerRefusal::Authority(
             PlanAuthorityQualificationError::PlanAuthority(PlanAuthorityRefusal::Claim),
         ));
-        let actual = observe(&native, &ledger).unwrap();
+        let actual = observe(&native, &ledger).unwrap_or_else(|failure| {
+            panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            )
+        });
         let expected = expected_claim();
         assert!(super::super::super::json_equal(&expected, &actual));
         for pointer in [
@@ -388,7 +393,10 @@ mod tests {
         ));
         assert!(!super::super::super::json_equal(
             &expected,
-            &observe(&other, &ledger).unwrap()
+            &observe(&other, &ledger).unwrap_or_else(|failure| panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            ))
         ));
     }
 
@@ -417,7 +425,12 @@ mod tests {
                 },
             }),
         ));
-        let actual = observe(&native, &ledger).unwrap();
+        let actual = observe(&native, &ledger).unwrap_or_else(|failure| {
+            panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            )
+        });
         let mut expected = expected_claim();
         let denial = json!({"kind":"storage","amount":"14"});
         let location =

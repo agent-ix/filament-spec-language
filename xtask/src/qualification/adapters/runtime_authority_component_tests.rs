@@ -100,14 +100,37 @@ fn staged_authority_matches_a_separate_direct_native_owner_call_in_complete_byte
             },
         )
         .unwrap();
-    let expected =
-        super::super::runtime_authority_observation::observe(&Ok(direct), &ledger).unwrap();
+    let expected = super::super::runtime_authority_observation::observe(&Ok(direct), &ledger)
+        .unwrap_or_else(|failure| {
+            panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            )
+        });
     let mut compilation = SpineLimits::default();
     compilation.imports.work = 100000000;
     let expected = Expected::Value { value: expected };
-    let (selected_file, selected_bytes) = super::request(&inputs).unwrap().unwrap();
-    let execution =
-        super::execute(&inputs, selected_file, selected_bytes, &expected, compilation).unwrap();
+    let (selected_file, selected_bytes) = super::request(&inputs)
+        .unwrap_or_else(|failure| {
+            panic!(
+                "fixture ingress: {}",
+                serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+            )
+        })
+        .unwrap();
+    let execution = super::execute(
+        &inputs,
+        selected_file,
+        selected_bytes,
+        &expected,
+        compilation,
+    )
+    .unwrap_or_else(|failure| {
+        panic!(
+            "fixture ingress: {}",
+            serde_json::to_string(&failure).expect("serialize fixture ingress diagnostic")
+        )
+    });
     let Expected::Value { value } = expected else {
         unreachable!()
     };
