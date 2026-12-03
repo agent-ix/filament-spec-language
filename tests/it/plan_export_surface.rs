@@ -918,6 +918,65 @@ fn the_six_reference_planning_examples_plan_as_specified() {
     }
 }
 
+/// The final request carries the raised evaluation allowance into the real
+/// rollout search; more allowance permits further exploration or completion.
+#[test]
+#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
+#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
+fn a_rollout_request_uses_work_bounds_above_the_default() {
+    let mut explored = Vec::new();
+    for bound in [1_000_001_u64, 10_000_000] {
+        let (_directory, path) = fixture_request(
+            "o1-rollout",
+            &|unit| unit,
+            json!({"accounting": {"work_units": bound}}),
+        );
+        let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            request["request"]["synthesis"]["accounting"]["work_units"],
+            bound
+        );
+        let (exit, value) = run_plan_path(&path);
+        let outcome = &value["synthesis"];
+        eprintln!(
+            "effective request: {request}; exit: {exit}; status: {}; cause: {}; explored: {}",
+            outcome["status"], outcome["cause"], outcome["explored"]
+        );
+        match outcome["status"].as_str() {
+            Some("incomplete") => {
+                assert_eq!(exit, 22, "{value}");
+                assert_eq!(
+                    outcome["cause"],
+                    json!({"type": "limit-reached", "limit": "work_units", "value": bound,
+                        "setting": "accounting.work_units"}),
+                    "{value}"
+                );
+                assert!(outcome["plan"].is_null(), "{value}");
+            }
+            Some("optimal") => {
+                assert_eq!(exit, 0, "{value}");
+                assert_eq!(outcome["plan"]["length"], 15, "{value}");
+                assert_eq!(
+                    outcome["objective"]["value"],
+                    json!({"type": "integer", "value": "15"}),
+                    "{value}"
+                );
+                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+                assert_eq!(outcome["certification"], "certified", "{value}");
+            }
+            _ => panic!("the rollout either stops on its allowance or completes: {value}"),
+        }
+        explored.push((
+            outcome["explored"]["work"].as_u64().expect("planner work"),
+            outcome["status"] == "optimal",
+        ));
+    }
+    assert!(
+        explored[1].0 > explored[0].0 || explored[1].1,
+        "the larger evaluation allowance advances or completes the rollout: {explored:?}"
+    );
+}
+
 // ---- QSL-1979: TLA+ and Lean export -------------------------------------
 
 fn low_unit() -> String {
