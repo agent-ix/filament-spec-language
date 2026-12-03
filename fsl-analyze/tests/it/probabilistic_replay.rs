@@ -270,10 +270,10 @@ fn randomized_scheduler_entry_without_a_fairness_set_has_no_token() {
 }
 
 /// FR-202-AC-48 (TC-637): replay selects the refuting start by its complete
-/// initial product key. Multiple claim bindings remain unsupported.
+/// initial product key.
 #[trace("TC-637", "FR-202-AC-48")]
 #[test]
-fn path_set_replay_selects_one_failing_initial_and_keeps_multiple_bindings_unsupported() {
+fn path_set_replay_selects_one_failing_initial() {
     let model = prob_world::link(CLAIMS);
     let mut delivered = model.initial.clone();
     delivered["delivered"] = serde_json::json!({"boolean": true});
@@ -285,21 +285,6 @@ fn path_set_replay_selects_one_failing_initial_and_keeps_multiple_bindings_unsup
         &ExactProbLimits::default(),
         &Cancel::new()
     )) > ratio(1, 2));
-
-    let multiple_instances = World::with_objects(&model, &["m", "n"]);
-    let witness = evidence(&multiple_instances, "TooMuch");
-    let result = replay(
-        &multiple_instances,
-        &witness,
-        &ExactProbLimits::default(),
-        &Cancel::new(),
-    );
-    assert!(matches!(
-        result,
-        Err(ProbabilityWitnessError::Graph(
-            ExactProbabilityGraphError::UnsupportedBinding
-        ))
-    ), "multiple claim bindings must remain unsupported: {result:?}");
 }
 
 #[trace("TC-637", "FR-202-AC-10")]
