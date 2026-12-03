@@ -794,7 +794,7 @@ fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {
 }
 
 #[test]
-#[trace("FR-194-AC-2", "FR-820-AC-2", "FR-643-AC-5", "FR-643-AC-8")]
+#[trace("FR-194-AC-2", "FR-820-AC-2", "FR-643-AC-8")]
 fn a_progressed_aggregate_session_holds_only_its_position_window() {
     let source = UNIT.replace(
         "always[0,9] (count where holds(r.level = 2)",
@@ -835,6 +835,172 @@ fn a_progressed_aggregate_session_holds_only_its_position_window() {
         ),
         "{:?}",
         batch.disposition
+    );
+}
+
+#[test]
+#[trace("FR-194-AC-3", "FR-820-AC-1", "FR-820-AC-3")]
+fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
+    use fsl_analyze::monitor::{monitor, MonitorRequest, MonitorTrace};
+    let source = format!("{UNIT}\ntemporal Limited using e over (r: Reading) clock \"events\" on origin {{ always[2,2] (count over past[0,2] <= 3) }}\ntemporal LimitedStamped using w over (r: Reading) clock \"plant-ms\" on origin {{ always[2,2] (count over past[0 ms,2 ms] <= 3) }}\n");
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let levels = [1, 4, 2];
+    for (name, kind, binding) in [
+        ("Limited", ClauseTraceKind::Progressed, events_binding()),
+        (
+            "LimitedStamped",
+            ClauseTraceKind::Timestamped,
+            stamped_binding(),
+        ),
+    ] {
+        let mut open = clause_open(
+            &world,
+            kind,
+            Some(binding),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        open.limits.max_window_values = 2;
+        let mut state =
+            ClauseState::open(world.unit.package(), clause_node(&world, name), &open).unwrap();
+        for (index, level) in levels.iter().enumerate() {
+            state
+                .advance(admitted(&world, name, &text(*level), index as u64), &cancel)
+                .unwrap();
+            state
+                .assert_progress(&progress(index as u64), &cancel)
+                .unwrap();
+            if index == 1 {
+                state = ClauseState::from_bytes(
+                    world.unit.package(),
+                    clause_node(&world, name),
+                    &open,
+                    &state.to_bytes().unwrap(),
+                    &cancel,
+                )
+                .unwrap();
+            }
+        }
+        let trace = if kind == ClauseTraceKind::Progressed {
+            progressed_levels(&levels, 2)
+        } else {
+            stamped_levels(&levels, progress(2))
+        };
+        let mut budget = limits(100);
+        budget.max_window_values = 2;
+        let outcome = monitor(
+            world.unit.package(),
+            &MonitorRequest {
+                clauses: clauses(&[name]),
+                trace: MonitorTrace::Typed(&trace),
+                snapshots: &DocumentProvision::new(),
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &budget,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        for report in [
+            state.report(),
+            std::sync::Arc::new(outcome.records[0].report().clone()),
+        ] {
+            assert!(
+                matches!(
+                    report.disposition,
+                    spine::ClauseDisposition::Temporal(
+                        spine::TemporalVerdict::WindowLimitReached {
+                            limit: "max_window_values",
+                            value: 2,
+                            setting: "monitor.max_window_values"
+                        }
+                    )
+                ),
+                "{name}: {:?}",
+                report.disposition
+            );
+            let bytes = spine::write_clause_run_result(&report).unwrap();
+            let spine::NativeRunResult::Clause(decoded) =
+                spine::read_native_run_result(&bytes).unwrap()
+            else {
+                panic!("a clause window-limit result")
+            };
+            assert_eq!(decoded.category(), "incomplete");
+        }
+        budget.max_window_values = 3;
+        let outcome = monitor(
+            world.unit.package(),
+            &MonitorRequest {
+                clauses: clauses(&[name]),
+                trace: MonitorTrace::Typed(&trace),
+                snapshots: &DocumentProvision::new(),
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &budget,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        assert_eq!(outcome.records[0].verdict, MonitorVerdict::Tested, "{name}");
+    }
+}
+
+#[test]
+#[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3", "FR-860-AC-6")]
+fn progressed_aggregate_captures_keep_their_values_across_a_checkpoint() {
+    let source = format!("{UNIT}\ntemporal Captured using e over (r: Reading) clock \"events\" on origin {{ capture start: Int[0,9] = r.level; always[2,2] (count where holds(r.level > start) over past[0,2] min_count 0 = 2) }}\n");
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let open = clause_open(
+        &world,
+        ClauseTraceKind::Progressed,
+        Some(events_binding()),
+        ProgressLowerBoundary::AuthoritativeOrigin,
+    );
+    let mut state =
+        ClauseState::open(world.unit.package(), clause_node(&world, "Captured"), &open).unwrap();
+    let levels = [1, 4, 2];
+    for (index, level) in levels.iter().enumerate() {
+        state
+            .advance(
+                admitted(&world, "Captured", &text(*level), index as u64),
+                &cancel,
+            )
+            .unwrap();
+        let advance = state
+            .assert_progress(&progress(index as u64), &cancel)
+            .unwrap();
+        assert_eq!(
+            members(&advance.report),
+            members(&batch_over(
+                &world,
+                "Captured",
+                &progressed_levels(&levels[..=index], index as u64)
+            ))
+        );
+        assert_eq!(
+            state.retained(),
+            index as u64 + 1,
+            "capture-dependent letters stay held"
+        );
+        if index == 1 {
+            state = ClauseState::from_bytes(
+                world.unit.package(),
+                clause_node(&world, "Captured"),
+                &open,
+                &state.to_bytes().unwrap(),
+                &cancel,
+            )
+            .unwrap();
+        }
+    }
+    assert_eq!(
+        state.report().category(),
+        filament_semantic_value::catalog::Category::Success
     );
 }
 
@@ -3915,6 +4081,7 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
             cancel: &Cancel::new(),
         },
         2,
+        fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
     );
     assert_eq!(
         limited(&batch),

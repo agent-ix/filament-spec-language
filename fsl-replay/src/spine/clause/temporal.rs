@@ -792,6 +792,8 @@ pub fn admit_progress(
 
 /// FR-330 Inputs: one `Temporal` selection.
 pub(super) struct TemporalRun<'a> {
+    /// The caller's bound on values retained by one aggregate window.
+    pub(super) max_window_values: u64,
     /// The clause's declared name.
     pub(super) name: &'a str,
     /// The supplied trace.
@@ -1422,17 +1424,23 @@ pub struct PackageTemporalRequest<'a> {
 /// unauthenticated: its binding is not checked and its report carries no
 /// authenticated selection.
 pub fn run_package_temporal(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
-    run_package_temporal_bounded(request, fsl_eval::temporal::DEFAULT_COVERED_POSITIONS)
+    run_package_temporal_bounded(
+        request,
+        fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+    )
 }
 
 /// [`run_package_temporal`] under the system setting
 /// `progress.covered_positions` (FR-255): the most positions, each record
-/// sample's content fingerprint with it (FR-993), the ledger covers.
+/// sample's content fingerprint with it (FR-993), the ledger covers; and the
+/// caller's `monitor.max_window_values` bound (FR-194).
 pub fn run_package_temporal_bounded(
     request: &PackageTemporalRequest<'_>,
     covered_positions: u64,
+    max_window_values: u64,
 ) -> ClauseRunReport {
-    run_package_temporal_over(request, None, covered_positions)
+    run_package_temporal_over(request, None, covered_positions, max_window_values)
 }
 
 /// [`run_package_temporal`] reading `tape` in place of the record samples the
@@ -1441,6 +1449,7 @@ pub(crate) fn run_package_temporal_over(
     request: &PackageTemporalRequest<'_>,
     tape: Option<TapeInput<'_>>,
     covered_positions: u64,
+    max_window_values: u64,
 ) -> ClauseRunReport {
     let provisions = Provisions {
         snapshots: request.snapshots,
@@ -1464,6 +1473,7 @@ pub(crate) fn run_package_temporal_over(
     run_temporal(
         &run,
         &TemporalRun {
+            max_window_values,
             name: request.name,
             trace: request.trace,
             over: request.over,
@@ -2141,6 +2151,7 @@ fn empty_trace_refusal(
 #[implements("FR-330-AC-18", "FR-194-AC-2")]
 pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> ClauseRunReport {
     let TemporalRun {
+        max_window_values,
         name,
         trace,
         over,
@@ -2685,7 +2696,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
                 },
                 None => super::trace_subject::SubjectSamples::Values(&samples),
             },
-            fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            max_window_values,
             cancel,
             &mut first_undefined,
         );
@@ -2778,7 +2789,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             run,
             node,
             window_trace,
-            (&[], silent_from),
+            (&[], silent_from, max_window_values),
             observing,
             tape.and_then(|tape| tape.window),
             &mut meter,
@@ -2886,6 +2897,7 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
             (
                 tape.and_then(|tape| tape.window),
                 tape.and_then(|tape| tape.admission),
+                max_window_values,
             ),
             &mut trace_positions,
             &mut meter,
@@ -3077,9 +3089,10 @@ fn run_finite_window(
     node: &fsl_semantics::check::TemporalClauseNode,
     (input, screened): (&Timestamped<'_>, Option<&super::late_data::Screened>),
     observing: ObservedPositions<'_>,
-    (carried, admission): (
+    (carried, admission, max_window_values): (
         Option<&std::cell::RefCell<fsl_eval::temporal::CarriedWindow>>,
         Option<&std::cell::RefCell<CarriedAdmission>>,
+        u64,
     ),
     trace_positions: &mut usize,
     meter: &mut Meter,
@@ -3097,7 +3110,7 @@ fn run_finite_window(
                 run,
                 node,
                 trace,
-                (absent, None),
+                (absent, None, max_window_values),
                 observing,
                 carried,
                 meter,
@@ -3325,13 +3338,14 @@ fn run_window(
     run: &CompiledRun<'_>,
     node: &fsl_semantics::check::TemporalClauseNode,
     trace: &fsl_eval::temporal::TimestampedTrace,
-    (absent, silent_from): (&[(u64, u64)], Option<u64>),
+    (absent, silent_from, max_window_values): (&[(u64, u64)], Option<u64>, u64),
     observing: ObservedPositions<'_>,
     carried: Option<&std::cell::RefCell<fsl_eval::temporal::CarriedWindow>>,
     meter: &mut Meter,
 ) -> WindowRun {
     let classes = atom_classes(run, node);
     let valuations = fsl_eval::temporal::WindowValuations {
+        max_window_values,
         absent,
         classes: &classes,
         silent_from,

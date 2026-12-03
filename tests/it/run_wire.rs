@@ -1392,7 +1392,7 @@ fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
         ("fraction holds(r.level > 1) over past[0,2] = 2/3", "holds"),
         ("quantile 0.5 of r.level over past[0,2] = 2", "holds"),
         ("quantile 0.95 of r.level over past[0,2] <= 2", "violated"),
-        ("sum of r.level over past[1,2] = 5", "holds"),
+        ("sum of r.level over past[1,2] min_count 0 = 5", "holds"),
     ] {
         let unit = trace_unit()
             + &format!("temporal Aggregate using e over (r: Reading) clock \"events\" on origin {{ always[2,2] ({atom}) }}\n");
@@ -1423,6 +1423,31 @@ fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
             );
         }
     }
+}
+
+#[test]
+#[trace("FR-194-AC-3", "FR-194-AC-9", "FR-641-AC-9")]
+fn progressed_windows_keep_the_default_min_count_undefined_at_the_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = trace_unit() + "temporal Missing using e over (r: Reading) clock \"events\" on origin { always[0,2] (sum of r.level over past[1,2] = 5) }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let trace = json!({"progressed": {"positions": samples(&[1,4,2]),
+        "progress": {"watermark": 2, "completeness": "incomplete", "scope": "open", "execution": "open"},
+        "lower_boundary": "authoritative-origin", "binding": binding(EVENTS, "events")}});
+    let path = directory.path().join("missing-count.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&trace_request(json!({"name": "Missing", "trace": trace}))).unwrap(),
+    )
+    .unwrap();
+    let output = run_file(&path);
+    let document = result(&output);
+    assert_eq!(output.status.code(), Some(10), "{document}");
+    let temporal = &document["disposition"]["temporal"];
+    assert_eq!(temporal["kind"], "insufficient-data", "{document}");
+    assert_eq!(temporal["position"], 0);
+    assert_eq!(temporal["count"], 0);
+    assert_eq!(temporal["min_count"], 1);
 }
 
 /// FR-642, FR-641-AC-4 (TC-1664): a `timed` trace of exact rational stamps

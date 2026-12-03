@@ -1523,6 +1523,7 @@ impl<'a> ClauseState<'a> {
                         admission: Some(admission),
                     }),
                     self.open.limits.covered_positions,
+                    self.open.limits.max_window_values,
                 )
             });
         }
@@ -1552,7 +1553,12 @@ impl<'a> ClauseState<'a> {
                 })
             }
         };
-        run_package_temporal_over(&request, tape, self.open.limits.covered_positions)
+        run_package_temporal_over(
+            &request,
+            tape,
+            self.open.limits.covered_positions,
+            self.open.limits.max_window_values,
+        )
     }
 
     /// Read the current prefix without freezing the still-uncovered tail's
@@ -1758,7 +1764,12 @@ impl<'a> ClauseState<'a> {
                         &self.tape,
                         trace,
                         at,
-                        &absent,
+                        fsl_eval::temporal::WindowValuations {
+                            absent: &absent,
+                            classes: &[],
+                            silent_from: None,
+                            max_window_values: self.open.limits.max_window_values,
+                        },
                         &mut meter,
                     ) {
                         self.tape
@@ -1800,7 +1811,12 @@ impl<'a> ClauseState<'a> {
                 &self.tape,
                 trace,
                 u64::try_from(index).unwrap_or(u64::MAX),
-                &[],
+                fsl_eval::temporal::WindowValuations {
+                    absent: &[],
+                    classes: &[],
+                    silent_from: None,
+                    max_window_values: self.open.limits.max_window_values,
+                },
                 &mut meter,
             ) {
                 self.tape

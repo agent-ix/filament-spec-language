@@ -575,6 +575,7 @@ fn evaluate_observed_goal(
         stopped: None,
         undefined: None,
         absent: &[],
+        max_window_values: DEFAULT_MAX_WINDOW_VALUES,
         classes: &[],
         silent_from,
         fixed: BTreeMap::new(),
@@ -617,6 +618,8 @@ fn evaluate_observed_goal(
 /// What a finite-window run reads of each atom beyond the observations.
 #[derive(Clone, Copy, Debug)]
 pub struct WindowValuations<'a> {
+    /// The caller's bound on values retained by one aggregate window (FR-194).
+    pub max_window_values: u64,
     /// The `(position, atom node)` valuations absent from the admitted
     /// observations.
     pub absent: &'a [(u64, u64)],
@@ -724,6 +727,7 @@ fn evaluate_window_over(
         stopped: None,
         undefined: None,
         absent: valuations.absent,
+        max_window_values: valuations.max_window_values,
         classes: valuations.classes,
         silent_from: valuations.silent_from,
         fixed: BTreeMap::new(),
@@ -858,6 +862,7 @@ impl CarriedWindow {
             stopped: None,
             undefined: None,
             absent: valuations.absent,
+            max_window_values: valuations.max_window_values,
             classes: valuations.classes,
             silent_from: valuations.silent_from,
             fixed: BTreeMap::new(),
@@ -1004,6 +1009,8 @@ pub(super) struct ObservedLetters<'a> {
     /// The `(position, atom node)` valuations the finite-window input names
     /// as absent from the admitted observation (FSpec FR-160).
     absent: &'a [(u64, u64)],
+    /// The run's bound on values retained by one aggregate window.
+    max_window_values: u64,
     /// Each node's atom class (empty: every node is its own atom).
     classes: &'a [usize],
     /// The first silent sample, where every `holds` atom reads false.
@@ -1036,6 +1043,7 @@ impl<'a> ObservedLetters<'a> {
             stopped: None,
             undefined: None,
             absent: &[],
+            max_window_values: DEFAULT_MAX_WINDOW_VALUES,
             classes: &[],
             silent_from: None,
             fixed: BTreeMap::new(),
@@ -1466,7 +1474,7 @@ impl ObservedLetters<'_> {
         let valuation = aggregate.evaluate_valuation_with_visits(
             windows,
             &mut source,
-            DEFAULT_MAX_WINDOW_VALUES,
+            self.max_window_values,
             position,
             meter,
             visit,
@@ -1985,6 +1993,7 @@ pub fn observed_valuation(
         stopped: None,
         undefined: None,
         absent: &[],
+        max_window_values: DEFAULT_MAX_WINDOW_VALUES,
         classes: &[],
         silent_from: None,
         fixed: BTreeMap::new(),
@@ -2881,14 +2890,16 @@ pub fn letters_valuation<L: TemporalLetters>(
 }
 
 /// FR-820 "Summarized positions": the letter of the position `at` of a carried
-/// timestamped clause state, read while the samples of the position's window
+/// clause state, read while the samples of the position's window
 /// are still held: each `holds` atom and each window aggregate atom, the
-/// aggregate read against the stamps of `trace`. `None` for a clause with a
+/// aggregate read against the selected profile's positions or stamps of `trace`.
+/// `None` for a clause with a
 /// guard or captures, and for a reading that does not reduce to a letter (an
-/// undefined atom or a refused condition), which keep the sample. `absent`
+/// undefined atom or a refused condition), which keep the sample. `valuations.absent`
 /// names the `(position, atom)` valuations the observations hold none of: a
 /// window holding such a member, or an anchor missing an atom, reads no
-/// letter (FR-194-AC-17), so it keeps its sample.
+/// letter (FR-194-AC-17), so it keeps its sample. The same caller window limit
+/// applies when reducing an anchor to its letter.
 #[implements("FR-194-AC-2", "FR-820-AC-2")]
 pub fn read_anchor_letter(
     package: &CheckedPackage,
@@ -2896,7 +2907,7 @@ pub fn read_anchor_letter(
     tape: &super::tape::LetterTape,
     trace: &TimestampedTrace,
     at: u64,
-    absent: &[(u64, u64)],
+    valuations: WindowValuations<'_>,
     meter: &mut Meter,
 ) -> Option<TapeLetter> {
     let checked = clause.clause().evaluator_view();
@@ -2913,7 +2924,8 @@ pub fn read_anchor_letter(
             len: u64::try_from(trace.len()).ok()?,
         },
     );
-    letters.absent = absent;
+    letters.absent = valuations.absent;
+    letters.max_window_values = valuations.max_window_values;
     letters.windows = Some(aggregate_window_trace(clause, trace).ok()?);
     let evaluator_clause = clause.clause().evaluator_view();
     let formula = evaluator_clause.formula();
@@ -2921,7 +2933,10 @@ pub fn read_anchor_letter(
     for (index, node) in formula.nodes().iter().enumerate() {
         if matches!(node, FormulaNode::Holds | FormulaNode::Aggregate) {
             let id = formula.node_id(index)?;
-            if absent.contains(&(at, u64::try_from(index).ok()?)) {
+            if valuations
+                .absent
+                .contains(&(at, u64::try_from(index).ok()?))
+            {
                 return None;
             }
             let reading = letters.atom(id, TemporalPosition::new(at), meter).ok()?;

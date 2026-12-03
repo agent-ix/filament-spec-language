@@ -14,7 +14,7 @@ use fsl_foundation::source::Source;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace, run_package_temporal,
+    authenticate_emission, authenticate_package_trace, run_package_temporal_bounded,
     run_package_trace_subject, AuthenticationFailure, ClauseDisposition, ClauseRunReport,
     ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
@@ -97,7 +97,7 @@ pub struct MonitorLimits {
     /// The evaluator's accounting limits.
     pub accounting: ScalarLimits,
     /// FR-194's window limit, `monitor.max_window_values`, of every window
-    /// aggregate a `Samples` run reads.
+    /// aggregate the run reads.
     pub max_window_values: u64,
     /// FR-643's `monitor.retained_positions`: the most positions a stepping
     /// session keeps at once for one clause.
@@ -535,15 +535,22 @@ pub fn monitor(
     limits: &MonitorLimits,
     cancel: &Cancel,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
+    monitor_with_evaluator(
+        run_package_temporal_bounded,
+        package,
+        request,
+        limits,
+        cancel,
+    )
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
-/// `Document` or `Typed` trace.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
+/// `Document` or `Typed` trace, with the covered-position capacity and the
+/// maximum values per aggregate window, in that order.
+pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>, u64, u64) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
-/// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
+/// routes supplied by the caller; [`monitor`] passes `run_package_temporal_bounded`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
 pub fn monitor_with_evaluator(
@@ -741,9 +748,7 @@ impl Runs<'_> {
             let named = node.named_populations();
             for (position, document) in input.documents().enumerate() {
                 self.cancelled()?;
-                if matches!(input, TraceInput::Timed { .. })
-                    && document.authority == fsl_replay::spine::SAMPLE_AUTHORITY
-                {
+                if document.authority == fsl_replay::spine::SAMPLE_AUTHORITY {
                     continue;
                 }
                 let admitted = admit_trace_snapshot(
@@ -807,12 +812,12 @@ impl Runs<'_> {
         authentication: Option<&PackageAuthentication>,
     ) -> Result<ClauseRunReport, Failure> {
         self.cancelled()?;
-        let timed_samples = matches!(input, TraceInput::Timed { .. })
+        let sampled = (clause.over.is_none() || input.documents().next().is_some())
             && input
                 .documents()
                 .all(|document| document.authority == fsl_replay::spine::SAMPLE_AUTHORITY);
-        self.subject_check(clause, timed_samples)?;
-        let over = if timed_samples {
+        self.subject_check(clause, sampled)?;
+        let over = if sampled {
             None
         } else {
             Some(clause.over.as_ref().ok_or_else(|| {
@@ -822,21 +827,25 @@ impl Runs<'_> {
                 ))
             })?)
         };
-        let report = (self.evaluator)(&PackageTemporalRequest {
-            package: self.package,
-            packages: self.request.packages,
-            model_limits: self.limits.normalization,
-            snapshots: self.request.snapshots,
-            observation_limits: self.limits.observation,
-            accounting: self.limits.accounting,
-            name: &clause.name,
-            trace: input,
-            over,
-            ledger: None,
-            sources: self.request.sources,
-            authentication: authentication.map(PackageAuthentication::temporal),
-            cancel: self.cancel,
-        });
+        let report = (self.evaluator)(
+            &PackageTemporalRequest {
+                package: self.package,
+                packages: self.request.packages,
+                model_limits: self.limits.normalization,
+                snapshots: self.request.snapshots,
+                observation_limits: self.limits.observation,
+                accounting: self.limits.accounting,
+                name: &clause.name,
+                trace: input,
+                over,
+                ledger: None,
+                sources: self.request.sources,
+                authentication: authentication.map(PackageAuthentication::temporal),
+                cancel: self.cancel,
+            },
+            fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            self.limits.max_window_values,
+        );
         self.cancelled()?;
         Ok(report)
     }

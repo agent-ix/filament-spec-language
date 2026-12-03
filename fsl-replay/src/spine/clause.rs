@@ -2444,6 +2444,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -2475,6 +2476,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),
@@ -3130,6 +3132,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -3161,6 +3164,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),
