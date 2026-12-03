@@ -1582,6 +1582,13 @@ pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
                     return false;
                 }
             }
+            (Value::Integer(left), Value::Integer(right))
+                if left.copy_footprint().limbs == 0 && right.copy_footprint().limbs == 0 =>
+            {
+                if left != right {
+                    return false;
+                }
+            }
             (Value::Composite(left), Value::Composite(right)) => {
                 if left.declaration() != right.declaration()
                     || left.slots().len() != right.slots().len()
@@ -1972,7 +1979,7 @@ mod tests {
 
     #[trace("FR-120-AC-16")]
     #[test]
-    fn boolean_equality_matches_canonical_bytes_with_fallback_controls() {
+    fn scalar_equality_matches_canonical_bytes_and_preserves_heap_fallback() {
         let mut values = vec![Value::Boolean(false), Value::Boolean(true)];
         for value in [-1_i64, 0, 1, i64::MIN, i64::MAX] {
             values.push(Value::Integer(Integer::from(value)));
@@ -2017,19 +2024,51 @@ mod tests {
         for original_left in &values {
             for original_right in &values {
                 let (left, right) = (original_left.clone(), original_right.clone());
+                let guarded = match (&left, &right) {
+                    (Value::Boolean(_), Value::Boolean(_)) => true,
+                    (Value::Integer(left), Value::Integer(right)) => {
+                        left.copy_footprint().limbs == 0 && right.copy_footprint().limbs == 0
+                    }
+                    _ => false,
+                };
+                let scalar = |value: &Value| matches!(value, Value::Boolean(_) | Value::Integer(_));
+                let heap = |value: &Value| match value {
+                    Value::Integer(value) => value.copy_footprint().limbs > 0,
+                    _ => false,
+                };
+                let formats_heap = scalar(&left) && scalar(&right) && (heap(&left) || heap(&right));
                 let before = left.retained_bytes() + right.retained_bytes();
                 let actual = values_equal(&left, &right);
-                if matches!((&left, &right), (Value::Boolean(_), Value::Boolean(_))) {
-                    assert_eq!(left.retained_bytes() + right.retained_bytes(), before);
+                let after = left.retained_bytes() + right.retained_bytes();
+                if guarded {
+                    assert_eq!(after, before);
+                }
+                if formats_heap {
+                    assert!(
+                        after > before,
+                        "the original fallback materializes heap images"
+                    );
                 }
                 let expected = canonical(&left) == canonical(&right);
                 assert_eq!(actual, expected, "{left:?} and {right:?}");
+                let after_oracle = left.retained_bytes() + right.retained_bytes();
+                if guarded {
+                    assert_eq!(
+                        after_oracle, before,
+                        "the original formatter stays storage-neutral"
+                    );
+                }
+                if formats_heap {
+                    assert_eq!(after_oracle, after);
+                }
                 for value in [&left, &right] {
                     if let Value::Integer(value) = value {
                         let _ = value.as_big();
                     }
                 }
+                let warm = left.retained_bytes() + right.retained_bytes();
                 assert_eq!(values_equal(&left, &right), expected);
+                assert_eq!(left.retained_bytes() + right.retained_bytes(), warm);
             }
         }
     }
