@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Source synchronization and time invariants reconstructed by the checker.
 
+use ix_trace_rs::implements;
+
 use super::funding::{self, Checked};
 
 use filament_checked::model::task::{Arrival, ClockOp};
@@ -39,6 +41,7 @@ fn place_atoms(constraint: &PlaceConstraint) -> Vec<ClockAtom> {
 }
 
 impl TaskKernel<'_, '_, '_> {
+    #[implements("FR-249-AC-1")]
     pub(in super::super) fn initial(&self) -> Checked<Vec<(TaskLocation, Vec<Rational>)>> {
         funding::spend(self.funding, 1)?;
         let mut result = Vec::new();
@@ -79,6 +82,7 @@ impl TaskKernel<'_, '_, '_> {
         Ok(result)
     }
 
+    #[implements("FR-249-AC-1")]
     pub(in super::super) fn location_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
         funding::spend(self.funding, 1)?;
         let mut invariant = Vec::new();
@@ -205,6 +209,7 @@ impl TaskKernel<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-249-AC-1")]
     pub(in super::super) fn successors(&self, at: &TaskLocation) -> Checked<Successors> {
         funding::spend(self.funding, 1)?;
         self.certification()?;

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent native scheduler-control projection to the quotient key.
 
+use ix_trace_rs::implements;
+
 use fsl_eval::simulation::model::{AllowancePhase, JobPhase, TaskLocation};
 use fsl_eval::simulation::StateKey;
 
@@ -12,6 +14,7 @@ use super::kernel::TaskKernel;
 
 impl TaskKernel<'_, '_, '_> {
     /// Construct the canonical queue independently of certificate listing order.
+    #[implements("FR-249-AC-3")]
     pub(in super::super) fn product_key(&self, at: &TaskLocation) -> Checked<StateKey> {
         funding::spend(self.funding, 1)?;
         let control = at.control();

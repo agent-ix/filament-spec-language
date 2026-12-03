@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker reconstruction of the scheduler key, without the producer writer.
 
+use ix_trace_rs::implements;
+
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{AllowancePhase, CriticalityMode};
 use fsl_eval::simulation::StateKey;
@@ -11,6 +13,7 @@ use super::super::super::super::task_product::{
 use super::funding::{self, Checked, Funding};
 
 /// Validate finite identities independently and write the native key grammar.
+#[implements("FR-249-AC-3")]
 pub(super) fn encode(
     source: &StateKey,
     control: &TaskSchedulerControl,

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed access to the caller's one checker work meter.
 
+use ix_trace_rs::implements;
+
 use fsl_eval::simulation::model::{TaskAutomatonRefusal, TaskProductPlanRefusal};
 
 use super::super::super::super::task_product::TaskProductKeyRefusal;
@@ -53,6 +55,7 @@ impl From<fsl_eval::simulation::model::CertificationRefusal> for Stop {
 
 pub(in super::super) type Checked<T> = Result<T, Stop>;
 
+#[implements("FR-249-AC-8")]
 pub(in super::super) fn spend(funding: &dyn Funding, units: usize) -> Checked<()> {
     for _ in 0..units {
         if !funding.charge() {

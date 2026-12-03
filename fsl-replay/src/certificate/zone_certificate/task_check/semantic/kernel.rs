@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned task clock layout and exact-class admission.
 
+use ix_trace_rs::implements;
+
 use super::funding::{self, Checked, Funding};
 
 use filament_checked::model::task::{SchedulingPolicy, Wcet};
@@ -37,6 +39,7 @@ pub(super) fn zero() -> Rational {
 /// Task-layer source ceilings from the original B6 compared-constraint walk.
 /// The caller obtains `compared` under its existing source budget; no
 /// certificate ceiling or producer task-product summary is an input.
+#[implements("FR-249-AC-17")]
 pub(in super::super) fn source_maxima(
     source: &TimedSystem<'_, '_>,
     compared: &[&fsl_semantics::source::ClockConstraint],
@@ -61,6 +64,7 @@ pub(in super::super) fn source_maxima(
 impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
     /// Assemble the task layout from checked declarations and independently
     /// reconstructed source-field maxima. Source maxima include carry closure.
+    #[implements("FR-249-AC-7")]
     pub(in super::super) fn new(
         source: &'t TimedSystem<'s, 'a>,
         plan: TaskProductPlan<'a>,
@@ -254,6 +258,7 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
             .map_err(Into::into)
     }
 
+    #[implements("FR-249-AC-4")]
     pub(in super::super) fn certification(&self) -> Checked<()> {
         funding::spend(self.funding, 1)?;
         let tasks = self.plan.task_set.tasks();

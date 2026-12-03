@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent urgent scheduler guards and finite control updates.
 
+use ix_trace_rs::implements;
+
 use super::funding::{self, Checked};
 
 use filament_checked::model::task::SchedulingPolicy;
@@ -15,6 +17,7 @@ use super::kernel::{zero, TaskKernel};
 use super::plan;
 
 impl TaskKernel<'_, '_, '_> {
+    #[implements("FR-249-AC-3")]
     pub(super) fn rank(&self, control: &TaskControl, position: usize) -> Checked<u64> {
         funding::spend(self.funding, 1)?;
         funding::spend(self.funding, position.saturating_add(1))?;
@@ -32,6 +35,7 @@ impl TaskKernel<'_, '_, '_> {
         .map_err(Into::into)
     }
 
+    #[implements("FR-249-AC-3")]
     pub(super) fn template(
         &self,
         control: &TaskControl,
@@ -180,6 +184,7 @@ impl TaskKernel<'_, '_, '_> {
         })
     }
 
+    #[implements("FR-249-AC-1")]
     pub(super) fn scheduler_edges(&self, at: &TaskLocation) -> Checked<Vec<TaskEdge>> {
         funding::spend(self.funding, 1)?;
         self.certification()?;
