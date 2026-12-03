@@ -47,7 +47,7 @@ fn source_body(
              delay M::Call::reply ~ discrete {{ {reply}: 1 }};\n\
              workload All on M {{ weight Call::send = 1; weight Call::reply = 1; }}\n\
              probabilistic Claim using ev on M over (c: M::Call) under All {activation} \
-             {{ mean of (fraction holds({predicate}) over [0 ms, {horizon}] weighted by delay) {bound} }}\n",
+             {{ mean of (fraction holds({predicate}) over [0, {horizon}] weighted by delay) {bound} }}\n",
             timed_world::DENSE,
     )
 }
@@ -234,11 +234,11 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
         "<= 0.6",
         "on origin",
     );
-    let mean = "mean of (fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by delay) <= 0.6";
+    let mean = "mean of (fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay) <= 0.6";
     assert!(original.contains(mean));
     for (bound, expected) in [("0.6", true), ("0.5", false)] {
         let body = original.replace(mean, &format!(
-            "probability >= 0.5 [fraction holds(c.phase = 1) over [0 ms, 5 ms] weighted by delay <= {bound}]"));
+            "probability >= 0.5 [fraction holds(c.phase = 1) over [0, 5 ms] weighted by delay <= {bound}]"));
         let world = timed_world::world(
             &timed_world::document(&["x"], &[("send", &["phase"]), ("reply", &["phase"])]),
             PROFILES,
