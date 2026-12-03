@@ -929,6 +929,7 @@ fn collect_clock_references(
     )
 }
 
+#[implements("FR-1040-AC-13", "FR-226-AC-13")]
 fn collect_clock_references_using(
     value: &Value,
     references: &mut Vec<ClockPlaceReference>,

@@ -9,6 +9,7 @@ use fsl_semantics::model::observation::AdmittedObservations;
 use std::collections::BTreeSet;
 
 use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use ix_trace_rs::implements;
 
 use super::{resolve_clause, CheckedPackageEvaluation, ClauseEvaluation, QualifiedName};
 use filament_eval::CallFailure;
@@ -119,6 +120,14 @@ fn verdict(evaluation: &ClauseEvaluation) -> Verdict {
     }
 }
 
+#[implements("FR-262-AC-14", "FR-1040-AC-13")]
+pub(super) fn allocation_failed(evaluation: &ClauseEvaluation) -> bool {
+    matches!(
+        &evaluation.evaluation.outcome,
+        FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause))
+            if cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
+    )
+}
 /// Evaluate `group` in order, each clause with a fresh meter; `false` when
 /// the group stopped: on an `Incomplete` clause, or, with `short_circuit`,
 /// on the first clause that is not `Completed(true)` (FR-006's
@@ -136,11 +145,7 @@ fn run_group<H: ClauseHost + ?Sized>(
     for (name, observations) in group {
         let mut meter = fresh_meter();
         let evaluation = package.clause(name, observations, types, &mut meter)?;
-        let allocation_failed = matches!(
-            &evaluation.evaluation.outcome,
-            FamilyOutcome::FamilyEvaluated(filament_eval::FamilyResult::Refused(cause))
-                if cause.catalog_code() == fsl_foundation::diagnostic::ALLOCATION_FAILED
-        );
+        let allocation_failed = allocation_failed(&evaluation);
         let verdict = verdict(&evaluation);
         results.push(ClauseSetEntry {
             name: (*name).clone(),

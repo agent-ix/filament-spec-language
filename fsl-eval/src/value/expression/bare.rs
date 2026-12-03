@@ -2260,6 +2260,7 @@ impl super::clause_set::ClauseHost for BarePackage<'_> {
         super::clause_set::verdict(evaluation)
     }
 
+    #[implements("FR-262-AC-14", "FR-1040-AC-13")]
     fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
         super::clause_set::allocation_failed(evaluation)
     }
