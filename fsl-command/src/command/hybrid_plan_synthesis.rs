@@ -57,6 +57,7 @@ fn plan_request(member: &Value) -> super::Result<super::plan_request::PlanReques
 #[implements("FSpec-FR-819-AC-3")]
 fn plan_refusal(refusal: super::plan_request::PlanRequestRefusal) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         reason: refusal.to_string(),
         path: refusal.pointer,
         code: fsl_foundation::Code::InvalidRuntimeInput,
@@ -67,6 +68,7 @@ fn plan_refusal(refusal: super::plan_request::PlanRequestRefusal) -> super::RunC
 #[implements("FSpec-FR-819-AC-3")]
 fn refused(pointer: &str, cause: &'static str) -> super::RunCause {
     super::RunCause::SynthesisRequest {
+        last_stage: None,
         reason: format!("{cause} at {pointer}"),
         path: pointer.to_owned(),
         code: fsl_foundation::Code::InvalidRuntimeInput,
@@ -1238,6 +1240,7 @@ pub(super) fn run_unsupported_if_missing_provider(
 ) -> super::Result<super::RunResult> {
     let request = super::plan_request::PlanRequest::read(member, "/request/synthesis").map_err(
         |refusal| super::RunCause::SynthesisRequest {
+            last_stage: None,
             reason: refusal.to_string(),
             path: refusal.pointer,
             code: fsl_foundation::Code::InvalidRuntimeInput,
@@ -1247,6 +1250,7 @@ pub(super) fn run_unsupported_if_missing_provider(
     request
         .check_grammar(true, "/request/synthesis")
         .map_err(|refusal| super::RunCause::SynthesisRequest {
+            last_stage: None,
             reason: refusal.to_string(),
             path: refusal.pointer,
             code: fsl_foundation::Code::InvalidRuntimeInput,
