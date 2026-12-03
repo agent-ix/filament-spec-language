@@ -10,10 +10,10 @@ pub(super) use fsl_eval::automaton::{
     Configuration, DistanceBucket, HistoryOperand, KeyRefusal, Obligation, Occurrence, PastMemory,
     PastOperator, Polarity, SubjectKind, Window,
 };
+use ix_trace_rs::implements;
 use quire_canonical::{Limits, Node, NodeRef};
 use serde_json::Value as Enc;
 use std::collections::BTreeMap;
-use ix_trace_rs::implements;
 const MAX_PATHS: usize = 1 << 16;
 
 pub(super) trait PolarityOps {
@@ -310,7 +310,7 @@ fn sorted_set(items: Vec<Enc>, max_bytes: u64) -> Result<Enc, KeyRefusal> {
     let mut keyed = Vec::with_capacity(items.len());
     for item in items {
         let octets = quire_canonical::to_vec(&item, Limits::new(max_bytes))
-            .map_err(|_| KeyRefusal::Encoding)?;
+            .map_err(|error| super::context::canonical_error(&error, max_bytes))?;
         keyed.push((octets, item));
     }
     keyed.sort_by(|left, right| left.0.cmp(&right.0));
@@ -634,7 +634,8 @@ fn same_facts(
             return Err(KeyRefusal::Encoding);
         };
         members.remove(0);
-        quire_canonical::to_vec(&enc, Limits::new(max_bytes)).map_err(|_| KeyRefusal::Encoding)
+        quire_canonical::to_vec(&enc, Limits::new(max_bytes))
+            .map_err(|error| super::context::canonical_error(&error, max_bytes))
     };
     Ok(facts(left)? == facts(right)?)
 }

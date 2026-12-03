@@ -12,12 +12,11 @@ use super::ClauseRunStage;
 
 /// Trace-refusal reasons accepted by the evaluated-record form of the
 /// native result reader. Admission records retain their generic fields.
-pub const REASONS: [&str; 5] = [
+pub const REASONS: [&str; 4] = [
     "trace-kind-mismatch",
     "empty-finite-trace",
     "empty-lasso-loop",
     "ledger-without-progress",
-    "unsupported-window-aggregate",
 ];
 
 /// A refusal of the shape or the fit of a supplied trace (FR-645).
@@ -204,20 +203,6 @@ pub trait TraceSite {
             ClauseRunStage::Evaluate,
             "empty-lasso-loop",
             "a lasso needs at least one loop position".to_owned(),
-        )
-    }
-
-    /// `unsupported-window-aggregate`: a window aggregate (FR-194) over a
-    /// `kind` sample trace, which only the closed finite event-position route
-    /// reads (QSL-2138).
-    fn window_aggregate(&self, kind: &'static str) -> TraceRefusal {
-        self.refusal(
-            ClauseRunStage::Admit,
-            "unsupported-window-aggregate",
-            format!(
-                "clause \"{}\" reads a window aggregate, which is not yet supported over a {kind} sample trace (QSL-2138)",
-                self.clause().name(),
-            ),
         )
     }
 

@@ -212,6 +212,17 @@ pub enum ObjectiveKind {
     General,
 }
 
+/// The result of evaluating a general objective on a completed plan.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ObjectiveEvaluation {
+    /// A comparable exact projection of the typed objective value.
+    Value(Rational),
+    /// The objective is undefined for this plan.
+    Undefined,
+    /// A floating-point NaN excludes this plan under FR-802.
+    NaN,
+}
+
 /// A policy monitor's verdict after reading one position.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum MonitorStep {
@@ -766,6 +777,19 @@ pub trait PlanRules {
     /// # Errors
     /// [`RuleStop`] when the meter or a cancellation stops the evaluation.
     fn objective(&mut self, plan: &PlanView<'_>) -> Result<Option<Rational>, RuleStop>;
+
+    /// Evaluate a general objective while retaining the distinction between
+    /// undefined values and NaNs. Existing exact adapters keep their
+    /// `objective` implementation and use this default.
+    #[implements("FSpec-FR-802-AC-5")]
+    fn objective_evaluation(
+        &mut self,
+        plan: &PlanView<'_>,
+    ) -> Result<ObjectiveEvaluation, RuleStop> {
+        Ok(self
+            .objective(plan)?
+            .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value))
+    }
 
     /// Called before the native replay of a reported plan. The replay runs
     /// under its own allowance (FSpec FR-801, FR-650): an implementation
@@ -1630,7 +1654,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }))
                         }
                         fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_) => {
-                            Err(Stop::Cause(family_incomplete_stop(&outcome).expect(
+                            Err(Stop::Cause(family_incomplete_stop(outcome).expect(
                                 "family-incomplete outcome maps to a semantic stop",
                             )))
                         }
@@ -1826,7 +1850,7 @@ impl<R: PlanRules> Search<'_, '_, R> {
                             }))
                         }
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
-                            family_incomplete_stop(&outcome)
+                            family_incomplete_stop(outcome)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
                         )),
                         ClauseOutcome::KernelRefused(_)
@@ -2193,20 +2217,22 @@ impl<R: PlanRules> Search<'_, '_, R> {
             ObjectiveKind::StepSum => {
                 let (states, steps) = self.prefix_of(index);
                 let scenarios = self.nodes[index].scenarios.clone();
-                self.rules.step_sum_objective(
-                    &PlanView {
-                        states: &states,
-                        steps: &steps,
-                        scenarios: &scenarios,
-                        probability: None,
-                    },
-                    &self.nodes[index].accumulated.value,
-                )?
+                self.rules
+                    .step_sum_objective(
+                        &PlanView {
+                            states: &states,
+                            steps: &steps,
+                            scenarios: &scenarios,
+                            probability: None,
+                        },
+                        &self.nodes[index].accumulated.value,
+                    )?
+                    .map_or(ObjectiveEvaluation::Undefined, ObjectiveEvaluation::Value)
             }
             ObjectiveKind::General => {
                 let (states, steps) = self.prefix_of(index);
                 let scenarios = self.nodes[index].scenarios.clone();
-                self.rules.objective(&PlanView {
+                self.rules.objective_evaluation(&PlanView {
                     states: &states,
                     steps: &steps,
                     scenarios: &scenarios,
@@ -2215,8 +2241,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
             }
         };
         match value {
-            Some(value) => self.nodes[index].goal = Some(value),
-            None => self.explored.undefined_objectives += 1,
+            ObjectiveEvaluation::Value(value) => self.nodes[index].goal = Some(value),
+            ObjectiveEvaluation::Undefined => self.explored.undefined_objectives += 1,
+            ObjectiveEvaluation::NaN => self.explored.nan_objectives += 1,
         }
         Ok(())
     }

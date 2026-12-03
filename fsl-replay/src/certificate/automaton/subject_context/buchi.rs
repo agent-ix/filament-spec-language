@@ -8,9 +8,9 @@ use super::context::{
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::identity_limits::IdentityLimits;
 pub(super) use fsl_eval::automaton::{BuchiPhase, BuchiState};
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
-use ix_trace_rs::implements;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum BuchiForm {
@@ -60,6 +60,15 @@ impl BuchiKeys {
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
+        Self::clause_with_limits(clause, context, subject, IdentityLimits::default())
+    }
+
+    pub fn clause_with_limits(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        subject: SubjectKind,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
         let not_translated = || TranslationRefusal::NotTranslated(NotTranslated);
         // The context's activation selects the form, and must be the one the
         // checked clause's own activation gives.
@@ -83,7 +92,7 @@ impl BuchiKeys {
             return Err(not_translated());
         }
         let shape = FormulaShape::of(formula, Polarity::Negative).ok_or_else(not_translated)?;
-        let max_bytes = IdentityLimits::default().input_bytes;
+        let max_bytes = identity.input_bytes;
         let (context, context_octets) =
             context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
         Ok(Self {
@@ -131,7 +140,7 @@ impl BuchiKeys {
         }));
         members.push(branch);
         let key = canonical_state_key(&self.context, Enc::Array(members), self.max_bytes)
-            .map_err(|_| KeyRefusal::Encoding)?;
+            .map_err(|error| super::context::canonical_error(&error, self.max_bytes))?;
         // A key is written only if this context would admit it back.
         self.admit(key.as_bytes())?;
         Ok(key)

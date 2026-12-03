@@ -898,11 +898,20 @@ impl World {
         &self,
         fingerprint: FingerprintOptions,
     ) -> Result<HyperOutcome, ModelCheckRefusal> {
+        self.run_with_search_options(Some(fingerprint), None)
+    }
+
+    /// The run with explicit state identity and resident spill controls.
+    pub(crate) fn run_with_search_options(
+        &self,
+        fingerprint: Option<FingerprintOptions>,
+        spill_memory_ceiling_bytes: Option<u64>,
+    ) -> Result<HyperOutcome, ModelCheckRefusal> {
         let seams = self.seams();
         check_hyper(
             HyperCheckRequest {
-                fingerprint: Some(fingerprint),
-                spill_memory_ceiling_bytes: None,
+                fingerprint,
+                spill_memory_ceiling_bytes,
                 clause: &self.clause,
                 evaluator_clause: &self.evaluator_clause,
                 subjects: (0..self.clause.aliases().len())
@@ -992,12 +1001,23 @@ impl World {
         fingerprint: FingerprintOptions,
         seed: Option<u64>,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+        self.run_single_with_search_options(limits, Some(fingerprint), None, seed)
+    }
+
+    /// The HP-5 run with explicit state identity and resident spill controls.
+    pub(crate) fn run_single_with_search_options(
+        &self,
+        limits: ModelCheckLimits,
+        fingerprint: Option<FingerprintOptions>,
+        spill_memory_ceiling_bytes: Option<u64>,
+        seed: Option<u64>,
+    ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
         let seams = self.seams();
         let evaluator_clause = self.clause.evaluator_view();
         check_single_existential(
             SingleExistentialRequest {
-                fingerprint: Some(fingerprint),
-                spill_memory_ceiling_bytes: None,
+                fingerprint,
+                spill_memory_ceiling_bytes,
                 clause: &self.clause,
                 evaluator_clause: &evaluator_clause,
                 subject: self.subject(),

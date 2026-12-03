@@ -38,11 +38,6 @@ impl NativeResult {
         Self(document)
     }
 
-    /// A lifecycle capability refusal with no semantic result or export package.
-    pub(super) fn capability_document(document: Value) -> Self {
-        Self(document)
-    }
-
     /// The FR-1038 plan run result: FSpec FR-824's outcome as the
     /// `verification_plan` member.
     #[implements("FR-1038-AC-1")]
@@ -168,6 +163,12 @@ impl NativeResult {
     pub fn as_value(&self) -> &Value {
         &self.0
     }
+
+    /// Mutable access for a sibling outcome adapter that adds typed fields
+    /// after the shared result document has been constructed.
+    pub(super) fn as_value_mut(&mut self) -> &mut Value {
+        &mut self.0
+    }
 }
 
 impl Drop for NativeResult {
@@ -192,6 +193,9 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
         path: &value.path,
         span: value.span,
         upstream: None,
+        feature: None,
+        declaration: None,
+        profile: None,
         identity: value
             .identity_cause()
             .and_then(SourceReadCause::identity_fields),
@@ -203,6 +207,7 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
 #[implements("FR-267-AC-35")]
 #[implements("FR-267-AC-36")]
 #[implements("FR-267-AC-37")]
+#[implements("FSpec-FR-806-AC-9")]
 #[implements("FSpec-FR-151-AC-9", "FSpec-FR-047-AC-4")]
 #[ix_trace_rs::string_edge]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
@@ -432,11 +437,20 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             )
         }
         RunCause::SynthesisUnsupported {
-            diagnostic: native, ..
-        } => (
-            types::Stage::Native(native.phase),
-            types::Details::Native(diagnostic(native)),
-        ),
+            diagnostic: native,
+            feature,
+            declaration,
+            profile,
+        } => {
+            let mut projected = diagnostic(native);
+            projected.feature = feature.as_deref();
+            projected.declaration = declaration.as_deref();
+            projected.profile = profile.as_deref();
+            (
+                types::Stage::Native(native.phase),
+                types::Details::Native(projected),
+            )
+        }
         RunCause::Native(error) => (
             types::Stage::Native(error.phase),
             types::Details::Native(diagnostic(error)),

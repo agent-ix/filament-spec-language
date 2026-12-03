@@ -90,7 +90,7 @@ impl TypeClauseRoles {
             let DomainPackageRecord::Clause(clause) = record else {
                 continue;
             };
-            let role = if clause.language != "quire" {
+            let role = if clause.language != "filament" {
                 ClauseRole::Unevaluated
             } else if member_identity_name(&clause.owner.node, &clause.key.node)
                 .is_some_and(|name| guarded.contains(&(&clause.owner, name)))

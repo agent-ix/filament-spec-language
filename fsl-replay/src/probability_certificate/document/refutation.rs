@@ -265,16 +265,28 @@ fn decode(
     })
 }
 
-fn subject(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    witness_binding: Option<&ObjectReference>,
+struct SubjectInput<'a, 's> {
+    system: &'a ModelSystem<'s>,
+    claims: &'a [CheckedProbabilisticClaim],
+    item: &'a ObligationIdentity,
+    witness_binding: Option<&'a ObjectReference>,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    meter: &mut filament_exact::Meter,
-    storage: &mut u64,
-) -> Result<Subject, ProbabilityDocumentError> {
+    cancel: &'a Cancel,
+    meter: &'a mut filament_exact::Meter,
+    storage: &'a mut u64,
+}
+
+fn subject(input: SubjectInput<'_, '_>) -> Result<Subject, ProbabilityDocumentError> {
+    let SubjectInput {
+        system,
+        claims,
+        item,
+        witness_binding,
+        limits,
+        cancel,
+        meter,
+        storage,
+    } = input;
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
     if !crate::probability_certificate::claims_match_evaluator(system, claims) {
         return Err(ProbabilityDocumentError::IdentityMismatch);
@@ -562,16 +574,16 @@ pub(in crate::probability_certificate) fn check(
     if &decoded.identity != item {
         return Err(ProbabilityDocumentError::IdentityMismatch);
     }
-    let subject = subject(
+    let subject = subject(SubjectInput {
         system,
         claims,
         item,
         witness_binding,
         limits,
         cancel,
-        &mut meter,
-        &mut storage,
-    )?;
+        meter: &mut meter,
+        storage: &mut storage,
+    })?;
     if decoded.base != subject.base {
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }

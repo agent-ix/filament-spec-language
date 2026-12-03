@@ -4,6 +4,7 @@
 use filament_exact::{Cancel, NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
+use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     ContextBinding, ContextBindingValue, NotTranslated, SubjectKind, TranslationRefusal,
@@ -42,12 +43,12 @@ pub(crate) struct LivenessTranslation {
 impl Translation {
     /// Resolve a carried native key before it participates in membership.
     #[implements("FR-338-AC-25")]
-    pub(crate) fn admits(&self, octets: &[u8]) -> bool {
+    pub(crate) fn admit(&self, octets: &[u8]) -> Result<(), fsl_eval::automaton::KeyRefusal> {
         match self {
-            Self::Safety(translation) => translation.admit(octets).is_ok(),
-            Self::Monitored(keys) => keys.admit(octets).is_ok(),
-            Self::Bounded(translation) => translation.admit(octets).is_ok(),
-            Self::Liveness(translation) => translation.keys.admit(octets).is_ok(),
+            Self::Safety(translation) => translation.admit(octets).map(|_| ()),
+            Self::Monitored(keys) => keys.admit(octets).map(|_| ()),
+            Self::Bounded(translation) => translation.admit(octets).map(|_| ()),
+            Self::Liveness(translation) => translation.keys.admit(octets).map(|_| ()),
         }
     }
 }
@@ -68,29 +69,34 @@ pub(crate) fn instances_for(
     system: &ModelSystem<'_>,
     subject_kind: SubjectKind,
     max_automaton_states: u64,
+    identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<Vec<(Option<ModelInstance>, Translation)>, ItemRefusal> {
     let derived = |translation| vec![(None, Translation::Safety(translation))];
     match item {
         CheckItem::DeadlockFreedom => Ok(derived(
-            Safety::deadlock_freedom().map_err(|_| ItemRefusal::DeadlockContext)?,
+            Safety::deadlock_freedom_with_limits(identity)
+                .map_err(|_| ItemRefusal::DeadlockContext)?,
         )),
         CheckItem::RaceFreedom => Ok(derived(
-            Safety::race_freedom().map_err(|_| ItemRefusal::RaceContext)?,
+            Safety::race_freedom_with_limits(identity).map_err(|_| ItemRefusal::RaceContext)?,
         )),
         CheckItem::Invariant { node, claim } => {
             let declaration = own_invariant(input, node, claim)?;
             let occurrence =
                 OccurrenceKey::new(declaration.node.clone(), declaration.claim.clone());
             Ok(derived(
-                Safety::state_invariant(occurrence).map_err(|_| ItemRefusal::InvariantContext)?,
+                Safety::state_invariant_with_limits(occurrence, identity)
+                    .map_err(|_| ItemRefusal::InvariantContext)?,
             ))
         }
         CheckItem::LoopInvariant { repeat } => Ok(derived(
-            Safety::loop_invariant(*repeat).map_err(|_| ItemRefusal::LoopProofContext)?,
+            Safety::loop_invariant_with_limits(*repeat, identity)
+                .map_err(|_| ItemRefusal::LoopProofContext)?,
         )),
         CheckItem::LoopTermination { repeat } => Ok(derived(
-            Safety::loop_termination(*repeat).map_err(|_| ItemRefusal::LoopProofContext)?,
+            Safety::loop_termination_with_limits(*repeat, identity)
+                .map_err(|_| ItemRefusal::LoopProofContext)?,
         )),
         CheckItem::Clause { claim } => {
             let clause = clause.ok_or_else(|| {
@@ -143,7 +149,11 @@ pub(crate) fn instances_for(
                         {
                             return Err(TranslationRefusal::NotTranslated(NotTranslated).into());
                         }
-                        Translation::Bounded(Bounded::clause(&evaluator_clause, &context)?)
+                        Translation::Bounded(Bounded::clause_with_limits(
+                            &evaluator_clause,
+                            &context,
+                            identity,
+                        )?)
                     } else if clause.property_form() == Some(PropertyForm::Liveness) {
                         let automaton = match subject_kind {
                             SubjectKind::Ordinary => {
@@ -155,26 +165,38 @@ pub(crate) fn instances_for(
                         }
                         .map_err(ItemRefusal::Automaton)?;
                         if automaton.kind() == AutomatonKind::Liveness {
-                            let keys = BuchiKeys::clause(&evaluator_clause, &context, subject_kind)
-                                .map_err(ItemRefusal::Translation)?;
-                            Translation::Liveness(Box::new(LivenessTranslation { automaton, keys }))
-                        } else {
-                            Translation::Safety(Safety::reachable_invariant(
+                            let keys = BuchiKeys::clause_with_limits(
                                 &evaluator_clause,
                                 &context,
+                                subject_kind,
+                                identity,
+                            )
+                            .map_err(ItemRefusal::Translation)?;
+                            Translation::Liveness(Box::new(LivenessTranslation { automaton, keys }))
+                        } else {
+                            Translation::Safety(Safety::reachable_invariant_with_limits(
+                                &evaluator_clause,
+                                &context,
+                                identity,
                             )?)
                         }
                     } else if invariant_atom(&evaluator_clause).is_none()
                         && is_safety_translated(&evaluator_clause)
                     {
                         Translation::Monitored(
-                            SafetyKeys::clause(&evaluator_clause, &context, subject_kind)
-                                .map_err(ItemRefusal::Translation)?,
+                            SafetyKeys::clause_with_limits(
+                                &evaluator_clause,
+                                &context,
+                                subject_kind,
+                                identity,
+                            )
+                            .map_err(ItemRefusal::Translation)?,
                         )
                     } else {
-                        Translation::Safety(Safety::reachable_invariant(
+                        Translation::Safety(Safety::reachable_invariant_with_limits(
                             &evaluator_clause,
                             &context,
+                            identity,
                         )?)
                     };
                     Ok((Some(instance), translation))

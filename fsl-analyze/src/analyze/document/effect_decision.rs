@@ -602,6 +602,7 @@ impl SettledRun {
     /// Malformed selectors or canonical documents refuse the request; an internal
     /// projection fault is reported separately from a binding refusal.
     #[implements("FR-1046-AC-4", "FR-1046-AC-5")]
+    #[implements("FR-621-AC-36")]
     pub fn bind_effect_decisions(
         &mut self,
         items: &[ItemSelection],
@@ -780,6 +781,7 @@ impl SettledRun {
         self.exit_code =
             Category::most_severe([self.exit_code, Category::Refusal.exit_code()]).unwrap_or(20);
         if self.exit_code == Category::Refusal.exit_code() {
+            self.category = Category::Refusal;
             self.document["category"] = Value::String(Category::Refusal.as_str().to_owned());
         }
         Ok(())

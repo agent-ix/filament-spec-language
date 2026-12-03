@@ -68,6 +68,7 @@
 //! kernels poll `cancel`. Remaining work: QSL-878 gives that search its own
 //! typed auxiliary-exhaustion limit (FR-338-AC-6).
 
+use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use super::automaton::subject_context::{
@@ -92,12 +93,12 @@ use fsl_eval::simulation::protocol::{
     ProtocolFairnessError, ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolRefusal,
     ProtocolSystem, Sc, SubjectMemory,
 };
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{
     ConstraintError, ConstraintValue, Cut, EncodingRefusal, Expansion, ExpansionStop, NotSimulated,
     SubjectSystem, SubjectTransition, TransitionSystem, ZeroProgress, ZeroProgressError,
     BOUND_POSITIONS,
 };
+use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet};
 use fsl_eval::temporal::{AtomReading, CaptureReading};
 use fsl_semantics::model::observation::AdmissionFailure;
 use serde::{ser::SerializeStruct, Serialize, Serializer};
@@ -231,6 +232,9 @@ pub enum ClosureRefusal {
     /// The item has no canonical translation.
     #[error(transparent)]
     Item(#[from] ItemRefusal),
+    /// An owned key operation stopped before certificate acceptance.
+    #[error(transparent)]
+    KeyConstruction(ModelKeyError),
     /// The item has no instance (FR-125), so there is nothing to certify.
     #[error("the item has no instance")]
     NoInstance,
@@ -250,6 +254,12 @@ pub enum ClosureRefusal {
     /// A state identity or an automaton key has no canonical encoding.
     #[error("a state or automaton key has no canonical encoding")]
     Encoding,
+    /// A canonical codec stopped with its structured byte or allocation cause.
+    #[error(transparent)]
+    Canonical(EncodingRefusal),
+    /// An automaton key could not be built or admitted.
+    #[error(transparent)]
+    Key(#[from] fsl_eval::automaton::KeyRefusal),
     /// The subject's protocol system does not build (FR-205).
     #[error(transparent)]
     Protocol(ProtocolRefusal),
@@ -288,8 +298,8 @@ impl ClosureRefusal {
 }
 
 impl From<EncodingRefusal> for ClosureRefusal {
-    fn from(_: EncodingRefusal) -> Self {
-        Self::Encoding
+    fn from(error: EncodingRefusal) -> Self {
+        Self::Canonical(error)
     }
 }
 
@@ -401,11 +411,12 @@ fn check_model(
         admit_read_identities(simulation, &subject.proof_bounds)
     } else {
         admit(simulation, &subject.proof_bounds)
-    }?;
+    }?
+    .with_identity_limits(limits.identity);
     let clause = own_item_clause(&request.subject.package, &request.item)?;
     let letters = clause
         .as_ref()
-        .map(|clause| clause.letters(&system))
+        .map(|clause| clause.letters(&system, limits.identity))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
@@ -678,7 +689,7 @@ fn check_protocol_system<M: MemoryModel>(
     let clause = own_item_clause(&request.subject.model.package, &request.item.as_ref())?;
     let letters = clause
         .as_ref()
-        .map(|clause| clause.letters(model))
+        .map(|clause| clause.letters(model, limits.identity))
         .transpose()
         .map_err(|_| fault("the-checked-clause-has-letters"))?;
     let item = own_item(
@@ -760,6 +771,7 @@ fn check_system<S: SubjectSystem>(
             model,
             subject_kind,
             limits.max_automaton_states,
+            limits.identity,
             cancel,
         )
     })();
@@ -800,8 +812,8 @@ fn check_system<S: SubjectSystem>(
     // Admission reads at most one entry per product state the state budget
     // admits for each instance, and polls the handle at every entry.
     let entries = limits.limits.max_states.saturating_mul(instances.len());
-    let mut members = BTreeSet::new();
-    let mut models = BTreeSet::new();
+    let mut members = IdentitySet::default();
+    let mut models = StateKeySet::default();
     let mut refused: Option<ProductStateRef> = None;
     for (read, state) in proof.closure.states.iter().enumerate() {
         if let Err(halt) = poll(cancel) {
@@ -813,9 +825,17 @@ fn check_system<S: SubjectSystem>(
                 widen(limits.limits.max_states),
             )));
         }
-        let admitted = instances
-            .iter()
-            .any(|instance| instance.1.admits(state.automaton_state.as_bytes()));
+        let mut admitted = false;
+        for (_, translation) in &instances {
+            match translation.admit(state.automaton_state.as_bytes()) {
+                Ok(()) => {
+                    admitted = true;
+                    break;
+                }
+                Err(fsl_eval::automaton::KeyRefusal::Canonical(error)) => return Err(error.into()),
+                Err(_) => {}
+            }
+        }
         if !admitted {
             let order = |state: &ProductStateRef| {
                 (
@@ -856,9 +876,9 @@ fn check_system<S: SubjectSystem>(
         reached: 0,
         edges: 0,
         keys: BTreeSet::new(),
-        limited: BTreeSet::new(),
-        instance_limited: BTreeSet::new(),
-        recording: proof.components.map(|_| Recording::new()),
+        limited: StateKeySet::default(),
+        instance_limited: StateKeySet::default(),
+        recording: proof.components.map(|_| Recording::new(limits.identity)),
     };
     let run = check.run(&mut instances);
     // ADR-025 MB-4: a reached set closed only because the memory bound cut
@@ -951,7 +971,7 @@ struct MonitoredRun<'k> {
     monitor: Monitor<PropertyAutomaton>,
     keys: &'k SafetyStates,
     binding: &'k fsl_eval::model_subject::ModelInstance,
-    visited: BTreeSet<(StateKey, StateId)>,
+    visited: IdentitySet<(StateKey, StateId)>,
 }
 
 /// A product state of a TP-3 instance, as the run tells two apart.
@@ -966,7 +986,7 @@ struct MonitoredPending<S: SubjectSystem> {
 
 /// The reached product states of one TP-4 instance, with the recording
 /// index each has.
-type Reached = BTreeMap<(StateKey, StateId), usize>;
+type Reached = IdentityMap<(StateKey, StateId), usize>;
 
 /// A product state of a bounded instance, as the run tells two apart.
 type BoundedKey = (StateKey, BoundedState, u64);
@@ -1003,12 +1023,12 @@ struct BoundedRun<'i> {
     translation: &'i BoundedTranslation,
     letters: &'i dyn ModelLetters,
     binding: &'i fsl_eval::model_subject::ModelInstance,
-    visited: BTreeSet<BoundedKey>,
+    visited: IdentitySet<BoundedKey>,
     /// The atom at each model state read so far; `None` is undefined.
-    readings: BTreeMap<StateKey, Option<bool>>,
+    readings: StateKeyMap<Option<bool>>,
     /// The `on each` activation at each model state read so far; `None` is
     /// undefined.
-    guards: BTreeMap<StateKey, Option<bool>>,
+    guards: StateKeyMap<Option<bool>>,
 }
 
 /// One expansion of a subject's state, and what a method bound left of it
@@ -1033,17 +1053,17 @@ struct Check<'c, S: SubjectSystem> {
     meter: ScalarLimits,
     budgets: Budgets,
     cancel: &'c Cancel,
-    members: &'c BTreeSet<ProductStateRef>,
-    models: &'c BTreeSet<StateKey>,
+    members: &'c IdentitySet<ProductStateRef>,
+    models: &'c StateKeySet,
     reached: usize,
     edges: usize,
     keys: BTreeSet<AutomatonStateKey>,
     /// The reached model states whose expansion cut a step at the memory
     /// bound (ADR-025 MB-3).
-    limited: BTreeSet<StateKey>,
+    limited: StateKeySet,
     /// The reached model states whose expansion left an `activate` step
     /// unexpanded at the instance bound (ADR-027 AE-4).
-    instance_limited: BTreeSet<StateKey>,
+    instance_limited: StateKeySet,
     /// The product graph a component check partitions (FR-339): the reached
     /// states, the edges computed between them and each state's enabled
     /// transitions. Only a component certificate's check records it.
@@ -1080,6 +1100,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 recorded.identity(self.system, transition)
             })
             .map_err(|error| match error {
+                ConstraintError::Encoding(error) => ClosureRefusal::Canonical(error),
                 ConstraintError::UnknownOperation { name } => {
                     ClosureRefusal::Fairness(ProtocolFairnessError::UnknownOperation { name })
                 }
@@ -1096,12 +1117,17 @@ impl<S: SubjectSystem> Check<'_, S> {
             .map_err(|_| fault("the-partitioned-product-holds-a-state"))
     }
 
+    #[implements("FR-259-AC-7")]
     fn run(&mut self, instances: &mut [Instance]) -> Step<()> {
         self.poll()?;
         let mut initial = Vec::new();
         for (index, state) in self.system.initial_iter().enumerate() {
             let state = state.map_err(|error| ClosureRefusal::Protocol(error.into()))?;
-            let (key, _) = self.system.state_key(&state)?;
+            let key = self
+                .system
+                .encoded_state_key(&state, self.limits.identity)?
+                .as_bytes()
+                .to_vec();
             let state_key = StateKey::from_canonical_bytes(key.clone());
             initial.push((key, index, state_key, state));
         }
@@ -1136,7 +1162,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         translation: &SafetyTranslation,
         initial: &[Initial<S>],
     ) -> Step<()> {
-        let mut visited = BTreeSet::new();
+        let mut visited = StateKeySet::default();
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             let before = None;
@@ -1203,7 +1229,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         if let Some(recording) = &mut self.recording {
             recording.begin_instance();
         }
-        let mut visited = Reached::new();
+        let mut visited = Reached::default();
         let mut queue = VecDeque::new();
         for (_, _, state_key, state) in initial {
             self.poll()?;
@@ -1357,7 +1383,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 .map_err(|error| self.automaton_error(error))?,
             keys,
             binding,
-            visited: BTreeSet::new(),
+            visited: IdentitySet::default(),
         };
         let start = run
             .monitor
@@ -1555,7 +1581,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         let key = run
             .keys
             .key(&configurations)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+            .map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -1565,7 +1591,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         keys: &SafetyStates,
         state_key: StateKey,
     ) -> Step<ProductStateRef> {
-        let key = keys.key(&[]).map_err(|_| ClosureRefusal::Encoding)?;
+        let key = keys.key(&[]).map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -1661,6 +1687,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(cause));
                 }
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ClosureRefusal::Canonical(error).into())
+                }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
                 }
@@ -1692,6 +1721,9 @@ impl<S: SubjectSystem> Check<'_, S> {
                 }
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(family_incomplete(cause));
+                }
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ClosureRefusal::Canonical(error).into())
                 }
                 Err(AtomStop::Fault(internal)) => {
                     return Err(ClosureRefusal::Fault(internal).into());
@@ -1785,10 +1817,7 @@ impl<S: SubjectSystem> Check<'_, S> {
             }
             Err(_) => return Err(fault("tp4-state-key-bridge").into()),
         };
-        let key = translation
-            .keys
-            .key(&buchi)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let key = translation.keys.key(&buchi).map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -1822,9 +1851,9 @@ impl<S: SubjectSystem> Check<'_, S> {
             translation,
             letters: *letters,
             binding,
-            visited: BTreeSet::new(),
-            readings: BTreeMap::new(),
-            guards: BTreeMap::new(),
+            visited: IdentitySet::default(),
+            readings: StateKeyMap::default(),
+            guards: StateKeyMap::default(),
         };
         let mut queue = VecDeque::new();
         let mut zero = ZeroEdges::<S, BoundedKey>::new();
@@ -2012,6 +2041,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 ));
             }
             Err(AtomStop::FamilyIncomplete(cause)) => return Err(family_incomplete(cause)),
+            Err(AtomStop::Encoding(error)) => return Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => return Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => {
                 return Err(fault(refused_invariant(&outcome)).into());
@@ -2023,11 +2053,9 @@ impl<S: SubjectSystem> Check<'_, S> {
     }
 
     /// The certificate's reference to the bounded product state `key`.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn bounded_ref(&mut self, run: &BoundedRun<'_>, key: &BoundedKey) -> Step<ProductStateRef> {
-        let automaton = run
-            .translation
-            .key(key.1)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let automaton = run.translation.key(key.1).map_err(ClosureRefusal::from)?;
         self.product_of(key.0.clone(), automaton)
     }
 
@@ -2066,7 +2094,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                     let key = run
                         .translation
                         .key(BoundedState::Reject)
-                        .map_err(|_| ClosureRefusal::Encoding)?;
+                        .map_err(ClosureRefusal::from)?;
                     let at = self.product_of(state_key.clone(), key)?;
                     return Err(Self::reject(CertificateRule::BadState, at));
                 }
@@ -2088,7 +2116,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 let key = run
                     .translation
                     .key(BoundedState::Reject)
-                    .map_err(|_| ClosureRefusal::Encoding)?;
+                    .map_err(ClosureRefusal::from)?;
                 let at = self.product_of(state_key.clone(), key)?;
                 return Err(Self::reject(CertificateRule::BadState, at));
             }
@@ -2111,7 +2139,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                     let key = run
                         .translation
                         .key(BoundedState::Reject)
-                        .map_err(|_| ClosureRefusal::Encoding)?;
+                        .map_err(ClosureRefusal::from)?;
                     let at = self.product_of(state_key.clone(), key)?;
                     return Err(Self::reject(CertificateRule::BadState, at));
                 }
@@ -2127,10 +2155,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 .translation
                 .step_each(monitor, counted, holds, activates),
         };
-        let key = run
-            .translation
-            .key(after)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let key = run.translation.key(after).map_err(ClosureRefusal::from)?;
         let at = self.product_of(state_key.clone(), key)?;
         if after.is_rejecting() {
             return Err(Self::reject(CertificateRule::BadState, at));
@@ -2160,11 +2185,18 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The successors of an expansion in FR-101's canonical order, each
     /// with its state key.
+    #[implements("FR-259-AC-7")]
     fn ordered(&self, successors: Vec<(S::TransitionId, S::State)>) -> Step<Vec<Keyed<S>>> {
         let mut keyed = Vec::with_capacity(successors.len());
         for (transition, state) in successors {
-            let order = self.system.transition_key(&transition)?;
-            let (key, _) = self.system.state_key(&state)?;
+            let order = self
+                .system
+                .encoded_transition_key(&transition, self.limits.identity)?;
+            let key = self
+                .system
+                .encoded_state_key(&state, self.limits.identity)?
+                .as_bytes()
+                .to_vec();
             let state_key = StateKey::from_canonical_bytes(key);
             keyed.push((order, state_key, transition, state));
         }
@@ -2200,7 +2232,7 @@ impl<S: SubjectSystem> Check<'_, S> {
         state_key: StateKey,
         before: Option<SafetyState>,
         missing: CertificateRule,
-        visited: &mut BTreeSet<StateKey>,
+        visited: &mut StateKeySet,
     ) -> Step<Option<Pending<S>>> {
         if matches!(
             self.item,
@@ -2324,8 +2356,8 @@ impl<S: SubjectSystem> Check<'_, S> {
         self.poll()?;
         let (expansion, cut) = self
             .system
-            .successors_bounded(state)
-            .map_err(|stop| self.expansion_stop(stop))?;
+            .successors_bounded_with_identity(state, self.limits.identity)
+            .map_err(|error| self.key_expansion_stop(error))?;
         if cut.memory {
             self.limited.insert(at.model_state.clone());
         }
@@ -2346,15 +2378,14 @@ impl<S: SubjectSystem> Check<'_, S> {
 
     /// The product state of `state_key` and `state` under `instance`'s
     /// context, charging a newly materialized automaton key.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn product(
         &mut self,
         translation: &SafetyTranslation,
         state_key: StateKey,
         state: SafetyState,
     ) -> Step<ProductStateRef> {
-        let key = translation
-            .key(state)
-            .map_err(|_| ClosureRefusal::Encoding)?;
+        let key = translation.key(state).map_err(ClosureRefusal::from)?;
         self.product_of(state_key, key)
     }
 
@@ -2380,6 +2411,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// The `holds` atom `atom` for the bound `instance` at `state`: `None`
     /// when it is undefined.
     #[implements("FR-090-AC-27")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn atom(
         &self,
         letters: &dyn ModelLetters,
@@ -2400,6 +2432,7 @@ impl<S: SubjectSystem> Check<'_, S> {
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
+            Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
@@ -2411,6 +2444,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// origin` clause (`initial`), each position of an `on each` clause. A
     /// capture with no value is a bad state, as an undefined atom is.
     #[implements("FR-090-AC-27")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn captured(
         &self,
         letters: &dyn ModelLetters,
@@ -2440,9 +2474,20 @@ impl<S: SubjectSystem> Check<'_, S> {
                 crate::meter_bound(&self.meter, incomplete.limit_kind),
             )),
             Err(AtomStop::FamilyIncomplete(cause)) => Err(family_incomplete(cause)),
+            Err(AtomStop::Encoding(error)) => Err(ClosureRefusal::Canonical(error).into()),
             Err(AtomStop::Fault(internal)) => Err(ClosureRefusal::Fault(internal).into()),
             Err(AtomStop::Refused(outcome)) => Err(fault(refused_invariant(&outcome)).into()),
             Err(AtomStop::Unobservable(stop)) => Err(self.expansion_stop(stop)),
+        }
+    }
+
+    fn key_expansion_stop(&self, error: ModelKeyExpansionError) -> Halt {
+        match error {
+            ModelKeyExpansionError::Expansion(stop) => self.expansion_stop(stop),
+            ModelKeyExpansionError::Key(ModelKeyError::Encoding(error)) => {
+                ClosureRefusal::Canonical(error).into()
+            }
+            ModelKeyExpansionError::Key(other) => ClosureRefusal::KeyConstruction(other).into(),
         }
     }
 

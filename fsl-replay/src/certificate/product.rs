@@ -14,7 +14,7 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelEvaluator, ModelSystem};
-use fsl_eval::simulation::{StateKey, SymmetryGroup, TransitionSystem};
+use fsl_eval::simulation::{IdentityMap, IdentitySet, StateKey, SymmetryGroup, TransitionSystem};
 use fsl_semantics::check::{CheckedHyperClause, CopyGroup, HyperForm};
 use ix_trace_rs::implements;
 
@@ -32,7 +32,7 @@ use crate::shared_wire::state_key_text;
 use crate::{IncompleteCause, ModelCheckLimit, ModelCheckLimits};
 
 /// The full canonical tuple and property key, including HP-3 witness members.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct ProductStateKey(pub StateKey);
 
 impl serde::Serialize for ProductStateKey {
@@ -694,9 +694,12 @@ fn check(
     if product.start().is_err() {
         return Err(product_stop(&product, request, limits)?);
     }
-    let members: BTreeSet<ProductStateKey> = closure.iter().cloned().collect();
+    let mut members = IdentitySet::default();
+    for key in closure.iter().cloned() {
+        members.insert(key);
+    }
     let mut pending = VecDeque::new();
-    let mut seen = BTreeMap::new();
+    let mut seen = IdentityMap::default();
     for state in product.initial() {
         let state = canonical(&product, state, group.as_ref())?;
         let key = product_state_key(&product.key(&state))?;

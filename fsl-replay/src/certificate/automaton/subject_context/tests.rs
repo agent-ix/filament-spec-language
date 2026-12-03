@@ -463,3 +463,71 @@ fn checker_past_age_keeps_u64_max_plus_one_as_its_exact_saturation() {
         Err(KeyRefusal::Decimal("18446744073709551617".to_owned()))
     );
 }
+
+/// Effective identity limits govern own context construction and the full key,
+/// with a typed byte denial before imported state membership is considered.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-338-AC-5")]
+fn caller_identity_limits_survive_own_context_construction_and_admission() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use fsl_eval::automaton::TranslationRefusal;
+    use fsl_eval::simulation::EncodingRefusal;
+    let zero = IdentityLimits { input_bytes: 0 };
+    let unit = fixture(INFINITE, "on origin", "always holds(c.level <= 3)");
+    let node = declaration(&unit);
+    let checked = node.clause().evaluator_view();
+    let safety = Safety::reachable_invariant_with_limits(&checked, &context(node), zero)
+        .expect_err("the caller's zero context allowance refuses");
+    let monitored =
+        SafetyKeys::clause_with_limits(&checked, &context(node), SubjectKind::Ordinary, zero)
+            .expect_err("the same bound governs the checker safety monitor");
+    let unit = fixture(
+        INFINITE,
+        "on each (q: Counter)",
+        "eventually holds(c.level = 1)",
+    );
+    let node = declaration(&unit);
+    let buchi = BuchiKeys::clause_with_limits(
+        &node.clause().evaluator_view(),
+        &context(node),
+        SubjectKind::Ordinary,
+        zero,
+    )
+    .expect_err("the same bound governs the checker Buchi context");
+    let unit = fixture(EVENT, "on origin", "eventually[0,2] holds(c.level = 1)");
+    let node = declaration(&unit);
+    let bounded =
+        Bounded::clause_with_limits(&node.clause().evaluator_view(), &context(node), zero)
+            .expect_err("the same bound governs the checker bounded context");
+    for refused in [safety, monitored, buchi, bounded] {
+        let TranslationRefusal::Key(KeyRefusal::Canonical(EncodingRefusal::Limit(limit))) = refused
+        else {
+            panic!("the original configured byte denial stays typed: {refused:?}");
+        };
+        assert_eq!(limit.configured_bound(), 0);
+        assert!(limit.actual() > 0);
+    }
+    let honest = Safety::deadlock_freedom_with_limits(IdentityLimits {
+        input_bytes: u64::MAX,
+    })
+    .unwrap();
+    let key = honest.key(SafetyState::Carried).unwrap();
+    let bytes = u64::try_from(key.as_bytes().len()).unwrap();
+    let exact =
+        Safety::deadlock_freedom_with_limits(IdentityLimits { input_bytes: bytes }).unwrap();
+    assert_eq!(
+        exact.admit(key.as_bytes()),
+        Ok((key.clone(), SafetyState::Carried))
+    );
+    let shorter = Safety::deadlock_freedom_with_limits(IdentityLimits {
+        input_bytes: bytes - 1,
+    })
+    .unwrap();
+    let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) =
+        shorter.admit(key.as_bytes()).unwrap_err()
+    else {
+        panic!("one byte short is the caller limit, not malformed membership");
+    };
+    assert_eq!(limit.configured_bound(), bytes - 1);
+    assert_eq!(limit.actual(), u128::from(bytes));
+}

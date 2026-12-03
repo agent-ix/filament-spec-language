@@ -13,9 +13,9 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 pub(super) use fsl_eval::automaton::{SafetyItem, SafetyState};
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
-use ix_trace_rs::implements;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Safety {
@@ -38,6 +38,14 @@ impl Safety {
         Self::new(SafetyItem::DeadlockFreedom, &context::deadlock_freedom())
     }
 
+    pub fn deadlock_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
+            SafetyItem::DeadlockFreedom,
+            &context::deadlock_freedom(),
+            identity,
+        )
+    }
+
     /// The translation of the race-freedom item.
     ///
     /// # Errors
@@ -46,6 +54,10 @@ impl Safety {
     /// identity byte budget.
     pub fn race_freedom() -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::RaceFreedom, &context::race_freedom())
+    }
+
+    pub fn race_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(SafetyItem::RaceFreedom, &context::race_freedom(), identity)
     }
 
     /// The translation of the invariant item whose `state`/`state_clause`
@@ -59,9 +71,31 @@ impl Safety {
         Self::new(SafetyItem::StateInvariant, &context::invariant(occurrence))
     }
 
+    pub fn state_invariant_with_limits(
+        occurrence: OccurrenceKey,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
+            SafetyItem::StateInvariant,
+            &context::invariant(occurrence),
+            identity,
+        )
+    }
+
     /// The safety-state key translation for a protocol repeat's invariant.
     pub fn loop_invariant(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
         Self::new(SafetyItem::LoopInvariant, &context::loop_invariant(repeat))
+    }
+
+    pub fn loop_invariant_with_limits(
+        repeat: ProtocolNodeId,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
+            SafetyItem::LoopInvariant,
+            &context::loop_invariant(repeat),
+            identity,
+        )
     }
 
     /// The safety-state key translation for a protocol repeat's termination.
@@ -69,6 +103,17 @@ impl Safety {
         Self::new(
             SafetyItem::LoopTermination,
             &context::loop_termination(repeat),
+        )
+    }
+
+    pub fn loop_termination_with_limits(
+        repeat: ProtocolNodeId,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
+            SafetyItem::LoopTermination,
+            &context::loop_termination(repeat),
+            identity,
         )
     }
 
@@ -95,8 +140,33 @@ impl Safety {
         Self::new(SafetyItem::ReachableInvariant { atom }, context).map_err(TranslationRefusal::Key)
     }
 
+    pub fn reachable_invariant_with_limits(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
+        let atom =
+            invariant_atom(clause).ok_or(TranslationRefusal::NotTranslated(NotTranslated))?;
+        if clause.profile() != TemporalProfile::InfiniteTrace
+            || context.profile != clause.profile()
+            || context.activation != ContextActivation::Infinite
+        {
+            return Err(TranslationRefusal::NotTranslated(NotTranslated));
+        }
+        Self::new_with_limits(SafetyItem::ReachableInvariant { atom }, context, identity)
+            .map_err(TranslationRefusal::Key)
+    }
+
     fn new(item: SafetyItem, context: &StateContext) -> Result<Self, KeyRefusal> {
-        let max_bytes = IdentityLimits::default().input_bytes;
+        Self::new_with_limits(item, context, IdentityLimits::default())
+    }
+
+    fn new_with_limits(
+        item: SafetyItem,
+        context: &StateContext,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        let max_bytes = identity.input_bytes;
         let (context, context_octets) = context::encoded(context, max_bytes)?;
         Ok(Self {
             item,
@@ -127,7 +197,7 @@ impl Safety {
     #[implements("FR-338-AC-4", "FR-338-AC-7")]
     pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
         canonical_state_key(&self.context, state_encoding(state), self.max_bytes)
-            .map_err(|_| KeyRefusal::Encoding)
+            .map_err(|error| super::context::canonical_error(&error, self.max_bytes))
     }
 
     /// Admit `octets` as a key of this translation's context, refusing every
@@ -316,7 +386,7 @@ impl SafetyKeys {
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
-        Self::clause_with_property_form(clause, context, subject, None)
+        Self::clause_with_property_form(clause, context, subject, None, IdentityLimits::default())
     }
 
     /// Build safety states from the paired FSL source clause so its checked
@@ -332,7 +402,17 @@ impl SafetyKeys {
             context,
             subject,
             fsl_semantics::source::temporal_property_form(node),
+            IdentityLimits::default(),
         )
+    }
+
+    pub(crate) fn clause_with_limits(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        subject: SubjectKind,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
+        Self::clause_with_property_form(clause, context, subject, None, identity)
     }
 
     fn clause_with_property_form(
@@ -340,6 +420,7 @@ impl SafetyKeys {
         context: &StateContext,
         subject: SubjectKind,
         property_form: Option<PropertyForm>,
+        identity: IdentityLimits,
     ) -> Result<Self, TranslationRefusal> {
         let not_translated = || TranslationRefusal::NotTranslated(NotTranslated);
         if context.profile != clause.profile() {
@@ -347,7 +428,7 @@ impl SafetyKeys {
         }
         let shape =
             safety_shape_with_property_form(clause, property_form).ok_or_else(not_translated)?;
-        let max_bytes = IdentityLimits::default().input_bytes;
+        let max_bytes = identity.input_bytes;
         let (context, context_octets) =
             context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
         Ok(Self {
@@ -382,7 +463,7 @@ impl SafetyKeys {
             safety_enc(branches, self.max_bytes)?,
             self.max_bytes,
         )
-        .map_err(|_| KeyRefusal::Encoding)?;
+        .map_err(|error| super::context::canonical_error(&error, self.max_bytes))?;
         // A key is written only if this context would admit it back.
         self.admit(key.as_bytes())?;
         Ok(key)

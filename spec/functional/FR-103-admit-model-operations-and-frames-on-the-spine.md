@@ -173,7 +173,7 @@ evaluates it; it is not discarded and it is not shape-checked only.
   Intake SHALL NOT guess a language or synthesize a clause. Intake SHALL NOT
   parse the text. A package whose operation declares no `pre` or `post` entry
   keeps an empty list for it, as it does today.
-- The spine `compile` driver SHALL parse each kept `quire`-language clause
+- The spine `compile` driver SHALL parse each kept `filament`-language clause
   text at S1/S2 with the FR-146 expression parser that the unit `pre`/`post`
   clause path uses (FR-102), and SHALL hand the parsed `Expression`s to the S3
   assembler with each clause's kept source identity. The assembler consumes
@@ -183,10 +183,10 @@ evaluates it; it is not discarded and it is not shape-checked only.
   position: a `requires` clause as a precondition and an `ensures` clause as a
   postcondition. The operation's receiver (`self`), its parameters by name
   and, for `ensures`, `result` bind as FR-104's state contract states. A
-  clause in a language other than `quire` is kept verbatim and is not
+  clause in a language other than `filament` is kept verbatim and is not
   parsed or checked.
 - A kept clause names no `using` profile, so none is selected for it. A
-  domain-package invariant written `language: quire` (TC-235 M13 and M14) has
+  domain-package invariant written `language: filament` (TC-235 M13 and M14) has
   no profile concept either; FR-366 classifies, checks and evaluates it.
   A kept operation clause is therefore checked under the typer's
   profile-independent defaults, with the unit's profile selections playing no
@@ -241,7 +241,7 @@ evaluates it; it is not discarded and it is not shape-checked only.
 | FR-103-AC-4 | A package holding `Address { street: Text[0, 64; nfc] }` and object `Account { address: Address }` assembles both declarations beside an object operation. A clause that reads `deref(a).address.street` checks against the record's effective fields, and checked-package emission types `Account.address` by the self-typed `model`/`record_value_type` node with its `ModelOwner`. No `UnsupportedModelMember` names `Address`, and no `Reference<Address>` is emitted. | Test |
 | FR-103-AC-5 | Admission is deterministic: admitting the ConfigVersion package twice, and admitting it with its operation and population records reordered in the document, gives equal `PackageDeclarations` and equal effect key lists. | Test |
 | FR-103-AC-6 | A frame modifying `Account.address` and a frame entry naming `Address.street` bind distinct declaration-and-field pairs; a record subtype's inherited field resolves through its effective fields. An operation parameter and result typed `Address` retain record value typing through check and emission; a record node supplied as an object-reference target refuses the FSpec FR-322 derived-shape check. | Test |
-| FR-103-AC-7 | K2's `OrderLifecycle` with operation `place` given `ensures` `self.placed` admits after the same 21 charges as K2 and adds no declaration. The `OperationMemberRecord` of `place` holds one `ensures` clause with language `quire`, text `self.placed`, position 0, and the source identity of its `origin` (operation key, artifact id, span), and no `requires` clause; `self.placed` is bound as the postcondition of `place`. A domain package whose operation declares no `pre` and `post` keeps empty lists. | Test (TC-993) |
+| FR-103-AC-7 | K2's `OrderLifecycle` with operation `place` given `ensures` `self.placed` admits after the same 21 charges as K2 and adds no declaration. The `OperationMemberRecord` of `place` holds one `ensures` clause with language `filament`, text `self.placed`, position 0, and the source identity of its `origin` (operation key, artifact id, span), and no `requires` clause; `self.placed` is bound as the postcondition of `place`. A domain package whose operation declares no `pre` and `post` keeps empty lists. | Test (TC-993) |
 | FR-103-AC-8 | K2 with `OrderLifecycle` given field `cancelled`, and `place` given `requires` `pre(self.placed) = false`, refuses `wrong_snapshot`/`forbidden-pre-read` naming `ix://test/orders/OrderLifecycle/place` at `Operation.pre[0]`, with no checked package. A kept clause is checked under no profile: integer `div` in it refuses `profile_prohibited_operator`. The same package with `requires` `not self.placed` and `ensures` `self.placed and not self.cancelled` checks, and an `ensures` that reads `pre(self.placed)` checks. | Test (TC-993) |
 | FR-103-AC-9 | A domain operation's `requires` and `ensures` texts do not become unit clauses or bodies: with domain texts `false` on `A.size` and `B.size` and unit `pre`/`post` clauses `true`, the retained unit clauses are `true`, and `has_body` is set only by the unit `operation-body` declarations. | Test (TC-986) |
 | FR-103-AC-10 | Intake reads an operation's inline `redefines` property as the key of the operation it redefines: in a package where `Sub.size` declares `redefines` `ConfigVersion/size`, the admitted record of `Sub.size` names `ConfigVersion/size`, and `ConfigVersion.size`, which declares none, redefines nothing. | Test |

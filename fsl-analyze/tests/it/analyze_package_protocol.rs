@@ -391,6 +391,98 @@ fn package_workflow_roles_runs_the_complete_body_and_tears_down() {
     workflow_role_parity(&ws, &path, "proved");
 }
 
+/// FR-205-AC-1: source and checked-package execution derive a whole-model
+/// role's binding from the selected model when the request omits `roles`.
+#[trace("FR-205-AC-1")]
+#[test]
+fn package_protocol_binds_a_whole_model_role_without_caller_roles() {
+    let ws = Workspace::new("package-whole-model-role");
+    let path = workflow_roles_request(&ws, 1, "workflow", false, "", "closing");
+    let unit = std::fs::read_to_string(ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace(
+            "role Worker each M::Cell from cells max 1 lifetime workflow;",
+            "role Worker on M;",
+        );
+    ws.write("program.fsl", unit.as_bytes());
+    let mut request: Value =
+        serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
+    request["request"]["invocation"] = json!({
+        "authority": "agent-ix",
+        "identity": "ix://test/analyze-invocation",
+        "revision_namespace": "git",
+        "revision": "0123456789abcdef0123456789abcdef01234567"
+    });
+    ws.write("analyze.json", request.to_string().as_bytes());
+
+    let graph = workflow_role_graph(&ws, &path);
+    assert!(
+        !graph.is_empty(),
+        "both routes construct the protocol system"
+    );
+    workflow_role_parity(&ws, &path, "proved");
+
+    let bind_invocation = |ws: &Workspace, path: &std::path::Path| {
+        let mut request: Value = serde_json::from_slice(&std::fs::read(path).expect("the request"))
+            .expect("request JSON");
+        request["request"]["invocation"] = json!({
+            "authority": "agent-ix",
+            "identity": "ix://test/analyze-invocation",
+            "revision_namespace": "git",
+            "revision": "0123456789abcdef0123456789abcdef01234567"
+        });
+        ws.write("analyze.json", request.to_string().as_bytes());
+    };
+    let assert_role_mapping_refusal = |run: &Run| {
+        let item = run.item(0);
+        assert_eq!(item["category"], "refusal", "{}", run.document());
+        assert_eq!(
+            item["record"]["diagnostic"]["code"],
+            "invalid_runtime_input",
+            "{}",
+            run.document()
+        );
+        assert_eq!(
+            item["record"]["diagnostic"]["cause"],
+            "wrong-role-mapping",
+            "{}",
+            run.document()
+        );
+    };
+
+    let explicit_ws = Workspace::new("package-whole-model-role-explicit");
+    let explicit_path = workflow_roles_request(&explicit_ws, 1, "workflow", false, "", "closing");
+    let explicit_unit = std::fs::read_to_string(explicit_ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace(
+            "role Worker each M::Cell from cells max 1 lifetime workflow;",
+            "role Worker on M;",
+        );
+    explicit_ws.write("program.fsl", explicit_unit.as_bytes());
+    let mut explicit_request: Value =
+        serde_json::from_slice(&std::fs::read(&explicit_path).expect("the request"))
+            .expect("request JSON");
+    explicit_request["request"]["items"][0]["temporal"]["subject"]["protocol"]["roles"]["Worker"] =
+        json!({"type": "model-binding", "selection": "test/fill"});
+    explicit_ws.write("analyze.json", explicit_request.to_string().as_bytes());
+    bind_invocation(&explicit_ws, &explicit_path);
+    assert_role_mapping_refusal(&analyze(&explicit_path));
+    assert_role_mapping_refusal(&package_run(&explicit_ws, &explicit_path));
+
+    let bounded_ws = Workspace::new("package-bounded-role-needs-binding");
+    let bounded_path = workflow_roles_request(&bounded_ws, 1, "workflow", false, "", "closing");
+    let bounded_unit = std::fs::read_to_string(bounded_ws.path("program.fsl"))
+        .expect("the role unit")
+        .replace(
+            "role Worker each M::Cell from cells max 1 lifetime workflow;",
+            "role Worker on M::Cell;",
+        );
+    bounded_ws.write("program.fsl", bounded_unit.as_bytes());
+    bind_invocation(&bounded_ws, &bounded_path);
+    assert_role_mapping_refusal(&analyze(&bounded_path));
+    assert_role_mapping_refusal(&package_run(&bounded_ws, &bounded_path));
+}
+
 /// The bound changes real reachable actors; owned attempts retain their actor
 /// identity in both graphs, and a blocked continuation replays without source.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-2", "FR-850")]

@@ -1345,12 +1345,10 @@ fn a_monitor_request_supplies_the_integer_division_law() {
     assert_eq!(span["end"]["byte"], div_start + 7, "{refused}");
 }
 
-/// FR-645, QSL-2138: a window aggregate over a record trace subject is read
-/// only by the closed finite trace of the event-position profile. A
-/// `progressed` sample trace is not that route, so the run refuses with a
-/// typed refusal naming the gap, never an internal fault.
+/// A position window has the same definite value on a progressed trace.
 #[test]
-fn a_window_aggregate_over_a_progressed_sample_trace_refuses_and_never_faults() {
+#[trace("FR-194-AC-2")]
+fn a_window_aggregate_over_a_progressed_sample_trace_matches_the_finite_verdict() {
     let directory = tempfile::tempdir().unwrap();
     let unit = trace_unit()
         + "temporal Count using e over (r: Reading) clock \"events\" on origin \
@@ -1374,19 +1372,82 @@ fn a_window_aggregate_over_a_progressed_sample_trace_refuses_and_never_faults() 
         let document = result(&output);
         let category = &document["disposition"]["category"];
         assert_ne!(category, "internal-failure", "{document}");
-        if trace.get("progressed").is_some() {
-            assert_eq!(output.status.code(), Some(20), "{document}");
+        assert_eq!(output.status.code(), Some(0), "{document}");
+        assert_eq!(
+            document["disposition"]["temporal"]["kind"], "holds",
+            "{document}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-194-AC-2", "FR-194-AC-14")]
+fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
+    let directory = tempfile::tempdir().unwrap();
+    for (atom, expected) in [
+        ("count over past[0,2] = 3", "holds"),
+        ("sum of r.level over past[0,2] = 7", "holds"),
+        ("min of r.level over past[0,2] = 1", "holds"),
+        ("max of r.level over past[0,2] = 4", "holds"),
+        ("fraction holds(r.level > 1) over past[0,2] = 2/3", "holds"),
+        ("quantile 0.5 of r.level over past[0,2] = 2", "holds"),
+        ("quantile 0.95 of r.level over past[0,2] <= 2", "violated"),
+        ("sum of r.level over past[1,2] min_count 0 = 5", "holds"),
+    ] {
+        let unit = trace_unit()
+            + &format!("temporal Aggregate using e over (r: Reading) clock \"events\" on origin {{ always[2,2] ({atom}) }}\n");
+        std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+        for trace in [
+            json!({"finite": samples(&[1,4,2])}),
+            json!({"progressed": {"positions": samples(&[1,4,2]),
+                "progress": progress(2), "lower_boundary": "authoritative-origin",
+                "binding": binding(EVENTS, "events")}}),
+            json!({"progressed": {"positions": samples(&[1,4,2]),
+                "progress": {"watermark": 2, "completeness": "incomplete",
+                    "scope": "open", "execution": "open"},
+                "lower_boundary": "authoritative-origin", "binding": binding(EVENTS, "events")}}),
+        ] {
+            let request = trace_request(json!({"name": "Aggregate", "trace": trace}));
+            let path = directory.path().join("aggregate.json");
+            std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+            let output = run_file(&path);
+            let document = result(&output);
             assert_eq!(
-                find(&document, "reason"),
-                Some(&json!("unsupported-window-aggregate")),
+                document["disposition"]["temporal"]["kind"], expected,
+                "{atom}: {document}"
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(if expected == "holds" { 0 } else { 10 }),
                 "{document}"
             );
-            let message = find(&document, "message")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
-            assert!(message.contains("QSL-2138"), "{document}");
         }
     }
+}
+
+#[test]
+#[trace("FR-194-AC-3", "FR-194-AC-9")]
+fn progressed_windows_keep_the_default_min_count_undefined_at_the_origin() {
+    let directory = tempfile::tempdir().unwrap();
+    let unit = trace_unit() + "temporal Missing using e over (r: Reading) clock \"events\" on origin { always[0,2] (sum of r.level over past[1,2] >= 0) }\n";
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    let trace = json!({"progressed": {"positions": samples(&[1,4,2]),
+        "progress": {"watermark": 2, "completeness": "incomplete", "scope": "open", "execution": "open"},
+        "lower_boundary": "authoritative-origin", "binding": binding(EVENTS, "events")}});
+    let path = directory.path().join("missing-count.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&trace_request(json!({"name": "Missing", "trace": trace}))).unwrap(),
+    )
+    .unwrap();
+    let output = run_file(&path);
+    let document = result(&output);
+    assert_eq!(output.status.code(), Some(10), "{document}");
+    let temporal = &document["disposition"]["temporal"];
+    assert_eq!(temporal["kind"], "insufficient-data", "{document}");
+    assert_eq!(temporal["position"], 0);
+    assert_eq!(temporal["count"], 0);
+    assert_eq!(temporal["min_count"], 1);
 }
 
 /// FR-642, FR-641-AC-4 (TC-1664): a `timed` trace of exact rational stamps

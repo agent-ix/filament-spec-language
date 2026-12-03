@@ -10,9 +10,9 @@ pub(super) use fsl_eval::automaton::{
     StateContext, SubjectKind, TranslationRefusal, AUTOMATON_STATE_KEY_V1,
 };
 use fsl_semantics::source::{ProtocolNodeId, TemporalClauseNode};
+use ix_trace_rs::implements;
 use quire_canonical::{Limits, Node, NodeRef};
 use serde_json::Value as Enc;
-use ix_trace_rs::implements;
 
 pub(super) fn text(value: impl Into<String>) -> Enc {
     Enc::String(value.into())
@@ -111,7 +111,8 @@ pub(super) fn encoded(
     max_bytes: u64,
 ) -> Result<(quire_canonical::Document, Vec<u8>), KeyRefusal> {
     let octets = context.canonical_bytes(max_bytes)?;
-    let value = quire_canonical::read(&octets, max_bytes).map_err(|_| KeyRefusal::Encoding)?;
+    let value =
+        quire_canonical::read(&octets, max_bytes).map_err(|error| read_error(error, max_bytes))?;
     Ok((value, octets))
 }
 
@@ -155,7 +156,8 @@ pub(super) fn admit_envelope<T>(
     octets: &[u8],
     read: impl FnOnce(NodeRef<'_>) -> Result<T, KeyRefusal>,
 ) -> Result<(AutomatonStateKey, T), KeyRefusal> {
-    let document = quire_canonical::read(octets, max_bytes).map_err(|_| KeyRefusal::Malformed)?;
+    let document =
+        quire_canonical::read(octets, max_bytes).map_err(|error| read_error(error, max_bytes))?;
     if canonical(document.root(), max_bytes)? != octets {
         return Err(KeyRefusal::NotCanonical);
     }
@@ -174,7 +176,8 @@ pub(super) fn admit_envelope<T>(
 }
 
 pub(super) fn canonical(node: NodeRef<'_>, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
-    quire_canonical::to_vec(&node, Limits::new(max_bytes)).map_err(|_| KeyRefusal::Encoding)
+    quire_canonical::to_vec(&node, Limits::new(max_bytes))
+        .map_err(|error| canonical_error(&error, max_bytes))
 }
 
 pub(super) fn exactly<'d, const N: usize>(
@@ -213,4 +216,31 @@ pub(super) fn decimal(text: &str) -> Result<u64, KeyRefusal> {
         return Err(refuse());
     }
     text.parse().map_err(|_| refuse())
+}
+
+/// Preserve canonical reader allocation and configured identity denials.
+pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> KeyRefusal {
+    use fsl_eval::simulation::EncodingRefusal;
+    match error {
+        quire_canonical::ReadError::Limit(limit) => KeyRefusal::Canonical(EncodingRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                max_bytes,
+                u128::from(limit.required),
+            ),
+        )),
+        quire_canonical::ReadError::Allocation { requested } => {
+            KeyRefusal::Canonical(EncodingRefusal::Allocation { requested })
+        }
+        _ => KeyRefusal::Malformed,
+    }
+}
+
+pub(super) fn canonical_error(error: &quire_canonical::Error, max_bytes: u64) -> KeyRefusal {
+    KeyRefusal::Canonical(fsl_eval::simulation::EncodingRefusal::of(
+        error,
+        filament_semantic_value::identity_limits::IdentityLimits {
+            input_bytes: max_bytes,
+        },
+    ))
 }

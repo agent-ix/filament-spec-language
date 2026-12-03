@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker-owned bounded recurrence, counted steps and canonical admission.
 use super::super::shape::closure_shape;
-use ix_trace_rs::implements;
 use super::context::{
     self, ascending, canonical, canonical_state_key, decimal, exactly, text, AutomatonStateKey,
     ContextActivation, KeyRefusal, NotTranslated, StateContext, TranslationRefusal,
@@ -12,6 +11,7 @@ use filament_checked::model::temporal::{
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
 pub(super) use fsl_eval::automaton::{BoundedKind, BoundedState};
+use ix_trace_rs::implements;
 use quire_canonical::{Node, NodeRef};
 use serde_json::Value as Enc;
 
@@ -78,6 +78,7 @@ impl Bounded {
     fn in_profile(
         shape: Option<(BoundedKind, u64, FormulaNodeId)>,
         context: &StateContext,
+        identity: IdentityLimits,
     ) -> Result<Self, TranslationRefusal> {
         let (kind, upper, atom) = shape.ok_or(TranslationRefusal::NotTranslated(NotTranslated))?;
         // A bounded clause is keyed under "origin" or "each", an
@@ -89,7 +90,7 @@ impl Bounded {
             (false, ContextActivation::Each | ContextActivation::EachWhen) => true,
             _ => return Err(TranslationRefusal::NotTranslated(NotTranslated)),
         };
-        let max_bytes = IdentityLimits::default().input_bytes;
+        let max_bytes = identity.input_bytes;
         let (context, context_octets) =
             context::encoded(context, max_bytes).map_err(TranslationRefusal::Key)?;
         Ok(Self {
@@ -118,6 +119,14 @@ impl Bounded {
         clause: &CheckedTemporalClause,
         context: &StateContext,
     ) -> Result<Self, TranslationRefusal> {
+        Self::clause_with_limits(clause, context, IdentityLimits::default())
+    }
+
+    pub fn clause_with_limits(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
         closure_shape(clause).ok_or(TranslationRefusal::NotTranslated(NotTranslated))?;
         let activation = match clause.activation() {
             Activation::Origin if clause.profile() == TemporalProfile::InfiniteTrace => {
@@ -130,7 +139,7 @@ impl Bounded {
         if context.profile != clause.profile() || context.activation != activation {
             return Err(TranslationRefusal::NotTranslated(NotTranslated));
         }
-        Self::in_profile(closure_shape(clause), context)
+        Self::in_profile(closure_shape(clause), context, identity)
     }
 
     /// Whether the clause reads the infinite trace: a terminal state then
@@ -276,7 +285,7 @@ impl Bounded {
             return Err(KeyRefusal::Unreachable);
         }
         canonical_state_key(&self.context, self.state_enc(state), self.max_bytes)
-            .map_err(|_| KeyRefusal::Encoding)
+            .map_err(|error| super::context::canonical_error(&error, self.max_bytes))
     }
 
     fn state_enc(&self, state: BoundedState) -> Enc {

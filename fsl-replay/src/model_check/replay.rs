@@ -1697,6 +1697,7 @@ pub fn replay_checked_source_model_trace(
     subject: &CheckedSubject<'_>,
     envelope: &WitnessEnvelope<TemporalCounterexample>,
     stutter_closure: bool,
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_cancel(cancel)?;
@@ -1747,7 +1748,8 @@ pub fn replay_checked_source_model_trace(
         }
         let system = ModelSystem::new_with_cancel(subject.simulation(), cancel)
             .map_err(ReplayRefusal::Admission)?
-            .with_proof_bounds(&subject.proof_bounds);
+            .with_proof_bounds(&subject.proof_bounds)
+            .with_identity_limits(identity);
         system.cancel_plan_with(cancel);
         poll_cancel(cancel)?;
         let letters = own_clause_letters(&system, clause, envelope.occurrence_key())?;
@@ -3009,12 +3011,15 @@ fn own_clause_letters<'s, 'p>(
                         clause_node: claim.node().clone(),
                     })
                 })?;
-            system.clause_letters(node)
+            system.clause_letters_with_identity(node, system.identity_limits())
         }
-        None if system.input().reference_budget().is_some() => {
-            system.package_clause_letters_for_use(clause, claim)
-        }
-        None => system.package_clause_letters(clause, claim.node()),
+        None if system.input().reference_budget().is_some() => system
+            .package_clause_letters_for_use_with_identity(clause, claim, system.identity_limits()),
+        None => system.package_clause_letters_with_identity(
+            clause,
+            claim.node(),
+            system.identity_limits(),
+        ),
     };
     letters.map_err(|_| fault("the-replayed-checked-clause-has-letters"))
 }

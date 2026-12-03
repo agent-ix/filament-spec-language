@@ -40,8 +40,8 @@ use fsl_replay::{
     replay_protocol_trace, IncompleteCause, InconclusiveCause, MemoryBound, MemoryBoundMember,
     MemoryCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSettlement, ReachedLimit, ReplayLimits,
-    ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity, TemporalCounterexample,
-    TerminalValue, UndecidedCause,
+    ReductionCause, ReplayRefusal, ResultLabel, StatedMemoryBound, SubjectIdentity,
+    TemporalCounterexample, TerminalValue, UndecidedCause,
 };
 use fsl_route::deadlock::{ItemObligation, ProtocolTemporalItem};
 use fsl_route::model_request::ModelRequest;
@@ -1835,6 +1835,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
             .expect("a step over a weak parallel carries its memory component");
         let text: Json = serde_json::from_str(component.as_str()).expect("JSON");
         assert_eq!(text, memory_member(&system, &state));
+
         carried.push(buffers(&state));
     }
     let empty = BTreeMap::from([("left".to_owned(), vec![]), ("right".to_owned(), vec![])]);
@@ -2534,6 +2535,7 @@ fn a_send_waits_for_its_threads_buffer() {
 /// through `mem(x)` (FR-229-AC-4's `tso` half); `join` is enabled by both
 /// buffers.
 #[trace("TC-666")]
+#[trace("FR-259-AC-6", "FR-259-AC-7")]
 #[test]
 fn tso_steps_carry_store_buffer_footprints() {
     let case = Case::new(&sb_unit(&sb_run("", "release", "acquire")));
@@ -2571,6 +2573,47 @@ fn tso_steps_carry_store_buffer_footprints() {
     let (sx, stored) = step_from(&forked, &|transition| {
         transition.node() == Some("Both/left/L/Sx")
     });
+    let reported = system
+        .reported_with_identity(
+            sx.clone(),
+            &stored,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("stored weak step reports");
+    let component = reported
+        .memory_component()
+        .expect("weak step carries actual memory");
+    let text: Json = serde_json::from_str(component.as_str()).expect("component JSON");
+    assert_eq!(text, memory_member(&system, &stored));
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    let exact = u64::try_from(component.as_str().len()).expect("complete carried memory length");
+    for bound in [exact, IdentityLimits::default().input_bytes, u64::MAX] {
+        let reported = system
+            .reported_with_identity(sx.clone(), &stored, IdentityLimits { input_bytes: bound })
+            .expect("complete carried memory fits");
+        assert_eq!(reported.memory_component(), Some(component));
+    }
+    for bound in [0, exact - 1] {
+        let denied = system.reported_with_identity(
+            sx.clone(),
+            &stored,
+            IdentityLimits { input_bytes: bound },
+        );
+        let Err(fsl_eval::simulation::model::ModelKeyExpansionError::Key(
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_eval::simulation::EncodingRefusal::Limit(limit),
+            ),
+        )) = denied
+        else {
+            panic!("reported weak memory retains the selected identity byte refusal");
+        };
+        assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
+        assert_eq!(limit.configured_bound(), bound);
+        assert!(limit.actual() > u128::from(bound));
+        if bound == exact - 1 {
+            assert_eq!(limit.actual(), u128::from(exact));
+        }
+    }
     let store = system.footprint(&forked, &sx).expect("a footprint");
     assert!(store.writes.contains(&buffer("left")), "{store:?}");
     assert!(!store.writes.contains(&x), "{store:?}");

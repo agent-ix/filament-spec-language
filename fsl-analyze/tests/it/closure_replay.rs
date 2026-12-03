@@ -167,6 +167,7 @@ fn replay_reference_route(
         &checked,
         &envelope_at(payload, node_key, occurrence),
         selected,
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
         &filament_exact::Cancel::new(),
     )
 }

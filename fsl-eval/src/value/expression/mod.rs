@@ -29,6 +29,8 @@ pub use causes::{
     NavigationRefusal, NonintegralNarrowing, ObjectFieldIllTyped, OnlyNotOneCause,
     UnsupportedConstruct,
 };
+#[cfg(feature = "test-support")]
+pub mod chain_oracle;
 mod clause_set;
 mod closure;
 pub mod collection_write;

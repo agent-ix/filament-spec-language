@@ -159,13 +159,13 @@ fn a_state_machine_meaning_is_emitted_as_an_object_type() {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: not_yet_placed,
                 owner: machine.clone(),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "not self.status = 1".to_owned(),
             }),
             DomainPackageRecord::Clause(ClauseRecord {
                 key: consistent,
                 owner: machine.clone(),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "self.status = 1".to_owned(),
             }),
             DomainPackageRecord::Namespace(NamespaceRecord {

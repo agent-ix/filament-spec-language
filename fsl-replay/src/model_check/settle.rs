@@ -168,6 +168,8 @@ impl RecordWarning {
 #[derive(Clone, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition> {
+    /// Structured canonical refusal from the independent certificate checker.
+    pub canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
     /// The terminal value.
     pub value: TerminalValue,
     /// Its FSpec FR-360 label.
@@ -688,6 +690,7 @@ fn weak_access_shape(shape: &WeakAccessShape) -> Option<UnavailabilityCause> {
 }
 
 #[implements("FR-159-AC-3", "FR-159-AC-4")]
+#[implements("FR-259-AC-7")]
 fn settle<T: SubjectTransition>(
     outcome: &ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
@@ -762,6 +765,7 @@ fn settle<T: SubjectTransition>(
                     execution: Execution::Completed,
                     truth: Truth::Unavailable,
                     limit_reached: None,
+                    canonical_refusal: None,
                 },
                 None => Row::failed(),
             },
@@ -855,6 +859,7 @@ fn settle<T: SubjectTransition>(
         _ => None,
     };
     ModelCheckRecord {
+        canonical_refusal: row.canonical_refusal,
         value: row.value,
         label: row.label,
         basis: row.basis,
@@ -886,6 +891,7 @@ fn settle<T: SubjectTransition>(
 /// map and FR-169's build their records from it, so the two settle each
 /// shared row alike.
 pub(super) struct Row {
+    pub(super) canonical_refusal: Option<fsl_eval::simulation::EncodingRefusal>,
     pub(super) value: TerminalValue,
     pub(super) label: ResultLabel,
     pub(super) basis: SettlementBasis,
@@ -916,6 +922,7 @@ impl Row {
             execution: Execution::Completed,
             truth: Truth::Satisfied,
             limit_reached: None,
+            canonical_refusal: None,
         }
     }
 
@@ -928,6 +935,7 @@ impl Row {
             execution: Execution::Completed,
             truth: Truth::Violated,
             limit_reached: None,
+            canonical_refusal: None,
         }
     }
 
@@ -940,6 +948,7 @@ impl Row {
             execution: Execution::Completed,
             truth: Truth::Unavailable,
             limit_reached: None,
+            canonical_refusal: None,
         }
     }
 
@@ -952,6 +961,7 @@ impl Row {
             execution: Execution::Completed,
             truth: Truth::Pending,
             limit_reached: None,
+            canonical_refusal: None,
         }
     }
 
@@ -965,6 +975,7 @@ impl Row {
             execution: Execution::ResourceIncomplete,
             truth: Truth::Unavailable,
             limit_reached,
+            canonical_refusal: None,
         }
     }
 
@@ -977,6 +988,7 @@ impl Row {
             execution: Execution::Failed,
             truth: Truth::Unavailable,
             limit_reached: None,
+            canonical_refusal: None,
         }
     }
 
@@ -1017,6 +1029,7 @@ impl Row {
     /// stops it; a refused check settles `NoInstance` or `NoInitialState`,
     /// and `failed` otherwise.
     #[implements("FR-090-AC-27")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn of_check(
         check: Result<TemporalCertificateCheck, ClosureRefusal>,
         accepted: impl FnOnce() -> Self,
@@ -1052,6 +1065,33 @@ impl Row {
             }
             Ok(TemporalCertificateCheck::InstanceBoundReached { bound, states }) => {
                 Self::inconclusive(InconclusiveCause::InstanceBoundReached { bound, states })
+            }
+            Err(ClosureRefusal::Canonical(error))
+            | Err(ClosureRefusal::Key(fsl_eval::automaton::KeyRefusal::Canonical(error)))
+            | Err(ClosureRefusal::Item(crate::ItemRefusal::Translation(
+                fsl_eval::automaton::TranslationRefusal::Key(
+                    fsl_eval::automaton::KeyRefusal::Canonical(error),
+                ),
+            ))) => {
+                let mut row = match &error {
+                    fsl_eval::simulation::EncodingRefusal::Limit(limit) => Self::incomplete(
+                        IncompleteCause::LimitReached {
+                            limit: ModelCheckLimit::IdentityInputBytes,
+                            value: limit.configured_bound(),
+                            required: None,
+                        },
+                        Some(ReachedLimit {
+                            limit: ModelCheckLimit::IdentityInputBytes,
+                            value: limit.configured_bound(),
+                        }),
+                    ),
+                    fsl_eval::simulation::EncodingRefusal::Allocation { .. } => {
+                        Self::incomplete(IncompleteCause::ResourceExhausted, None)
+                    }
+                    fsl_eval::simulation::EncodingRefusal::NoEncoding(_) => Self::failed(),
+                };
+                row.canonical_refusal = Some(error);
+                row
             }
             Err(ClosureRefusal::NoInstance) => Self::inconclusive(InconclusiveCause::NoInstance),
             Err(ClosureRefusal::NoInitialState) => {
@@ -1155,7 +1195,7 @@ pub fn checked_subject<'a>(
 
 #[cfg(test)]
 mod family_incomplete_settlement_tests {
-    use super::Row;
+    use super::{ClosureRefusal, Execution, Row};
     use crate::proof_result::{IncompleteCause, SettlementBasis, TerminalValue};
     use crate::TemporalCertificateCheck;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
@@ -1183,5 +1223,32 @@ mod family_incomplete_settlement_tests {
             TerminalValue::Incomplete(IncompleteCause::FamilySemanticIncomplete(actual))
                 if actual.as_ref() == &cause
         ));
+    }
+    #[trace("FR-259-AC-7", "FR-259-AC-8")]
+    #[test]
+    fn checker_identity_resources_never_settle_certified_or_failed() {
+        use fsl_eval::automaton::{KeyRefusal, TranslationRefusal};
+        use fsl_eval::simulation::EncodingRefusal;
+        for error in [
+            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::IdentityInputBytes,
+                1000,
+                1001,
+            )),
+            EncodingRefusal::Allocation { requested: 4096 },
+        ] {
+            for refusal in [
+                ClosureRefusal::Canonical(error.clone()),
+                ClosureRefusal::Key(KeyRefusal::Canonical(error.clone())),
+                ClosureRefusal::Item(crate::ItemRefusal::Translation(TranslationRefusal::Key(
+                    KeyRefusal::Canonical(error.clone()),
+                ))),
+            ] {
+                let row = Row::of_check(Err(refusal), || panic!("a resource stop cannot accept"));
+                assert!(matches!(row.value, TerminalValue::Incomplete(_)));
+                assert_eq!(row.execution, Execution::ResourceIncomplete);
+                assert_eq!(row.canonical_refusal, Some(error.clone()));
+            }
+        }
     }
 }

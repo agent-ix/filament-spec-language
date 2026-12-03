@@ -716,6 +716,295 @@ fn a_progressed_trace_is_monitored() {
     );
 }
 
+#[test]
+#[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3")]
+fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {
+    let atoms = [
+        "count over past[0,2] = 3",
+        "sum of r.level over past[0,2] = 7",
+        "min of r.level over past[0,2] = 1",
+        "max of r.level over past[0,2] = 4",
+        "fraction holds(r.level > 1) over past[0,2] = 2/3",
+        "quantile 0.5 of r.level over past[0,2] = 2",
+        "quantile 0.95 of r.level over past[0,2] <= 2",
+    ];
+    let cancel = Cancel::new();
+    let levels = [1, 4, 2];
+    for (kind, atom) in atoms.iter().enumerate() {
+        let source = format!("{UNIT}\ntemporal Aggregate using e over (r: Reading) clock \"events\" on origin {{ always[2,2] ({atom}) }}\n");
+        let world = world_source(&source);
+        let open = clause_open(
+            &world,
+            ClauseTraceKind::Progressed,
+            Some(events_binding()),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        let mut state = ClauseState::open(
+            world.unit.package(),
+            clause_node(&world, "Aggregate"),
+            &open,
+        )
+        .unwrap();
+        for (index, level) in levels.iter().enumerate() {
+            state
+                .advance(
+                    admitted(&world, "Aggregate", &text(*level), index as u64),
+                    &cancel,
+                )
+                .unwrap();
+            let assertion = ProgressAssertion {
+                completeness: ProgressCompleteness::Incomplete,
+                ..progress(index as u64)
+            };
+            let advance = state.assert_progress(&assertion, &cancel).unwrap();
+            let batch = batch_over(
+                &world,
+                "Aggregate",
+                &progressed_under(&levels[..=index], assertion),
+            );
+            assert_eq!(
+                members(&advance.report),
+                members(&batch),
+                "{atom} at {index}"
+            );
+            if index == 1 {
+                let bytes = state.to_bytes().unwrap();
+                state = ClauseState::from_bytes(
+                    world.unit.package(),
+                    clause_node(&world, "Aggregate"),
+                    &open,
+                    &bytes,
+                    &cancel,
+                )
+                .unwrap();
+            }
+        }
+        let finite = world.batch_report("Aggregate", &levels);
+        assert_eq!(state.report().category(), finite.category(), "{atom}");
+        assert_eq!(
+            state.report().category(),
+            if kind == atoms.len() - 1 {
+                filament_semantic_value::catalog::Category::Violation
+            } else {
+                filament_semantic_value::catalog::Category::Success
+            },
+            "{atom}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-194-AC-2", "FR-820-AC-2", "FR-643-AC-8", "FR-504-AC-2")]
+fn a_progressed_aggregate_session_holds_only_its_position_window() {
+    let source = UNIT.replace(
+        "always[0,9] (count where holds(r.level = 2)",
+        "always[0,99] (count where holds(r.level = 2)",
+    );
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let mut session = world
+        .open(
+            &["Recent"],
+            MonitorTraceKind::Progressed,
+            Some(events_binding()),
+            4,
+        )
+        .unwrap();
+    let levels: Vec<i64> = (0..60).map(|index| index % 9).collect();
+    for (index, level) in levels.iter().enumerate() {
+        session.step(sample(&text(*level)), &cancel).unwrap();
+        let step = session
+            .assert_progress(progress(index as u64), &cancel)
+            .unwrap();
+        assert!(
+            !step.statuses[0].1.is_settled(),
+            "position {index}: {:?}",
+            step.statuses[0].1.record()
+        );
+    }
+    let outcome = session.finish(&cancel).unwrap();
+    let batch = batch_over(&world, "Recent", &progressed_levels(&levels, 59));
+    assert_eq!(
+        format!("{:?}", outcome.records[0].report().disposition),
+        format!("{:?}", batch.disposition)
+    );
+    assert!(
+        matches!(
+            batch.disposition,
+            spine::ClauseDisposition::Temporal(spine::TemporalVerdict::PendingNextEvent { at: 0 })
+        ),
+        "{:?}",
+        batch.disposition
+    );
+}
+
+#[test]
+#[trace("FR-194-AC-3", "FR-820-AC-1", "FR-820-AC-3")]
+fn batch_and_carried_aggregates_preserve_the_callers_window_limit() {
+    use fsl_analyze::monitor::{monitor, MonitorRequest, MonitorTrace};
+    let source = format!("{UNIT}\ntemporal Limited using e over (r: Reading) clock \"events\" on origin {{ always[2,2] (count over past[0,2] <= 3) }}\ntemporal LimitedStamped using w over (r: Reading) clock \"plant-ms\" on origin {{ always[2,2] (count over past[0 ms,2 ms] <= 3) }}\n");
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let levels = [1, 4, 2];
+    for (name, kind, binding) in [
+        ("Limited", ClauseTraceKind::Progressed, events_binding()),
+        (
+            "LimitedStamped",
+            ClauseTraceKind::Timestamped,
+            stamped_binding(),
+        ),
+    ] {
+        let mut open = clause_open(
+            &world,
+            kind,
+            Some(binding),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        open.limits.max_window_values = 2;
+        let mut state =
+            ClauseState::open(world.unit.package(), clause_node(&world, name), &open).unwrap();
+        for (index, level) in levels.iter().enumerate() {
+            state
+                .advance(admitted(&world, name, &text(*level), index as u64), &cancel)
+                .unwrap();
+            state
+                .assert_progress(&progress(index as u64), &cancel)
+                .unwrap();
+            if index == 1 {
+                state = ClauseState::from_bytes(
+                    world.unit.package(),
+                    clause_node(&world, name),
+                    &open,
+                    &state.to_bytes().unwrap(),
+                    &cancel,
+                )
+                .unwrap();
+            }
+        }
+        let trace = if kind == ClauseTraceKind::Progressed {
+            progressed_levels(&levels, 2)
+        } else {
+            stamped_levels(&levels, progress(2))
+        };
+        let mut budget = limits(100);
+        budget.max_window_values = 2;
+        let outcome = monitor(
+            world.unit.package(),
+            &MonitorRequest {
+                clauses: clauses(&[name]),
+                trace: MonitorTrace::Typed(&trace),
+                snapshots: &DocumentProvision::new(),
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &budget,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        let carried = state.report();
+        for report in [carried.as_ref(), outcome.records[0].report()] {
+            assert!(
+                matches!(
+                    report.disposition,
+                    spine::ClauseDisposition::Temporal(
+                        spine::TemporalVerdict::WindowLimitReached {
+                            limit: "max_window_values",
+                            value: 2,
+                            setting: "monitor.max_window_values"
+                        }
+                    )
+                ),
+                "{name}: {:?}",
+                report.disposition
+            );
+            let bytes = spine::write_clause_run_result(report).unwrap();
+            let spine::NativeRunResult::Clause(decoded) =
+                spine::read_native_run_result(&bytes).unwrap()
+            else {
+                panic!("a clause window-limit result")
+            };
+            assert_eq!(decoded.category(), "incomplete");
+        }
+        budget.max_window_values = 3;
+        let outcome = monitor(
+            world.unit.package(),
+            &MonitorRequest {
+                clauses: clauses(&[name]),
+                trace: MonitorTrace::Typed(&trace),
+                snapshots: &DocumentProvision::new(),
+                packages: &world.packages,
+                sources: &world.sources,
+                temporal_selections: &world.selections,
+            },
+            &budget,
+            &cancel,
+        )
+        .unwrap()
+        .into_value();
+        assert_eq!(outcome.records[0].verdict, MonitorVerdict::Tested, "{name}");
+    }
+}
+
+#[test]
+#[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3", "FR-860-AC-6")]
+fn progressed_aggregate_captures_keep_their_values_across_a_checkpoint() {
+    for (threshold, expected) in [
+        (2, filament_semantic_value::catalog::Category::Success),
+        (1, filament_semantic_value::catalog::Category::Violation),
+    ] {
+        let source = format!("{UNIT}\ntemporal Captured using e over (r: Reading) clock \"events\" on origin {{ capture start: Int[0,9] = r.level; always[2,2] (count where holds(r.level > start) over past[0,2] min_count 0 = {threshold}) }}\n");
+        let world = world_source(&source);
+        let cancel = Cancel::new();
+        let open = clause_open(
+            &world,
+            ClauseTraceKind::Progressed,
+            Some(events_binding()),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        let mut state =
+            ClauseState::open(world.unit.package(), clause_node(&world, "Captured"), &open)
+                .unwrap();
+        let levels = [1, 4, 2];
+        for (index, level) in levels.iter().enumerate() {
+            state
+                .advance(
+                    admitted(&world, "Captured", &text(*level), index as u64),
+                    &cancel,
+                )
+                .unwrap();
+            let advance = state
+                .assert_progress(&progress(index as u64), &cancel)
+                .unwrap();
+            assert_eq!(
+                members(&advance.report),
+                members(&batch_over(
+                    &world,
+                    "Captured",
+                    &progressed_levels(&levels[..=index], index as u64)
+                ))
+            );
+            assert_eq!(
+                state.retained(),
+                index as u64 + 1,
+                "capture-dependent letters stay held"
+            );
+            if index == 1 {
+                state = ClauseState::from_bytes(
+                    world.unit.package(),
+                    clause_node(&world, "Captured"),
+                    &open,
+                    &state.to_bytes().unwrap(),
+                    &cancel,
+                )
+                .unwrap();
+            }
+        }
+        assert_eq!(state.report().category(), expected);
+    }
+}
+
 /// FR-643-AC-4 (TC-1667): a checkpoint after step 2, resumed, gives the
 /// reports of the uninterrupted session; another clause list refuses.
 #[test]
@@ -2279,6 +2568,403 @@ fn work(usage: &fsl_replay::spine::ClauseRunUsage) -> u64 {
         .map_or(0, |(_, consumed)| *consumed)
 }
 
+/// Leave two aggregate samples held until the progress-only call reads and
+/// summarizes them. Both profiles use the real carried-state entry point.
+fn aggregate_cache_state<'a>(
+    world: &'a World,
+    name: &str,
+    accounting: filament_exact::ScalarLimits,
+) -> ClauseState<'a> {
+    let stamped = name == "Counted";
+    let mut open = clause_open(
+        world,
+        if stamped {
+            ClauseTraceKind::Timestamped
+        } else {
+            ClauseTraceKind::Progressed
+        },
+        Some(if stamped {
+            stamped_binding()
+        } else {
+            events_binding()
+        }),
+        ProgressLowerBoundary::AuthoritativeOrigin,
+    );
+    open.limits.accounting = accounting;
+    let mut state =
+        ClauseState::open(world.unit.package(), clause_node(world, name), &open).unwrap();
+    for (index, level) in [0, 1].iter().enumerate() {
+        state
+            .advance(
+                admitted(world, name, &text(*level), u64::try_from(index).unwrap()),
+                &Cancel::new(),
+            )
+            .unwrap();
+    }
+    state
+}
+
+/// Measure the same cache reader independently of admission and evaluation.
+fn aggregate_cache_cost(world: &World, name: &str) -> (u64, u64) {
+    use fsl_eval::temporal::{
+        ClockCover, LetterTape, LowerBoundary, TapeEntry, TimestampedTrace, Watermark, WindowClock,
+        WindowProgress, WindowValuations,
+    };
+    let mut tape = LetterTape::new();
+    for (index, level) in [0, 1].iter().enumerate() {
+        let position = admitted(world, name, &text(*level), u64::try_from(index).unwrap());
+        let AdmittedValue::Sample(value) = position.value else {
+            panic!("a record sample")
+        };
+        tape.push(TapeEntry::Held(value));
+    }
+    let trace = TimestampedTrace::admit(
+        name,
+        WindowClock {
+            name: if name == "Counted" {
+                "plant-ms"
+            } else {
+                "events"
+            }
+            .into(),
+            profile: if name == "Counted" { STAMPED } else { EVENTS }.into(),
+            unit: if name == "Counted" { "ms" } else { "events" }.into(),
+            cover: ClockCover::Exact,
+        },
+        (0..2)
+            .map(|stamp| fsl_eval::temporal::TimestampedObservation {
+                stamp,
+                order_key: None,
+                observation: stamp.to_string(),
+            })
+            .collect(),
+        WindowProgress {
+            watermark: Watermark::Inclusive(20),
+            completeness: fsl_eval::temporal::ProgressCompleteness::Complete { through: 20 },
+            scope: fsl_eval::temporal::ProgressClosure::Open,
+            execution: fsl_eval::temporal::ProgressClosure::Open,
+            lower_boundary: LowerBoundary::AuthoritativeOrigin,
+        },
+    )
+    .unwrap();
+    let mut meter = filament_exact::Meter::new(UNLIMITED);
+    for at in 0..2 {
+        let _ = fsl_eval::temporal::read_anchor_letter(
+            world.unit.package(),
+            clause_node(world, name),
+            &tape,
+            &trace,
+            at,
+            WindowValuations {
+                absent: &[],
+                classes: &[],
+                silent_from: None,
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            },
+            &mut meter,
+        )
+        .unwrap();
+    }
+    (
+        meter.consumed(filament_exact::LimitKind::WorkUnits),
+        meter.admission_count(),
+    )
+}
+
+#[test]
+#[trace("FR-643-AC-12", "FR-820-AC-2", "FR-820-AC-3")]
+fn aggregate_cache_work_shares_the_callers_meter_and_usage() {
+    let world = world();
+    for name in ["Recent", "Counted"] {
+        let mut state = aggregate_cache_state(&world, name, UNLIMITED);
+        let cancel = Cancel::new();
+        let charges = cancel.count_charges();
+        let advance = state.assert_progress(&progress(20), &cancel).unwrap();
+        assert_eq!(
+            advance.report.usage.evaluation_admissions,
+            u64::from(cancel.charges()),
+            "{name}: all work, including cache reads, is reported"
+        );
+        drop(charges);
+        let total = work(&advance.report.usage);
+        let checkpoint: serde_json::Value =
+            serde_json::from_slice(&state.to_bytes().unwrap()).unwrap();
+        assert!(
+            checkpoint["positions"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|position| !position["letter"].is_null()),
+            "{name}: the successful call froze both letters"
+        );
+
+        let (cache_work, cache_charges) = aggregate_cache_cost(&world, name);
+        let main_work = total.checked_sub(cache_work).unwrap();
+        let main_charges = advance
+            .report
+            .usage
+            .evaluation_admissions
+            .checked_sub(cache_charges)
+            .unwrap();
+        assert!(
+            cache_work > 0 && main_work > 0 && main_charges > 0,
+            "{name}"
+        );
+        let limit = main_work.max(cache_work);
+        eprintln!(
+            "{name}: main work {main_work}, cache work {cache_work}, total {total}, limit {limit}"
+        );
+        assert!(
+            main_work <= limit && cache_work <= limit && total > limit,
+            "{name}: main {main_work}, cache {cache_work}, total {total}"
+        );
+        let mut limited = aggregate_cache_state(
+            &world,
+            name,
+            filament_exact::ScalarLimits {
+                work_units: limit,
+                ..UNLIMITED
+            },
+        );
+        let stopped = limited
+            .assert_progress(&progress(20), &Cancel::new())
+            .unwrap();
+        assert!(
+            matches!(&stopped.report.disposition, spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(incomplete)) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits && incomplete.limit == limit),
+            "{name}: {:?}",
+            stopped.report.disposition
+        );
+        assert!(
+            stopped.decided.is_none(),
+            "{name}: the denied call decides nothing"
+        );
+        assert!(work(&stopped.report.usage) <= limit, "{name}");
+        let bytes = limited.to_bytes().unwrap();
+        let mut open = clause_open(
+            &world,
+            if name == "Counted" {
+                ClauseTraceKind::Timestamped
+            } else {
+                ClauseTraceKind::Progressed
+            },
+            Some(if name == "Counted" {
+                stamped_binding()
+            } else {
+                events_binding()
+            }),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        open.limits.accounting = filament_exact::ScalarLimits {
+            work_units: limit,
+            ..UNLIMITED
+        };
+        let restored = ClauseState::from_bytes(
+            world.unit.package(),
+            clause_node(&world, name),
+            &open,
+            &bytes,
+            &Cancel::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            members(&restored.report()),
+            members(&stopped.report),
+            "{name}: cache denial survives the checkpoint"
+        );
+        assert_eq!(restored.to_bytes().unwrap(), bytes, "{name}");
+    }
+}
+
+#[test]
+#[trace("FR-820-AC-3")]
+fn cancellation_during_aggregate_cache_reads_preserves_the_checkpoint() {
+    use filament_exact::CancelCause;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let world = world();
+    for name in ["Recent", "Counted"] {
+        let mut state = aggregate_cache_state(&world, name, UNLIMITED);
+        let before = state.to_bytes().unwrap();
+        let mut probe = state.clone();
+        let counted = Cancel::new();
+        let guard = counted.count_charges();
+        let advance = probe.assert_progress(&progress(20), &counted).unwrap();
+        let last = usize::try_from(counted.charges()).unwrap();
+        let (_, cache_charges) = aggregate_cache_cost(&world, name);
+        let main_charges = advance
+            .report
+            .usage
+            .evaluation_admissions
+            .checked_sub(cache_charges)
+            .unwrap();
+        eprintln!("{name}: main charges {main_charges}, cache charges {cache_charges}, cancellation charge {last}");
+        assert!(
+            cache_charges > 1 && u64::try_from(last).unwrap() > main_charges,
+            "{name}: cancellation is after main evaluation, inside caching"
+        );
+        assert_eq!(
+            advance.report.usage.evaluation_admissions,
+            u64::try_from(last).unwrap(),
+            "{name}"
+        );
+        drop(guard);
+        let handle = Arc::new(OnceLock::<Cancel>::new());
+        let observed = Arc::clone(&handle);
+        let polls = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&polls);
+        let cancel = Cancel::observing(move || {
+            if seen.fetch_add(1, Ordering::Relaxed) + 1 == last {
+                observed.get().unwrap().cancel(CancelCause::Requested);
+            }
+        });
+        handle.set(cancel.clone()).unwrap();
+        // Summarization is the final charged work of this call. Cancelling
+        // its last charge exercises rollback after an earlier letter was read.
+        assert!(
+            matches!(
+                state.assert_progress(&progress(20), &cancel),
+                Err(spine::ClauseRefusal::Cancelled(CancelCause::Requested))
+            ),
+            "{name}"
+        );
+        assert_eq!(polls.load(Ordering::Relaxed), last, "{name}");
+        assert_eq!(
+            state.to_bytes().unwrap(),
+            before,
+            "{name}: no partial cache or admission mutation"
+        );
+        let retried = state
+            .assert_progress(&progress(20), &Cancel::new())
+            .unwrap();
+        assert_eq!(members(&retried.report), members(&advance.report), "{name}");
+        assert_eq!(
+            state.to_bytes().unwrap(),
+            probe.to_bytes().unwrap(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-194-AC-3", "FR-194-AC-9", "FR-501-AC-16")]
+fn aggregate_cache_work_keeps_an_already_undefined_reading() {
+    for (profile, clock, ages, kind, binding, work_units) in [
+        (
+            "e",
+            "events",
+            "1,2",
+            ClauseTraceKind::Progressed,
+            events_binding(),
+            12,
+        ),
+        (
+            "w",
+            "plant-ms",
+            "1 ms,2 ms",
+            ClauseTraceKind::Timestamped,
+            stamped_binding(),
+            6,
+        ),
+    ] {
+        let source = format!("{UNIT}\ntemporal Short using {profile} over (r: Reading) clock \"{clock}\" on origin {{ always[0,2] (sum of r.level over past[{ages}] >= 0) }}\n");
+        let world = world_source(&source);
+        let mut open = clause_open(
+            &world,
+            kind,
+            Some(binding),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        let run = |open: &ClauseOpen<'_>| {
+            let mut state =
+                ClauseState::open(world.unit.package(), clause_node(&world, "Short"), open)
+                    .unwrap();
+            for (index, level) in [0, 1].iter().enumerate() {
+                state
+                    .advance(
+                        admitted(
+                            &world,
+                            "Short",
+                            &text(*level),
+                            u64::try_from(index).unwrap(),
+                        ),
+                        &Cancel::new(),
+                    )
+                    .unwrap();
+            }
+            state
+                .assert_progress(&progress(20), &Cancel::new())
+                .unwrap()
+        };
+        let full = run(&open);
+        assert!(
+            matches!(
+                full.report.disposition,
+                spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Undefined {
+                    at: 0,
+                    cause: spine::TemporalUndefinedCause::InsufficientData {
+                        count: 0,
+                        min_count: 1,
+                        ..
+                    }
+                })
+            ),
+            "{clock}: {:?}",
+            full.report.disposition
+        );
+        open.limits.accounting = filament_exact::ScalarLimits {
+            work_units,
+            ..UNLIMITED
+        };
+        assert!(
+            work(&full.report.usage) <= work_units,
+            "{clock}: the ordinary undefined reading fits the allowance"
+        );
+        let limited = run(&open);
+        assert_eq!(
+            format!("{:?}", limited.report.disposition),
+            format!("{:?}", full.report.disposition),
+            "{clock}: the first undefined cause and locus remain unchanged"
+        );
+        eprintln!(
+            "{clock}: total work {}, limit {}, limited {:?}",
+            work(&full.report.usage),
+            open.limits.accounting.work_units,
+            limited.report.disposition
+        );
+        assert_ne!(
+            full.report.finite_window.as_ref().unwrap().identity,
+            limited.report.finite_window.as_ref().unwrap().identity,
+            "{clock}: the changed ceiling keeps its own result identity"
+        );
+        let trace = if kind == ClauseTraceKind::Timestamped {
+            stamped_levels(&[0, 1], progress(20))
+        } else {
+            progressed_under(&[0, 1], progress(20))
+        };
+        let expected = run_package_temporal(&PackageTemporalRequest {
+            package: world.unit.package(),
+            packages: &world.packages,
+            model_limits: open.limits.model,
+            snapshots: &DocumentProvision::new(),
+            observation_limits: open.limits.observation,
+            accounting: open.limits.accounting,
+            name: "Short",
+            trace: &trace,
+            over: None,
+            ledger: None,
+            sources: &world.sources,
+            authentication: None,
+            cancel: &Cancel::new(),
+        });
+        assert_eq!(
+            members(&limited.report),
+            members(&expected),
+            "{clock}: the complete limited report equals batch under the same ceiling"
+        );
+    }
+}
+
 /// FR-643-AC-12 (TC-2628): over `always holds(level <= 1)` and levels 0, 1, 1
 /// each report's usage is the session's `{cumulative, step}`, `step` the
 /// call's own charge and `cumulative` the sum of the steps, while every
@@ -3793,6 +4479,7 @@ fn the_covered_positions_bound_counts_each_fingerprinted_sample() {
             cancel: &Cancel::new(),
         },
         2,
+        fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
     );
     assert_eq!(
         limited(&batch),

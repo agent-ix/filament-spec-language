@@ -217,10 +217,11 @@ impl<'g, 'w> Machine<'g, 'w> {
         Ok(ModelX { n, initial, modes })
     }
 
+    #[implements("FR-356-AC-5")]
     fn raw_value(&mut self, exp: &Exp, bx: &[Interval]) -> Result<IValue, Stop> {
         Ok(
             IntervalEvaluator::new(&mut self.expander, zero(), &mut self.scratch)
-                .evaluate(exp.clone(), bx)?,
+                .evaluate(exp.map_reads(&|_| None), bx)?,
         )
     }
 

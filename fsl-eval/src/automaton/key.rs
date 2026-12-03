@@ -52,6 +52,7 @@ use quire_canonical::{Limits, Node, NodeRef};
 
 use super::key_state::{safety_enc, Configuration, FormulaShape, Polarity, Reader};
 use crate::simulation::model::encode::{untyped_value_enc, Enc};
+use crate::simulation::EncodingRefusal;
 
 /// The discriminator of a key's octet encoding (not a digest domain).
 pub const AUTOMATON_STATE_KEY_V1: &str = "filament.automaton-state-key/v1";
@@ -236,11 +237,12 @@ impl StateContext {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the complete context exceeds `max_bytes`.
+    /// [`KeyRefusal::Canonical`] when the complete context exceeds `max_bytes`.
     #[implements("FR-338-AC-4")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn canonical_bytes(&self, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
         quire_canonical::to_vec(&self.enc(), Limits::new(max_bytes))
-            .map_err(|_| KeyRefusal::Encoding)
+            .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
     }
 
     /// The derived deadlock-freedom item's context: `[["deadlock-freedom"],
@@ -354,10 +356,11 @@ impl StateContext {
 
     /// The context's encoding tree and its canonical octets, which an
     /// admitted key's context must equal.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub(super) fn encoded(&self, max_bytes: u64) -> Result<(Enc, Vec<u8>), KeyRefusal> {
         let context = self.enc();
         let octets = quire_canonical::to_vec(&context, Limits::new(max_bytes))
-            .map_err(|_| KeyRefusal::Encoding)?;
+            .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))?;
         Ok((context, octets))
     }
 
@@ -487,6 +490,9 @@ pub struct NotTranslated;
 /// could not be encoded (FR-338 admission negatives).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum KeyRefusal {
+    /// Canonical encoding or reading stopped under the caller identity budget.
+    #[error(transparent)]
+    Canonical(#[from] EncodingRefusal),
     /// The octets are not one JSON value within the identity byte budget.
     #[error("the key is not one JSON value within the identity byte budget")]
     Malformed,
@@ -537,6 +543,35 @@ pub enum KeyRefusal {
     Encoding,
 }
 
+impl KeyRefusal {
+    #[implements("FR-259-AC-7")]
+    pub(super) fn canonical_error(error: &quire_canonical::Error, max_bytes: u64) -> Self {
+        Self::Canonical(EncodingRefusal::of(
+            error,
+            IdentityLimits {
+                input_bytes: max_bytes,
+            },
+        ))
+    }
+
+    #[implements("FR-259-AC-7", "FR-259-AC-8")]
+    pub(super) fn read_error(error: quire_canonical::ReadError, max_bytes: u64) -> Self {
+        match error {
+            quire_canonical::ReadError::Limit(limit) => Self::Canonical(EncodingRefusal::Limit(
+                fsl_foundation::diagnostic::LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    max_bytes,
+                    u128::from(limit.required),
+                ),
+            )),
+            quire_canonical::ReadError::Allocation { requested } => {
+                Self::Canonical(EncodingRefusal::Allocation { requested })
+            }
+            _ => Self::Malformed,
+        }
+    }
+}
+
 /// The canonical safety translation of one item under one context
 /// (FR-338): the automaton both EN-1 and the core's closure checker read.
 #[derive(Clone, Debug)]
@@ -554,12 +589,19 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// [`KeyRefusal::Canonical`] when the context does not encode within the
     /// identity byte budget.
     pub fn deadlock_freedom() -> Result<Self, KeyRefusal> {
-        Self::new(
+        Self::deadlock_freedom_with_limits(IdentityLimits::default())
+    }
+
+    /// Construct this translation under the explicit canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn deadlock_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
             SafetyItem::DeadlockFreedom,
             &StateContext::deadlock_freedom(),
+            identity,
         )
     }
 
@@ -567,10 +609,20 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// [`KeyRefusal::Canonical`] when the context does not encode within the
     /// identity byte budget.
     pub fn race_freedom() -> Result<Self, KeyRefusal> {
-        Self::new(SafetyItem::RaceFreedom, &StateContext::race_freedom())
+        Self::race_freedom_with_limits(IdentityLimits::default())
+    }
+
+    /// Construct this translation under the explicit canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn race_freedom_with_limits(identity: IdentityLimits) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
+            SafetyItem::RaceFreedom,
+            &StateContext::race_freedom(),
+            identity,
+        )
     }
 
     /// The translation of the invariant item whose `state`/`state_clause`
@@ -578,28 +630,58 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the context does not encode within the
+    /// [`KeyRefusal::Canonical`] when the context does not encode within the
     /// identity byte budget.
     pub fn state_invariant(occurrence: OccurrenceKey) -> Result<Self, KeyRefusal> {
-        Self::new(
+        Self::state_invariant_with_limits(occurrence, IdentityLimits::default())
+    }
+
+    /// Construct this translation under the explicit canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn state_invariant_with_limits(
+        occurrence: OccurrenceKey,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
             SafetyItem::StateInvariant,
             &StateContext::invariant(occurrence),
+            identity,
         )
     }
 
     /// The safety-state key translation for a protocol repeat's invariant.
     pub fn loop_invariant(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
-        Self::new(
+        Self::loop_invariant_with_limits(repeat, IdentityLimits::default())
+    }
+
+    /// Construct this translation under the explicit canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn loop_invariant_with_limits(
+        repeat: ProtocolNodeId,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
             SafetyItem::LoopInvariant,
             &StateContext::loop_invariant(repeat),
+            identity,
         )
     }
 
     /// The safety-state key translation for a protocol repeat's termination.
     pub fn loop_termination(repeat: ProtocolNodeId) -> Result<Self, KeyRefusal> {
-        Self::new(
+        Self::loop_termination_with_limits(repeat, IdentityLimits::default())
+    }
+
+    /// Construct this translation under the explicit canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn loop_termination_with_limits(
+        repeat: ProtocolNodeId,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        Self::new_with_limits(
             SafetyItem::LoopTermination,
             &StateContext::loop_termination(repeat),
+            identity,
         )
     }
 
@@ -614,6 +696,16 @@ impl SafetyTranslation {
         clause: &CheckedTemporalClause,
         context: &StateContext,
     ) -> Result<Self, TranslationRefusal> {
+        Self::reachable_invariant_with_limits(clause, context, IdentityLimits::default())
+    }
+
+    /// Construct this translation under the explicit canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn reachable_invariant_with_limits(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
         let atom =
             invariant_atom(clause).ok_or(TranslationRefusal::NotTranslated(NotTranslated))?;
         if clause.profile() != TemporalProfile::InfiniteTrace
@@ -622,11 +714,17 @@ impl SafetyTranslation {
         {
             return Err(TranslationRefusal::NotTranslated(NotTranslated));
         }
-        Self::new(SafetyItem::ReachableInvariant { atom }, context).map_err(TranslationRefusal::Key)
+        Self::new_with_limits(SafetyItem::ReachableInvariant { atom }, context, identity)
+            .map_err(TranslationRefusal::Key)
     }
 
-    fn new(item: SafetyItem, context: &StateContext) -> Result<Self, KeyRefusal> {
-        let max_bytes = IdentityLimits::default().input_bytes;
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    fn new_with_limits(
+        item: SafetyItem,
+        context: &StateContext,
+        identity: IdentityLimits,
+    ) -> Result<Self, KeyRefusal> {
+        let max_bytes = identity.input_bytes;
         let (context, context_octets) = context.encoded(max_bytes)?;
         Ok(Self {
             item,
@@ -652,11 +750,12 @@ impl SafetyTranslation {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// [`KeyRefusal::Canonical`] when the key exceeds the identity byte
     /// budget; no truncated key is produced.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, state: SafetyState) -> Result<AutomatonStateKey, KeyRefusal> {
         canonical_state_key(&self.context, state.enc(), self.max_bytes)
-            .map_err(|_| KeyRefusal::Encoding)
+            .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))
     }
 
     /// Admit `octets` as a key of this translation's context, refusing every
@@ -665,6 +764,7 @@ impl SafetyTranslation {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn admit(&self, octets: &[u8]) -> Result<(AutomatonStateKey, SafetyState), KeyRefusal> {
         admit_envelope(&self.context_octets, self.max_bytes, octets, |state| {
             self.state(state)
@@ -801,7 +901,8 @@ pub(super) fn admit_envelope<T>(
     octets: &[u8],
     read: impl FnOnce(NodeRef<'_>) -> Result<T, KeyRefusal>,
 ) -> Result<(AutomatonStateKey, T), KeyRefusal> {
-    let document = quire_canonical::read(octets, max_bytes).map_err(|_| KeyRefusal::Malformed)?;
+    let document = quire_canonical::read(octets, max_bytes)
+        .map_err(|error| KeyRefusal::read_error(error, max_bytes))?;
     if canonical(document.root(), max_bytes)? != octets {
         return Err(KeyRefusal::NotCanonical);
     }
@@ -909,7 +1010,18 @@ impl SafetyStates {
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
-        Self::clause_with_property_form(clause, context, subject, None)
+        Self::clause_with_limits(clause, context, subject, IdentityLimits::default())
+    }
+
+    /// Build safety states under the caller's canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn clause_with_limits(
+        clause: &CheckedTemporalClause,
+        context: &StateContext,
+        subject: SubjectKind,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
+        Self::clause_with_property_form(clause, context, subject, None, identity)
     }
 
     /// Build safety states from the paired FSL source clause so its checked
@@ -919,20 +1031,34 @@ impl SafetyStates {
         context: &StateContext,
         subject: SubjectKind,
     ) -> Result<Self, TranslationRefusal> {
+        Self::clause_from_source_with_limits(node, context, subject, IdentityLimits::default())
+    }
+
+    /// Retain source classification under the caller canonical identity allowance.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub fn clause_from_source_with_limits(
+        node: &TemporalClauseNode,
+        context: &StateContext,
+        subject: SubjectKind,
+        identity: IdentityLimits,
+    ) -> Result<Self, TranslationRefusal> {
         let clause = node.clause().evaluator_view();
         Self::clause_with_property_form(
             &clause,
             context,
             subject,
             fsl_semantics::source::temporal_property_form(node),
+            identity,
         )
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn clause_with_property_form(
         clause: &CheckedTemporalClause,
         context: &StateContext,
         subject: SubjectKind,
         property_form: Option<PropertyForm>,
+        identity: IdentityLimits,
     ) -> Result<Self, TranslationRefusal> {
         let not_translated = || TranslationRefusal::NotTranslated(NotTranslated);
         if context.profile != clause.profile() {
@@ -940,7 +1066,7 @@ impl SafetyStates {
         }
         let shape =
             safety_shape_with_property_form(clause, property_form).ok_or_else(not_translated)?;
-        let max_bytes = IdentityLimits::default().input_bytes;
+        let max_bytes = identity.input_bytes;
         let (context, context_octets) = context
             .encoded(max_bytes)
             .map_err(TranslationRefusal::Key)?;
@@ -964,18 +1090,19 @@ impl SafetyStates {
     ///
     /// # Errors
     ///
-    /// [`KeyRefusal::Encoding`] when the key exceeds the identity byte
+    /// [`KeyRefusal::Canonical`] when the key exceeds the identity byte
     /// budget; no truncated key is produced. Any other [`KeyRefusal`] when the
     /// facts, after the earliest-deadline, furthest-extent, offset-union and
     /// obligation-free-subsumption normalization, are a state this context
     /// would refuse.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn key(&self, branches: &[Configuration]) -> Result<AutomatonStateKey, KeyRefusal> {
         let key = canonical_state_key(
             &self.context,
             safety_enc(branches, self.max_bytes)?,
             self.max_bytes,
         )
-        .map_err(|_| KeyRefusal::Encoding)?;
+        .map_err(|error| KeyRefusal::canonical_error(&error, self.max_bytes))?;
         // A key is written only if this context would admit it back.
         self.admit(key.as_bytes())?;
         Ok(key)
@@ -987,6 +1114,7 @@ impl SafetyStates {
     /// # Errors
     ///
     /// The first [`KeyRefusal`] the octets meet.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn admit(
         &self,
         octets: &[u8],
@@ -1055,8 +1183,10 @@ pub fn invariant_atom(clause: &CheckedTemporalClause) -> Option<FormulaNodeId> {
 }
 
 /// The canonical octets of `node`.
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 pub(super) fn canonical(node: NodeRef<'_>, max_bytes: u64) -> Result<Vec<u8>, KeyRefusal> {
-    quire_canonical::to_vec(&node, Limits::new(max_bytes)).map_err(|_| KeyRefusal::Encoding)
+    quire_canonical::to_vec(&node, Limits::new(max_bytes))
+        .map_err(|error| KeyRefusal::canonical_error(&error, max_bytes))
 }
 
 /// Exactly `N` items, or `None`.
@@ -1125,10 +1255,13 @@ mod tests {
             br#"[["deadlock-freedom"],"filament.temporal.infinite-trace/v1","infinite",[]]"#;
         let bytes = u64::try_from(expected.len()).unwrap();
         assert_eq!(context.canonical_bytes(bytes).unwrap(), expected);
-        assert_eq!(
-            context.canonical_bytes(bytes - 1),
-            Err(KeyRefusal::Encoding)
-        );
+        let KeyRefusal::Canonical(EncodingRefusal::Limit(limit)) =
+            context.canonical_bytes(bytes - 1).unwrap_err()
+        else {
+            panic!("typed limit")
+        };
+        assert_eq!(limit.configured_bound(), bytes - 1);
+        assert_eq!(limit.actual(), u128::from(bytes));
         // Encoding supplies no admission or profile/activation inference.
         context.activation = ContextActivation::Origin;
         assert_eq!(
@@ -1148,5 +1281,28 @@ mod tests {
                 "{refused:?}"
             );
         }
+    }
+    #[trace("FR-259-AC-5", "FR-259-AC-8")]
+    #[test]
+    fn canonical_allocation_refusals_retain_requested_bytes() {
+        let expected = KeyRefusal::Canonical(EncodingRefusal::Allocation { requested: 4096 });
+        assert_eq!(
+            KeyRefusal::canonical_error(
+                &quire_canonical::Error::Allocation { requested: 4096 },
+                12
+            ),
+            expected
+        );
+        assert_eq!(
+            KeyRefusal::read_error(
+                quire_canonical::ReadError::Allocation { requested: 4096 },
+                12
+            ),
+            expected
+        );
+        assert_eq!(
+            KeyRefusal::read_error(quire_canonical::read(b"?", 12).unwrap_err(), 12),
+            KeyRefusal::Malformed
+        );
     }
 }

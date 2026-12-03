@@ -116,6 +116,10 @@ pub struct ParallelInstance {
 /// A location of a protocol state (ADR-027 §5).
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub enum ProtocolLocation {
+    /// Conservative state-free footprint for a protocol step whose exact
+    /// effect depends on live instance or memory state. It meets every
+    /// model and protocol location and is used only by POR's identity hook.
+    Global,
     /// `ctl(t)`: thread `t`'s rest point and disposition.
     Control(ThreadPath),
     /// The `ctl` of the thread and of every thread below it, with the record
@@ -199,6 +203,7 @@ impl ProtocolLocation {
     /// and an entry of its binder environment.
     pub fn meets(&self, other: &Self) -> bool {
         match (self, other) {
+            (Self::Global, _) | (_, Self::Global) => true,
             (Self::Control(holder), Self::Binder { thread, .. })
             | (Self::Binder { thread, .. }, Self::Control(holder)) => holder == thread,
             (Self::Subtree(root), Self::Binder { thread, .. })
@@ -381,6 +386,15 @@ fn control(thread: &ThreadPath) -> Location {
     protocol(ProtocolLocation::Control(thread.clone()))
 }
 
+fn global_footprint() -> Footprint {
+    let global = protocol(ProtocolLocation::Global);
+    Footprint {
+        reads: BTreeSet::from([global.clone()]),
+        writes: BTreeSet::from([global.clone()]),
+        enabling: BTreeSet::from([global]),
+    }
+}
+
 /// Why a step reads a binder: its enabledness reads it, or only the
 /// settling after it does (FO-1, FO-2).
 #[derive(Clone, Copy)]
@@ -414,6 +428,69 @@ impl Builder {
 }
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
+    /// FR-162's state-free POR footprint. Attempt identities in a sequentially
+    /// consistent protocol can use their checked operation and contract
+    /// footprints directly. Other steps, and attempts whose effect depends
+    /// on state (weak-memory classification, a role, compensation, scope, or
+    /// branch settlement), receive a conservative universal location so
+    /// they cannot be mistaken for independent steps.
+    #[implements("FR-162-AC-6", "FR-162-AC-7", "FR-162-AC-8")]
+    pub fn por_footprint(
+        &self,
+        step: &ProtocolTransition,
+    ) -> Result<Footprint, ProtocolFootprintError> {
+        let Some(path) = step.thread() else {
+            return Ok(global_footprint());
+        };
+        if step.kind() != StepKind::Attempt
+            || self
+                .memory
+                .models()
+                .iter()
+                .any(|model| *model != filament_semantic_value::memory::MemoryModelName::Sc)
+            || !self.program.templates.is_empty()
+            || self.program.acting.values().any(|_| true)
+            || self
+                .program
+                .replicated
+                .iter()
+                .any(|role| matches!(role.lifetime, super::program::Lifetime::Scope))
+        {
+            return Ok(global_footprint());
+        }
+        let Some((node, attempt)) = self.program.attempts.iter().find_map(|(node, attempt)| {
+            (self.program.text(*node).ok() == step.node()).then_some((*node, attempt))
+        }) else {
+            return Ok(global_footprint());
+        };
+        let application = step
+            .application()
+            .ok_or(ProtocolFootprintError::UnknownStep)?;
+        // An attempt that settles its enclosing branch writes the shared
+        // parallel disposition. Keep it dependent with every protocol step.
+        let after_attempt = self
+            .program
+            .settle_walk(super::program::Cursor::Exit(node))?;
+        if after_attempt.ends {
+            return Ok(global_footprint());
+        }
+        let model = self
+            .model
+            .footprint_selecting(application, Some(&attempt.contracts))?;
+        let mut built = Builder::default();
+        built.footprint.reads.extend(model.reads);
+        built.footprint.writes.extend(model.writes);
+        built.footprint.enabling.extend(model.enabling);
+        let own = control(path);
+        built.enabling(own.clone());
+        built.write(own);
+        self.binders_read(&mut built, path, node, Read::Enabling)?;
+        if attempt.binds.is_some() || self.program.binder_of.contains_key(&node) {
+            built.write(self.binder(node, path)?);
+        }
+        Ok(built.footprint)
+    }
+
     /// ADR-027 FT-5's claim reads at `state`: the locations the `holds`
     /// atoms `atoms` of `clause` read for the instance `over` of its `over`
     /// parameter (FR-156 "Atom footprints"), each location read through the

@@ -213,10 +213,13 @@ impl OwnClause<'_> {
     pub(crate) fn letters<'s, 'a>(
         &'s self,
         system: &'s ModelSystem<'a>,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<ClauseLetters<'s, 'a>, LettersRefusal> {
         match self {
-            Self::Source(node) => system.clause_letters(node),
-            Self::Package { clause, node } => system.package_clause_letters(clause, node),
+            Self::Source(node) => system.clause_letters_with_identity(node, identity),
+            Self::Package { clause, node } => {
+                system.package_clause_letters_with_identity(clause, node, identity)
+            }
         }
     }
 }
