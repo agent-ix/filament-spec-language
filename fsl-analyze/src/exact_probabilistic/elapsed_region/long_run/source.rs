@@ -958,6 +958,14 @@ where
             return Ok(());
         }
         for (index, due) in remaining.iter().enumerate() {
+            if let Some(weights) = &weights {
+                let probability = weights
+                    .get(index)
+                    .ok_or(ProbabilityDocumentError::ObjectiveMismatch)?;
+                if probability.is_zero() {
+                    continue;
+                }
+            }
             let Some(law) = laws.iter().find(|law| &law.schedule == due) else {
                 if weights.is_none() {
                     self.skip_due(at, &fire, &remaining, due)?;

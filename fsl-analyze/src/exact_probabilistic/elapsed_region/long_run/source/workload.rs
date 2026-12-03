@@ -530,12 +530,21 @@ mod tests {
         let grid =
             super::super::super::grid::derive(&timed, claim, &limits, &cancel, &mut admission)
                 .unwrap();
+        let instance = claim.over.as_ref().map(|over| {
+            system
+                .claim_bindings(&over.value_type)
+                .unwrap()
+                .into_instances()
+                .pop()
+                .expect("the native bound object")
+        });
+        let reference = claim.over.as_ref().map(|_| world.reference("c"));
         every_free_native(
             Subject {
                 timed: &timed,
                 claim,
-                instance: None,
-                binding: None,
+                instance,
+                binding: reference.as_ref(),
                 activation: None,
                 grid: &grid,
             },
@@ -550,8 +559,62 @@ mod tests {
         Rational::new(numerator.into(), denominator.into()).unwrap()
     }
 
+    #[trace("FR-204-AC-20", "FR-204-AC-21", "FSpec-FR-725-AC-20")]
+    #[test]
+    fn a_suppressed_zero_due_never_stages_its_undefined_post_before_the_positive_disabler() {
+        let world = crate::timed_world::world_with_mode(
+            &crate::timed_world::document(&["x"], &[("a", &["phase"]), ("b", &["phase"])]),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n\
+             profile d = \"filament.value.integer-division.truncating/v1\";\n",
+            &format!("{}\n\
+                function quotient using v(divisor: Integer): Integer pure {{ 1 div divisor }}\n\
+                pre A using v on M::Call::a {{ self.phase = 0 }}\n\
+                post APost using v on M::Call::a {{ self.phase = 1 }}\n\
+                pre B using v on M::Call::b {{ self.phase = 0 }}\n\
+                post BPost using v on M::Call::b {{ self.phase = 2 }}\n\
+                delay M::Call::a ~ discrete {{ 1 ms: 1 }};\n\
+                delay M::Call::b ~ discrete {{ 1 ms: 1 }};\n\
+                workload W on M {{ weight Call::a = 1; weight Call::b = 0; }}\n\
+                probabilistic Q using inf on M over (c: M::Call) under W on origin {{\
+                long_run_fraction holds(quotient(2 - c.phase) >= 0) weighted by delay >= rational(1,2) }}",
+                crate::timed_world::DENSE),
+            filament_semantic_value::checking::CheckMode::Kernel,
+        );
+        let source = native_source(&world, "Q");
+        let fire = source
+            .positions
+            .iter()
+            .position(|position| {
+                matches!(
+                    &position.control, GeneralLongRunControl::Fire { tie, .. } if tie.len() == 2
+                )
+            })
+            .expect("the original A/B due tie exists");
+        let choices = source.product.outgoing(ProbStateId(fire));
+        assert_eq!(choices.len(), 1);
+        let selected = source.positions[choices[0].to.index()]
+            .selected
+            .as_ref()
+            .unwrap();
+        assert!(selected.operation().contains("Call/a"));
+        assert_eq!(choices[0].probability, one());
+        assert!(
+            source
+                .positions
+                .iter()
+                .filter_map(|position| position.selected.as_ref())
+                .all(|selected| !selected.operation().contains("Call/b")),
+            "zero support creates no Operation; after A, B is genuinely disabled"
+        );
+        assert!(source
+            .product
+            .edges
+            .iter()
+            .all(|edge| !edge.probability.is_zero()));
+    }
+
     fn post_of(source: &Source, operation: ProbStateId) -> ProbStateId {
-        let posts = source.product.outgoing(operation).collect::<Vec<_>>();
+        let posts = source.product.outgoing(operation);
         assert_eq!(
             posts.len(),
             1,
@@ -627,7 +690,7 @@ mod tests {
                                 "original N_A remains two"
                             );
                             let last = post_of(source, next.to);
-                            let final_edges = source.product.outgoing(last).collect::<Vec<_>>();
+                            let final_edges = source.product.outgoing(last);
                             assert_eq!(final_edges.len(), 1);
                             assert!(source.positions[final_edges[0].to.index()]
                                 .selected
