@@ -769,7 +769,7 @@ impl<'a> ClauseState<'a> {
     /// # Errors
     ///
     /// A cancelled call or a contradiction; the state is unchanged.
-    #[implements("FR-643-AC-10")]
+    #[implements("FR-643-AC-10", "FR-820-AC-2", "FR-820-AC-3")]
     pub fn advance(
         &mut self,
         mut position: AdmittedPosition<'_>,
@@ -1150,6 +1150,7 @@ impl<'a> ClauseState<'a> {
     }
 
     /// A progressed event-position aggregate has an immutable past window.
+    #[implements("FR-820-AC-2")]
     fn position_windows(&self) -> bool {
         self.reading == Reading::Observed
             && self.open.kind == ClauseTraceKind::Progressed
@@ -1159,6 +1160,7 @@ impl<'a> ClauseState<'a> {
 
     /// Drop window members only after the call succeeds: a refused or cancelled
     /// call must leave the preceding tape's values available for rollback.
+    #[implements("FR-820-AC-2", "FR-820-AC-3")]
     fn drop_position_window_samples(&mut self, index: u64) {
         if !self.position_windows() {
             return;
@@ -1663,6 +1665,7 @@ impl<'a> ClauseState<'a> {
     /// window never reads a position the state dropped. A clause whose run
     /// stopped on a condition keeps its samples: each report reads the stop
     /// again.
+    #[implements("FR-820-AC-2")]
     fn drop_unread_window_samples(&mut self, assertion: Option<ProgressAssertion>) {
         use filament_exact::{Integer, Rational};
         if self.position_windows() {
@@ -1774,6 +1777,7 @@ impl<'a> ClauseState<'a> {
 
     /// Freeze the letters of position windows after a successful evaluation.
     /// Later positions cannot change these atoms, even when the input is open.
+    #[implements("FR-194-AC-2", "FR-820-AC-2")]
     fn summarize_position_windows(&mut self) {
         if !matches!(self.report.disposition, ClauseDisposition::Temporal(_))
             || self.report.refused_at.is_some()

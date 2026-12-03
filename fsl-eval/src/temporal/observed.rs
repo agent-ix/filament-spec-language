@@ -690,6 +690,7 @@ pub fn evaluate_sampled_finite_window(
 }
 
 /// The aggregate window follows the clause's selected position or timestamp profile.
+#[implements("FR-194-AC-2", "FR-194-AC-14")]
 fn aggregate_window_trace(
     clause: &TemporalClauseNode,
     trace: &TimestampedTrace,
@@ -703,6 +704,7 @@ fn aggregate_window_trace(
     }
 }
 
+#[implements("FR-194-AC-2")]
 fn evaluate_window_over(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,
@@ -802,6 +804,7 @@ impl CarriedWindow {
     /// are admitted; its silent samples are read as FR-504 reads them. A run
     /// a condition stopped leaves the state as it was, so the next step reads
     /// the stop again as the batch run does.
+    #[implements("FR-194-AC-2", "FR-820-AC-1")]
     pub fn evaluate(
         &mut self,
         package: &CheckedPackage,
@@ -2886,6 +2889,7 @@ pub fn letters_valuation<L: TemporalLetters>(
 /// names the `(position, atom)` valuations the observations hold none of: a
 /// window holding such a member, or an anchor missing an atom, reads no
 /// letter (FR-194-AC-17), so it keeps its sample.
+#[implements("FR-194-AC-2", "FR-820-AC-2")]
 pub fn read_anchor_letter(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,

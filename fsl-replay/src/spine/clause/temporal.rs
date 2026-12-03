@@ -2138,7 +2138,7 @@ fn empty_trace_refusal(
 }
 
 /// FR-330: run the temporal clause `name` over `trace`.
-#[implements("FR-330-AC-18")]
+#[implements("FR-330-AC-18", "FR-194-AC-2")]
 pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> ClauseRunReport {
     let TemporalRun {
         name,
