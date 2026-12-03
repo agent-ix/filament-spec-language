@@ -2903,6 +2903,64 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
         "{outcome}"
     );
     assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["kind"], "region",
+        "{outcome}"
+    );
+    assert_eq!(
+        outcome["diagnostics"][0]["locus"]["source"]["identity"], "test:s1-16:unit.native",
+        "{outcome}"
+    );
+
+    let limits = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
+    let prepared = fsl_command::command::prepare_run_with_overrides(
+        &path,
+        fsl_command::command::RunLimits::default(),
+        &fsl_command::command::RequestOverrides {
+            limits: Some(&limits),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| {
+        panic!("the TL lowering request prepares under its emit limit: {error}")
+    });
+    let fsl_command::command::PreparedRun::TlLowering(prepared) = prepared else {
+        panic!("the limited request must prepare a TL lowering")
+    };
+    let error = fsl_command::command::execute_tl_lowering(*prepared)
+        .expect_err("the emit limit refuses TL lowering execution");
+    let outcome: Value = serde_json::from_slice(
+        &error
+            .outcome_document(fsl_replay::Operation::Execute)
+            .to_bytes()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["operation"], "execute", "{outcome}");
+    assert_eq!(outcome["last_stage"], "S4", "{outcome}");
+    assert_eq!(
+        outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
+        "{outcome}"
+    );
+    assert_eq!(error.category().exit_code(), 22, "{outcome}");
+    assert!(outcome["diagnostics"][0]["locus"].is_null(), "{outcome}");
+    let fsl_command::command::RunCause::SpineRun(refusal) = &error.cause else {
+        panic!("the emit limit remains a typed spine run refusal: {error}")
+    };
+    let fsl_replay::spine::RunRefusal::Compile(compile) = refusal.as_ref() else {
+        panic!("the emit limit remains a typed compile refusal: {error}")
+    };
+    let fsl_replay::spine::CompileRefusal::Limit(limit) = compile.as_ref() else {
+        panic!("the emit limit retains its original typed limit: {error}")
+    };
+    assert!(
+        matches!(
+            limit.locus(),
+            Some(fsl_foundation::diagnostic::Locus::Occurrence(_))
+        ),
+        "{error:?}"
+    );
 }
 
 /// FR-931-AC-2's timed case: `Low` under the timed profile is unsupported

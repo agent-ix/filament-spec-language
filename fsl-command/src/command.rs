@@ -6014,19 +6014,11 @@ fn execute_lowering(prepared: PreparedLowering) -> Result<RunResult> {
         _ => {
             if let fsl_replay::spine::ClauseDisposition::Compile(refusal) = &report.disposition {
                 if let Some(limit) = refusal.limit() {
-                    if let Some(source) = sources.as_slice().iter().find(|source| {
-                        refusal
-                            .region()
-                            .is_some_and(|region| source.reference() == region.source())
-                    }) {
-                        let failure = SpineFailure {
-                            source: source.identity().clone(),
-                            path: source.path().to_owned(),
-                            span: refusal.region().and_then(|region| source.render(region)),
-                            refusal: fsl_replay::spine::CompileRefusal::Limit(limit.clone()),
-                        };
-                        return Err(RunCause::Spine(Box::new(failure)));
-                    }
+                    return Err(RunCause::SpineRun(Box::new(
+                        fsl_replay::spine::RunRefusal::Compile(Box::new(
+                            fsl_replay::spine::CompileRefusal::Limit(limit.clone()),
+                        )),
+                    )));
                 }
             }
             return output::clause_report(report, &selection);
