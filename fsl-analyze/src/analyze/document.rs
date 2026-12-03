@@ -663,6 +663,7 @@ impl SubjectSelection {
     ///
     /// # Errors
     /// Returns the canonical encoder's refusal or the caller's byte limit.
+    #[implements("FR-620-AC-19")]
     pub fn canonical_subject(&self, max_bytes: u64) -> Result<Vec<u8>, quire_canonical::Error> {
         quire_canonical::to_vec(&self.wire(), quire_canonical::Limits::new(max_bytes))
     }
@@ -4701,6 +4702,7 @@ pub fn settle_run_with_temporal_smt_outcomes(
     )
 }
 
+#[implements("FR-620-AC-18")]
 fn settle_run_for_operation<'a>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -4726,6 +4728,7 @@ fn settle_run_for_operation<'a>(
 ///
 /// # Errors
 /// Returns the original admission or negotiation refusal before visiting the operation.
+#[implements("FR-620-AC-18")]
 pub fn with_admitted_analyze<'a, R>(
     run: AnalyzeRun<'a>,
     registry: &'a Registry,
@@ -4753,6 +4756,7 @@ pub fn with_admitted_analyze<'a, R>(
     )
 }
 
+#[implements("FR-620-AC-18")]
 fn with_settlement<'a, R>(
     run: AnalyzeRun<'a>,
     negotiate: &dyn Negotiate,
@@ -5269,6 +5273,7 @@ fn with_settlement<'a, R>(
     .map_err(analysis_failure)
 }
 
+#[implements("FR-620-AC-21")]
 fn analysis_failure(
     failure: fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 ) -> AnalyzeDocumentError {

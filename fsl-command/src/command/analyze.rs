@@ -461,6 +461,7 @@ fn package_composition_cause(
 /// its admitted package, read through `AnalysisView`, never compiling
 /// source, with the caller's `negotiate` under `cancel` and its deadline.
 /// Each item reads the admitted package form its engine family supports.
+#[implements("FR-620-AC-18")]
 fn run_package(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -480,6 +481,7 @@ fn run_package(
     )?
 }
 
+#[implements("FR-620-AC-18")]
 fn run_package_with<R>(
     selection: PackageSelection,
     negotiate: &dyn Negotiate,
@@ -600,6 +602,7 @@ fn run_package_with<R>(
     .map_err(|failure| package_run_cause(failure, package.package().name()))
 }
 
+#[implements("FR-620-AC-21")]
 fn package_run_cause(failure: PackageRunError, package: &str) -> RunCause {
     match failure {
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
@@ -1289,6 +1292,7 @@ pub fn analyze_with_providers(
 ///
 /// As [`analyze_with_providers`]; and `invalid-request` naming `limits` when
 /// `caller` was built for another operation, before any work.
+#[implements("FR-620-AC-18")]
 pub fn analyze_with_providers_and_limits(
     path: &Path,
     limits: RunLimits,
@@ -1318,6 +1322,7 @@ pub fn analyze_with_providers_and_limits(
 /// # Errors
 /// Returns the same intake, compiler, provider-registration and admission refusals
 /// as [`analyze_with_providers_and_limits`], before invoking the callback.
+#[implements("FR-620-AC-18")]
 pub fn with_analyze_execution<R>(
     path: &Path,
     limits: RunLimits,
@@ -1386,6 +1391,7 @@ pub use persisted::{
 
 impl<'a> AnalyzeExecution<'a> {
     /// The registry and selected effective request items of this operation.
+    #[implements("FR-620-AC-19")]
     pub fn selection(&self) -> &AnalyzeSelection<'_> {
         self.admitted.selection()
     }
@@ -1394,6 +1400,7 @@ impl<'a> AnalyzeExecution<'a> {
     ///
     /// # Errors
     /// Preserves the original execution cause and admitted sources.
+    #[implements("FR-620-AC-18")]
     pub fn execute(self) -> std::result::Result<RunResult, Box<RunError>> {
         let (_, settled) = self.admitted.execute().map_err(|cause| {
             Box::new(RunError {
@@ -1411,11 +1418,13 @@ impl<'a> AnalyzeExecution<'a> {
     }
 
     /// The caller's original cancellation handle.
+    #[implements("FR-620-AC-21")]
     pub fn cancel(&self) -> &Cancel {
         self.cancel
     }
 
     /// Separate the original one-shot execution from its retained reader/finish context.
+    #[implements("FR-621-AC-34")]
     pub fn into_parts(self) -> (AnalyzeReadContext<'a>, AnalyzeCompute<'a>) {
         let (selection, execute) = self.admitted.into_parts();
         let session = std::rc::Rc::new(());
@@ -1436,6 +1445,7 @@ impl<'a> AnalyzeExecution<'a> {
     ///
     /// # Errors
     /// Returns the original projection/encoding refusal or the caller's byte bound.
+    #[implements("FR-620-AC-19")]
     pub fn canonical_request(
         &self,
         max_bytes: u64,
@@ -1449,6 +1459,7 @@ impl<'a> AnalyzeExecution<'a> {
     ///
     /// # Errors
     /// Returns a missing native emission or canonical projection refusal.
+    #[implements("FR-620-AC-19")]
     pub fn package_identity(
         &self,
         max_bytes: u64,
@@ -1528,6 +1539,7 @@ pub(super) fn engines_with(providers: Vec<Engine>, options: &ProviderOptions) ->
 }
 
 #[implements("FR-621-AC-31")]
+#[implements("FR-620-AC-18")]
 fn run_input(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1551,6 +1563,7 @@ fn run_input(
     )?
 }
 
+#[implements("FR-620-AC-18")]
 fn run_input_with<R>(
     intake: &mut super::Intake<'_>,
     input: AnalyzeInput,
@@ -1661,6 +1674,7 @@ pub(super) struct RoutedItems {
 /// provision, or an internal fault.
 #[implements("FR-480-AC-2")]
 #[implements("FR-620-AC-17")]
+#[implements("FR-620-AC-18")]
 pub(super) fn settle_items<'u>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1682,6 +1696,7 @@ pub(super) fn settle_items<'u>(
     )?
 }
 
+#[implements("FR-620-AC-18")]
 fn with_settled_items<'u, R>(
     package: &fsl_package::CheckedPackage,
     packages: &fsl_semantics::model::intake::PackageInput,
@@ -1804,6 +1819,7 @@ fn with_settled_items<'u, R>(
     .map_err(document_cause)
 }
 
+#[implements("FR-620-AC-21")]
 fn document_cause(error: AnalyzeDocumentError) -> RunCause {
     match error {
         AnalyzeDocumentError::Refused(refusal) => admission_cause(refusal),

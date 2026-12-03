@@ -21,6 +21,7 @@
 
 pub mod manifest;
 
+use ix_trace_rs::implements;
 use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
@@ -314,6 +315,7 @@ impl Iterator for UnionValues {
 /// # Errors
 ///
 /// [`ValueRefusal`] when the item settles without a check.
+#[implements("FSpec-FR-483-AC-3")]
 pub fn check_value(
     request: &ValueRequest<'_>,
     budget: NonZeroU64,
@@ -328,6 +330,7 @@ pub fn check_value(
 /// # Errors
 /// Preserves the native domain, evaluation and budget refusal.
 #[cfg(feature = "test-support")]
+#[implements("FSpec-FR-483-AC-3")]
 pub fn check_value_target(
     target: &ValueTarget<'_>,
     budget: NonZeroU64,
@@ -336,6 +339,7 @@ pub fn check_value_target(
     check_target(target, None, budget, cancel)
 }
 
+#[implements("FSpec-FR-483-AC-3")]
 fn check_target(
     target: &ValueTarget<'_>,
     reported: Option<&[Value]>,

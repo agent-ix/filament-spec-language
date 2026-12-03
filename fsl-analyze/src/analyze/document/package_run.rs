@@ -537,6 +537,7 @@ fn settle_package_run_inner(
 ///
 /// # Errors
 /// Returns the original package, budget, subject or negotiation refusal.
+#[implements("FR-620-AC-18")]
 pub fn with_admitted_package_analyze<R>(
     run: PackageRun<'_>,
     negotiate: &dyn Negotiate,
@@ -557,6 +558,7 @@ pub fn with_admitted_package_analyze<R>(
 ///
 /// # Errors
 /// Preserves the package operation's original refusal before visiting execution.
+#[implements("FSpec-FR-833-AC-2")]
 pub fn with_admitted_package_prove<R>(
     run: PackageRun<'_>,
     negotiate: &dyn Negotiate,
@@ -573,6 +575,7 @@ pub fn with_admitted_package_prove<R>(
     )
 }
 
+#[implements("FR-620-AC-18")]
 fn with_package_settlement<R>(
     run: PackageRun<'_>,
     call: Option<(&str, &[super::CallItem])>,

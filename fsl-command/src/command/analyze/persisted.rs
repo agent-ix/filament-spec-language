@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Context-bound analyze persistence through the existing native result readers.
 
+use ix_trace_rs::implements;
 use std::rc::Rc;
 
 use filament_exact::{Cancel, CancelCause};
@@ -115,10 +116,12 @@ pub struct AnalyzeValue {
 
 impl AnalyzeValue {
     /// The exact validated native document, without persistence metadata.
+    #[implements("FR-621-AC-33")]
     pub fn document(&self) -> &OutcomeDocumentRead {
         &self.document
     }
     /// The native result facts, without reclassifying any terminal cause.
+    #[implements("FR-621-AC-36")]
     pub fn facts(&self) -> &AnalyzeFacts {
         &self.facts
     }
@@ -142,6 +145,7 @@ pub struct AnalyzeCompute<'a> {
 }
 
 impl<'a> AnalyzeCompute<'a> {
+    #[implements("FR-621-AC-34")]
     pub(super) fn new(
         execute: Box<dyn FnOnce() -> Result<SettledRun, RunCause> + 'a>,
         sources: crate::Sources,
@@ -160,6 +164,7 @@ impl<'a> AnalyzeCompute<'a> {
     ///
     /// # Errors
     /// Preserves the original cause and source provisions.
+    #[implements("FR-620-AC-18")]
     pub fn execute(self) -> Result<RunResult, Box<RunError>> {
         let settled = (self.execute)().map_err(|cause| {
             Box::new(RunError {
@@ -181,6 +186,7 @@ impl<'a> AnalyzeCompute<'a> {
     ///
     /// # Errors
     /// A stop retains the original operation error; the value must belong to `reader`.
+    #[implements("FR-620-AC-21")]
     pub fn finish(
         self,
         reader: &AnalyzeReadContext<'_>,
@@ -253,6 +259,7 @@ struct ReadItem {
 }
 
 impl<'a> AnalyzeReadContext<'a> {
+    #[implements("FR-621-AC-34")]
     pub(super) fn new(
         selection: AnalyzeSelection<'a>,
         sources: crate::Sources,
@@ -270,10 +277,12 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     /// The same admitted registry and effective selected requests used by execution.
+    #[implements("FR-620-AC-19")]
     pub fn selection(&self) -> &AnalyzeSelection<'a> {
         &self.selection
     }
 
+    #[implements("FR-621-AC-35")]
     fn check_cancel(&self) -> Result<(), AnalyzeReadError> {
         if self.cancel.poll() {
             return Err(AnalyzeReadError::Cancelled(
@@ -283,6 +292,7 @@ impl<'a> AnalyzeReadContext<'a> {
         Ok(())
     }
 
+    #[implements("FR-621-AC-34")]
     fn check_meaning(&self, meaning: &[u8]) -> Result<(), AnalyzeReadError> {
         let bound = u64::try_from(meaning.len()).unwrap_or(u64::MAX);
         if self
@@ -299,6 +309,7 @@ impl<'a> AnalyzeReadContext<'a> {
     ///
     /// # Errors
     /// Preserves malformed, quota, context, unsupported-form and native evidence refusals.
+    #[implements("FR-621-AC-34")]
     pub fn read(
         &self,
         bytes: &[u8],
@@ -323,6 +334,7 @@ impl<'a> AnalyzeReadContext<'a> {
     ///
     /// # Errors
     /// Unsupported evidence and original native refusals leave `result` unchanged.
+    #[implements("FR-621-AC-33")]
     pub fn validate_fresh(
         &self,
         result: &RunResult,
@@ -343,6 +355,7 @@ impl<'a> AnalyzeReadContext<'a> {
     ///
     /// # Errors
     /// Preserves the reader/encoder's original typed refusal.
+    #[implements("FR-621-AC-33")]
     pub fn encode(
         &self,
         result: &RunResult,
@@ -376,6 +389,7 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34")]
     fn validate(
         &self,
         bytes: &[u8],
@@ -580,6 +594,7 @@ impl<'a> AnalyzeReadContext<'a> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34")]
     fn replay_assignment(
         &self,
         item: &ReadItem,

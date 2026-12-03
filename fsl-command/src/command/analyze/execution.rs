@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Admitted operation meaning borrowed from the original analyze owners.
 
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
@@ -50,6 +51,7 @@ pub(super) struct AnalyzeInputs<'a> {
 }
 
 impl<'a> AnalyzeInputs<'a> {
+    #[implements("FR-620-AC-19")]
     pub(super) fn source(package: &'a CheckedPackage, routed: &'a RoutedItems) -> Self {
         Self {
             package: Package::Source(package),
@@ -62,6 +64,7 @@ impl<'a> AnalyzeInputs<'a> {
         }
     }
 
+    #[implements("FR-620-AC-19")]
     pub(super) fn package(
         package: &'a CheckedPackageV2,
         native: &'a fsl_package::BarePackage<'a>,
@@ -85,6 +88,7 @@ impl<'a> AnalyzeInputs<'a> {
         }
     }
 
+    #[implements("FR-621-AC-34")]
     pub(super) fn required(&self, index: u64) -> bool {
         usize::try_from(index)
             .ok()
@@ -94,6 +98,7 @@ impl<'a> AnalyzeInputs<'a> {
     }
 
     #[ix_trace_rs::string_edge]
+    #[implements("FR-621-AC-34")]
     pub(super) fn validate_reached_limit(
         &self,
         request: &serde_json::Value,
@@ -127,6 +132,7 @@ impl<'a> AnalyzeInputs<'a> {
         Ok(())
     }
 
+    #[implements("FR-621-AC-34")]
     pub(super) fn wire_graph(
         &self,
         selected: &AnalyzeSelection<'_>,
@@ -146,6 +152,7 @@ impl<'a> AnalyzeInputs<'a> {
         }
     }
 
+    #[implements("FR-620-AC-19")]
     pub(super) fn package_identity(
         &self,
         selected: &AnalyzeSelection<'_>,
@@ -169,6 +176,7 @@ impl<'a> AnalyzeInputs<'a> {
         )?)?)
     }
 
+    #[implements("FR-620-AC-19")]
     pub(super) fn canonical_request(
         &self,
         selected: &AnalyzeSelection<'_>,
@@ -389,6 +397,7 @@ struct Meaning<'a> {
     declared: Vec<DeclaredMeaning<'a>>,
 }
 
+#[implements("FR-620-AC-19")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
     let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.accounting)
         .bounds()
@@ -431,6 +440,7 @@ fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
 }
 
 impl Encode for DeclaredMeaning<'_> {
+    #[implements("FR-620-AC-19")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         writer.begin_object()?;
         macro_rules! field { ($($name:ident),+ $(,)?) => { $(
@@ -456,6 +466,7 @@ impl Encode for DeclaredMeaning<'_> {
 }
 
 impl Encode for Meaning<'_> {
+    #[implements("FR-620-AC-19")]
     fn encode_into<S: Sink + ?Sized>(&self, writer: &mut Writer<'_, S>) -> Result<(), Error> {
         writer.begin_object()?;
         macro_rules! field { ($($name:ident),+ $(,)?) => { $(

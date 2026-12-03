@@ -901,6 +901,7 @@ fn check_delay(value: &Value, pointer: String) -> Result<(), PluginResultRefusal
 /// `MissingMember` and `Malformed` for the members of the counterexample and
 /// its values, in the order FSpec FR-331 reads them.
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34")]
 pub fn read_plugin_assignments(
     entry: &Value,
 ) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {
@@ -925,6 +926,7 @@ pub fn read_plugin_assignments(
 /// # Errors
 /// Preserves the same typed member/value refusal as [`read_plugin_assignments`].
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34")]
 pub fn read_assignment_counterexample(
     counterexample: &Value,
 ) -> Result<Vec<CanonicalAssignment>, PluginResultRefusal> {

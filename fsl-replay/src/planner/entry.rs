@@ -22,6 +22,7 @@
 //! `unknown_required_feature`/`unsupported-feature` at the point in the
 //! reading order where it is read.
 
+use ix_trace_rs::implements;
 use crate::shared_wire::{StateLocus, WireDefectKind};
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
@@ -434,6 +435,7 @@ pub fn read_result_entry(
 /// # Errors
 /// Returns the original native record refusal, including unsupported native forms.
 #[ix_trace_rs::string_edge]
+#[implements("FR-621-AC-34")]
 pub fn read_analyze_record(
     record: &Value,
     request_index: u64,

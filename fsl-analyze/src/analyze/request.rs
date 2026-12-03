@@ -638,6 +638,7 @@ pub(crate) fn analyze_bound<'a>(
     )?
 }
 
+#[implements("FR-620-AC-21")]
 pub(crate) fn with_analyze_bound<'a, R>(
     mut analysis: super::RunInput<'a>,
     binding: &super::SubjectBinding<'_>,
