@@ -128,7 +128,7 @@ pub(super) fn item<'a>(
             };
             let mut traces = Vec::with_capacity(document.traces.len());
             let mut identities = BTreeSet::new();
-            let record_identity = form.clause.record().to_string();
+            let record_identity = record_type_identity(package, form.clause.record());
             for (trace_index, trace) in document.traces.into_iter().enumerate() {
                 let named = trace.identity.clone();
                 if named.is_empty() {
@@ -499,6 +499,15 @@ fn record_type_name(
                 .join("::")
         })
         .unwrap_or_default()
+}
+
+#[implements("FR-898-AC-8")]
+fn record_type_identity(
+    package: &fsl_package::CheckedPackage,
+    key: &filament_exact::NodeKey,
+) -> String {
+    let path = record_type_name(package, key).replace("::", "/");
+    format!("ix://{}/{path}", key.package())
 }
 
 fn invalid_population_code() -> CatalogCode {
