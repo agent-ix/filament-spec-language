@@ -257,7 +257,7 @@ mod tests {
             let report = evaluate("Reaches", lasso(&[0, 1, 2], split), 100_000);
             assert_eq!(report.disposition.exit_code(), 20);
             assert_eq!(report.disposition.truth(), None);
-            let ClauseDisposition::TraceRefused(refusal) = report.disposition else {
+            let ClauseDisposition::TraceRefused(refusal) = &report.disposition else {
                 panic!(
                     "expected typed empty-loop refusal: {:?}",
                     report.disposition
@@ -301,7 +301,7 @@ mod tests {
             report.disposition
         );
         let report = evaluate("Bounded", lasso(&[0, 1, 2], 0), 100_000);
-        let ClauseDisposition::TraceRefused(refusal) = report.disposition else {
+        let ClauseDisposition::TraceRefused(refusal) = &report.disposition else {
             panic!("expected profile mismatch: {:?}", report.disposition);
         };
         assert_eq!(refusal.reason, "trace-kind-mismatch");

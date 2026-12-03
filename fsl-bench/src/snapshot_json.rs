@@ -146,7 +146,7 @@ mod tests {
         let fsl_replay::spine::ClauseDisposition::SnapshotAdmission {
             failure: fsl_semantics::model::observation::AdmissionFailure::Refused(record),
             ..
-        } = refused.disposition
+        } = &refused.disposition
         else {
             panic!(
                 "expected typed snapshot admission refusal: {:?}",
