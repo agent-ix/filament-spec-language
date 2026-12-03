@@ -14,30 +14,34 @@ use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_n
 #[trace("FR-1056-AC-1", "FR-295-AC-3", "FR-262-AC-1")]
 #[test]
 fn recursive_count_matches_interpreter() {
-    std::thread::Builder::new()
-        .stack_size(512 * 1024)
-        .spawn(|| {
-            let package = package_of(
-                "function recursive_count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else recursive_count(n - 1) + 1\
-                 }",
-            );
-            let prepared = prepare(&package, &["recursive_count"]);
-            assert!(unsupported_names(&prepared).is_empty());
-            for depth in [10, 20] {
-                let arguments = [int(depth)];
-                let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
-                let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
-                assert_eq!(actual.result, expected.result);
-                assert_eq!(actual.charges, expected.charges);
-            }
-            assert!(jitted(&prepared, "recursive_count", &[int(10_000)], UNLIMITED)
-                .result
-                .contains("Integer(10000)"));
-        })
-        .expect("the small-stack thread starts")
-        .join()
-        .expect("self recursion completes on the small native stack");
+    let package = package_of(
+        "function recursive_count using v(n: Int[0, 1000000]): Integer pure decreases(n) {\
+         if n = 0 then 0 else recursive_count(n - 1) + 1\
+         }",
+    );
+    let prepared = prepare(&package, &["recursive_count"]);
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(512 * 1024)
+            .spawn_scoped(scope, || {
+                assert!(unsupported_names(&prepared).is_empty());
+                for depth in [10, 20] {
+                    let arguments = [int(depth)];
+                    let expected = interpreted(&package, "recursive_count", &arguments, UNLIMITED);
+                    let actual = jitted(&prepared, "recursive_count", &arguments, UNLIMITED);
+                    assert_eq!(actual.result, expected.result);
+                    assert_eq!(actual.charges, expected.charges);
+                }
+                assert!(
+                    jitted(&prepared, "recursive_count", &[int(10_000)], UNLIMITED)
+                        .result
+                        .contains("Integer(10000)")
+                );
+            })
+            .expect("the small-stack thread starts")
+            .join()
+            .expect("self recursion completes on the small native stack");
+    });
 }
 
 #[trace("FR-1056-AC-1", "FR-1056-AC-2", "FR-295-AC-3")]
