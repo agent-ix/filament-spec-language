@@ -439,3 +439,57 @@ fn nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::E
 fn present_nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<String>, D::Error> {
     nonempty(decoder).map(Some)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RecordedWarning;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    type Record = AccountingRecord<RecordedWarning, ()>;
+
+    #[trace("FR-286-AC-31", "FR-286-AC-32")]
+    #[test]
+    fn native_seed_domain_is_stricter_than_provider_decimal() {
+        for seed in ["0", "7", "18446744073709551615"] {
+            let value = json!({"request_index":3,"settled_by":"result","seed":seed});
+            let native = Record::read_native(value.clone()).expect("native u64 seed");
+            assert_eq!(serde_json::to_value(native).expect("serialize"), value);
+        }
+        let above = json!({"request_index":3,"settled_by":"result","seed":"18446744073709551616"});
+        assert!(Record::read_provider(above.clone()).is_ok());
+        assert!(matches!(Record::read_native(above), Err(AccountingReadError::Contract(AccountingError::SeedRange))));
+        for seed in [json!(7), json!("-1"), json!("01"), json!(null)] {
+            assert!(Record::read_provider(json!({"request_index":3,"settled_by":"result","seed":seed})).is_err(), "{seed}");
+        }
+    }
+
+    #[trace("FR-286-AC-31", "FR-621-AC-10")]
+    #[test]
+    fn strict_accounting_rejects_wrong_identity_and_disposition_metadata() {
+        let record = Record::read_native(json!({"request_index":3,"settled_by":"result","limits":{"max_task_product_work":7},"reached":["max_task_product_work"]})).expect("actual limit vocabulary");
+        assert!(record.validate_identity(RequestIndex::new(3), AccountingSettlement::Result).is_ok());
+        assert_eq!(record.validate_identity(RequestIndex::new(0), AccountingSettlement::Result), Err(AccountingError::Identity));
+        assert_eq!(record.validate_identity(RequestIndex::new(3), AccountingSettlement::Disposition), Err(AccountingError::Identity));
+        for extra in [json!({"limits":{"max_states":7}}), json!({"method":"exploration"}), json!({"tool":{"name":"engine","version":"1"}}), json!({"seed":"7"})] {
+            let mut value = json!({"request_index":3,"settled_by":"disposition"});
+            value.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+            assert!(matches!(Record::read_native(value), Err(AccountingReadError::Contract(AccountingError::DispositionExtras))));
+        }
+        let disposition = Record::new(RequestIndex::new(3), AccountingSettlement::Disposition).expect("safe index");
+        assert_eq!(serde_json::to_value(disposition).expect("serialize"), json!({"request_index":3,"settled_by":"disposition"}));
+    }
+
+    #[trace("FR-286-AC-31", "FR-286-AC-32")]
+    #[test]
+    fn accounting_rejects_null_unknown_unsafe_and_empty_members() {
+        for extra in [json!({"max_depth":null}), json!({"max_depth":1.5}), json!({"max_depth":9007199254740992_u64}), json!({"limits":{}}), json!({"reached":[]}), json!({"warnings":[]}), json!({"reached":["max_states","max_states"]}), json!({"unknown":7}), json!({"limits":{"not.dotted":1}})] {
+            let mut value = json!({"request_index":0,"settled_by":"result"});
+            value.as_object_mut().expect("object").extend(extra.as_object().expect("object").clone());
+            assert!(Record::read_native(value).is_err(), "{extra}");
+        }
+        assert!(Record::read_native(json!({"request_index":0})).is_err());
+        assert!(Record::read_native(json!({"settled_by":"result"})).is_err());
+    }
+}
