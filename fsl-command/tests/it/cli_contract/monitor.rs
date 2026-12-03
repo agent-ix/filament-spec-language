@@ -908,9 +908,17 @@ temporal Reach using t0 over (c: M::Counter) clock "model-steps" on origin { eve
 temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin { eventually[0,1] holds(c.value = 2) }
 "#;
     let records = b"{\"observation\":\"s0\"}\n{\"observation\":\"s1\"}\n{\"observation\":\"s2\"}\n";
-    for (name, last_record, exit, final_category, horizon) in [
-        ("Reach", 2, 0, "success", "2"),
-        ("Short", 1, 10, "violation", "1"),
+    for (name, last_record, exit, final_category, horizon, deciding_basis, deciding_position) in [
+        ("Reach", 2, 0, "success", "2", "decisive-witness", "2"),
+        (
+            "Short",
+            1,
+            10,
+            "violation",
+            "1",
+            "decisive-counterexample",
+            "0",
+        ),
     ] {
         let case = Case::new();
         case.write("run-002.native", UNIT.as_bytes());
@@ -977,6 +985,8 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin { eve
         );
         assert_eq!(final_event["settlement"]["trigger"], "decided");
         assert_eq!(final_event["settlement"]["horizon"], horizon);
+        assert_eq!(final_event["settlement"]["basis"], deciding_basis);
+        assert_eq!(final_event["settlement"]["position"], deciding_position);
         assert_eq!(summary["records"], 3);
         assert_eq!(summary["refused"], 0);
         assert_eq!(

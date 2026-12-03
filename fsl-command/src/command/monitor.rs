@@ -379,6 +379,11 @@ mod schema_tests {
             .expect("summary schema compiles");
         let parsed: Value = serde_json::from_slice(&bytes).expect("summary JSON");
         assert!(compiled.is_valid(&parsed));
+        assert!(!compiled.is_valid(&Value::Null));
+        assert_eq!(
+            validate_summary_context(&Value::Null, MonitorTraceKind::Finite),
+            Err(MonitorSummaryContextError::ExpectedObject)
+        );
         for kind in [MonitorTraceKind::Finite, MonitorTraceKind::Timed] {
             validate_summary_context(&parsed, kind).expect("no ledger for this request kind");
         }
