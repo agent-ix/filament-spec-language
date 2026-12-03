@@ -7816,6 +7816,7 @@ impl<'c> Builder<'_, '_, 'c> {
     // -- under a workload ----------------------------------------------------
 
     /// Resolve only enabled remaining due identities using immutable Ready counts.
+    #[implements("FR-204-AC-20", "FR-204-AC-45", "FSpec-FR-725-AC-20")]
     fn current_ready_probabilities(
         &self,
         workload: &Workload,
@@ -7889,6 +7890,7 @@ impl<'c> Builder<'_, '_, 'c> {
         Ok(probabilities)
     }
 
+    #[implements("FR-204-AC-20", "FR-204-AC-45")]
     fn weight_of(&self, workload: &Workload, operation: &str) -> Step<Rational> {
         if self.caller_admission.is_some() {
             return self
