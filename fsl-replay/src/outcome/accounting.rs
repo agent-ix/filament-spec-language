@@ -1,0 +1,441 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! FSpec FR-331 accounting, shared by provider answers and native outcomes.
+//!
+//! The accounting member set is declared once. Warning and diagnostic payloads
+//! remain owned by their producing interfaces. Native admission additionally
+//! checks the seed domain and document-held references against the selected graph.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use fsl_foundation::RequestIndex;
+use fsl_package::CheckedNodeId;
+use serde::{Deserialize, Serialize};
+
+/// The largest integer that RFC 8785 preserves exactly.
+const MAX_COUNT: u64 = (1 << 53) - 1;
+
+/// An FR-331 safe JSON count.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(transparent)]
+pub struct AccountingCount(u64);
+
+impl AccountingCount {
+    /// Admit a count without narrowing or rounding it.
+    ///
+    /// # Errors
+    /// Returns `UnsafeCount` above the RFC 8785 exact-integer range.
+    pub fn new(value: u64) -> Result<Self, AccountingError> {
+        (value <= MAX_COUNT)
+            .then_some(Self(value))
+            .ok_or(AccountingError::UnsafeCount)
+    }
+
+    /// The exact count.
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for AccountingCount {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        Self::new(u64::deserialize(decoder)?).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A canonical nonnegative decimal seed. Provider admission accepts FR-331's
+/// Decimal domain; native projection additionally requires an unsigned 64-bit seed.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct AccountingSeed(String);
+
+impl AccountingSeed {
+    /// A native seed, with no loss of its high bits.
+    pub fn native(seed: u64) -> Self {
+        Self(seed.to_string())
+    }
+
+    /// The seed in the native unsigned 64-bit domain.
+    ///
+    /// # Errors
+    /// Returns `SeedRange` if a provider Decimal exceeds the native domain.
+    pub fn native_value(&self) -> Result<u64, AccountingError> {
+        self.0.parse().map_err(|_| AccountingError::SeedRange)
+    }
+}
+
+impl<'de> Deserialize<'de> for AccountingSeed {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(decoder)?;
+        if value.is_empty()
+            || !value.bytes().all(|digit| digit.is_ascii_digit())
+            || (value.len() > 1 && value.starts_with('0'))
+        {
+            return Err(serde::de::Error::custom("a seed is a canonical nonnegative decimal string"));
+        }
+        Ok(Self(value))
+    }
+}
+
+/// Whether a result or a disposition settled an item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountingSettlement {
+    /// A result entry settled the item.
+    Result,
+    /// A disposition settled the item without a result entry.
+    Disposition,
+}
+
+/// The FR-391/FR-399 settlement-method vocabulary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum AccountingMethod {
+    /// Explicit-state exploration.
+    Exploration,
+    /// Exploration under an actually applied reduction.
+    ReducedExploration,
+    /// Induction.
+    Induction,
+}
+
+/// The backend tool that actually produced an item's result (FR-196).
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BackendTool {
+    #[serde(deserialize_with = "nonempty")]
+    name: String,
+    #[serde(deserialize_with = "nonempty")]
+    version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_nonempty")]
+    target: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_nonempty")]
+    solver: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    bounds: Option<BTreeMap<String, AccountingCount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    options: Option<BTreeMap<String, String>>,
+}
+
+/// A backend tool with an empty required member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("a backend tool names a nonempty name and version")]
+pub struct EmptyToolMember;
+
+impl BackendTool {
+    /// Name the actual backend implementation.
+    ///
+    /// # Errors
+    /// Returns `EmptyToolMember` when either member is empty.
+    pub fn new(name: impl Into<String>, version: impl Into<String>) -> Result<Self, EmptyToolMember> {
+        let (name, version) = (name.into(), version.into());
+        if name.is_empty() || version.is_empty() {
+            return Err(EmptyToolMember);
+        }
+        Ok(Self { name, version, target: None, solver: None, bounds: None, options: None })
+    }
+
+    /// The actual tool name.
+    pub fn name(&self) -> &str { &self.name }
+    /// The actual tool version.
+    pub fn version(&self) -> &str { &self.version }
+}
+
+/// One fingerprint run's actual parameters and input occurrence count.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FingerprintAccounting {
+    bits: AccountingCount,
+    seed: String,
+    key_inputs: AccountingSeed,
+}
+
+/// One shared FR-331 accounting record. `W` and `D` are the existing warning
+/// and diagnostic stream owners, never independently populated metadata mirrors.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[serde(bound(deserialize = "W: Deserialize<'de>, D: Deserialize<'de>"))]
+pub struct AccountingRecord<W, D> {
+    request_index: AccountingCount,
+    settled_by: AccountingSettlement,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    method: Option<AccountingMethod>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    max_depth: Option<AccountingCount>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    seed: Option<AccountingSeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    fingerprint: Option<FingerprintAccounting>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    spill_memory_ceiling_bytes: Option<AccountingCount>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    witness_samples: Option<AccountingCount>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    limits: Option<BTreeMap<String, AccountingCount>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    reached: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    constraint: Option<CheckedNodeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    warnings: Option<Vec<W>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    load_buffering_diagnostics: Option<D>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present")]
+    tool: Option<BackendTool>,
+}
+
+/// A violation of accounting's identity, applicability or scalar contract.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum AccountingError {
+    /// A JSON count cannot be represented exactly.
+    #[error("an accounting count exceeds the exact JSON integer range")]
+    UnsafeCount,
+    /// A provider Decimal cannot be represented as a native seed.
+    #[error("an accounting seed exceeds unsigned 64-bit range")]
+    SeedRange,
+    /// The accounting names another item or settlement.
+    #[error("accounting disagrees with its enclosing terminal identity")]
+    Identity,
+    /// A disposition carries result-only data.
+    #[error("disposition accounting carries result-only members")]
+    DispositionExtras,
+    /// A conditional collection is empty, duplicated or malformed.
+    #[error("accounting carries an empty or malformed conditional collection")]
+    Collection,
+    /// Fingerprint metadata is outside its closed vocabulary.
+    #[error("accounting carries invalid fingerprint parameters")]
+    Fingerprint,
+}
+
+impl<W, D> AccountingRecord<W, D> {
+    /// Begin a record with the actual request index and settlement.
+    ///
+    /// # Errors
+    /// Returns `UnsafeCount` for an index outside the exact JSON domain.
+    pub fn new(index: RequestIndex, settled_by: AccountingSettlement) -> Result<Self, AccountingError> {
+        Ok(Self {
+            request_index: AccountingCount::new(u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?)?,
+            settled_by, method: None, max_depth: None, seed: None, fingerprint: None,
+            spill_memory_ceiling_bytes: None, witness_samples: None, limits: None, reached: None,
+            constraint: None, warnings: None, load_buffering_diagnostics: None, tool: None,
+        })
+    }
+
+    /// The local or enclosing request index, according to the current boundary.
+    pub const fn request_index(&self) -> u64 { self.request_index.get() }
+    /// The actual settlement source.
+    pub const fn settled_by(&self) -> AccountingSettlement { self.settled_by }
+
+    fn result_only(&self) -> Result<(), AccountingError> {
+        if self.settled_by == AccountingSettlement::Disposition {
+            return Err(AccountingError::DispositionExtras);
+        }
+        Ok(())
+    }
+
+    /// Retain the actual settlement method, and its configured horizon when bounded.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
+    pub fn set_method(&mut self, method: AccountingMethod, max_depth: Option<u64>) -> Result<(), AccountingError> {
+        self.result_only()?;
+        let depth = max_depth.map(AccountingCount::new).transpose()?;
+        self.method = Some(method);
+        self.max_depth = depth;
+        Ok(())
+    }
+
+    /// Retain actual sampling parameters without inferring a settlement method.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` or `UnsafeCount` without modifying the record.
+    pub fn set_sampling(&mut self, seed: u64, witness_samples: Option<u64>) -> Result<(), AccountingError> {
+        self.result_only()?;
+        let samples = witness_samples.map(AccountingCount::new).transpose()?;
+        self.seed = Some(AccountingSeed::native(seed));
+        self.witness_samples = samples;
+        Ok(())
+    }
+
+    /// Retain one effective limit from the stage that used it.
+    ///
+    /// # Errors
+    /// Returns an applicability, name or exact-count violation without modifying it.
+    pub fn set_limit(&mut self, name: impl Into<String>, value: u64) -> Result<(), AccountingError> {
+        self.result_only()?;
+        let name = name.into();
+        if !limit_name(&name) { return Err(AccountingError::Collection); }
+        let value = AccountingCount::new(value)?;
+        self.limits.get_or_insert_with(BTreeMap::new).insert(name, value);
+        Ok(())
+    }
+
+    /// Retain a limit that actually stopped its stage; duplicate reports share one name.
+    ///
+    /// # Errors
+    /// Returns an applicability or name violation without modifying it.
+    pub fn mark_reached(&mut self, name: impl Into<String>) -> Result<(), AccountingError> {
+        self.result_only()?;
+        let name = name.into();
+        if !limit_name(&name) { return Err(AccountingError::Collection); }
+        let reached = self.reached.get_or_insert_with(Vec::new);
+        if !reached.contains(&name) { reached.push(name); }
+        Ok(())
+    }
+
+    /// Keep the selected constraint's original shared node id for scoped projection.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` for a disposition.
+    pub fn set_constraint(&mut self, constraint: CheckedNodeId) -> Result<(), AccountingError> {
+        self.result_only()?;
+        self.constraint = Some(constraint);
+        Ok(())
+    }
+
+    /// Retain an actual warning from its existing owner.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` for a disposition.
+    pub fn push_warning(&mut self, warning: W) -> Result<(), AccountingError> {
+        self.result_only()?;
+        self.warnings.get_or_insert_with(Vec::new).push(warning);
+        Ok(())
+    }
+
+    /// Retain the actual granted diagnostic stream from its existing owner.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` for a disposition.
+    pub fn set_diagnostics(&mut self, diagnostics: D) -> Result<(), AccountingError> {
+        self.result_only()?;
+        self.load_buffering_diagnostics = Some(diagnostics);
+        Ok(())
+    }
+
+    /// Retain the selected producer's actual tool record.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` for a disposition.
+    pub fn set_tool(&mut self, tool: BackendTool) -> Result<(), AccountingError> {
+        self.result_only()?;
+        self.tool = Some(tool);
+        Ok(())
+    }
+
+    /// Check the identity against the routed item before accepting or rebinding it.
+    ///
+    /// # Errors
+    /// Returns `Identity` for a different index or settlement.
+    pub fn validate_identity(&self, index: RequestIndex, settlement: AccountingSettlement) -> Result<(), AccountingError> {
+        if u64::try_from(index.get()).ok() != Some(self.request_index()) || self.settled_by != settlement {
+            return Err(AccountingError::Identity);
+        }
+        self.validate()
+    }
+
+    /// Rebind an already admitted local answer at the routing boundary.
+    ///
+    /// # Errors
+    /// Returns `UnsafeCount` if the enclosing index cannot be written exactly.
+    pub fn rebind(&mut self, index: RequestIndex) -> Result<(), AccountingError> {
+        self.request_index = AccountingCount::new(u64::try_from(index.get()).map_err(|_| AccountingError::UnsafeCount)?)?;
+        Ok(())
+    }
+
+    /// Verify common field applicability after strict typed deserialization.
+    ///
+    /// # Errors
+    /// Returns the violated scalar, collection or settlement condition.
+    pub fn validate(&self) -> Result<(), AccountingError> {
+        if self.settled_by == AccountingSettlement::Disposition
+            && (self.method.is_some() || self.max_depth.is_some() || self.seed.is_some()
+                || self.fingerprint.is_some() || self.spill_memory_ceiling_bytes.is_some()
+                || self.witness_samples.is_some() || self.limits.is_some() || self.reached.is_some()
+                || self.constraint.is_some() || self.warnings.is_some()
+                || self.load_buffering_diagnostics.is_some() || self.tool.is_some()) {
+            return Err(AccountingError::DispositionExtras);
+        }
+        if self.limits.as_ref().is_some_and(|limits| limits.is_empty() || limits.keys().any(|name| !limit_name(name)))
+            || self.reached.as_ref().is_some_and(|reached| reached.is_empty()
+                || reached.iter().any(|name| !limit_name(name))
+                || reached.iter().collect::<BTreeSet<_>>().len() != reached.len())
+            || self.warnings.as_ref().is_some_and(Vec::is_empty)
+            || self.spill_memory_ceiling_bytes.is_some_and(|bound| bound.get() == 0)
+            || self.tool.as_ref().is_some_and(|tool| tool.bounds.as_ref().is_some_and(BTreeMap::is_empty)
+                || tool.options.as_ref().is_some_and(BTreeMap::is_empty)) {
+            return Err(AccountingError::Collection);
+        }
+        if self.fingerprint.as_ref().is_some_and(|fingerprint|
+            !matches!(fingerprint.bits.get(), 64 | 128) || fingerprint.seed.len() != 64
+                || !fingerprint.seed.bytes().all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
+                || fingerprint.key_inputs.native_value().is_err()) {
+            return Err(AccountingError::Fingerprint);
+        }
+        Ok(())
+    }
+
+    /// Check the additional native seed-domain rule. Reference scope is checked
+    /// by the outcome's existing graph-aware reference owner, never by a provider schema.
+    ///
+    /// # Errors
+    /// Returns a common accounting violation or `SeedRange`.
+    pub fn validate_native(&self) -> Result<(), AccountingError> {
+        self.validate()?;
+        self.seed.as_ref().map(AccountingSeed::native_value).transpose()?;
+        Ok(())
+    }
+}
+
+impl<W: serde::de::DeserializeOwned, D: serde::de::DeserializeOwned> AccountingRecord<W, D> {
+    /// Admit provider accounting through the shared field definition and applicability rules.
+    ///
+    /// # Errors
+    /// Returns the strict member-decoding or applicability violation.
+    pub fn read_provider(value: serde_json::Value) -> Result<Self, AccountingReadError> {
+        let record: Self = serde_json::from_value(value)?;
+        record.validate()?;
+        Ok(record)
+    }
+
+    /// Admit native accounting, including its narrower seed domain.
+    /// Graph-scoped references remain subject to the native document's existing id owner.
+    ///
+    /// # Errors
+    /// Returns the strict decoding, applicability or native seed-domain violation.
+    pub fn read_native(value: serde_json::Value) -> Result<Self, AccountingReadError> {
+        let record = Self::read_provider(value)?;
+        record.validate_native()?;
+        Ok(record)
+    }
+}
+
+/// Strict accounting admission failure, preserving the actual member error.
+#[derive(Debug, thiserror::Error)]
+pub enum AccountingReadError {
+    /// A member is missing, unknown or has the wrong wire type.
+    #[error(transparent)]
+    Member(#[from] serde_json::Error),
+    /// The decoded members violate accounting applicability or identity.
+    #[error(transparent)]
+    Contract(#[from] AccountingError),
+}
+
+fn limit_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes.next().is_some_and(|first| first.is_ascii_lowercase())
+        && bytes.all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+}
+
+fn present<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<T>, D::Error> {
+    T::deserialize(decoder).map(Some)
+}
+
+fn nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
+    let value = String::deserialize(decoder)?;
+    if value.is_empty() { return Err(serde::de::Error::custom("the member must be nonempty")); }
+    Ok(value)
+}
+
+fn present_nonempty<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<String>, D::Error> {
+    nonempty(decoder).map(Some)
+}

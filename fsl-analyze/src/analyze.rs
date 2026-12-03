@@ -143,55 +143,11 @@ use crate::provider::{
 use crate::zone_check::ZoneCheckRecord;
 use crate::{contract_check, model_check, statistical, value_check, zone_check};
 
-/// FSpec FR-331 "Backend tool": the closed `{name, version}` naming the code
-/// that decides a backend's results. A linked FSL engine is a pure
-/// in-process engine: its tool is the crate that implements it at its
-/// package version. An external provider names the executable it fronts.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub struct BackendTool {
-    name: String,
-    version: String,
-}
+pub use fsl_replay::outcome::accounting::{BackendTool, EmptyToolMember};
 
-/// A [`BackendTool`] with an empty `name` or `version` (FSpec FR-331-AC-37).
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("a backend tool names a nonempty name and version")]
-pub struct EmptyToolMember;
-
-impl BackendTool {
-    /// The tool `name` at `version`.
-    ///
-    /// # Errors
-    ///
-    /// [`EmptyToolMember`] when either is empty.
-    pub fn new(
-        name: impl Into<String>,
-        version: impl Into<String>,
-    ) -> Result<Self, EmptyToolMember> {
-        let (name, version) = (name.into(), version.into());
-        if name.is_empty() || version.is_empty() {
-            return Err(EmptyToolMember);
-        }
-        Ok(Self { name, version })
-    }
-
-    /// The tool of an engine linked into this crate.
-    fn linked() -> Self {
-        Self {
-            name: env!("CARGO_PKG_NAME").to_owned(),
-            version: env!("CARGO_PKG_VERSION").to_owned(),
-        }
-    }
-
-    /// The tool's name.
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    /// The tool's version.
-    pub fn version(&self) -> &str {
-        &self.version
-    }
+fn linked_tool() -> BackendTool {
+    BackendTool::new(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"))
+        .expect("Cargo package identity is nonempty")
 }
 
 /// One layer-A engine as `analyze` runs it: its backend identity and the
@@ -273,7 +229,7 @@ impl Engine {
     pub(crate) fn new(descriptor: BackendDescriptor) -> Self {
         Self {
             descriptor,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: None,
             hybrid_exchange: None,
@@ -304,7 +260,7 @@ impl Engine {
         }
         Ok(Self {
             descriptor,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: Some(provider.into()),
             hybrid_exchange: None,
@@ -322,7 +278,7 @@ impl Engine {
         let descriptor = hybrid_reference_descriptor()?;
         Ok(Self {
             descriptor,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
@@ -340,7 +296,7 @@ impl Engine {
     pub fn combined_value_hybrid_reference() -> Result<Self, RegistrationRefusal> {
         Ok(Self {
             descriptor: combined_value_hybrid_descriptor()?,
-            tool: BackendTool::linked(),
+            tool: linked_tool(),
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
