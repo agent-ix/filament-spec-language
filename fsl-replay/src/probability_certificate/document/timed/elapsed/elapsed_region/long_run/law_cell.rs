@@ -1119,6 +1119,20 @@ impl LawCell {
         actual.includes(&whole).map_err(zone_error)
     }
 
+    /// Fix only the original Ready origins in the strict source relation.
+    /// The winner and every proposal remain existential, including before a
+    /// minimum has been selected. The caller authenticates the same original
+    /// model, slot/presence family and physical-unit grid used by this cell.
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
+    pub(super) fn contains_ready(
+        &self,
+        ready: &ClockValuation,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        self.contains_ready_projection(ready, None, scale, budget)
+    }
+
     /// Exact fiber membership in this canonical STRICT original relation.
     /// Old origins and winner are fixed jointly; every other proposal stays
     /// existential. Canonical DBM projection retains precisely the bounds
@@ -1134,20 +1148,36 @@ impl LawCell {
         scale: u64,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
+        self.contains_ready_projection(ready, Some(elapsed), scale, budget)
+    }
+
+    #[implements("FR-921-AC-33", "FSpec-FR-725-AC-18", "FR-204-AC-45")]
+    fn contains_ready_projection(
+        &self,
+        ready: &ClockValuation,
+        elapsed: Option<&Rational>,
+        scale: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
         budget.work(1)?;
-        if self.relation.is_empty() || self.original_tie.is_empty() || scale == 0 {
+        if self.relation.is_empty()
+            || (elapsed.is_some() && self.original_tie.is_empty())
+            || scale == 0
+        {
             return Ok(false);
         }
         if ready.values().len() != self.source_ages.len() {
             return Err(unavailable());
         }
-        crate::probability_certificate::document::check_scalar(elapsed, budget.limits)?;
-        if elapsed.numerator().is_negative() {
-            return Ok(false);
+        if let Some(elapsed) = elapsed {
+            crate::probability_certificate::document::check_scalar(elapsed, budget.limits)?;
+            if elapsed.numerator().is_negative() {
+                return Ok(false);
+            }
         }
         let first_proposal = self.proposals.first().copied().unwrap_or(self.winner);
         let capacity = first_proposal
-            .checked_add(1)
+            .checked_add(usize::from(elapsed.is_some()))
             .ok_or(Error::KeySizeOverflow)?;
         let zero = Rational::from_integer(Integer::from(0_u64));
         let scale = Rational::from_integer(Integer::from(scale));
@@ -1200,15 +1230,17 @@ impl LawCell {
         if fixed_origins != first_proposal - 1 {
             return Err(unavailable());
         }
-        let elapsed = Self::membership_arithmetic(
-            filament_exact::RationalArithmetic::Multiply(elapsed, &scale),
-            budget,
-        )?;
-        let winner = Self::membership_arithmetic(
-            filament_exact::RationalArithmetic::Add(&shift, &elapsed),
-            budget,
-        )?;
-        fixed.push((self.winner, winner));
+        if let Some(elapsed) = elapsed {
+            let elapsed = Self::membership_arithmetic(
+                filament_exact::RationalArithmetic::Multiply(elapsed, &scale),
+                budget,
+            )?;
+            let winner = Self::membership_arithmetic(
+                filament_exact::RationalArithmetic::Add(&shift, &elapsed),
+                budget,
+            )?;
+            fixed.push((self.winner, winner));
+        }
         for (left, left_value) in &fixed {
             for (right, right_value) in &fixed {
                 budget.work(1)?;
@@ -1486,6 +1518,136 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn original_ready_projection_keeps_the_winner_existential_before_minimum() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(
+            &[2, 2],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+            ],
+        )
+        .unwrap();
+        let (mut cell, _) = LawCell::new(&region, &[0, 1], &[2, 2], 2, 2, &mut budget).unwrap();
+        let ready = ClockValuation::new(vec![fraction(1, 4), fraction(3, 4)]);
+        let reversed = ClockValuation::new(vec![fraction(3, 4), fraction(1, 4)]);
+        assert!(cell.original_tie.is_empty());
+        assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
+        assert!(!cell.contains_ready(&reversed, 1, &mut budget).unwrap());
+        assert!(
+            !cell
+                .contains_ready_fire(&ready, &fraction(1, 2), 1, &mut budget)
+                .unwrap(),
+            "a fixed fire still requires an original minimum"
+        );
+        cell.minimum(&[0], &mut budget).unwrap();
+        cell.bound(
+            0,
+            cell.winner,
+            &Integer::from(cell.shift).neg(),
+            true,
+            &mut budget,
+        )
+        .unwrap();
+        cell.bound(
+            cell.winner,
+            0,
+            &Integer::from(cell.shift + 1),
+            true,
+            &mut budget,
+        )
+        .unwrap();
+        assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
+        assert!(cell
+            .contains_ready_fire(&ready, &fraction(1, 2), 1, &mut budget)
+            .unwrap());
+        for elapsed in [fraction(0, 1), fraction(1, 1)] {
+            assert!(!cell
+                .contains_ready_fire(&ready, &elapsed, 1, &mut budget)
+                .unwrap());
+        }
+        assert!(
+            cell.contains_ready(&ready, 1, &mut budget).unwrap(),
+            "an incompatible supplied firing time cannot remove an existential source fiber"
+        );
+        assert!(
+            !cell.contains_ready(&reversed, 1, &mut budget).unwrap(),
+            "source origins remain fixed jointly even while firing is existential"
+        );
+    }
+
+    #[trace("FR-204-AC-45", "FR-921-AC-33", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn original_ready_projection_retains_spent_prefix_and_first_cancellation() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 29;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let region = CheckerRegion::from_places(
+            &[2],
+            &[ClockPlace::Open {
+                integer: 0,
+                class: 1,
+            }],
+        )
+        .unwrap();
+        let (cell, _) = LawCell::new(&region, &[0], &[2], 1, 1, &mut budget).unwrap();
+        let ready = ClockValuation::new(vec![fraction(1, 4)]);
+        let prefix = *budget.storage;
+        assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
+        let bytes = *budget.storage - prefix;
+        assert!(bytes > 0 && prefix > 29);
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent + bytes - 1;
+        assert!(matches!(
+            cell.contains_ready(&ready, 1, &mut budget),
+            Err(Error::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        assert_eq!(*budget.storage, spent);
+        budget.limits.storage_bytes = spent + bytes;
+        assert!(cell.contains_ready(&ready, 1, &mut budget).unwrap());
+        assert_eq!(*budget.storage, spent + bytes);
+        let spent = *budget.storage;
+        budget.limits.storage_bytes = spent;
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert!(matches!(
+            cell.contains_ready(&ready, 1, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        assert!(matches!(
+            cell.contains_ready(&ready, 1, &mut budget),
+            Err(Error::Cancelled(filament_exact::CancelCause::Deadline))
+        ));
+        assert_eq!(*budget.storage, spent);
     }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-18")]
