@@ -594,6 +594,51 @@ pub(in crate::probability_certificate) fn timed_prefix_without_operation(
     .then_some(tail)
 }
 
+/// Advance the original augmented class-row region chain. The timer bound is
+/// the maximum of ALL unconditioned supports of the original available
+/// operations; the caller retains that provenance and native geometry.
+///
+/// Callbacks preserve the caller's work, successor and append admission before
+/// allocation. The ordinary reader keeps its existing legacy callbacks; an
+/// admitted caller supplies its original budgeted region/vector operations.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The original successor loop keeps geometry, stopping conditions and caller-owned admission together."
+)]
+pub(super) fn class_row_successors(
+    mut region: region::CheckerRegion,
+    timer: u64,
+    maximum: u32,
+    given_max: u64,
+    chain: &mut Vec<region::CheckerRegion>,
+    mut work: impl FnMut() -> Result<(), ProbabilityDocumentError>,
+    mut successor: impl FnMut(
+        &region::CheckerRegion,
+    ) -> Result<region::CheckerRegion, ProbabilityDocumentError>,
+    mut append: impl FnMut(
+        &mut Vec<region::CheckerRegion>,
+        region::CheckerRegion,
+    ) -> Result<(), ProbabilityDocumentError>,
+) -> Result<bool, ProbabilityDocumentError> {
+    if !chain.is_empty() || region.caps().last().copied() != timer.checked_add(1) {
+        return Ok(false);
+    }
+    loop {
+        work()?;
+        let done = chain.len()
+            >= usize::try_from(maximum).map_err(|_| ProbabilityDocumentError::Malformed)?
+            && region.race_integer().is_some_and(|time| time >= given_max);
+        let next = successor(&region)?;
+        let saturated = next == region;
+        append(chain, region)?;
+        if done || saturated {
+            break;
+        }
+        region = next;
+    }
+    Ok(true)
+}
+
 /// Independently read a class row at the predecessor region, then require its
 /// concrete delay to land in the selected clock cell before firing anything.
 #[implements("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11", "FR-923-AC-3")]
@@ -720,7 +765,7 @@ fn class_row_operations(
             }
         }
     }
-    let Some(mut region) = region::CheckerRegion::from_places(&caps, &places)
+    let Some(region) = region::CheckerRegion::from_places(&caps, &places)
         .and_then(|region| region.with_race_clock(timer.checked_add(1)?))
     else {
         return Ok(None);
@@ -731,18 +776,20 @@ fn class_row_operations(
     let mut chain = Vec::new();
     let given_max = row.given.iter().map(|(_, delay)| *delay).max().unwrap_or(0);
     // Continue until every stated given draw has its own timer boundary too.
-    loop {
-        charge_work(meter, cancel, 1)?;
-        let done = chain.len()
-            >= usize::try_from(maximum).map_err(|_| ProbabilityDocumentError::Malformed)?
-            && region.race_integer().is_some_and(|time| time >= given_max);
-        let next = region.successor();
-        let saturated = next == region;
-        chain.push(region);
-        if done || saturated {
-            break;
-        }
-        region = next;
+    if !class_row_successors(
+        region,
+        timer,
+        maximum,
+        given_max,
+        &mut chain,
+        || charge_work(meter, cancel, 1),
+        |region| Ok(region.successor()),
+        |chain, region| {
+            chain.push(region);
+            Ok(())
+        },
+    )? {
+        return Ok(None);
     }
     let mut least = classes
         .iter()
@@ -1760,4 +1807,166 @@ pub(super) fn paths_run_clocks(
         }
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod class_row_successor_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-202-AC-8", "FR-204-AC-9", "FR-204-AC-11")]
+    #[test]
+    fn original_support_timer_cap_preserves_later_classes_and_every_given_boundary() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let source =
+            region::CheckerRegion::from_places(&[1], &[crate::ClockPlace::Integer(0)]).unwrap();
+        // Original available supports reach 9 even when this row's drawn G is 1.
+        let mut chain = Vec::new();
+        assert!(class_row_successors(
+            source.with_race_clock(10).unwrap(),
+            9,
+            4,
+            1,
+            &mut chain,
+            || charge_work(&mut meter, &cancel, 1),
+            |region| Ok(region.successor()),
+            |chain, region| {
+                chain.push(region);
+                Ok(())
+            }
+        )
+        .unwrap());
+        assert_eq!(chain.len(), 5);
+        assert_eq!(chain[2].race_integer(), Some(1));
+        assert_eq!(
+            chain[4].race_integer(),
+            Some(2),
+            "ClassDelta steps=4 still names the 2 boundary"
+        );
+        assert!(chain.iter().all(|region| region.caps().last() == Some(&10)));
+        let mut conditioned_cap = Vec::new();
+        assert!(class_row_successors(
+            source.with_race_clock(2).unwrap(),
+            1,
+            4,
+            1,
+            &mut conditioned_cap,
+            || charge_work(&mut meter, &cancel, 1),
+            |region| Ok(region.successor()),
+            |chain, region| {
+                chain.push(region);
+                Ok(())
+            }
+        )
+        .unwrap());
+        assert!(
+            conditioned_cap.get(4).is_none(),
+            "using conditioned Gmax as the cap destroys the later native class"
+        );
+        let mut given = Vec::new();
+        assert!(class_row_successors(
+            source.with_race_clock(10).unwrap(),
+            9,
+            0,
+            9,
+            &mut given,
+            || charge_work(&mut meter, &cancel, 1),
+            |region| Ok(region.successor()),
+            |chain, region| {
+                chain.push(region);
+                Ok(())
+            }
+        )
+        .unwrap());
+        assert_eq!(given.len(), 19);
+        assert_eq!(
+            given.last().unwrap().race_integer(),
+            Some(9),
+            "maximum free steps cannot truncate a stated Given boundary"
+        );
+    }
+
+    #[trace("FR-204-AC-9", "FR-204-AC-11")]
+    #[test]
+    fn original_class_successor_keeps_joint_model_and_proposal_timer_fraction_ranks() {
+        let source = region::CheckerRegion::from_places(
+            &[3],
+            &[crate::ClockPlace::Open {
+                integer: 0,
+                class: 1,
+            }],
+        )
+        .unwrap();
+        let mut chain = Vec::new();
+        assert!(class_row_successors(
+            source.with_race_clock(3).unwrap(),
+            2,
+            1,
+            0,
+            &mut chain,
+            || Ok(()),
+            |region| Ok(region.successor()),
+            |chain, region| {
+                chain.push(region);
+                Ok(())
+            }
+        )
+        .unwrap());
+        assert_eq!(
+            chain[1].places(),
+            [
+                crate::ClockPlace::Open {
+                    integer: 0,
+                    class: 2
+                },
+                crate::ClockPlace::Open {
+                    integer: 0,
+                    class: 1
+                },
+            ],
+            "the original model fraction precedes the next integer before the fresh timer does"
+        );
+        assert_eq!(chain.last().unwrap().race_integer(), Some(1));
+    }
+
+    #[trace("FR-204-AC-45", "FR-202-AC-8")]
+    #[test]
+    fn original_class_loop_checks_cap_and_original_cancellation_before_successor_or_append() {
+        let source = region::CheckerRegion::from_places(&[], &[]).unwrap();
+        let mut chain = Vec::new();
+        assert!(!class_row_successors(
+            source.with_race_clock(10).unwrap(),
+            1,
+            0,
+            0,
+            &mut chain,
+            || panic!("mismatched native timer cap cannot start work"),
+            |_| panic!("mismatched cap cannot allocate a successor"),
+            |_, _| panic!("mismatched cap cannot append")
+        )
+        .unwrap());
+        assert!(chain.is_empty() && chain.capacity() == 0);
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        assert!(matches!(
+            class_row_successors(
+                source.with_race_clock(2).unwrap(),
+                1,
+                0,
+                0,
+                &mut chain,
+                || charge_work(&mut meter, &cancel, 1),
+                |_| panic!("original cancellation precedes successor allocation"),
+                |_, _| panic!("original cancellation precedes chain allocation")
+            ),
+            Err(ProbabilityDocumentError::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
+        assert!(chain.is_empty() && chain.capacity() == 0);
+    }
 }

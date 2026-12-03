@@ -793,6 +793,37 @@ impl LawCell {
         commit_bound: u64,
         budget: &mut Budget<'_>,
     ) -> Result<bool, Error> {
+        self.region_at(
+            None,
+            target,
+            live_slots,
+            live_caps,
+            ages,
+            commit_bound,
+            budget,
+        )
+    }
+
+    /// Restrict the same complete source relation at the winner or one original
+    /// proposal timestamp, retaining every model/timer fractional ordering.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The existing source region combines its native geometry, ages, timestamp and caller."
+    )]
+    pub(super) fn region_at(
+        &mut self,
+        racer: Option<usize>,
+        target: &CheckerRegion,
+        live_slots: &[usize],
+        live_caps: &[u64],
+        ages: &[Age],
+        timer_bound: u64,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        let timestamp = match racer {
+            Some(racer) => *self.proposals.get(racer).ok_or_else(unavailable)?,
+            None => self.winner,
+        };
         let count = live_slots
             .len()
             .checked_add(1)
@@ -805,7 +836,7 @@ impl LawCell {
         let places = target.places();
         if places.len() != count
             || CheckerRegion::from_places(live_caps, &places).as_ref() != Some(target)
-            || live_caps.last().copied() != commit_bound.checked_add(1)
+            || live_caps.last().copied() != timer_bound.checked_add(1)
         {
             return Err(unavailable());
         }
@@ -824,7 +855,7 @@ impl LawCell {
             let (integer, class) = match *place {
                 ClockPlace::Integer(value) => {
                     if !self.age_constraint(
-                        self.winner,
+                        timestamp,
                         &age,
                         ClockOp::Equal,
                         &Integer::from(value).add(&offset),
@@ -836,9 +867,9 @@ impl LawCell {
                 }
                 ClockPlace::Open { integer, class } => {
                     let lower = Integer::from(integer).add(&offset);
-                    if !self.age_constraint(self.winner, &age, ClockOp::Greater, &lower, budget)?
+                    if !self.age_constraint(timestamp, &age, ClockOp::Greater, &lower, budget)?
                         || !self.age_constraint(
-                            self.winner,
+                            timestamp,
                             &age,
                             ClockOp::Less,
                             &lower.add(&Integer::from(1_u64)),
@@ -851,7 +882,7 @@ impl LawCell {
                 }
                 ClockPlace::Saturated => {
                     if !self.age_constraint(
-                        self.winner,
+                        timestamp,
                         &age,
                         ClockOp::Greater,
                         &Integer::from(cap.checked_sub(1).ok_or_else(unavailable)?).add(&offset),
@@ -879,6 +910,26 @@ impl LawCell {
                 self.fraction_order(first, second, budget)?;
             }
         }
+        Ok(!self.relation.is_empty())
+    }
+
+    /// Conjoin a joint proposal relation without changing the original minimum
+    /// label. Equal closure endpoints do not relax a strict supplied order.
+    pub(super) fn proposal_order(
+        &mut self,
+        left: usize,
+        right: usize,
+        ordering: std::cmp::Ordering,
+        budget: &mut Budget<'_>,
+    ) -> Result<bool, Error> {
+        let left = *self.proposals.get(left).ok_or_else(unavailable)?;
+        let right = *self.proposals.get(right).ok_or_else(unavailable)?;
+        let op = match ordering {
+            std::cmp::Ordering::Less => ClockOp::Less,
+            std::cmp::Ordering::Equal => ClockOp::Equal,
+            std::cmp::Ordering::Greater => ClockOp::Greater,
+        };
+        self.comparison(left, right, op, &Integer::from(0_u64), budget)?;
         Ok(!self.relation.is_empty())
     }
 
@@ -2804,5 +2855,268 @@ mod tests {
                 assert!(value.sub(rounded) <= eta && rounded.sub(value) <= eta);
             }
         }
+    }
+    #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+    #[test]
+    fn original_proposal_region_uses_its_own_timestamp_and_preserves_the_minimum() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let source = CheckerRegion::from_places(&[4], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&source, &[0], &[4], 1, 2, &mut budget).unwrap();
+        cell.given(0, 1, &mut budget).unwrap();
+        cell.given(1, 2, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let later =
+            CheckerRegion::from_places(&[4, 4], &[ClockPlace::Integer(2), ClockPlace::Integer(2)])
+                .unwrap();
+        let mut winner = cell.fork(&mut budget).unwrap();
+        assert!(
+            !winner
+                .prefire_region(&later, &[0], &[4, 4], &ages, 3, &mut budget)
+                .unwrap(),
+            "the original winner is at 1, not the later proposal at 2"
+        );
+        assert!(cell
+            .region_at(Some(1), &later, &[0], &[4, 4], &ages, 3, &mut budget)
+            .unwrap());
+        assert_eq!(
+            cell.original_tie,
+            [0],
+            "observing a nonwinner never recomputes the minimum"
+        );
+        assert!(cell.close_lawful(&mut budget).unwrap().is_some());
+        assert!(cell
+            .region_at(Some(2), &later, &[0], &[4, 4], &ages, 3, &mut budget)
+            .is_err());
+        assert!(
+            cell.region_at(Some(1), &later, &[0], &[4, 4], &ages, 2, &mut budget)
+                .is_err(),
+            "an invented smaller timer cap is not native region metadata"
+        );
+    }
+
+    #[trace("FR-204-AC-11", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
+    #[test]
+    fn original_proposal_region_keeps_joint_model_timer_ranks_and_strict_open_ends() {
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let source = CheckerRegion::from_places(&[3], &[ClockPlace::Integer(0)]).unwrap();
+        let (mut cell, ages) = LawCell::new(&source, &[0], &[3], 1, 2, &mut budget).unwrap();
+        cell.given(0, 0, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let honest = CheckerRegion::from_places(
+            &[3, 3],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+            ],
+        )
+        .unwrap();
+        let forged = CheckerRegion::from_places(
+            &[3, 3],
+            &[
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 1,
+                },
+                ClockPlace::Open {
+                    integer: 0,
+                    class: 2,
+                },
+            ],
+        )
+        .unwrap();
+        let mut altered = cell.fork(&mut budget).unwrap();
+        assert!(
+            !altered
+                .region_at(Some(1), &forged, &[0], &[3, 3], &ages, 2, &mut budget)
+                .unwrap(),
+            "the same original zero model clock and timer cannot acquire different fractions"
+        );
+        assert!(cell
+            .region_at(Some(1), &honest, &[0], &[3, 3], &ages, 2, &mut budget)
+            .unwrap());
+        assert!(cell.close_lawful(&mut budget).unwrap().is_some());
+        cell.given(1, 0, &mut budget).unwrap();
+        assert!(
+            cell.close_lawful(&mut budget).unwrap().is_none(),
+            "the common closure endpoint 0 is not a lawful actual proposal in (0,1)"
+        );
+    }
+
+    #[trace(
+        "FR-204-AC-11",
+        "FR-921-AC-33",
+        "FSpec-FR-725-AC-16",
+        "FSpec-FR-725-AC-18"
+    )]
+    #[test]
+    fn joint_proposal_order_restricts_the_same_strict_cell_before_closure() {
+        use std::cmp::Ordering;
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 0;
+        let mut budget = Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        };
+        let source = CheckerRegion::from_places(&[], &[]).unwrap();
+        let (mut cell, ages) = LawCell::new(&source, &[], &[], 0, 3, &mut budget).unwrap();
+        cell.given(0, 0, &mut budget).unwrap();
+        cell.minimum(&[0], &mut budget).unwrap();
+        let open = CheckerRegion::from_places(
+            &[2],
+            &[ClockPlace::Open {
+                integer: 0,
+                class: 1,
+            }],
+        )
+        .unwrap();
+        for racer in [1, 2] {
+            assert!(cell
+                .region_at(Some(racer), &open, &[], &[2], &ages, 1, &mut budget)
+                .unwrap());
+        }
+        let mut equal = cell.fork(&mut budget).unwrap();
+        assert!(equal
+            .proposal_order(1, 2, Ordering::Equal, &mut budget)
+            .unwrap());
+        assert!(!equal
+            .proposal_order(1, 2, Ordering::Greater, &mut budget)
+            .unwrap());
+        assert!(cell
+            .proposal_order(1, 2, Ordering::Less, &mut budget)
+            .unwrap());
+        let mut closed = cell.close_lawful(&mut budget).unwrap().unwrap();
+        let left = cell.proposals[1];
+        let right = cell.proposals[2];
+        budget
+            .constrain(
+                &mut closed.relation,
+                left,
+                right,
+                &Integer::from(0_u64),
+                false,
+            )
+            .unwrap();
+        budget
+            .constrain(
+                &mut closed.relation,
+                right,
+                left,
+                &Integer::from(0_u64),
+                false,
+            )
+            .unwrap();
+        let origin = Integer::from(cell.shift);
+        for proposal in [left, right] {
+            budget
+                .constrain(&mut closed.relation, proposal, 0, &origin, false)
+                .unwrap();
+            budget
+                .constrain(&mut closed.relation, 0, proposal, &origin.neg(), false)
+                .unwrap();
+        }
+        assert!(
+            !closed.relation.is_empty(),
+            "the native closed DBM admits the shared zero-delay corner"
+        );
+        assert_eq!(closed.original_tie, [0]);
+        assert_eq!(cell.original_tie, [0]);
+        assert!(
+            !cell
+                .proposal_order(1, 2, Ordering::Equal, &mut budget)
+                .unwrap(),
+            "that closure equality cannot satisfy the original strict joint assignment"
+        );
+        assert!(cell
+            .proposal_order(3, 1, Ordering::Less, &mut budget)
+            .is_err());
+    }
+    #[trace("FR-204-AC-45", "FR-202-AC-8")]
+    #[test]
+    fn native_class_successor_callbacks_keep_one_paid_budget_prefix_before_append_denial() {
+        use std::cell::RefCell;
+        let cancel = Cancel::new();
+        let limits = crate::probability_certificate::document::tests::limits();
+        let mut meter = limits.accounting_meter(&cancel);
+        let mut storage = 23;
+        let budget = RefCell::new(Budget {
+            limits,
+            cancel: &cancel,
+            meter: &mut meter,
+            storage: &mut storage,
+        });
+        let source = CheckerRegion::from_places(&[2], &[ClockPlace::Integer(0)])
+            .unwrap()
+            .with_race_clock(2)
+            .unwrap();
+        let mut chain = Vec::new();
+        let result = crate::probability_certificate::document::timed::run::class_row_successors(
+            source,
+            1,
+            1,
+            0,
+            &mut chain,
+            || budget.borrow_mut().work(1),
+            |region| {
+                let mut budget = budget.borrow_mut();
+                let bound = budget.limits.storage_bytes;
+                let cancel = budget.cancel;
+                let Budget { meter, storage, .. } = &mut *budget;
+                let mut admission =
+                    crate::ProbabilityKeyAdmission::new(meter, storage, bound, cancel);
+                region
+                    .successor_with_budget(&mut admission, cancel)
+                    .map_err(|error| admission.refusal(error))
+            },
+            |chain, region| {
+                let mut budget = budget.borrow_mut();
+                budget.limits.storage_bytes = *budget.storage;
+                budget.reserve_vector(chain, 1)?;
+                chain.push(region);
+                Ok(())
+            },
+        );
+        assert!(matches!(
+            result,
+            Err(Error::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes,
+                ..
+            })
+        ));
+        assert!(
+            chain.is_empty() && chain.capacity() == 0,
+            "append refuses before allocating the native chain"
+        );
+        assert!(
+            *budget.borrow().storage > 23,
+            "the original admitted native successor remains paid, without a fresh ledger or refund"
+        );
     }
 }
