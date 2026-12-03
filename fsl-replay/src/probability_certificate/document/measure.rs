@@ -1518,6 +1518,7 @@ fn decode_state(
 }
 
 /// Check claim-relative controls after the objective join, before graph lookup.
+#[implements("FR-196-AC-9")]
 pub(super) fn preflight_document(
     document: &MeasureProbabilityDocument,
     plan: &Plan<'_>,
@@ -2247,6 +2248,7 @@ pub(super) fn acceptance(
 
 #[implements("FR-203-AC-30", "FR-1043-AC-1")]
 #[implements("FR-1042-AC-27", "FR-1042-AC-29", "FR-1042-AC-30", "FR-1043-AC-10")]
+#[implements("FR-196-AC-9")]
 pub(super) fn check(
     system: &ModelSystem<'_>,
     claims: &[CheckedProbabilisticClaim],
@@ -2823,6 +2825,7 @@ fn check_value_bounds(
     Ok(acceptance(document, initial.clone(), accepted_side, bytes))
 }
 
+#[implements("FR-196-AC-9")]
 fn plan_for_part<'a>(
     system: &ModelSystem<'_>,
     claim: &'a CheckedProbabilisticClaim,
@@ -2978,6 +2981,7 @@ pub(in crate::probability_certificate) enum MeanRefutationCheck {
 }
 #[implements("FR-203-AC-32")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-196-AC-9")]
 pub(in crate::probability_certificate) fn check_mean_refutation(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,

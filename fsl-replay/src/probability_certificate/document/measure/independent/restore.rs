@@ -177,6 +177,7 @@ pub(in crate::probability_certificate) fn fraction_control(
 }
 
 /// A missing window denotes raw canonical admission, not a fabricated claim.
+#[implements("FR-196-AC-9")]
 fn fraction_fields(
     window: Option<u64>,
     weighted: bool,
