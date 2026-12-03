@@ -1363,32 +1363,175 @@ pub(crate) fn over_utilised() -> World {
 /// A reachable deadline miss is `bad-state` when its node is not locked
 /// (the `here.missed` rule), and `certificate-unchecked` when the node is
 /// locked on a real miss node.
+fn forged_deadline_miss_certificate(world: &World, claim_name: &str) -> Certificate {
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim_name).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product);
+    let cancel = Cancel::new();
+    assert!(matches!(
+        fsl_analyze::zone_check::explore_task_symbolic(
+            &automaton,
+            &crate::task_product_producer::budget(&[], &cancel),
+        ),
+        Err(fsl_analyze::zone_check::SymbolicStop::Missed)
+    ));
+
+    // The adverse certificate explicitly claims the three-step prefix
+    // activate, dispatch, deadline-miss. It is not an emitted proof.
+    let initial = automaton.initial().expect("initial states");
+    let [(location, _)] = initial.as_slice() else {
+        panic!("the fixture has one source state");
+    };
+    let successors = automaton.successors(location).expect("the release");
+    let [release] = successors.edges.as_slice() else {
+        panic!("the fixture has one release operation");
+    };
+    let fsl_eval::simulation::model::EdgeKind::Source { activations, .. } = &release.kind else {
+        panic!("the first edge activates the task");
+    };
+    let [activation] = activations.as_slice() else {
+        panic!("the operation activates one task");
+    };
+    let template = fsl_replay::TaskTransitionTemplate {
+        action: fsl_replay::TaskTransitionAction::Activate,
+        task_set: activation.task_set.clone(),
+        task: activation.task.clone(),
+        job_rank: 0,
+        slot: 0,
+        release: activation.release.clone(),
+        source_transition: activation.source_transition.clone(),
+        priority: activation.priority,
+    };
+    let source = location.source_key().hex();
+    let transition = fsl_replay::task_source_transition_wire(&template.release)
+        .expect("canonical release")
+        .to_string();
+    let keys = [
+        format!("{source}|0:-;|ql."),
+        format!("{source}|0:=;|0:0:0:l:r:-:-:{transition}|q:0.0l."),
+        format!("{source}|0:=;|0:0:0:l:r:x:s:{transition}|ql."),
+        format!("{source}|0:=;|0:0:0:l:r:x:s:{transition}|ql!"),
+    ];
+    let nodes = keys
+        .into_iter()
+        .map(|key| CertNode {
+            state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.into_bytes()),
+            automaton_state: 0,
+            zone: Zone::universe(automaton.clocks().len() + 1),
+            locked: false,
+            product: None,
+        })
+        .collect();
+    let actions = [
+        fsl_replay::TaskTransitionAction::Activate,
+        fsl_replay::TaskTransitionAction::Dispatch,
+        fsl_replay::TaskTransitionAction::DeadlineMiss,
+    ];
+    let edges = actions
+        .into_iter()
+        .enumerate()
+        .map(|(from, action)| {
+            let mut step = template.clone();
+            step.action = action;
+            if from != 0 {
+                step.source_transition = None;
+            }
+            CertEdge {
+                from,
+                to: from + 1,
+                transition: None,
+                task_transition: Some(step),
+                part: None,
+                horizon: None,
+                silent: None,
+            }
+        })
+        .collect();
+    let clocks = automaton.clocks();
+    let ceilings = clocks
+        .iter()
+        .filter_map(|clock| {
+            matches!(clock.role, fsl_eval::simulation::model::ClockRole::Task(_)).then(|| {
+                assert_eq!(clock.ceiling.denominator(), &Integer::one());
+                fsl_replay::TaskClockCeiling {
+                    clock: clock.name.clone(),
+                    maximum: clock.ceiling.numerator().clone(),
+                }
+            })
+        })
+        .collect();
+    let diagonals = automaton
+        .diagonals()
+        .iter()
+        .map(|diagonal| {
+            assert_eq!(diagonal.constant.denominator(), &Integer::one());
+            fsl_replay::TaskDiagonalConstraint {
+                left: clocks[diagonal.left - 1].name.clone(),
+                right: clocks[diagonal.right - 1].name.clone(),
+                operator: if diagonal.strict {
+                    fsl_replay::TaskDiagonalOperator::Greater
+                } else {
+                    fsl_replay::TaskDiagonalOperator::GreaterOrEqual
+                },
+                constant: diagonal.constant.numerator().clone(),
+            }
+        })
+        .collect();
+    let member = fsl_analyze::task_admission::product::closed_finite_product(
+        fsl_analyze::task_admission::product::queue_bounds(product.plan().task_set)
+            .expect("checked queue rows"),
+        ceilings,
+        diagonals,
+        Vec::new(),
+    )
+    .expect("singleton fixed work");
+    ZoneCertificate {
+        obligation: claim_of(world, claim_name)
+            .occurrence()
+            .expect("claim occurrence"),
+        scale: Integer::one(),
+        lu_bounds: fsl_replay::LuBounds {
+            lower: Vec::new(),
+            upper: Vec::new(),
+        },
+        nodes,
+        edges,
+        initials: vec![0],
+        components: None,
+        non_zeno: None,
+        divergence: None,
+        admitted: Some(DivergenceWitness {
+            start: 0,
+            path: Vec::new(),
+            target: DivergentTarget::Quiescent(0),
+        }),
+        state_graph: None,
+        refinement: None,
+        task_product: Some(member),
+    }
+}
+
 #[trace("TC-371", "FR-418-AC-2")]
 #[test]
 fn a_reachable_deadline_miss_is_bad_state_or_unchecked_when_locked() {
-    let world = over_utilised();
-    let built = build_with_expected_refusal(
-        &world,
-        "OFp",
-        Some(fsl_analyze::zone_check::TaskCertificateRefusal::Missed),
+    let world = world_for(
+        "O",
+        &["q"],
+        "taskset O { task q sporadic 10 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }\n\
+         schedulable OFp on O under fixed_priority;\n",
     );
-    let missed = missed_nodes(&built);
-    assert!(!missed.is_empty(), "the over-utilised pair misses");
+    let certificate = forged_deadline_miss_certificate(&world, "OFp");
     let (rule, at) = rejected(verdict(
         &world,
         "OFp",
-        &built.certificate,
+        &certificate,
         CertificateCheckLimits::default(),
     ));
     assert_eq!(rule, CertificateRule::BadState);
-    assert!(
-        missed.iter().any(|&node| at == node_at(node)),
-        "{at:?} is not a miss node"
-    );
-    let mut locked = built.certificate.clone();
-    for &node in &missed {
-        locked.nodes[node].locked = true;
-    }
+    assert_eq!(at, node_at(3));
+    let mut locked = certificate;
+    locked.nodes[3].locked = true;
     assert_eq!(
         verdict(&world, "OFp", &locked, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Stopped(
