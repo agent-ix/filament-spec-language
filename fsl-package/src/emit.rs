@@ -3587,6 +3587,7 @@ fn owner_is_locked(node: &SemanticNode, source: &RawSourceRef, models: &BTreeSet
 /// share, is omitted only once every record of it has an omitted owner, so a
 /// written application always keeps a written record. Any other record's
 /// claim node is omitted with a node the record names.
+#[implements("FSpec-FR-322-AC-267")]
 fn omissions(
     ids: &StructuralIds,
     candidates: &Candidates<'_>,
@@ -8725,6 +8726,7 @@ struct InternedNode<'g> {
 }
 
 impl<'g> Candidates<'g> {
+    #[implements("FSpec-FR-322-AC-267")]
     fn new(order: Vec<Candidate<'g>>) -> Self {
         let index = (0..)
             .zip(&order)
