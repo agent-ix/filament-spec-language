@@ -18,11 +18,9 @@ fn denominator(
     cancel: &Cancel,
 ) -> Result<ProbabilityCertificateDocument, Failure> {
     let count = part.post.states.len();
-    candidate.reserve(
-        count.saturating_mul(std::mem::size_of::<Option<Rational>>() + std::mem::size_of::<bool>()),
-    )?;
+    candidate.reserve(count.saturating_mul(std::mem::size_of::<Option<Rational>>()))?;
     let mut terminal = vec![None; count];
-    let mut committed = vec![false; count];
+    let mut committed = filled_mask(count, false, candidate)?;
     let mut targets = Vec::new();
     for (at, original) in part.original.iter().copied().enumerate() {
         tick(candidate)?;
@@ -164,17 +162,12 @@ pub(super) fn prepare(
             cancel,
             objective,
         )?;
-        candidate.reserve(source.product.states.len().saturating_mul(2))?;
-        let active = source
-            .product
-            .ids()
-            .map(|state| source.active(state))
-            .collect::<Vec<_>>();
+        let active = phase_mask(&source, candidate)?;
         let can_activate = predecessors(&source.product, active, candidate)?;
         if source.residual_choice {
             return Err(Failure::Unavailable);
         }
-        let all = vec![true; source.product.states.len()];
+        let all = filled_mask(source.product.states.len(), true, candidate)?;
         let (post, original, mapped) = project(&source.product, &all, candidate)?;
         candidate.reserve(std::mem::size_of::<ConditionalPart>())?;
         let mut part = ConditionalPart {
@@ -320,20 +313,14 @@ pub(super) fn prepare(
         outer.conditional = Some(ProbabilityConditional::Vacuous);
         return Ok((parts, outer));
     }
-    candidate.reserve(
-        parts
-            .len()
-            .saturating_mul(std::mem::size_of::<(&ProbProduct, &LongRunResult)>()),
-    )?;
-    let borrowed = parts
-        .iter()
-        .map(|part| {
-            (
-                &part.post,
-                part.solution.as_ref().expect("solved original source"),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut borrowed = scalar_buffer(parts.len(), candidate)?;
+    for part in &parts {
+        scalar_work(1, candidate)?;
+        borrowed.push((
+            &part.post,
+            part.solution.as_ref().expect("solved original source"),
+        ));
+    }
     let numerator = document::document(
         subject(),
         &borrowed,

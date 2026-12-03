@@ -67,6 +67,82 @@ fn tick(candidate: &mut CandidateBudget<'_>) -> Result<(), ProbabilityDocumentEr
         .map_err(|_| admission.refusal(ModelKeyError::Denied))
 }
 
+fn scalar_buffer<T>(
+    count: usize,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<T>, ProbabilityDocumentError> {
+    let mut values = Vec::new();
+    kernel::reserve_source_capacity(&mut candidate.admission(), &mut values, count)?;
+    Ok(values)
+}
+
+fn scalar_work(
+    count: usize,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    kernel::source_collection_work(&mut candidate.admission(), Some(count))
+}
+
+fn reserve_scalar_append<T>(
+    values: &mut Vec<T>,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<(), ProbabilityDocumentError> {
+    kernel::reserve_source_capacity(&mut candidate.admission(), values, 1)
+}
+
+fn filled_mask(
+    count: usize,
+    value: bool,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<bool>, ProbabilityDocumentError> {
+    let mut values = scalar_buffer(count, candidate)?;
+    scalar_work(count, candidate)?;
+    values.resize(count, value);
+    Ok(values)
+}
+
+fn phase_mask(
+    source: &kernel::Source,
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<bool>, ProbabilityDocumentError> {
+    let mut values = scalar_buffer(source.product.states.len(), candidate)?;
+    for state in source.product.ids() {
+        scalar_work(1, candidate)?;
+        values.push(source.active(state));
+    }
+    Ok(values)
+}
+
+fn accepting_indices(
+    components: &[Vec<usize>],
+    mask: &[bool],
+    mapped: &[Option<usize>],
+    candidate: &mut CandidateBudget<'_>,
+) -> Result<Vec<Vec<usize>>, ProbabilityDocumentError> {
+    let mut accepting = Vec::new();
+    for component in components {
+        let mut active = true;
+        for state in component {
+            scalar_work(1, candidate)?;
+            if !mask[*state] {
+                active = false;
+                break;
+            }
+        }
+        if !active {
+            continue;
+        }
+        let mut projected = scalar_buffer(component.len(), candidate)?;
+        for state in component {
+            scalar_work(1, candidate)?;
+            projected.push(mapped[*state].ok_or(ProbabilityDocumentError::Malformed)?);
+        }
+        reserve_scalar_append(&mut accepting, candidate)?;
+        accepting.push(projected);
+    }
+    Ok(accepting)
+}
+
 fn state(product: &ProbProduct, index: usize) -> Result<ProbStateId, ProbabilityDocumentError> {
     product
         .ids()
@@ -171,13 +247,7 @@ fn reset(
         .solution
         .as_ref()
         .ok_or(ProbabilityDocumentError::Malformed)?;
-    candidate.reserve(
-        product
-            .states
-            .len()
-            .saturating_mul(2 * std::mem::size_of::<bool>()),
-    )?;
-    let mut reachable = vec![false; product.states.len()];
+    let mut reachable = filled_mask(product.states.len(), false, candidate)?;
     reachable[root.index()] = true;
     loop {
         let mut changed = false;
@@ -203,10 +273,10 @@ fn reset(
         process
             .states
             .len()
-            .saturating_mul(std::mem::size_of::<Option<Rational>>() + std::mem::size_of::<bool>()),
+            .saturating_mul(std::mem::size_of::<Option<Rational>>()),
     )?;
     let mut terminal = vec![None; process.states.len()];
-    let mut waiting = vec![false; process.states.len()];
+    let mut waiting = filled_mask(process.states.len(), false, candidate)?;
     for (state, source) in original.iter().copied().enumerate() {
         tick(candidate)?;
         if part.source.active(self::state(product, source)?) {
@@ -302,7 +372,11 @@ fn reset(
         &mut candidate.meter,
         &mut candidate.retained,
     )?;
-    let committed = terminal.iter().map(Option::is_some).collect::<Vec<_>>();
+    let mut committed = scalar_buffer(terminal.len(), candidate)?;
+    for value in &terminal {
+        scalar_work(1, candidate)?;
+        committed.push(value.is_some());
+    }
     candidate.reserve(
         process.states.len().saturating_mul(96) + process.edges.len().saturating_mul(16),
     )?;
@@ -432,19 +506,7 @@ fn prepare(
             }
             source.mark_ready_persistent_locks(timed, &mut candidate.admission())?;
             {
-                let mut active = Vec::new();
-                {
-                    let mut admission = candidate.admission();
-                    kernel::reserve_source_capacity(
-                        &mut admission,
-                        &mut active,
-                        source.product.states.len(),
-                    )?;
-                    for state in source.product.ids() {
-                        kernel::source_collection_work(&mut admission, Some(1))?;
-                        active.push(source.active(state));
-                    }
-                }
+                let active = phase_mask(&source, candidate)?;
                 let can_activate = kernel::support_predecessors(
                     &source.product,
                     active,
@@ -510,9 +572,9 @@ fn prepare(
     let mut parts = Vec::new();
     for (mut source, reference, activation) in originals {
         if !source.dead.is_empty() {
-            candidate.reserve(source.product.states.len())?;
-            let mut needed = vec![false; source.product.states.len()];
+            let mut needed = filled_mask(source.product.states.len(), false, candidate)?;
             for state in &source.dead {
+                scalar_work(1, candidate)?;
                 needed[state.index()] = true;
             }
             super::refine_source_locks(
@@ -549,24 +611,24 @@ fn prepare(
             candidate,
             cancel,
         )?;
-        candidate.reserve(
-            source
-                .product
-                .states
-                .len()
-                .saturating_mul(4 * std::mem::size_of::<bool>()),
-        )?;
-        let mut targets = vec![false; source.product.states.len()];
-        let mut resettable = vec![false; source.product.states.len()];
+        let mut targets = filled_mask(source.product.states.len(), false, candidate)?;
+        let mut resettable = filled_mask(source.product.states.len(), false, candidate)?;
         for component in &components {
-            let active = component.iter().all(|index| {
-                source
+            let mut active = true;
+            for index in component {
+                scalar_work(1, candidate)?;
+                if !source
                     .product
                     .ids()
                     .nth(*index)
                     .is_some_and(|state| source.active(state))
-            });
+                {
+                    active = false;
+                    break;
+                }
+            }
             for state in component {
+                scalar_work(1, candidate)?;
                 if active {
                     targets[*state] = true;
                 } else {
@@ -575,6 +637,7 @@ fn prepare(
             }
         }
         for (state, _) in &source.product.decided {
+            scalar_work(1, candidate)?;
             if source.active(*state) {
                 targets[state.index()] = true;
             }
@@ -587,29 +650,18 @@ fn prepare(
                 }
             }
         }
-        let mask = source
-            .product
-            .ids()
-            .map(|state| source.active(state))
-            .collect::<Vec<_>>();
+        let mask = phase_mask(&source, candidate)?;
         let (mut post, original, mapped) = project(&source.product, &mask, candidate)?;
-        let accepting = components
-            .iter()
-            .filter(|component| component.iter().all(|state| mask[*state]))
-            .map(|component| {
-                component
-                    .iter()
-                    .map(|state| mapped[*state].ok_or(ProbabilityDocumentError::Malformed))
-                    .collect::<Result<Vec<_>, _>>()
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut target = vec![false; post.states.len()];
+        let accepting = accepting_indices(&components, &mask, &mapped, candidate)?;
+        let mut target = filled_mask(post.states.len(), false, candidate)?;
         for component in &accepting {
             for state in component {
+                scalar_work(1, candidate)?;
                 target[*state] = true;
             }
         }
         for (state, _) in &post.decided {
+            scalar_work(1, candidate)?;
             target[state.index()] = true;
         }
         // Establish the active continuation domain before using its
@@ -622,9 +674,9 @@ fn prepare(
             })?
         };
         if covered.iter().any(|covered| !*covered) {
-            candidate.reserve(source.product.states.len())?;
-            let mut needed = vec![false; source.product.states.len()];
+            let mut needed = filled_mask(source.product.states.len(), false, candidate)?;
             for (index, covered) in covered.iter().enumerate() {
+                scalar_work(1, candidate)?;
                 if !covered {
                     needed[original[index]] = true;
                 }
@@ -649,10 +701,7 @@ fn prepare(
                     target[index] = true;
                     let projected = self::state(&post, index)?;
                     if !post.decided.iter().any(|(old, _)| *old == projected) {
-                        candidate.reserve(std::mem::size_of::<(
-                            ProbStateId,
-                            fsl_eval::probabilistic::MonitorVerdict,
-                        )>())?;
+                        reserve_scalar_append(&mut post.decided, candidate)?;
                         post.decided.push((projected, *value));
                     }
                 }
@@ -677,11 +726,11 @@ fn prepare(
             .iter()
             .any(|(_, _, root)| can_activate[root.index()])
         {
-            let predicate = post
-                .labels
-                .iter()
-                .map(|labels| labels[0])
-                .collect::<Vec<_>>();
+            let mut predicate = scalar_buffer(post.labels.len(), candidate)?;
+            for labels in &post.labels {
+                scalar_work(1, candidate)?;
+                predicate.push(labels[0]);
+            }
             Some(decide_general_delay_long_run_mdp(
                 &post,
                 &predicate,
@@ -716,26 +765,25 @@ fn prepare(
         &mut candidate.meter,
         &mut candidate.retained,
     )?;
-    candidate.reserve(parts.len().saturating_mul(
-        std::mem::size_of::<usize>() + std::mem::size_of::<(&ProbProduct, &LongRunResult)>(),
-    ))?;
-    let included = parts
-        .iter()
-        .enumerate()
-        .filter_map(|(part, data)| data.solution.as_ref().map(|_| part))
-        .collect::<Vec<_>>();
-    let borrowed = included
-        .iter()
-        .map(|part| {
-            (
-                &parts[*part].post,
-                parts[*part]
-                    .solution
-                    .as_ref()
-                    .expect("included numerical part"),
-            )
-        })
-        .collect::<Vec<_>>();
+    let mut included = Vec::new();
+    for (part, data) in parts.iter().enumerate() {
+        scalar_work(1, candidate)?;
+        if data.solution.is_some() {
+            reserve_scalar_append(&mut included, candidate)?;
+            included.push(part);
+        }
+    }
+    let mut borrowed = scalar_buffer(included.len(), candidate)?;
+    for part in &included {
+        scalar_work(1, candidate)?;
+        borrowed.push((
+            &parts[*part].post,
+            parts[*part]
+                .solution
+                .as_ref()
+                .expect("included numerical part"),
+        ));
+    }
     let post = document::document(
         document::Subject {
             identity: identity.clone(),
@@ -821,13 +869,11 @@ fn prepare(
                 .len()
                 .saturating_mul(std::mem::size_of::<(ProbStateId, Rational)>()),
         )?;
-        let roots = data
-            .source
-            .product
-            .initial
-            .iter()
-            .map(|(ordinal, _, root)| (*ordinal, *root))
-            .collect::<Vec<_>>();
+        let mut roots = scalar_buffer(data.source.product.initial.len(), candidate)?;
+        for (ordinal, _, root) in &data.source.product.initial {
+            scalar_work(1, candidate)?;
+            roots.push((*ordinal, *root));
+        }
         for (ordinal, root) in roots {
             tick(candidate)?;
             if !data.can_activate[root.index()] {
@@ -1096,4 +1142,289 @@ pub(super) fn run_in_scope(
         &work,
     );
     checked_report(checked, certificate, None, None, subject)
+}
+
+#[cfg(test)]
+mod mask_retention_tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, Integer, LimitKind};
+    use ix_trace_rs::trace;
+
+    fn with_native_source(
+        activate: bool,
+        check: impl FnOnce(
+            &kernel::Source,
+            &mut CandidateBudget<'_>,
+            &WorkScope,
+            &Cancel,
+            ProbabilityDocumentLimits,
+            u64,
+        ),
+    ) {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[("pulse", &["x"])]),
+            "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+            &format!("{}\n\
+                pre Pulse using v on M::Call::pulse {{ self.x = 1 ms }}\n\
+                post Pulsed using v on M::Call::pulse {{ self.x = 0 ms }}\n\
+                time invariant Bounded when {{ true }} {{ self.x <= 1 ms }}\n\
+                probabilistic Q using inf on M over (c: M::Call) under every scheduler \
+                on each (q: M::Call) when ({activate}) {{\
+                long_run_fraction holds(c.x <= rational(1,2) ms) weighted by delay >= rational(1,2) }}\n",
+                crate::timed_world::DENSE),
+        );
+        let claim = world
+            .package
+            .graph()
+            .probabilistic_model()
+            .claim("Q")
+            .unwrap();
+        let base = world.system();
+        let work_limit = base.meter_limits().work_units;
+        let work = WorkScope::new(base.meter_limits());
+        let cancel = Cancel::new();
+        let system = base
+            .scoped_probability_worker(work.clone(), &cancel)
+            .unwrap();
+        let timed = TimedSystem::for_subject(&system, &claim.subject).unwrap();
+        let limits = ExactProbLimits::default();
+        let document = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
+        let mut candidate = CandidateBudget::new(document, &work, &cancel);
+        let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
+            .unwrap();
+        let instance = system
+            .claim_bindings(&claim.over.as_ref().unwrap().value_type)
+            .unwrap()
+            .into_instances()
+            .pop()
+            .unwrap();
+        let reference = world.reference("c");
+        let source = kernel::every_free_native(
+            kernel::SourceSubject {
+                timed: &timed,
+                claim,
+                instance: Some(instance),
+                binding: Some(&reference),
+                activation: Some(&reference),
+                grid: &grid,
+            },
+            document,
+            &cancel,
+            candidate.admission(),
+        )
+        .unwrap();
+        check(
+            &source,
+            &mut candidate,
+            &work,
+            &cancel,
+            document,
+            work_limit,
+        );
+    }
+
+    #[trace("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-45")]
+    #[test]
+    fn conditional_mask_family_keeps_native_phase_root_and_same_buffer_provenance() {
+        with_native_source(true, |source, candidate, _, _, _, _| {
+            let count = source.product.states.len();
+            let root = source.product.initial[0].2;
+            let phase = phase_mask(source, candidate).unwrap();
+            assert_eq!(phase.len(), count);
+            assert!(phase[root.index()]);
+            for state in source.product.ids() {
+                assert_eq!(phase[state.index()], source.active(state));
+            }
+            let original_pointer = phase.as_ptr();
+            let reached = predecessors(&source.product, phase, candidate).unwrap();
+            assert_eq!(reached.as_ptr(), original_pointer);
+            assert!(reached[root.index()]);
+            assert!(filled_mask(count, false, candidate)
+                .unwrap()
+                .iter()
+                .all(|value| !value));
+            assert!(filled_mask(count, true, candidate)
+                .unwrap()
+                .iter()
+                .all(|value| *value));
+            let mut roots = scalar_buffer(source.product.initial.len(), candidate).unwrap();
+            for (ordinal, _, state) in &source.product.initial {
+                scalar_work(1, candidate).unwrap();
+                roots.push((*ordinal, *state));
+            }
+            for ((ordinal, state), (expected_ordinal, _, expected_state)) in
+                roots.iter().zip(&source.product.initial)
+            {
+                assert_eq!((*ordinal, *state), (*expected_ordinal, *expected_state));
+            }
+        });
+    }
+
+    fn exact_layout<T>(source: &kernel::Source, candidate: &mut CandidateBudget<'_>) {
+        let count = source.product.states.len();
+        assert!(count > 0 && std::mem::size_of::<T>() > 0);
+        let bytes = count.checked_mul(std::mem::size_of::<T>()).unwrap();
+        let before = candidate.retained;
+        let buffer = scalar_buffer::<T>(count, candidate).unwrap();
+        assert_eq!(candidate.retained - before, u64::try_from(bytes).unwrap());
+        assert!(buffer.is_empty() && buffer.capacity() >= count);
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn conditional_scalar_family_admits_exact_native_destination_layouts() {
+        with_native_source(true, |source, candidate, _, _, _, _| {
+            exact_layout::<bool>(source, candidate);
+            exact_layout::<usize>(source, candidate);
+            exact_layout::<Vec<usize>>(source, candidate);
+            exact_layout::<(u32, ProbStateId)>(source, candidate);
+            exact_layout::<(&ProbProduct, &LongRunResult)>(source, candidate);
+        });
+    }
+
+    #[trace("FR-204-AC-45")]
+    #[test]
+    fn conditional_mask_family_keeps_paid_capacity_before_initializer_work_refusal() {
+        with_native_source(true, |source, candidate, work, _, _, work_limit| {
+            let count = source.product.states.len();
+            assert!(count > 0);
+            let paid = candidate.retained;
+            let owner_work = 1 + u64::try_from(count).unwrap();
+            let remaining = work_limit.checked_sub(work.consumed_work()).unwrap();
+            work.meter()
+                .charge(
+                    Charge::new(ChargePoint::GraphEdge)
+                        .work(Integer::from(remaining.checked_sub(owner_work).unwrap())),
+                )
+                .unwrap();
+            assert!(matches!(filled_mask(count, false, candidate),
+                Err(ProbabilityDocumentError::Accounting(record))
+                if record.limit_kind == LimitKind::WorkUnits));
+            assert_eq!(candidate.retained, paid + u64::try_from(count).unwrap());
+        });
+    }
+
+    #[trace("FR-196-AC-15", "FR-204-AC-45")]
+    #[test]
+    fn conditional_accepting_indices_preserve_native_mapping_and_child_first_stops() {
+        for case in 0..5 {
+            with_native_source(
+                true,
+                |source, candidate, work, cancel, document, work_limit| {
+                    let components = source
+                        .accepting_components(&mut candidate.meter, cancel)
+                        .unwrap();
+                    assert!(
+                        !components.is_empty(),
+                        "the original timed cycle has a real accepting component"
+                    );
+                    let mask = phase_mask(source, candidate).unwrap();
+                    let (_, original, mut mapped) =
+                        project(&source.product, &mask, candidate).unwrap();
+                    let component = &components[0];
+                    assert!(!component.is_empty());
+                    assert!(component.iter().all(|state| mask[*state]));
+                    if case == 0 {
+                        let accepted =
+                            accepting_indices(&components, &mask, &mapped, candidate).unwrap();
+                        assert_eq!(accepted.len(), components.len());
+                        for (projected, component) in accepted.iter().zip(&components) {
+                            assert_eq!(projected.len(), component.len());
+                            for (index, native) in projected.iter().zip(component) {
+                                assert_eq!(original[*index], *native);
+                            }
+                        }
+                        return;
+                    }
+                    let bytes = component
+                        .len()
+                        .checked_mul(std::mem::size_of::<usize>())
+                        .unwrap();
+                    if case == 1 {
+                        mapped[component[0]] = None;
+                        let paid = candidate.retained;
+                        assert!(matches!(
+                            accepting_indices(&components[..1], &mask, &mapped, candidate),
+                            Err(ProbabilityDocumentError::Malformed)
+                        ));
+                        assert_eq!(candidate.retained, paid + u64::try_from(bytes).unwrap());
+                        return;
+                    }
+                    let available = if case == 2 {
+                        u64::try_from(bytes).unwrap()
+                    } else {
+                        0
+                    };
+                    let fill = document
+                        .storage_bytes
+                        .checked_sub(candidate.retained)
+                        .unwrap()
+                        .checked_sub(available)
+                        .unwrap();
+                    candidate.reserve(usize::try_from(fill).unwrap()).unwrap();
+                    let paid = candidate.retained;
+                    if case == 3 {
+                        let remaining = work_limit.checked_sub(work.consumed_work()).unwrap();
+                        work.meter()
+                            .charge(
+                                Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)),
+                            )
+                            .unwrap();
+                    }
+                    if case == 4 {
+                        cancel.cancel(CancelCause::Deadline);
+                    }
+                    let result = accepting_indices(&components[..1], &mask, &mapped, candidate);
+                    match (case, result) {
+                        (
+                            2,
+                            Err(ProbabilityDocumentError::Limit {
+                                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
+                                bound,
+                                actual,
+                            }),
+                        ) => {
+                            assert_eq!(bound, document.storage_bytes);
+                            assert_eq!(
+                                actual,
+                                bound + u64::try_from(std::mem::size_of::<Vec<usize>>()).unwrap()
+                            );
+                            assert_eq!(candidate.retained, bound);
+                        }
+                        (3, Err(ProbabilityDocumentError::Accounting(record))) => {
+                            assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+                            assert_eq!(candidate.retained, paid);
+                        }
+                        (4, Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))) => {
+                            assert_eq!(candidate.retained, paid);
+                        }
+                        (_, result) => panic!("original nested scalar cause survives: {result:?}"),
+                    }
+                },
+            );
+        }
+    }
+    #[trace("FR-196-AC-15", "FR-196-AC-16", "FR-204-AC-45")]
+    #[test]
+    fn conditional_accepting_filter_keeps_original_lazy_unmapped_branch() {
+        with_native_source(false, |source, candidate, _, cancel, _, _| {
+            let components = source
+                .accepting_components(&mut candidate.meter, cancel)
+                .unwrap();
+            assert!(!components.is_empty());
+            let mask = phase_mask(source, candidate).unwrap();
+            assert!(mask.iter().all(|active| !active));
+            let (post, _, mapped) = project(&source.product, &mask, candidate).unwrap();
+            assert!(post.states.is_empty());
+            assert!(mapped.iter().all(Option::is_none));
+            let paid = candidate.retained;
+            assert!(accepting_indices(&components, &mask, &mapped, candidate)
+                .unwrap()
+                .is_empty());
+            assert_eq!(
+                candidate.retained, paid,
+                "an inactive original component neither maps a child nor allocates a parent row"
+            );
+        });
+    }
 }
