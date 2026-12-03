@@ -629,6 +629,7 @@ fn with_package_settlement<R>(
             named,
             Named::Deadlock { .. } | Named::ProtocolFreedom { .. }
         )
+            || matches!(named, Named::SuppliedProtocol { selection, .. } if selection.kind.as_deref() == Some("finite-replay"))
     });
     if needs_invocation
         && invocation
@@ -2765,7 +2766,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         ) {
             return Ok(Resolution::Settled(refused));
         }
-        if !(kind == Capability::GlobalConformance && selection.recording.is_none())
+        if kind == Capability::GlobalConformance
+            && selection.recording.is_some()
             && !crate::protocol_analysis::recording::package_recording_supported(
                 &input.input(),
                 name,
@@ -4215,9 +4217,14 @@ impl<'a> WorkInputs<'_, 'a> {
                     );
                 crate::protocol_analysis::finite_replay::package_finite_replay_item(
                     item.request_index,
-                    self.input.input(),
-                    self.binding.clone(),
-                    self.limits,
+                    crate::protocol_analysis::finite_replay::PackageFiniteReplay {
+                        package: self.input,
+                        binding: self.binding.clone(),
+                        limits: self.limits,
+                        bytes: self.package_bytes,
+                        supply: self.supply,
+                        invocation: self.invocation.cloned(),
+                    },
                     protocol,
                     trace,
                 )

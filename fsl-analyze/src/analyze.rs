@@ -32,7 +32,7 @@
 //! A cancelled [`Cancel`] settles every item that would run `incomplete`,
 //! with the cancellation cause kept.
 
-mod clause_item;
+pub(crate) mod clause_item;
 mod derived_item;
 mod digital_item;
 pub mod document;
@@ -1818,8 +1818,11 @@ pub enum AnalyzeRefusal {
 /// Whether an admitted claim form can emit a function-target replay request.
 #[implements("FR-620-AC-17")]
 pub fn claim_requires_function_invocation(item: &request::ClaimItem) -> bool {
-    item.kind == Capability::TemporalSatisfaction
-        && matches!(
+    item.kind == Capability::FiniteReplay
+        || matches!(
+            item.kind,
+            Capability::TemporalSatisfaction | Capability::GlobalConformance
+        ) && matches!(
             item.form.as_ref(),
             Some(request::ItemForm::Temporal(form))
                 if matches!(

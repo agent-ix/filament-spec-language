@@ -604,7 +604,7 @@ fn envelope_refusal(error: fsl_replay::WitnessRefusal, fallback: ReplayRefusal) 
 /// settles the item `inconclusive` `replay_refused`. A read that fails otherwise is the
 /// replay refusal of that item alone: `resource_exhausted` for an allocation
 /// it cannot make, `invalid_package` for bytes that are no package document.
-pub(super) fn read_package(
+pub(crate) fn read_package(
     bytes: &[u8],
     limits: &AnalyzeLimits,
 ) -> Result<ReplayPackage, ReplayRefusal> {
@@ -696,14 +696,14 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
 /// What a replay request is written over besides its item: the package, its
 /// dependency entries, the subject, the shared limits, the byte provision
 /// and the backend.
-pub(super) struct WireParts<'r, 'a> {
-    pub(super) package: ReplayPackage,
-    pub(super) dependencies: Vec<fsl_replay::DependencyEntryWire>,
-    pub(super) binding: &'r SubjectBinding<'a>,
-    pub(super) limits: &'r AnalyzeLimits,
-    pub(super) byte_provision: Vec<(String, String, Vec<u8>)>,
-    pub(super) backend: &'static str,
-    pub(super) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
+pub(crate) struct WireParts<'r, 'a> {
+    pub(crate) package: ReplayPackage,
+    pub(crate) dependencies: Vec<fsl_replay::DependencyEntryWire>,
+    pub(crate) binding: &'r SubjectBinding<'a>,
+    pub(crate) limits: &'r AnalyzeLimits,
+    pub(crate) byte_provision: Vec<(String, String, Vec<u8>)>,
+    pub(crate) backend: &'static str,
+    pub(crate) invocation: Option<&'r fsl_foundation::witness::InvocationDocumentRef>,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -717,7 +717,7 @@ pub(super) struct WireParts<'r, 'a> {
     "FSpec-FR-323-AC-50",
     "FSpec-FR-207-AC-13"
 )]
-pub(super) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
+pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
     parts: WireParts<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample<T>,
