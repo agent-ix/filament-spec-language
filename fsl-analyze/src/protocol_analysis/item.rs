@@ -147,11 +147,17 @@ fn accounted(
         });
     });
     if let EngineReport::ProtocolAnalysis(artifact) = &report {
-        let outcome = match artifact.as_ref() {
-            ProtocolAnalysisArtifact::Projection(result) => &result.outcome,
-            ProtocolAnalysisArtifact::Realizability(result) => &result.outcome,
+        let stop = match artifact.as_ref() {
+            ProtocolAnalysisArtifact::Projection(result) => match &result.outcome {
+                AnalysisOutcome::Failed(stop) => Some(stop),
+                _ => None,
+            },
+            ProtocolAnalysisArtifact::Realizability(result) => match &result.outcome {
+                AnalysisOutcome::Failed(stop) => Some(stop),
+                _ => None,
+            },
         };
-        if let AnalysisOutcome::Failed(stop) = outcome {
+        if let Some(stop) = stop {
             crate::analyze::accounting::update(&mut accounting, |record| {
                 if matches!(
                     stop.limit,

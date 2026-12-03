@@ -116,6 +116,31 @@ fn sampled_witnesses_repeat_under_one_seed() {
     assert_eq!(first.item(0)["request"]["temporal"]["witness_samples"], 3);
 }
 
+#[trace("FR-621-AC-33", "FR-621-AC-34", "FR-286-AC-32", "FR-628-AC-3")]
+#[test]
+fn disabled_sampling_still_records_its_admitted_method_parameters() {
+    let run = run(
+        "sg-sampling-disabled-accounting",
+        json!([{
+            "claim":"ReachThree", "temporal":{"witness_samples":0,
+                "seed":"18446744073709551615","limits":{"max_walk_steps":17}}
+        }]),
+    );
+    let item = run.item(0);
+    assert_eq!(label(&item), "proved", "{item}");
+    assert_eq!(
+        item["record"]["evidence"]["paths"][0]["source"]["type"],
+        "explored"
+    );
+    assert_eq!(item["accounting"]["method"], "exploration");
+    assert_eq!(item["accounting"]["seed"], "18446744073709551615");
+    assert_eq!(item["accounting"]["witness_samples"], 0);
+    assert_eq!(item["accounting"]["limits"]["max_walk_steps"], 17);
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&run.document()).unwrap())
+        .expect("native full-u64 seed round trip");
+    assert_eq!(decoded.accounting(0).unwrap().request_index(), 0);
+}
+
 /// FSpec FR-393: the evidence of each state-graph item run under the default
 /// witness samples is a `GraphEvidence` of the published schema, a sampled
 /// witness carried as its path's `source`.

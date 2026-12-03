@@ -38,9 +38,9 @@ use filament_exact::{Cancel, ObjectReference, ValueType};
 use super::{AnalyzeItem, EngineBounds, EngineReport, Refusal};
 use crate::claim_family::{claim_family, kind_family};
 use crate::model_check::{
-    check_model_retaining_system, check_model_with_stutter_closure, check_protocol_retaining,
-    manifest as en1, HyperRefusal, LivenessRefusal, ModelCheckRefusal, ModelCheckRequest,
-    ProtocolCheckRequest,
+    check_model_retaining_system_with_accounting, check_model_with_stutter_closure_with_accounting,
+    check_protocol_retaining_with_accounting, manifest as en1, HyperRefusal, LivenessRefusal,
+    ModelCheckRefusal, ModelCheckRequest, ProtocolCheckRequest,
 };
 use crate::statistical::{
     check_statistical_with_references, manifest as en4, StatisticalOutputRefusal,
@@ -225,7 +225,6 @@ fn settle_model_item_inner(
     } = item;
     let retained = engines.item_budget(request.subject.simulation.meter, cancel);
     let limits = request.limits;
-    let spill = request.spill_memory_ceiling_bytes;
     let constraint = request
         .reductions
         .constraint
@@ -244,11 +243,23 @@ fn settle_model_item_inner(
         _ => None,
     };
     let checked = if claim_context.is_some() {
-        check_model_retaining_system(request, cancel, stutter_closure, &retained)
-            .map(|run| (run.outcome, run.system))
+        check_model_retaining_system_with_accounting(
+            request,
+            cancel,
+            stutter_closure,
+            &retained,
+            &mut accounting,
+        )
+        .map(|run| (run.outcome, run.system))
     } else {
-        check_model_with_stutter_closure(request, cancel, stutter_closure, &retained)
-            .map(|outcome| (outcome, None))
+        check_model_with_stutter_closure_with_accounting(
+            request,
+            cancel,
+            stutter_closure,
+            &retained,
+            &mut accounting,
+        )
+        .map(|outcome| (outcome, None))
     };
     let report = (|| match checked {
         Ok((outcome, system)) => {
@@ -273,9 +284,6 @@ fn settle_model_item_inner(
                 super::accounting::model_parameters(core, &record)?;
                 if let Some(constraint) = &constraint {
                     core.set_constraint(fsl_semantics::check::wire_id::structural_id(constraint))?;
-                }
-                if let Some(bytes) = spill {
-                    core.set_spill_memory_ceiling(bytes)?;
                 }
                 Ok(())
             });
@@ -404,7 +412,6 @@ pub(super) fn settle_protocol_item(
     } = item;
     let retained = engines.item_budget(request.subject.model.simulation.meter, cancel);
     let limits = request.limits;
-    let spill = request.spill_memory_ceiling_bytes;
     let constraint = request
         .constraint
         .and_then(|name| request.subject.model.simulation.input.constraint_node(name));
@@ -434,7 +441,13 @@ pub(super) fn settle_protocol_item(
     let over = request.subject.over.clone();
     let simulation = request.subject.model.simulation.clone();
     let report = (|| {
-        match check_protocol_retaining(request, reductions, cancel, &retained) {
+        match check_protocol_retaining_with_accounting(
+            request,
+            reductions,
+            cancel,
+            &retained,
+            &mut accounting,
+        ) {
             Ok(outcome) => {
                 let allocation = super::document::effect_decision::ReplayAllocation::default();
                 let mut record = fsl_replay::settle_protocol_check(
@@ -450,9 +463,6 @@ pub(super) fn settle_protocol_item(
                         core.set_constraint(fsl_semantics::check::wire_id::structural_id(
                             constraint,
                         ))?;
-                    }
-                    if let Some(bytes) = spill {
-                        core.set_spill_memory_ceiling(bytes)?;
                     }
                     Ok(())
                 });

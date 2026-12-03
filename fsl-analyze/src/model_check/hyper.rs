@@ -188,6 +188,7 @@ pub use alias::{alias_provisions, alias_system};
 pub use closed_read::{read_closed_undefined, ClosedRead};
 pub(crate) use instance_tuples::{claim_instance_tuples, parameter_instances, ParameterRequest};
 
+pub(crate) use single::check_single_existential_capturing;
 pub use single::{check_single_existential, SingleExistentialRequest, SingleExistentialRun};
 
 /// The refusal that an atom's recorded stop settles, as the temporal check

@@ -32,6 +32,9 @@ fn a_malformed_request_is_a_named_refusal() {
     assert_eq!(document["category"], "refusal");
     assert_eq!(document["items"], json!([]));
     assert_eq!(document["diagnostics"][0]["code"], "invalid-request");
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("itemless native request refusal remains admissible");
+    assert!(decoded.items().is_empty());
 }
 
 /// FR-624-AC-2: a checker refusal of the program refuses the request at the
@@ -130,6 +133,23 @@ fn explicit_state_items_prove_and_refute() {
             .expect("second accounting")
             .request_index(),
         1
+    );
+    let core = serde_json::to_string(&document["items"][0]["accounting"]).unwrap();
+    let duplicate = core.replacen(
+        "\"request_index\":0",
+        "\"request_index\":0,\"request_index\":0",
+        1,
+    );
+    assert_ne!(core, duplicate);
+    let wire = serde_json::to_string(&document)
+        .unwrap()
+        .replacen(&core, &duplicate, 1);
+    assert!(
+        matches!(
+            fsl_replay::read_outcome_document(wire.as_bytes()),
+            Err(fsl_replay::OutcomeReadError::Canonical(_))
+        ),
+        "reject duplicate core member before Value dispatch"
     );
     for bad in [
         json!({"request_index":1,"settled_by":"result"}),
@@ -406,6 +426,19 @@ fn simulation_enumerates_the_counter_subject() {
     assert_eq!(item["traces"].as_array().map(Vec::len), Some(1));
     assert_eq!(item["frontier"], json!([]));
     assert!(item.get("record").is_none());
+    assert!(item.get("accounting").is_none());
+    let document = run.document();
+    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&document).unwrap())
+        .expect("genuine simulation keeps its separate native item contract");
+    assert!(decoded.accounting(0).is_none());
+    for member in ["record", "accounting", "axes"] {
+        let mut invalid = document.clone();
+        invalid["items"][0][member] = json!({"request_index":0,"settled_by":"result"});
+        assert!(
+            fsl_replay::read_outcome_document(&serde_json::to_vec(&invalid).unwrap()).is_err(),
+            "simulation forbids {member}"
+        );
+    }
 }
 
 /// FR-634-AC-8, FR-634-AC-9: a candidate bound of 1 stops the initial

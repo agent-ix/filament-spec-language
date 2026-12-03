@@ -181,7 +181,7 @@ impl BackendTool {
 pub struct FingerprintAccounting {
     bits: AccountingCount,
     seed: String,
-    key_inputs: AccountingSeed,
+    key_inputs: fsl_foundation::scalar_wire::U64String,
 }
 
 /// One shared FR-331 accounting core. `W` is the existing warning owner.
@@ -473,6 +473,16 @@ impl<W> AccountingRecord<W> {
         self.limits.as_ref()?.get(name).map(|count| count.get())
     }
 
+    /// The actual tool retained from the producing owner, when supplied.
+    pub fn tool(&self) -> Option<&BackendTool> {
+        self.tool.as_ref()
+    }
+
+    /// The actual fingerprint measurement, including zero inputs after setup.
+    pub fn fingerprint(&self) -> Option<&FingerprintAccounting> {
+        self.fingerprint.as_ref()
+    }
+
     fn result_only(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition {
             return Err(AccountingError::DispositionExtras);
@@ -513,6 +523,9 @@ impl<W> AccountingRecord<W> {
     }
 
     /// Retain the original measured fingerprint search parameters.
+    ///
+    /// # Errors
+    /// Returns `DispositionExtras` or `Fingerprint` for an inapplicable record or width.
     pub fn set_fingerprint(
         &mut self,
         bits: u8,
@@ -526,12 +539,48 @@ impl<W> AccountingRecord<W> {
         self.fingerprint = Some(FingerprintAccounting {
             bits: AccountingCount::new(u64::from(bits))?,
             seed: super::hex_bytes(seed),
-            key_inputs: AccountingSeed::native(key_inputs),
+            key_inputs: fsl_foundation::scalar_wire::U64String(key_inputs),
         });
         Ok(())
     }
 
+    /// Accumulate actual key-input occurrences across one item's native searches.
+    ///
+    /// # Errors
+    /// Returns an applicability error, or `Fingerprint` for different parameters or overflow.
+    pub fn add_fingerprint_key_inputs(
+        &mut self,
+        bits: u8,
+        seed: &[u8; 32],
+        delta: u64,
+    ) -> Result<(), AccountingError> {
+        self.result_only()?;
+        let Some(previous) = self.fingerprint.as_mut() else {
+            return self.set_fingerprint(bits, seed, delta);
+        };
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        let same_seed = previous.seed.len() == 64
+            && seed
+                .iter()
+                .zip(previous.seed.as_bytes().chunks_exact(2))
+                .all(|(byte, pair)| {
+                    pair[0] == HEX[usize::from(byte >> 4)] && pair[1] == HEX[usize::from(byte & 15)]
+                });
+        if previous.bits.get() != u64::from(bits) || !same_seed {
+            return Err(AccountingError::Fingerprint);
+        }
+        previous.key_inputs.0 = previous
+            .key_inputs
+            .0
+            .checked_add(delta)
+            .ok_or(AccountingError::Fingerprint)?;
+        Ok(())
+    }
+
     /// Retain the configured positive resident search ceiling.
+    ///
+    /// # Errors
+    /// Returns an applicability error, `Collection` for zero or `UnsafeCount` above Count.
     pub fn set_spill_memory_ceiling(&mut self, bytes: u64) -> Result<(), AccountingError> {
         self.result_only()?;
         if bytes == 0 {
@@ -679,8 +728,9 @@ impl<W> AccountingRecord<W> {
                 .spill_memory_ceiling_bytes
                 .is_some_and(|bound| bound.get() == 0)
             || self.tool.as_ref().is_some_and(|tool| {
-                tool.bounds.as_ref().is_some_and(BTreeMap::is_empty)
-                    || tool.options.as_ref().is_some_and(BTreeMap::is_empty)
+                tool.bounds.as_ref().is_some_and(|bounds| {
+                    bounds.is_empty() || bounds.keys().any(|name| !limit_name(name))
+                }) || tool.options.as_ref().is_some_and(BTreeMap::is_empty)
             })
         {
             return Err(AccountingError::Collection);
@@ -692,7 +742,6 @@ impl<W> AccountingRecord<W> {
                     .seed
                     .bytes()
                     .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
-                || fingerprint.key_inputs.native_value().is_err()
         }) {
             return Err(AccountingError::Fingerprint);
         }
@@ -789,9 +838,20 @@ fn validate_native_node_shapes(value: &serde_json::Value) -> Result<(), Accounti
                     let path = members["path"]
                         .as_array()
                         .ok_or(AccountingError::NativeReference)?;
+                    if members.len() != 3
+                        || path.is_empty()
+                        || !members["package"]
+                            .as_str()
+                            .is_some_and(|package| !package.is_empty())
+                        || !members["ordinal"]
+                            .as_u64()
+                            .is_some_and(|ordinal| ordinal <= MAX_COUNT)
+                    {
+                        return Err(AccountingError::NativeReference);
+                    }
                     for segment in path {
                         match segment {
-                            serde_json::Value::String(_) => {}
+                            serde_json::Value::String(segment) if !segment.is_empty() => {}
                             serde_json::Value::Object(index)
                                 if index.len() == 1
                                     && index
@@ -956,6 +1016,10 @@ mod tests {
             json!({"reached":["max_states","max_states"]}),
             json!({"unknown":7}),
             json!({"limits":{"not.dotted":1}}),
+            json!({"tool":{"name":"engine","version":"1","bounds":{"not.dotted":1}}}),
+            json!({"constraint":{"package":"p","path":["root"],"ordinal":9007199254740992_u64}}),
+            json!({"constraint":{"package":"p","path":[""],"ordinal":0}}),
+            json!({"constraint":{"package":"p","path":["root"],"ordinal":0,"extra":1}}),
         ] {
             let mut value = json!({"request_index":0,"settled_by":"result"});
             value
@@ -1008,6 +1072,32 @@ mod tests {
         assert_eq!(
             AccountingCount::new(9_007_199_254_740_992),
             Err(AccountingError::UnsafeCount)
+        );
+    }
+    #[trace("FR-621-AC-33", "FR-621-AC-34")]
+    #[test]
+    fn fingerprint_inputs_accumulate_without_resetting_between_native_attempts() {
+        let mut core = Record::new(RequestIndex::new(9), AccountingSettlement::Result).unwrap();
+        core.add_fingerprint_key_inputs(64, &[7; 32], 0).unwrap();
+        for count in [3, 0, 5] {
+            core.add_fingerprint_key_inputs(64, &[7; 32], count)
+                .unwrap();
+        }
+        let measured = serde_json::to_value(&core).unwrap();
+        assert_eq!(measured["fingerprint"]["key_inputs"], "8");
+        assert_eq!(
+            core.add_fingerprint_key_inputs(128, &[7; 32], 1),
+            Err(AccountingError::Fingerprint)
+        );
+        assert_eq!(serde_json::to_value(&core).unwrap(), measured);
+        core.set_fingerprint(128, &[9; 32], u64::MAX).unwrap();
+        assert_eq!(
+            serde_json::to_value(&core).unwrap()["fingerprint"]["key_inputs"],
+            u64::MAX.to_string()
+        );
+        assert_eq!(
+            core.add_fingerprint_key_inputs(128, &[9; 32], 1),
+            Err(AccountingError::Fingerprint)
         );
     }
 }

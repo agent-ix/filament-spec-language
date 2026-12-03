@@ -20,6 +20,7 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
     open_systems, replay_refinement_trace_retained, settle_refinement, settle_refinement_refusal,
     AbstractInitial, RefinementTraceSettlement, SimulationCertificateRequest,
@@ -97,6 +98,7 @@ pub(super) fn refinement_item<'a>(
             move |cancel| {
                 let retained = limits.engines.item_budget(limits.accounting, cancel);
                 run(
+                    index,
                     RefinementTarget {
                         refinement,
                         package,
@@ -124,6 +126,7 @@ struct RefinementTarget<'a> {
 /// FR-142/FR-143's run of `refinement` and FR-144's settlement of it.
 #[implements("FR-940-AC-61")]
 fn run(
+    index: RequestIndex,
     target: RefinementTarget<'_>,
     concrete: &ModelSimulationRequest<'_>,
     abstract_initial: AbstractInitial,
@@ -137,78 +140,102 @@ fn run(
         package,
         claim,
     } = target;
-    let checked = check_refinement(
-        RefinementCheckRequest {
-            fingerprint: search.fingerprint,
-            spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
-            refinement,
-            concrete: ModelSubject {
-                simulation: concrete.clone(),
-                proof_bounds: form.proof_bounds.clone(),
-            },
-            abstract_package: package,
-            abstract_initial: abstract_initial.clone(),
-            abstract_protocol_binding: None,
-            max_depth: form.max_depth,
-            limits: form.limits,
-            retained: Some(retained),
-        },
-        cancel,
-    );
-    let outcome = match checked {
-        Ok(outcome) => outcome,
-        Err(ModelCheckRefusal::Fault(fault)) => {
-            return EngineReport::Model(Box::new(
-                settle_refinement_refusal(&fault, &form.limits).record,
-            ))
-        }
-        Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
-    };
-    // The checker reads the concrete subject's model input from its package.
-    let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
-        return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
-    };
-    let certified = SimulationCertificateRequest {
-        concrete: checked,
-        refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
-        abstract_initial: abstract_initial.clone(),
-    };
-    // FR-630 "Outputs": the replay that reproduces a counterexample gives
-    // the abstract image of each of its positions.
-    let mut steps = None;
-    let mut output = Ok(None);
-    let replay = |payload: &TemporalCounterexample| {
-        let systems = open_systems(refinement, concrete, package, abstract_initial.clone())
-            .map_err(|_| {
-                fsl_replay::ReplayRefusal::Fault(InternalFault::new(
-                    "analyze",
-                    "the-refinement-subjects-reopen",
-                ))
-            })?;
-        let settled = replay_refinement_trace_retained(
-            refinement,
-            &systems,
-            payload,
-            &form.limits,
-            Some(retained),
+    let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+    super::accounting::update(&mut accounting, |core| {
+        core.set_limit("max_candidates", concrete.expansion.max_candidates)?;
+        core.set_limit(
+            "max_states",
+            u64::try_from(form.limits.limits.max_states)
+                .map_err(|_| fsl_replay::outcome::accounting::AccountingError::UnsafeCount)?,
         )?;
-        if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
-            steps = Some(counterexample_steps(refinement, &systems, mapped)?);
-            output = super::reference_output::refinement(
+        core.set_limit(
+            "max_transitions",
+            u64::try_from(form.limits.limits.max_transitions)
+                .map_err(|_| fsl_replay::outcome::accounting::AccountingError::UnsafeCount)?,
+        )?;
+        core.set_limit("max_automaton_states", form.limits.max_automaton_states)?;
+        Ok(())
+    });
+    let report = (|| {
+        let checked = check_refinement(
+            RefinementCheckRequest {
+                fingerprint: search.fingerprint,
+                spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
+                refinement,
+                concrete: ModelSubject {
+                    simulation: concrete.clone(),
+                    proof_bounds: form.proof_bounds.clone(),
+                },
+                abstract_package: package,
+                abstract_initial: abstract_initial.clone(),
+                abstract_protocol_binding: None,
+                max_depth: form.max_depth,
+                limits: form.limits,
+                retained: Some(retained),
+            },
+            cancel,
+        );
+        let outcome = match checked {
+            Ok(outcome) => outcome,
+            Err(ModelCheckRefusal::Fault(fault)) => {
+                let record = settle_refinement_refusal(&fault, &form.limits).record;
+                super::accounting::update(&mut accounting, |core| {
+                    super::accounting::model_parameters(core, &record)
+                });
+                return EngineReport::Model(Box::new(record));
+            }
+            Err(refusal) => return EngineReport::Refused(model_refusal(&refusal)),
+        };
+        // The checker reads the concrete subject's model input from its package.
+        let Some(checked) = super::checked_subject(concrete, form.proof_bounds.clone()) else {
+            return EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN));
+        };
+        let certified = SimulationCertificateRequest {
+            concrete: checked,
+            refinement: fsl_replay::RefinementRead::name(refinement).to_owned(),
+            abstract_initial: abstract_initial.clone(),
+        };
+        // FR-630 "Outputs": the replay that reproduces a counterexample gives
+        // the abstract image of each of its positions.
+        let mut steps = None;
+        let mut output = Ok(None);
+        let replay = |payload: &TemporalCounterexample| {
+            let systems = open_systems(refinement, concrete, package, abstract_initial.clone())
+                .map_err(|_| {
+                    fsl_replay::ReplayRefusal::Fault(InternalFault::new(
+                        "analyze",
+                        "the-refinement-subjects-reopen",
+                    ))
+                })?;
+            let settled = replay_refinement_trace_retained(
+                refinement,
                 &systems,
                 payload,
-                steps.as_ref(),
-                claim,
-                cancel,
-            );
+                &form.limits,
+                Some(retained),
+            )?;
+            if let RefinementTraceSettlement::Reproduced { mapped, .. } = &settled {
+                steps = Some(counterexample_steps(refinement, &systems, mapped)?);
+                output = super::reference_output::refinement(
+                    &systems,
+                    payload,
+                    steps.as_ref(),
+                    claim,
+                    cancel,
+                );
+            }
+            Ok(settled)
+        };
+        let settled = settle_refinement(&outcome, &form.limits, &certified, cancel, replay);
+        super::accounting::update(&mut accounting, |core| {
+            super::accounting::model_parameters(core, &settled.record)
+        });
+        match output {
+            Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
+            Err(cause) => EngineReport::Refused(cause),
         }
-        Ok(settled)
-    };
-    let settled = settle_refinement(&outcome, &form.limits, &certified, cancel, replay);
-    match output {
-        Ok(output) => EngineReport::Refinement(Box::new(settled.record), steps, output),
-        Err(cause) => EngineReport::Refused(cause),
-    }
+    })();
+    report.with_accounting(accounting)
 }
 
 /// A reproduced refinement counterexample's members: `steps`, for each position, from
@@ -315,6 +342,7 @@ impl<'a> PackageRefinementSubject<'a> {
                     .engines
                     .item_budget(self.limits.accounting, cancel);
                 run(
+                    index,
                     RefinementTarget {
                         refinement: &self.refinement,
                         package: self.input,

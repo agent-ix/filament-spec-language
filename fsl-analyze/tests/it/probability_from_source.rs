@@ -1898,6 +1898,12 @@ fn native_probability_items_preserve_caller_accounting_limits() {
                 record["cause"]["setting"], "accounting.work_units",
                 "{item}"
             );
+            assert!(
+                item["accounting"]["limits"].get("work_units").is_none(),
+                "FR100 scalar accounting keeps its separate native owner: {item}"
+            );
+            assert!(!item["accounting"]["reached"].as_array().is_some_and(|limits| limits.iter().any(|name| name == "work_units")),
+                "a scalar stop is retained in the native cause, not reclassified as an FR331 domain limit: {item}");
             assert!(record.get("truth").is_none(), "{item}");
             assert!(item.get("verdict").is_none(), "{item}");
         }

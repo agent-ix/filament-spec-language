@@ -94,6 +94,7 @@
 //! settles `ReductionHorizon`.
 
 use fsl_eval::simulation::model::{ModelKeyError, ModelKeyExpansionError};
+use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{Hash, Hasher};
@@ -155,8 +156,9 @@ use super::check::{
 use super::concretise::{Lift, LiftStop, PermuterOf};
 use super::fair_walk::{fairness_constraints, tree_path, FairModel, RetainedFairGraph};
 use super::graph::{
-    retain_reduced_with_key, Ample, Choice, GraphExploration, ProductStateId, RetainConfig,
-    RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem, StateRebuildError,
+    retain_reduced_with_key_with_accounting, Ample, Choice, GraphExploration, ProductStateId,
+    RetainConfig, RetainHooks, RetainedEdge, RetainedGraph, RetainedTransitionSystem,
+    StateRebuildError,
 };
 use super::instance_end::{instance_end, End};
 use super::product::{ProductKey, ProductTransition};
@@ -193,12 +195,14 @@ pub enum LivenessRefusal {
 /// [`ModelCheckRefusal`] as [`check_model`](super::check_model) returns it,
 /// and [`LivenessRefusal`] for a clause this engine does not decide yet.
 #[implements("FR-126-AC-34", "FR-940-AC-61")]
+#[implements("FR-286-AC-31")]
 pub(super) fn check<'a>(
     request: ModelCheckRequest<'a>,
     cancel: &Cancel,
     stutter_closure: bool,
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
@@ -324,6 +328,7 @@ pub(super) fn check<'a>(
                 _probe: std::marker::PhantomData,
             },
             cancel,
+            accounting,
         )
     })();
     outcome.map(|outcome| super::check::ModelCheckRun {
@@ -364,6 +369,7 @@ pub(super) struct ProtocolLivenessOptions<'c> {
     reason = "protocol liveness inputs plus the explicit clock selection table"
 )]
 #[implements("FR-159-AC-2", "FR-159-AC-3")]
+#[implements("FR-286-AC-31")]
 pub(super) fn check_protocol<M>(
     subject: &ProtocolSubject<'_>,
     system: &ProtocolSystem<'_, M>,
@@ -373,6 +379,7 @@ pub(super) fn check_protocol<M>(
     max_depth: Option<usize>,
     options: ProtocolLivenessOptions<'_>,
     cancel: &Cancel,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal>
 where
     M: MemoryModel + Sync,
@@ -481,6 +488,7 @@ where
             _probe: std::marker::PhantomData,
         },
         cancel,
+        accounting,
     )
 }
 
@@ -526,11 +534,13 @@ struct Certify<'r> {
 /// reaches: a cancelled resolution or request, no initial state, no
 /// instance.
 #[implements("FR-126-AC-26", "FR-126-AC-3")]
+#[implements("FR-286-AC-31")]
 fn decide_bindings<S: LiveSubject>(
     system: &S,
     bound: Bound<'_, S>,
     request: RunRequest<'_>,
     cancel: &Cancel,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
     let totals = Totals::default();
     if let Some(source) = bound.root_cancelled {
@@ -586,7 +596,7 @@ fn decide_bindings<S: LiveSubject>(
         dead_message_limited: RefCell::new(StateKeySet::default()),
         certify: bound.certify,
     };
-    run.decide(totals)
+    run.decide(totals, accounting)
 }
 
 #[implements("FR-255-AC-42")]
@@ -737,6 +747,7 @@ trait LiveSubject: SubjectSystem<TransitionId: Ord> + Sized {
         product: &LassoSystem<'_, Self>,
         binding: &Binding,
         limits: Limits,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal>;
 
     /// The second phase over a reduced graph (FR-153).
@@ -755,12 +766,14 @@ type ProductKeyCache = RefCell<ByteCache<ProductIdentity, Arc<[u8]>>>;
 
 /// The retained product of `product` under `group` and `ample`.
 #[implements("FR-126-AC-34")]
+#[implements("FR-286-AC-31")]
 fn retained<'l, S: LiveSubject>(
     run: &Run<'_, S>,
     product: &LassoSystem<'l, S>,
     group: &SymmetryGroup,
     ample: Option<&dyn Ample<LassoSystem<'l, S>>>,
     limits: Limits,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<Exploration<S>, ModelCheckRefusal> {
     let identity = run.request.limits.identity;
     let hooks = RetainHooks::<LassoSystem<'l, S>, _, _, _, _>::new(
@@ -771,7 +784,7 @@ fn retained<'l, S: LiveSubject>(
         |state: &LState<S::State>| product.encoded_key(state, identity),
         |state: &LState<S::State>, key_len: usize| product.admit(run.retained, state, key_len),
     );
-    retain_reduced_with_key(
+    retain_reduced_with_key_with_accounting(
         product,
         group,
         ample,
@@ -784,6 +797,7 @@ fn retained<'l, S: LiveSubject>(
         },
         run.request.workers,
         hooks,
+        accounting,
     )
     .map_err(|error| error.model_refusal(identity))
 }
@@ -927,9 +941,10 @@ impl<'a> LiveSubject for ModelSystem<'a> {
         product: &LassoSystem<'_, Self>,
         binding: &Binding,
         limits: Limits,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal> {
         if !run.request.partial_order {
-            return retained(run, product, &binding.group, None, limits);
+            return retained(run, product, &binding.group, None, limits, accounting);
         }
         let source_atoms: Vec<_> = product
             .atoms
@@ -950,7 +965,14 @@ impl<'a> LiveSubject for ModelSystem<'a> {
             run.constraint,
         )?;
         let ample = LassoAmple { product, por: &por };
-        retained(run, product, &binding.group, Some(&ample), limits)
+        retained(
+            run,
+            product,
+            &binding.group,
+            Some(&ample),
+            limits,
+            accounting,
+        )
     }
 
     fn reduced_second_phase(
@@ -1124,9 +1146,10 @@ where
         product: &LassoSystem<'_, Self>,
         binding: &Binding,
         limits: Limits,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Exploration<Self>, ModelCheckRefusal> {
         if !run.request.partial_order {
-            return retained(run, product, &binding.group, None, limits);
+            return retained(run, product, &binding.group, None, limits, accounting);
         }
         let mut atom_reads = BTreeSet::new();
         for atom in &product.atoms {
@@ -1158,7 +1181,7 @@ where
             anchor_reads: product.anchor_reads.clone(),
             has_fairness: !run.fairness.is_empty(),
         };
-        retained(run, product, &binding.group, Some(&ample), limits)
+        retained(run, product, &binding.group, Some(&ample), limits, accounting)
     }
 
     fn reduced_second_phase(
@@ -3461,7 +3484,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         "FR-161-AC-5",
         "FR-126-AC-26"
     )]
-    fn decide(&self, mut totals: Totals) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
+    #[implements("FR-286-AC-31")]
+    fn decide(
+        &self,
+        mut totals: Totals,
+        mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    ) -> Result<ModelCheckOutcome<Tr<S>>, ModelCheckRefusal> {
         let count = NonZeroUsize::new(self.bindings.len())
             .ok_or_else(|| fault("a-liveness-run-has-a-binding"))?;
         let mut fold = InstanceFold::new(count);
@@ -3474,6 +3502,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 &mut totals,
                 &mut explored,
                 &mut concretisation_stopped,
+                accounting.as_deref_mut(),
             )?;
             let verdict = match verdict {
                 InstanceVerdict::Refuted(Some(ModelCheckOutcome::Violated {
@@ -3531,18 +3560,20 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// One binding's verdict (FR-126 "TP-4 items"): a refutation, a proof, a
     /// stop that ends only this binding, or a run-level end.
     #[implements("FR-126-AC-30", "FR-126-AC-31", "FR-161-AC-5")]
+    #[implements("FR-286-AC-31")]
     fn decide_binding(
         &self,
         binding: &'r Binding,
         totals: &mut Totals,
         explored: &mut Vec<Explored<'r, S>>,
         concretisation_stopped: &mut bool,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Verdict<Tr<S>>, ModelCheckRefusal> {
         // The model-only passes' sets are this binding's own.
         self.dead_limited.take();
         self.dead_message_limited.take();
         self.dead_constrained.take();
-        let mut run = match self.explore(binding, totals)? {
+        let mut run = match self.explore(binding, totals, accounting)? {
             Ok(run) => run,
             Err(ModelCheckOutcome::Stopped { cause, limit, .. }) => {
                 return Ok(stop_verdict(cause, limit));
@@ -3833,10 +3864,12 @@ impl<'r, S: LiveSubject> Run<'r, S> {
     /// Explore `binding`'s product, through the request's horizon.
     /// `Err(outcome)` is a run that ended before it had a graph to examine.
     #[implements("FR-126-AC-26")]
+    #[implements("FR-286-AC-31")]
     fn explore(
         &self,
         binding: &'r Binding,
         totals: &mut Totals,
+        accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     ) -> Result<Result<Explored<'r, S>, ModelCheckOutcome<Tr<S>>>, ModelCheckRefusal> {
         let evaluator_clause = self.clause.evaluator_view();
         let mut automaton = translate(&evaluator_clause, self.request.limits.max_automaton_states)
@@ -3902,7 +3935,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
             max_states,
             max_transitions,
         };
-        let exploration = S::retain(self, &product, binding, remaining)?;
+        let exploration = S::retain(self, &product, binding, remaining, accounting)?;
         let transitions = match &exploration.outcome {
             Outcome::Exhaustive(stats) => stats.transitions,
             Outcome::BoundReached { stats, .. }

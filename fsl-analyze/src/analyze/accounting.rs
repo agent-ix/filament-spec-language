@@ -46,16 +46,7 @@ fn capture(
         model_parameters(&mut accounting, protocol)?;
     }
     if let Some(hyper) = record.hyper_check.as_deref() {
-        let method = if hyper.method == fsl_replay::K_INDUCTION {
-            AccountingMethod::Induction
-        } else {
-            exploration_method(&hyper.value)
-        };
-        accounting.set_method(method, hyper.depth)?;
-        for used in &hyper.limits {
-            accounting.set_limit(used.limit.as_str(), used.value)?;
-        }
-        reached(&mut accounting, hyper.limit_reached)?;
+        hyper_parameters(&mut accounting, hyper)?;
     }
     if let Some(zone) = record.zone_check.as_deref() {
         reached(&mut accounting, zone.limit_reached)?;
@@ -69,19 +60,50 @@ fn capture(
             },
         ) = terminal.value()
         {
-            accounting.set_fingerprint(
-                *fingerprint_bits,
-                fingerprint_seed,
-                *fingerprint_key_inputs,
-            )?;
+            if accounting.fingerprint().is_none() {
+                accounting.set_fingerprint(
+                    *fingerprint_bits,
+                    fingerprint_seed,
+                    *fingerprint_key_inputs,
+                )?;
+            }
         }
         for warning in terminal.warnings() {
             accounting.push_warning_once(warning)?;
         }
     }
-    accounting.set_tool(engine.tool.clone())?;
+    if engine.provider.is_none() && accounting.tool().is_none() {
+        accounting.set_tool(engine.tool.clone())?;
+    }
     accounting.validate_native()?;
     Ok(accounting)
+}
+
+pub(crate) fn hyper_parameters(
+    accounting: &mut ItemAccounting,
+    hyper: &fsl_replay::HyperRecord,
+) -> Result<(), AccountingError> {
+    let method = if hyper.method == fsl_replay::K_INDUCTION {
+        AccountingMethod::Induction
+    } else {
+        exploration_method(&hyper.value)
+    };
+    accounting.set_method(method, hyper.depth)?;
+    for used in &hyper.limits {
+        accounting.set_limit(used.limit.as_str(), used.value)?;
+    }
+    reached(accounting, hyper.limit_reached)
+}
+
+pub(crate) fn graph_parameters(
+    accounting: &mut ItemAccounting,
+    graph: &fsl_replay::StateGraphRecord,
+) -> Result<(), AccountingError> {
+    accounting.set_method(exploration_method(&graph.value), graph.max_depth)?;
+    for (limit, value) in &graph.limits {
+        accounting.set_limit(limit.as_str(), *value)?;
+    }
+    reached(accounting, graph.limit_reached)
 }
 
 pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
