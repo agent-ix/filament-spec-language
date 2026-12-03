@@ -2376,6 +2376,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// The `holds` atom `atom` for the bound `instance` at `state`: `None`
     /// when it is undefined.
     #[implements("FR-090-AC-27")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn atom(
         &self,
         letters: &dyn ModelLetters,
@@ -2408,6 +2409,7 @@ impl<S: SubjectSystem> Check<'_, S> {
     /// origin` clause (`initial`), each position of an `on each` clause. A
     /// capture with no value is a bad state, as an undefined atom is.
     #[implements("FR-090-AC-27")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn captured(
         &self,
         letters: &dyn ModelLetters,
