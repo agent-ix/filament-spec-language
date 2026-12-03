@@ -262,9 +262,10 @@ use fsl_analyze::provider::{ProviderRequest, ProviderTarget, ProviderVerdict};
 use fsl_replay::planner::{InterfaceMismatch, MismatchReason};
 
 /// How a recording provider answers the items of one request.
-type ProviderAnswer = dyn Fn(&ProviderRequest<'_>) -> Vec<ProviderVerdict> + Send + Sync;
+type AnswerProvider =
+    dyn Fn(&ProviderRequest<'_>) -> Vec<fsl_analyze::provider::ProviderAnswer> + Send + Sync;
 
-struct Answer(Box<ProviderAnswer>);
+struct Answer(Box<AnswerProvider>);
 
 impl std::fmt::Debug for Answer {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -275,7 +276,14 @@ impl std::fmt::Debug for Answer {
 /// Every item answered with `verdict`.
 fn fixed(verdict: ProviderVerdict) -> Answer {
     Answer(Box::new(move |request| {
-        vec![verdict.clone(); request.items().len()]
+        request
+            .items()
+            .iter()
+            .map(|item| {
+                fsl_analyze::provider::ProviderAnswer::new(item.index(), verdict.clone())
+                    .expect("a test request index is an FR-331-safe count")
+            })
+            .collect()
     }))
 }
 
@@ -290,7 +298,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         self.0
             .lock()
             .expect("the record lock")
@@ -1279,10 +1287,13 @@ fn mismatch_answer(change: fn(InterfaceMismatch) -> InterfaceMismatch) -> Answer
             premise: 1,
             reason: MismatchReason::Absent,
         };
-        vec![
-            ProviderVerdict::Mismatch(change(found)),
-            ProviderVerdict::Proved,
-        ]
+        crate::provider_test_support::answers(
+            request,
+            [
+                ProviderVerdict::Mismatch(change(found)),
+                ProviderVerdict::Proved,
+            ],
+        )
     }))
 }
 
@@ -1391,15 +1402,18 @@ fn the_provider_witness_is_admitted_in_reason_major_order() {
             let wire = &target.premises()[premise - 3]["key"]["claim"]["node"];
             let interface =
                 fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
-            vec![
-                ProviderVerdict::Mismatch(InterfaceMismatch {
-                    component: "PA".to_owned(),
-                    interface,
-                    premise,
-                    reason,
-                }),
-                ProviderVerdict::Proved,
-            ]
+            crate::provider_test_support::answers(
+                request,
+                [
+                    ProviderVerdict::Mismatch(InterfaceMismatch {
+                        component: "PA".to_owned(),
+                        interface,
+                        premise,
+                        reason,
+                    }),
+                    ProviderVerdict::Proved,
+                ],
+            )
         }))
     };
     let items = || json!([provided("SysMixed"), provided("SysPeers")]);
@@ -1453,15 +1467,18 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
             let wire = &target.premises()[slot]["key"]["claim"]["node"];
             let interface =
                 fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
-            vec![
-                ProviderVerdict::Mismatch(InterfaceMismatch {
-                    component: "PA".to_owned(),
-                    interface,
-                    premise: 1,
-                    reason: MismatchReason::Absent,
-                }),
-                ProviderVerdict::Proved,
-            ]
+            crate::provider_test_support::answers(
+                request,
+                [
+                    ProviderVerdict::Mismatch(InterfaceMismatch {
+                        component: "PA".to_owned(),
+                        interface,
+                        premise: 1,
+                        reason: MismatchReason::Absent,
+                    }),
+                    ProviderVerdict::Proved,
+                ],
+            )
         }))
     };
     let answers: [(&str, Answer); 4] = [
@@ -1528,15 +1545,18 @@ fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
             let wire = &target.premises()[0]["key"]["claim"]["node"];
             let interface =
                 fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
-            vec![
-                ProviderVerdict::Mismatch(InterfaceMismatch {
-                    component: "PA".to_owned(),
-                    interface,
-                    premise: 0,
-                    reason: MismatchReason::Absent,
-                }),
-                ProviderVerdict::Proved,
-            ]
+            crate::provider_test_support::answers(
+                request,
+                [
+                    ProviderVerdict::Mismatch(InterfaceMismatch {
+                        component: "PA".to_owned(),
+                        interface,
+                        premise: 0,
+                        reason: MismatchReason::Absent,
+                    }),
+                    ProviderVerdict::Proved,
+                ],
+            )
         })),
     );
     let document = run.document();

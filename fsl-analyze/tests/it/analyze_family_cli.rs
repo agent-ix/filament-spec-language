@@ -922,12 +922,12 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         assert_eq!(request.backend().as_str(), PROCESS_PROVIDER);
         for (item, target) in request.items().iter().zip(request.targets()) {
             assert_eq!(item.occurrence(), target.claim());
         }
-        vec![self.0.clone(); request.items().len()]
+        crate::provider_test_support::answers(request, vec![self.0.clone(); request.items().len()])
     }
 }
 
@@ -1034,7 +1034,7 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         // The package member is the v2 document's own bytes.
         let document: Value =
             serde_json::from_slice(request.package().bytes()).expect("the package is JSON");
@@ -1056,7 +1056,10 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
             .lock()
             .expect("the record")
             .push((wire, request.descriptor().id().to_string()));
-        vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()]
+        crate::provider_test_support::answers(
+            request,
+            vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+        )
     }
 }
 
