@@ -1764,7 +1764,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         .expect("own emitted package bytes"),
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
-        replay_target: target.clone().into(),
+        replay_target: fsl_replay::RequestTargetWire::try_from(target.clone())
+            .expect("state-clause target has an external FR-323 representation"),
         source: fsl_replay::ReplaySource::Input(Vec::new()),
         invocation: None,
         source_invocation: None,
@@ -1805,7 +1806,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             obligation_identity: Some(obligation),
             occurrence_key: Some(occurrence),
             clause_node: Some(stale_node.clone()),
-            replay_target: target.into(),
+            replay_target: fsl_replay::ReplayTargetMembers::try_from(target)
+                .expect("state-clause target has an external FR-323 representation"),
             profile_selections: Some(Vec::new()),
             run_limits: Some(accounting),
             declared_domains: Some(Vec::new()),

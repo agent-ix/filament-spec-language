@@ -20,14 +20,14 @@ use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSimulatio
 use fsl_eval::temporal::AtomReading;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{
-    CertificateRequest, ModelCheckItem, QualifiedName, ReplayRefusal, ReplayTargetMembers,
-    RequestTargetWire, TemporalCounterexample,
+    CertificateRequest, ModelCheckItem, ModelTraceSubject, QualifiedName, ReplayRefusal,
+    TemporalCounterexample,
 };
 use fsl_route::request::ItemKind;
 use fsl_semantics::check::footprint::{FootprintRefusal, SymbolicLocation};
 use ix_trace_rs::implements;
 
-use super::clause_item::{replay_over, request_and_envelope, ReplayInputs, ReplayShape, WireParts};
+use super::clause_item::{request_and_envelope_model_subject, ReplayInputs, WireParts};
 use super::items::{joined_replay, run_model_item, CounterexampleReplayFn, ModelItem};
 use super::{AnalyzeItem, AnalyzeLimits, SourceProvision, SubjectBinding, TemporalItem};
 use crate::claim_family::claim_family;
@@ -38,9 +38,15 @@ use crate::model_check::ModelCheckRequest;
 /// carries no values, the payload being the finite prefix (FR-128).
 pub(super) const DEADLOCK_TRANSCRIPT: &str = "<<<assertion|model_check|deadlock|>>>";
 
-/// The replay target a derived item names: it has no declaration of its own,
-/// and the replay reads only the item's node and occurrence key.
+/// The synthetic function name retained for protocol/function replay routes;
+/// model-derived deadlock replay uses `ModelSubjectTarget` directly.
 const DERIVED_TARGET: &str = "derived_item";
+
+/// The function target used by protocol replay, whose checked protocol item
+/// is represented by its caller-selected function target.
+pub(crate) fn derived_target() -> Option<QualifiedName> {
+    QualifiedName::new(vec![Identifier::new(DERIVED_TARGET).ok()?]).ok()
+}
 
 /// The letters of a derived item: it has no `holds` atom and no activation,
 /// so a read of either is a fault of the engine, never a reading.
@@ -84,11 +90,6 @@ impl ModelLetters for NoLetters {
     }
 }
 
-/// The replay target of a derived item.
-pub(crate) fn derived_target() -> Option<QualifiedName> {
-    QualifiedName::new(vec![Identifier::new(DERIVED_TARGET).ok()?]).ok()
-}
-
 /// The EN-1 item that decides the derived deadlock-freedom item anchored at
 /// `claim` (the `model_root` occurrence of the subject's one selection) over
 /// the binding, with the item's budgets. A derived item carries no `max_depth` (FSpec
@@ -113,7 +114,7 @@ pub(super) fn deadlock_item<'a>(
 /// at `claim`, its certificate check and its replay over the source
 /// provision, which [`super::derived_model_item`] settles against the
 /// request item; `None` when the derived replay target is not formed.
-#[implements("FR-1051-AC-4")]
+#[implements("FR-1051-AC-4", "FR-071-AC-34")]
 pub fn deadlock_model_item<'a>(
     analysis: &super::RunInput<'a>,
     binding: &SubjectBinding<'a>,
@@ -142,13 +143,7 @@ pub fn deadlock_model_item<'a>(
         simulation: simulation(binding),
         proof_bounds: form.proof_bounds.clone(),
     };
-    let target = derived_target()?;
-    let (binding, form, claim, invocation) = (
-        binding.clone(),
-        form.clone(),
-        claim.clone(),
-        analysis.invocation.clone(),
-    );
+    let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
     let replay_binding = binding.clone();
     let request = ModelCheckRequest {
         fingerprint: limits.model_check_search.fingerprint,
@@ -181,10 +176,9 @@ pub fn deadlock_model_item<'a>(
                     max_candidates: form.max_candidates,
                     timed: None,
                     stutter_closure: false,
-                    invocation: invocation.as_ref(),
+                    invocation: None,
                 },
                 &claim,
-                &target,
                 payload,
             )
         });
@@ -199,23 +193,47 @@ pub fn deadlock_model_item<'a>(
 
 /// FR-128's replay of a derived deadlock-freedom counterexample, in the
 /// envelope that names the item by its anchor.
+#[implements("FR-071-AC-34", "FR-128-AC-19")]
 fn replay_derived(
     inputs: &ReplayInputs<'_, '_>,
     claim: &OccurrenceKey,
-    target: &QualifiedName,
     payload: &TemporalCounterexample,
 ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
-    replay_over(
-        inputs,
-        ReplayShape {
-            target: RequestTargetWire::function(target.clone(), claim.clone()),
-            members: ReplayTargetMembers::function(target.clone()),
-            node: claim.node().clone(),
-            occurrence: claim.clone(),
-            transcript: DEADLOCK_TRANSCRIPT,
+    let emission = fsl_package::emit_checked_with_temporal_selections(
+        inputs.package,
+        &super::clause_item::clock_selections(inputs.package, inputs.provision),
+        inputs.limits.emit,
+    )
+    .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
+    let package = super::clause_item::read_package(emission.package().bytes(), inputs.limits)?;
+    let (wire, target, envelope) = request_and_envelope_model_subject(
+        WireParts {
+            package,
+            dependencies: super::request::dependency_wires(inputs.package),
+            binding: inputs.binding,
+            limits: inputs.limits,
+            byte_provision: inputs.provision.wire_entries(),
+            backend: inputs.backend,
+            invocation: None,
         },
+        claim,
         payload,
+    )?;
+    fsl_replay::replay_model_subject(
+        wire,
+        target,
+        &ModelTraceSubject {
+            timed: inputs.timed.clone(),
+            initial: inputs.binding.initial.clone(),
+            universes: inputs.binding.universes.clone(),
+            expansion: ExpansionLimits {
+                max_candidates: inputs.max_candidates,
+            },
+            stutter_closure: inputs.stutter_closure,
+        },
+        &envelope,
         &NoLetters,
+        inputs.limits.replay,
     )
 }
 
@@ -380,11 +398,8 @@ impl<'a> PackageDeadlockSubject<'a> {
         &self,
         payload: &TemporalCounterexample,
     ) -> Result<fsl_replay::ModelTraceReplayResult, ReplayRefusal> {
-        let fault =
-            |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-        let target = derived_target().ok_or_else(|| fault("derived-target"))?;
         let package = super::clause_item::read_package(self.package_bytes, &self.limits)?;
-        let (wire, envelope) = request_and_envelope(
+        let (wire, target, envelope) = request_and_envelope_model_subject(
             WireParts {
                 package,
                 dependencies: Vec::new(),
@@ -394,17 +409,12 @@ impl<'a> PackageDeadlockSubject<'a> {
                 backend: en1::BACKEND_ID,
                 invocation: self.invocation.as_ref(),
             },
-            ReplayShape {
-                target: RequestTargetWire::function(target.clone(), self.claim.clone()),
-                members: ReplayTargetMembers::function(target),
-                node: self.claim.node().clone(),
-                occurrence: self.claim.clone(),
-                transcript: DEADLOCK_TRANSCRIPT,
-            },
+            &self.claim,
             payload,
         )?;
-        fsl_replay::replay_model_trace_from_package(
+        fsl_replay::replay_model_subject_from_package(
             wire,
+            target,
             self.supply,
             &fsl_replay::ModelTraceSubject {
                 timed: None,

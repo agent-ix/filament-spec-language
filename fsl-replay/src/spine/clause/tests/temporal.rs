@@ -1619,7 +1619,9 @@ fn observed_replay_request(
         obligation_identity: Some(wire.obligation_identity.clone()),
         occurrence_key: Some(occurrence),
         clause_node: Some(node),
-        replay_target: target.into(),
+        replay_target: target
+            .try_into()
+            .expect("the fixture replay target is external"),
         profile_selections: Some(Vec::new()),
         run_limits: Some(wire.accounting_limits),
         declared_domains: Some(Vec::new()),

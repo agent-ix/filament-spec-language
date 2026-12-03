@@ -169,7 +169,10 @@ fn a_defaulted_request_is_the_request_that_states_the_defaults() {
         "defaulting does not change request identity"
     );
     assert_eq!(
-        omitted.to_wire().supplied_limits,
+        omitted
+            .to_wire()
+            .expect("the request has an external replay target")
+            .supplied_limits,
         Some(SuppliedLimits::default())
     );
 
