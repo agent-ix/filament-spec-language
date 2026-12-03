@@ -55,6 +55,14 @@ pub(super) fn read(
 ) -> Result<Reading, LetterStop> {
     let (body, slots) = expression;
     let evaluation = evaluate_expression(package, &Expression { body, slots }, bindings, meter)?;
+    reading(evaluation, refusal)
+}
+
+/// Preserve the same whole outcome for source and admitted-package expressions.
+pub(super) fn reading(
+    evaluation: filament_eval::Evaluation,
+    refusal: &mut Option<filament_eval::Evaluation>,
+) -> Result<Reading, LetterStop> {
     if matches!(
         evaluation.outcome,
         FamilyOutcome::Evaluated(Outcome::Refused(_))

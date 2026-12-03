@@ -1481,6 +1481,21 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// route, the package route through [`CheckedPackageEvaluation`] over the
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
+    /// Read an aggregate consuming component through the existing expression evaluator.
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure>;
     /// Evaluate an exact eventuality's predicate at its authenticated claim
     /// occurrence, reading a source body or an admitted package projection.
     ///
@@ -2423,6 +2438,23 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_aggregate_component(
+            self, clause, slot, over, captures, objects, meter, context,
+        )
+    }
     fn evaluate_probability_predicate(
         &self,
         claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -3162,6 +3194,23 @@ const NO_SOURCE_FOOTPRINT: FootprintRefusal = FootprintRefusal::Unresolved {
 };
 
 impl ModelEvaluator for BarePackage<'_> {
+    fn evaluate_aggregate_component(
+        &self,
+        clause: &NodeKey,
+        slot: &fsl_package::CheckedUseLocationSlot,
+        over: Value,
+        captures: &[Value],
+        objects: &ObjectEnvironment,
+        meter: &mut Meter,
+        context: Option<(
+            &filament_semantic_value::provenance::OccurrenceKey,
+            &mut fsl_package::NativeJoinBudget,
+        )>,
+    ) -> Result<Option<Evaluation>, crate::value::TemporalUseFailure> {
+        CheckedPackageEvaluation::evaluate_aggregate_component(
+            self, clause, slot, over, captures, objects, meter, context,
+        )
+    }
     #[implements("FR-940-AC-39")]
     fn evaluate_probability_predicate(
         &self,

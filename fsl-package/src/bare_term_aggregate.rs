@@ -82,7 +82,7 @@ fn integer<W: FormWork>(term: &CheckedTerm, work: &mut W) -> Result<u64, W::Erro
     }
 }
 
-fn read<W: FormWork>(
+pub(super) fn read<W: FormWork>(
     entry: &crate::checked_views::FormulaNodeUse<'_>,
     work: &mut W,
 ) -> Result<CheckedAggregate, W::Error> {
@@ -140,46 +140,6 @@ fn read<W: FormWork>(
 }
 
 impl BarePackage<'_> {
-    /// Read one admitted position-window aggregate without inventing an allowance.
-    ///
-    /// # Errors
-    /// The original clause selection or an aggregate window not yet projected.
-    pub fn temporal_aggregate_form(
-        &self,
-        clause: &NodeKey,
-        position: usize,
-    ) -> Result<CheckedAggregate, BareClauseRefusal> {
-        let node = self.temporal_clause_semantic_node(clause)?;
-        let view = temporal_subject(self.package(), &node.node_id)
-            .map_err(|_| fault("aggregate-clause-is-admitted"))?;
-        let entry = view
-            .formula_graph()
-            .get(position)
-            .ok_or_else(|| fault("aggregate-formula-position-is-held"))?;
-        read(entry, &mut UnmeteredFairness)
-    }
-
-    /// Read an aggregate at the actual claim under the original cumulative ledger.
-    ///
-    /// # Errors
-    /// The original selection, window projection or native allowance refusal.
-    pub fn temporal_aggregate_form_for_use(
-        &self,
-        claim: &filament_semantic_value::provenance::OccurrenceKey,
-        position: usize,
-        budget: &mut NativeJoinBudget,
-    ) -> Result<CheckedAggregate, BareClauseFormRefusal> {
-        let root = self.temporal_use_root(claim, Slot::Formula, budget)?;
-        let bodies = crate::checked_views::ClauseBodies::new(self.package(), budget)?;
-        let body = bodies.body(&root.declaration, budget)?;
-        let entry = body
-            .formula
-            .get(position)
-            .ok_or_else(|| BareClauseRefusal::from(fault("aggregate-formula-position-is-held")))?;
-        let locus = native_row::start(budget, "temporal_aggregate")?;
-        read(entry, &mut MeteredForm { budget, locus })
-    }
-
     /// Project an aggregate's exact threshold, value, filter or predicate.
     ///
     /// # Errors
@@ -188,12 +148,11 @@ impl BarePackage<'_> {
         &self,
         clause: &NodeKey,
         slot: &Slot,
-    ) -> Result<BareClauseTerm, BareSelectionFailure> {
+    ) -> Result<Option<BareClauseTerm>, BareSelectionFailure> {
         if component(slot).is_none() {
             return Err(fault("aggregate-consuming-slot-is-selected"));
         }
-        self.project_clause_term(clause, ClauseTerm::Aggregate(slot.clone()), false)?
-            .ok_or_else(|| fault("aggregate-component-is-present"))
+        self.project_clause_term(clause, ClauseTerm::Aggregate(slot.clone()), false)
     }
 
     /// Project an aggregate component at its exact consuming use and original ledger.
@@ -205,11 +164,10 @@ impl BarePackage<'_> {
         claim: &filament_semantic_value::provenance::OccurrenceKey,
         slot: &Slot,
         budget: &mut NativeJoinBudget,
-    ) -> Result<BareClauseTerm, BareUseProjectionRefusal> {
+    ) -> Result<Option<BareClauseTerm>, BareUseProjectionRefusal> {
         if component(slot).is_none() {
             return Err(fault("aggregate-consuming-slot-is-selected").into());
         }
-        self.project_clause_term_for_use(claim, ClauseTerm::Aggregate(slot.clone()), budget)?
-            .ok_or_else(|| fault("aggregate-component-is-present").into())
+        self.project_clause_term_for_use(claim, ClauseTerm::Aggregate(slot.clone()), budget)
     }
 }

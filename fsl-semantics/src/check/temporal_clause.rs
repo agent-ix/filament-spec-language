@@ -2942,6 +2942,8 @@ pub enum PackageFormulaNode {
     Aggregate {
         /// The span of the whole aggregate atom.
         span: Span,
+        /// The admitted aggregate's checked window and comparison facts.
+        aggregate: Box<CheckedAggregate>,
     },
     /// `not`.
     Not(usize),
@@ -3245,7 +3247,7 @@ impl CheckedFormula {
             let (checked, operator) = match node {
                 PackageFormulaNode::Constant(value) => (FormulaNode::Constant(*value), None),
                 PackageFormulaNode::Holds { span } => (FormulaNode::Holds { span: *span }, None),
-                PackageFormulaNode::Aggregate { span } => {
+                PackageFormulaNode::Aggregate { span, .. } => {
                     (FormulaNode::Aggregate { span: *span }, None)
                 }
                 PackageFormulaNode::Not(only) => {
@@ -3424,6 +3426,15 @@ impl CheckedTemporalClause {
         let bounded = form.profile.is_bounded();
         check_package_fairness(form.profile, &form.fairness)?;
         let (formula, operators) = CheckedFormula::of_package_nodes(&form.formula)?;
+        let aggregates = form
+            .formula
+            .into_iter()
+            .enumerate()
+            .filter_map(|(position, node)| match node {
+                PackageFormulaNode::Aggregate { aggregate, .. } => Some((position, *aggregate)),
+                _ => None,
+            })
+            .collect();
         let horizon = bounded
             .then(|| package_horizon(&formula.nodes))
             .transpose()?;
@@ -3483,7 +3494,7 @@ impl CheckedTemporalClause {
             fairness: form.fairness,
             fairness_sources: Vec::new(),
             protocol_fairness: Vec::new(),
-            aggregates: BTreeMap::new(),
+            aggregates,
             property_form,
             time_binding: None,
             role_unit: None,

@@ -1838,6 +1838,16 @@ fn evaluate_sampled(
     if let Some(refusal) = empty_trace_refusal(&site, trace) {
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
+    if !clause.aggregates().is_empty()
+        && !(matches!(trace, TraceInput::Finite(_))
+            && clause.profile() == TemporalProfile::EventPositionFalseExtension)
+        && !(matches!(trace, TraceInput::Timestamped { .. })
+            && clause.profile() == TemporalProfile::TimestampedEventFiniteWindow)
+    {
+        return early(ClauseDisposition::TraceRefused(Box::new(
+            site.window_aggregate(trace.kind()),
+        )));
+    }
     let mut meter = Meter::new(request.accounting);
     let progressed = match package_window::progressed(clause, trace, &mut meter) {
         Ok(trace) => trace,
@@ -1901,7 +1911,21 @@ fn evaluate_sampled(
         return Ok(Box::new(finished));
     }
     let evaluator_clause = clause.evaluator_view();
-    let observed = if let Some(shared) = context.native_join_budget.as_ref() {
+    let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
+        fsl_eval::temporal::evaluate_package_positions_with_aggregates(
+            request.evaluator.as_inner(),
+            &evaluator_clause,
+            key,
+            &samples,
+            shape,
+            &mut meter,
+            clause.aggregates(),
+            context
+                .native_join_budget
+                .as_ref()
+                .map(|shared| (&context.claim, shared.as_ref())),
+        )
+    } else if let Some(shared) = context.native_join_budget.as_ref() {
         if let TraceInput::Timed {
             prefix,
             repeat,

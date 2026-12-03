@@ -27,7 +27,9 @@ use super::engine::DecisiveSearch;
 use super::finite_window::{evaluate_finite_window, TimestampedTrace, Valuation, WindowEvaluation};
 use super::observed_aggregate;
 use super::tape::{TapeEntry, TapeLetter, TapeReading};
-use super::window::{AggregateAtom, WindowTrace, DEFAULT_MAX_WINDOW_VALUES};
+use super::window::{
+    AggregateAtom, WindowRead, WindowSource, WindowTrace, DEFAULT_MAX_WINDOW_VALUES,
+};
 use super::{
     AtomReading, CaptureReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TemporalRefusal, TemporalTrace, UndefinedCause, UndefinedEvaluation,
@@ -437,6 +439,7 @@ fn evaluate_package_timed_with_context(
 ) -> ObservedRun {
     let shape = timed_shape(&stamps, loop_start.as_ref());
     let mut letters = PackageLetters {
+        aggregates: None,
         context,
         evaluator,
         clause,
@@ -2034,6 +2037,7 @@ fn package_reading(
 }
 
 struct PackageLetters<'a> {
+    aggregates: Option<&'a BTreeMap<usize, source::CheckedAggregate>>,
     context: Option<PackageUseContext<'a>>,
     evaluator: &'a dyn crate::simulation::model::ModelEvaluator,
     clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
@@ -2064,6 +2068,128 @@ impl NoteUndefined for PackageLetters<'_> {
 }
 
 impl PackageLetters<'_> {
+    fn aggregate_component(
+        &mut self,
+        slot: fsl_package::CheckedUseLocationSlot,
+        position: TemporalPosition,
+        meter: &mut Meter,
+    ) -> Result<Option<observed_aggregate::Reading>, LetterStop> {
+        let (objects, over) = self.subject(position)?;
+        let captures = self.active_captures()?;
+        let evaluated = match self.context {
+            Some(context) => {
+                let mut budget = context.budget.lock().map_err(|_| {
+                    LetterStop::Fault(InternalFault::new(
+                        "temporal.observed",
+                        "native-join-budget-lock",
+                    ))
+                })?;
+                self.evaluator.evaluate_aggregate_component(
+                    self.key,
+                    &slot,
+                    over,
+                    captures,
+                    objects,
+                    meter,
+                    Some((context.claim, &mut budget)),
+                )
+            }
+            None => self.evaluator.evaluate_aggregate_component(
+                self.key, &slot, over, captures, objects, meter, None,
+            ),
+        };
+        let evaluation = match evaluated {
+            Ok(Some(evaluation)) => evaluation,
+            Ok(None) => return Ok(None),
+            Err(crate::value::TemporalUseFailure::Use(failure)) => {
+                self.stopped = Some(HoldsStop::UseAt { failure, slot });
+                return Err(LetterStop::Fault(InternalFault::new(
+                    "temporal.observed",
+                    "consuming-use-stopped",
+                )));
+            }
+            Err(crate::value::TemporalUseFailure::Call(failure)) => {
+                self.stopped = Some(if self.context.is_some() {
+                    HoldsStop::FailedUse { failure, slot }
+                } else {
+                    HoldsStop::Failed(failure)
+                });
+                return Err(LetterStop::Refused);
+            }
+        };
+        let mut refused = None;
+        let reading = observed_aggregate::reading(evaluation, &mut refused);
+        if let Some(evaluation) = refused {
+            self.stopped = Some(if self.context.is_some() {
+                HoldsStop::RefusedUse {
+                    at: position,
+                    evaluation,
+                    slot,
+                }
+            } else {
+                HoldsStop::Refused {
+                    at: position,
+                    evaluation,
+                }
+            });
+        }
+        reading.map(Some)
+    }
+
+    fn aggregate(
+        &mut self,
+        atom: FormulaNodeId,
+        position: TemporalPosition,
+        meter: &mut Meter,
+    ) -> Result<AtomReading, LetterStop> {
+        let fault = |name| LetterStop::Fault(InternalFault::new("temporal.observed", name));
+        let checked = self
+            .aggregates
+            .and_then(|aggregates| aggregates.get(&atom.index()))
+            .ok_or_else(|| fault("aggregate-facts-retained"))?;
+        let formula_ordinal =
+            u64::try_from(atom.index()).map_err(|_| fault("raw-formula-position-fits"))?;
+        let threshold = match self.aggregate_component(
+            fsl_package::CheckedUseLocationSlot::AggregateThreshold { formula_ordinal },
+            position,
+            meter,
+        )? {
+            Some(observed_aggregate::Reading::Defined(value)) => {
+                observed_aggregate::magnitude(value)?
+            }
+            Some(observed_aggregate::Reading::Undefined(cause)) => {
+                return Ok(AtomReading::Undefined(cause))
+            }
+            None => return Err(fault("aggregate-threshold-present")),
+        };
+        let TemporalTrace::Finite { len } = self.trace else {
+            return Err(fault("aggregate-reads-finite-samples"));
+        };
+        let aggregate = AggregateAtom::of_checked(checked, threshold)
+            .map_err(|_| fault("checked-aggregate-term-is-valid"))?;
+        let reading = aggregate.evaluate(
+            &WindowTrace::positions(len),
+            &mut PackageAggregateSource {
+                letters: self,
+                formula_ordinal,
+            },
+            DEFAULT_MAX_WINDOW_VALUES,
+            position,
+            meter,
+        )?;
+        if let AtomReading::Undefined(cause) = &reading {
+            if !matches!(cause, UndefinedCause::InsufficientData(_)) {
+                keep_first_undefined(
+                    &mut self.undefined,
+                    || ObservedLocus::Atom(atom),
+                    position,
+                    cause,
+                );
+            }
+        }
+        Ok(reading)
+    }
+
     /// The environment position `position` observes and the value its `over`
     /// parameter takes there: the record sample at its represented slot.
     fn subject(
@@ -2088,6 +2214,93 @@ impl PackageLetters<'_> {
     }
 }
 
+struct PackageAggregateSource<'a, 'p> {
+    letters: &'a mut PackageLetters<'p>,
+    formula_ordinal: u64,
+}
+
+impl PackageAggregateSource<'_, '_> {
+    fn boolean(
+        &mut self,
+        slot: fsl_package::CheckedUseLocationSlot,
+        position: TemporalPosition,
+        meter: &mut Meter,
+    ) -> Result<Option<WindowRead<bool>>, LetterStop> {
+        match self.letters.aggregate_component(slot, position, meter)? {
+            Some(observed_aggregate::Reading::Defined(Value::Boolean(value))) => {
+                Ok(Some(WindowRead::Defined(value)))
+            }
+            Some(observed_aggregate::Reading::Undefined(cause)) => {
+                Ok(Some(WindowRead::Undefined(cause)))
+            }
+            None => Ok(None),
+            _ => Err(LetterStop::Fault(InternalFault::new(
+                "temporal.observed",
+                "aggregate-condition-is-boolean",
+            ))),
+        }
+    }
+}
+
+impl WindowSource for PackageAggregateSource<'_, '_> {
+    fn admits(
+        &mut self,
+        position: TemporalPosition,
+        meter: &mut Meter,
+    ) -> Result<WindowRead<bool>, LetterStop> {
+        Ok(self
+            .boolean(
+                fsl_package::CheckedUseLocationSlot::AggregateFilter {
+                    formula_ordinal: self.formula_ordinal,
+                },
+                position,
+                meter,
+            )?
+            .unwrap_or(WindowRead::Defined(true)))
+    }
+    fn value(
+        &mut self,
+        position: TemporalPosition,
+        meter: &mut Meter,
+    ) -> Result<WindowRead<Rational>, LetterStop> {
+        match self.letters.aggregate_component(
+            fsl_package::CheckedUseLocationSlot::AggregateValue {
+                formula_ordinal: self.formula_ordinal,
+            },
+            position,
+            meter,
+        )? {
+            Some(observed_aggregate::Reading::Defined(value)) => {
+                Ok(WindowRead::Defined(observed_aggregate::magnitude(value)?))
+            }
+            Some(observed_aggregate::Reading::Undefined(cause)) => Ok(WindowRead::Undefined(cause)),
+            None => Err(LetterStop::Fault(InternalFault::new(
+                "temporal.observed",
+                "aggregate-value-present",
+            ))),
+        }
+    }
+    fn predicate(
+        &mut self,
+        position: TemporalPosition,
+        meter: &mut Meter,
+    ) -> Result<WindowRead<bool>, LetterStop> {
+        self.boolean(
+            fsl_package::CheckedUseLocationSlot::AggregatePredicate {
+                formula_ordinal: self.formula_ordinal,
+            },
+            position,
+            meter,
+        )?
+        .ok_or_else(|| {
+            LetterStop::Fault(InternalFault::new(
+                "temporal.observed",
+                "aggregate-predicate-present",
+            ))
+        })
+    }
+}
+
 impl TemporalLetters for PackageLetters<'_> {
     fn atom(
         &mut self,
@@ -2095,6 +2308,12 @@ impl TemporalLetters for PackageLetters<'_> {
         position: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
+        if matches!(
+            self.clause.formula().nodes().get(atom.index()),
+            Some(FormulaNode::Aggregate)
+        ) {
+            return self.aggregate(atom, position, meter);
+        }
         let (objects, over) = self.subject(position)?;
         let consuming_slot = fsl_package::CheckedUseLocationSlot::Holds {
             formula_ordinal: u64::try_from(atom.index()).map_err(|_| {
@@ -2412,6 +2631,7 @@ fn evaluate_package_finite_window_with_context(
     let PackageClause { clause, key } = subject;
     let mut letters = PackageWindowLetters {
         inner: PackageLetters {
+            aggregates: None,
             context,
             evaluator,
             clause,
@@ -2569,6 +2789,7 @@ fn package_observed_valuation_with_context(
     context: Option<PackageUseContext<'_>>,
 ) -> Result<ObservedValuation, ValuationStop> {
     let mut letters = PackageLetters {
+        aggregates: None,
         context,
         evaluator,
         clause,
@@ -2594,6 +2815,33 @@ fn package_observed_valuation_with_context(
 /// formula evaluated over `positions` of `trace`, its atoms and guard read
 /// through the package's own evaluator `evaluator` (FR-330). A clause with
 /// captures is not read.
+#[allow(clippy::too_many_arguments)]
+pub fn evaluate_package_positions_with_aggregates(
+    evaluator: &dyn crate::simulation::model::ModelEvaluator,
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+    key: &filament_exact::NodeKey,
+    samples: &[Value],
+    trace: TemporalTrace,
+    meter: &mut Meter,
+    aggregates: &BTreeMap<usize, source::CheckedAggregate>,
+    consuming: Option<(
+        &filament_semantic_value::provenance::OccurrenceKey,
+        &std::sync::Mutex<fsl_package::NativeJoinBudget>,
+    )>,
+) -> ObservedRun {
+    package_positions_run(
+        evaluator,
+        PackageClause { clause, key },
+        PackagePositions::Samples(samples),
+        trace,
+        false,
+        meter,
+        consuming.map(|(claim, budget)| PackageUseContext { claim, budget }),
+        Some(aggregates),
+    )
+}
+
+/// Evaluate package holds conditions without an aggregate fact map.
 pub fn evaluate_package_positions(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
@@ -2649,6 +2897,7 @@ fn evaluate_package_positions_with_context(
         false,
         meter,
         context,
+        None,
     )
 }
 
@@ -2711,6 +2960,7 @@ fn evaluate_package_positions_decisive_with_context(
         true,
         meter,
         context,
+        None,
     )
 }
 
@@ -2723,9 +2973,11 @@ fn package_positions_run(
     seek: bool,
     meter: &mut Meter,
     context: Option<PackageUseContext<'_>>,
+    aggregates: Option<&BTreeMap<usize, source::CheckedAggregate>>,
 ) -> ObservedRun {
     let PackageClause { clause, key } = subject;
     let mut letters = PackageLetters {
+        aggregates,
         context,
         evaluator,
         clause,

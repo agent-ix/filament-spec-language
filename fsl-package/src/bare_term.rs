@@ -814,7 +814,11 @@ impl<'p> BarePackage<'p> {
                     .get(position)
                     .ok_or_else(malformed)?;
                 let argument = used.aggregate.ok_or_else(malformed)?;
-                let value = group_member(argument, component).ok_or_else(malformed)?;
+                let value = match group_member(argument, component) {
+                    Some(value) => value,
+                    None if component == "filter" => return Ok(None),
+                    None => return Err(malformed()),
+                };
                 if matches!(value, CheckedTerm::Literal { .. }) {
                     let walker = BareWalker::new(
                         package,
@@ -2003,7 +2007,12 @@ impl<'p> BarePackage<'p> {
                 }
                 FormulaOperation::Aggregate => {
                     let atom_span = atom_span(position, entry, work)?;
-                    PackageFormulaNode::Aggregate { span: atom_span }
+                    let aggregate = aggregate::read(entry, work)?;
+                    work.items(1)?;
+                    PackageFormulaNode::Aggregate {
+                        span: atom_span,
+                        aggregate: Box::new(aggregate),
+                    }
                 }
                 FormulaOperation::Not => PackageFormulaNode::Not(operand(0)?),
                 FormulaOperation::And => PackageFormulaNode::And(operand(0)?, operand(1)?),
