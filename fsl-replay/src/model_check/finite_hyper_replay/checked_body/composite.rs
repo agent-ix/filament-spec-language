@@ -2,6 +2,7 @@
 //! Checker-owned record/tuple construction and optional-field projection.
 
 use super::bare_cursor::World;
+use ix_trace_rs::implements;
 use fsl_eval::value::composite::{ConstructionSite, FieldRead};
 
 use filament_checked::node::{RecordField, RecordSlot};
@@ -102,6 +103,7 @@ pub(super) fn construct_record<C>(
 /// # Errors
 /// The fault identifier of a value that is no record, an unresolved slot or
 /// a slot of the wrong shape.
+#[implements("FR-359-AC-1", "FR-359-AC-2")]
 pub(super) fn read_field(
     types: &TypeEnvironment,
     record: Value,

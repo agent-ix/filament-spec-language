@@ -5,6 +5,7 @@
 //! call the producer evaluator; the checker driver owns their execution.
 
 use filament_checked::model::dispatch::DispatchOperation;
+use ix_trace_rs::implements;
 use filament_checked::node::{CheckedLiteral, NodeKind, RecordField};
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
@@ -161,6 +162,7 @@ pub(super) enum World<'a> {
     Bare(&'a BareWorld),
 }
 impl<'a> World<'a> {
+    #[implements("FR-359-AC-1", "FR-359-AC-2")]
     pub(super) fn record_slot(self, declaration: &NodeKey, field: &RecordField) -> Option<usize> {
         match self {
             Self::Source(graph) => graph.evaluator_scope().record_slot(declaration, field),
