@@ -2977,7 +2977,8 @@ fn check_document_bytes(
     if relation.misplaced(&bound) {
         return Ok(misplaced_kind());
     }
-    if bound_side.is_none()
+    if document.cyclic_dtmc
+        && bound_side.is_none()
         && reward.is_some()
         && matches!(claim.form, ProbForm::ExpectedReward { .. })
     {
@@ -2986,6 +2987,7 @@ fn check_document_bytes(
             objective,
             &bound,
             reward.as_ref().ok_or(ProbabilityDocumentError::Malformed)?,
+            &document.ranking,
             &document.values,
             &positive_infinity_values,
             bytes,
@@ -3293,12 +3295,19 @@ fn action_sum(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[implements("FSpec-FR-412-AC-45", "FR-203-AC-24")]
+#[implements(
+    "FSpec-FR-412-AC-45",
+    "FR-203-AC-24",
+    "FR-201-AC-36",
+    "FR-201-AC-37",
+    "FR-201-AC-38"
+)]
 fn check_dtmc_expected_reward_exact(
     graph: &CheckerGraph,
     objective: ProbabilityObjective,
     bound: &Bound,
     reward: &super::reward::RewardGraph,
+    ranking: &[(ProbabilityProductKey, u64)],
     finite_rows: &[ExactProbabilityValue],
     infinity_rows: &[ProbabilityProductKey],
     bytes: &[u8],
@@ -3307,6 +3316,11 @@ fn check_dtmc_expected_reward_exact(
     meter: &mut filament_exact::Meter,
     control: &super::reward::RewardControl<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
+    let ranks = ranking.iter().cloned().collect::<BTreeMap<_, _>>();
+    if ranks.len() != graph.states.len() || ranks.keys().any(|key| !graph.states.contains_key(key))
+    {
+        return Ok(malformed_ranking());
+    }
     let keys = graph.states.keys().cloned().collect::<Vec<_>>();
     let indices = keys
         .iter()
@@ -3413,6 +3427,43 @@ fn check_dtmc_expected_reward_exact(
         || values.len().saturating_add(markers.len()) != graph.states.len()
     {
         return Err(ProbabilityDocumentError::MalformedMember("values"));
+    }
+
+    // FR-201's cyclic expected-reward document proves properness separately
+    // from its Bellman equations. A finite value, including zero, does not
+    // prove target reachability: every live state needs a strictly descending
+    // positive-probability edge, and terminal targets have rank zero.
+    for (key, state) in &graph.states {
+        control.phase(super::reward::RewardProbabilityPhase::Ranks)?;
+        super::reward::visit(cancel, meter)?;
+        let rank = ranks.get(key).ok_or(ProbabilityDocumentError::Malformed)?;
+        control.phase(super::reward::RewardProbabilityPhase::Progress)?;
+        super::reward::visit(cancel, meter)?;
+        let progresses = if state.terminal == Some(true) {
+            *rank == 0
+        } else if *rank == 0 {
+            false
+        } else {
+            let mut descends = false;
+            for edge in state.choices.iter().flatten() {
+                super::reward::visit(cancel, meter)?;
+                if edge.probability > rational(0)
+                    && ranks
+                        .get(&edge.target)
+                        .is_some_and(|successor| successor < rank)
+                {
+                    descends = true;
+                    break;
+                }
+            }
+            descends
+        };
+        if !progresses {
+            return Ok(rejected(
+                ProbabilityCertificateRule::RankBroken,
+                key.clone(),
+            ));
+        }
     }
 
     for (key, state) in &graph.states {
