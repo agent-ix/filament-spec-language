@@ -56,6 +56,56 @@ fn native_outcome_assessment_retains_reader_failure_and_unknown_category() {
     assert_eq!(items, vec![Some(Category::Unsupported), None]);
 }
 
+#[test]
+fn native_outcome_assessment_preserves_fifty_thousand_deep_oracle_on_a_bounded_stack() {
+    std::thread::Builder::new()
+        .name("native-outcome-deep-oracle".to_owned())
+        .stack_size(512 * 1024)
+        .spawn(|| {
+            use filament_semantic_value::catalog::Category;
+            use fsl_command::unique_json::{self, Deep};
+            use fsl_replay::{
+                Operation, OutcomeDocument, OutcomeItem, RequestIndex, TerminalRecord,
+                TerminalValue, UnavailabilityCause,
+            };
+
+            let item = OutcomeItem::from_terminal(&TerminalRecord::from_value(
+                RequestIndex::new(0),
+                TerminalValue::Unsupported(UnavailabilityCause::SolverAbsent),
+            ));
+            let document = OutcomeDocument::new(Operation::Analyze, None, Category::Unsupported)
+                .with_empty_analyze_members()
+                .with_items(vec![item]);
+            let shallow = document.to_bytes().expect("the public analyze outcome writes");
+            fsl_replay::read_outcome_document(&shallow)
+                .expect("the public shallow analyze outcome is a genuine native carrier");
+            let mut oracle = unique_json::read(&shallow).expect("the shallow oracle is admitted");
+            let mut nested = b"[".repeat(50_000);
+            nested.push(b'0');
+            nested.extend_from_slice(&b"]".repeat(50_000));
+            oracle["result"] = unique_json::read(&nested)
+                .expect("the result is bounded by its bytes, not a nesting ceiling")
+                .into_inner();
+            let original = Deep::text_of(&oracle).expect("the complete oracle writes iteratively");
+
+            let (assessed, root, items) = xtask::qualify::assess_native_outcome(&oracle);
+            let read = assessed.expect("canonical encoding of an existing deep tree is bounded");
+            assert!(read.is_err(), "the strict owner reader cannot admit this deep result");
+            assert!(read.ok().is_none(), "an unreadable complete outcome is unassessable");
+            assert_eq!(root, Some(Category::Unsupported));
+            assert_eq!(items, vec![Some(Category::Unsupported)]);
+            assert_eq!(
+                Deep::text_of(&oracle).expect("the borrowed oracle still writes iteratively"),
+                original,
+                "assessment leaves the entire authored oracle unchanged"
+            );
+            drop(oracle);
+        })
+        .expect("spawn the bounded-stack native outcome control")
+        .join()
+        .expect("native assessment, refusal and oracle release remain stack-bounded");
+}
+
 struct Fixture {
     _temp: TempDir,
     _fspec_temp: TempDir,
