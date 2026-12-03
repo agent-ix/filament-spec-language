@@ -231,7 +231,7 @@ pub use footprints::{FootprintError, FootprintViolation, WithinStop};
 pub use frames::judge::{
     operation_identity_text, AbstractApplication, Judged, Judgement, Rejection, ResolvedStep,
 };
-pub use letters::Observed;
+pub use letters::Observed as ObservedModelState;
 pub use reference_bindings::ReferenceBinding;
 pub use reference_bindings::ReferenceBindings;
 pub use walk::{rows_of, Row as ModelRow};
