@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::fmt::{self, Write};
+use ix_trace_rs::implements;
 
 use filament_exact::{
     Cancel, CancelCause, Charge, ChargePoint, Incomplete, Integer, IntegerDecimalBudget,
@@ -86,6 +87,7 @@ impl<'m, 'c> Scope<'m, 'c> {
             .unwrap_or_else(|| Self::fault("denied-charge-has-a-cause"))
     }
 
+    #[implements("FR-237-AC-14")]
     pub(in super::super) fn borrow(
         resources: &'m mut TaskReplayResources<'c>,
     ) -> Result<Self, TaskReplayResourceRefusal> {
@@ -122,6 +124,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-14")]
     fn charge(&self, charge: Charge) -> Result<(), TaskReplayResourceRefusal> {
         self.poll()?;
         let result = self.meter.borrow_mut().charge(charge);
@@ -166,6 +169,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(())
     }
 
+    #[implements("FR-237-AC-14")]
     fn integer_text(&self, value: &Integer) -> Result<String, TaskReplayResourceRefusal> {
         self.charge(
             Charge::new(ChargePoint::GraphResultRetain)
@@ -212,6 +216,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         }
     }
 
+    #[implements("FR-237-AC-14")]
     fn arithmetic(
         &self,
         operation: RationalArithmetic<'_>,
@@ -225,6 +230,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         self.completed(result)
     }
 
+    #[implements("FR-237-AC-14")]
     fn compare(
         &self,
         left: &Rational,
@@ -257,6 +263,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(output)
     }
 
+    #[implements("FR-237-AC-14")]
     fn copy_rational(&self, value: &Rational) -> Result<Rational, TaskReplayResourceRefusal> {
         for part in [value.numerator(), value.denominator()] {
             self.charge(
@@ -273,6 +280,7 @@ impl<'m, 'c> Scope<'m, 'c> {
         Ok(value.clone())
     }
 
+    #[implements("FR-237-AC-14")]
     fn identity(&self, value: &ModelTransition) -> Result<String, TaskReplayResourceRefusal> {
         let mut output = CanonicalOutput {
             scope: self,

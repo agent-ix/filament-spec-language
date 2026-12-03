@@ -7,6 +7,7 @@
 
 use std::cmp::Ordering;
 use std::sync::Arc;
+use ix_trace_rs::implements;
 
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
 use filament_exact::Rational;
@@ -88,6 +89,7 @@ struct Replay<'k, 't, 's, 'a, 'r, R> {
 /// Refutation settlement (one miss before loop entry) belongs to the caller.
 /// `post_keys` contains the actual wire steps; a synthetic final terminal
 /// marker alone may have no recorded post-state.
+#[implements("FR-237-AC-10", "FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-14")]
 pub(in super::super) fn replay<R: ReplayResources>(
     kernel: &TaskKernel<'_, '_, '_>,
     trace: &TaskProductTrace,

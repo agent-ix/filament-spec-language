@@ -66,6 +66,7 @@ pub(in super::super) fn spend(funding: &dyn Funding, units: usize) -> Checked<()
     Ok(())
 }
 
+#[implements("FR-237-AC-14", "FR-249-AC-8")]
 pub(in super::super) fn reserve<T>(
     funding: &dyn Funding,
     values: &mut Vec<T>,
@@ -136,6 +137,7 @@ pub(in super::super) fn map<T, U>(
     Ok(result)
 }
 
+#[implements("FR-237-AC-14", "FR-249-AC-8")]
 pub(in super::super) fn text(
     funding: &dyn Funding,
     target: &mut String,
