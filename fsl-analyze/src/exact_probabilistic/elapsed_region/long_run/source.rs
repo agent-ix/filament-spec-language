@@ -32,7 +32,7 @@ use fsl_semantics::check::{
 use super::super::super::super::{
     ProbEdge, ProbKey, ProbProduct, ProbStateId, ProductAction, ProductKind, ProductRefusal,
 };
-use super::super::super::source_collections::SourceMap;
+use super::super::super::source_collections::{SourceMap, SourceSet};
 use super::super::super::Builder as DigitalBuilder;
 use super::{grid::Grid, Geometry};
 
@@ -142,7 +142,7 @@ pub(crate) struct Source {
     /// One full scheduled identity per current physical enabledness label.
     pub(super) enabled: Vec<Vec<ModelTransition>>,
     /// Actual post/qualified-idle observations only, indexed by product edge.
-    pub(super) observations: BTreeSet<usize>,
+    pub(super) observations: SourceSet<usize>,
     /// Source dead ends, awaiting original physical continuation classification.
     pub(crate) dead: Vec<ProbStateId>,
     /// Original scheduler freedom, independent of abstract corner choices.
@@ -214,7 +214,7 @@ impl Source {
                 return Ok(true);
             }
         }
-        for index in &self.observations {
+        for index in self.observations.keys() {
             visit()?;
             let edge = self
                 .product
@@ -281,7 +281,15 @@ impl Source {
         };
         for (index, edge) in self.product.edges.iter().enumerate() {
             charge_refinement_work(meter, cancel)?;
-            if self.observations.contains(&index) != actual_observation(edge) {
+            if self
+                .observations
+                .get_by(&index, &mut |left, right| {
+                    charge_refinement_work(meter, cancel)?;
+                    Ok::<_, crate::exact_probabilistic::unbounded::UnboundedError>(left.cmp(right))
+                })?
+                .is_some()
+                != actual_observation(edge)
+            {
                 return Err(crate::exact_probabilistic::FairProductError::InvalidForm);
             }
         }
@@ -463,6 +471,40 @@ where
         &mut ProbabilityKeyAdmission<'a>,
     ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>,
 {
+    fn expand_pending(&mut self) -> Result<(), Error> {
+        while let Some(at) = self.pending.pop_front() {
+            self.work(1)?;
+            let start = self.source.product.edges.len();
+            match &self.source.positions[at].control {
+                GeneralLongRunControl::Ready { .. } => self.expand_ready(at)?,
+                GeneralLongRunControl::Free { .. } => self.expand_free(at)?,
+                GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => {
+                    self.expand_fire(at)?
+                }
+                GeneralLongRunControl::Operation { .. } => self.expand_operation(at)?,
+                GeneralLongRunControl::Given { .. } => self.commit_given(at)?,
+                GeneralLongRunControl::Wait { .. } => self.wait_given(at)?,
+            }
+            if self.source.product.edges.len() == start {
+                if self.physical_lock(at)? {
+                    Self::reserve_capacity(
+                        &mut self.admission,
+                        &mut self.source.product.decided,
+                        1,
+                    )?;
+                    self.source.product.decided.push((
+                        ProbStateId(at),
+                        fsl_eval::probabilistic::MonitorVerdict::Reject,
+                    ));
+                } else {
+                    Self::reserve_capacity(&mut self.admission, &mut self.source.dead, 1)?;
+                    self.source.dead.push(ProbStateId(at));
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[implements("FR-203-AC-29", "FR-204-AC-45")]
     fn work(&mut self, units: u64) -> Result<(), Error> {
         self.admission
@@ -689,7 +731,17 @@ where
         let to = self.intern(target)?;
         let index = self.source.product.edges.len();
         if actual {
-            self.source.observations.insert(index);
+            self.source.observations.insert_by_with(
+                index,
+                (),
+                &mut self.admission,
+                Self::collection_work,
+                Self::reserve_capacity,
+                |admission, left, right| {
+                    Self::collection_work(admission, Some(1))?;
+                    Ok::<_, Error>(left.cmp(right))
+                },
+            )?;
         }
         self.source.product.edges.push(row(ProbStateId(to)));
         Ok(())
@@ -2369,7 +2421,7 @@ where
         },
         positions: Vec::new(),
         enabled: Vec::new(),
-        observations: BTreeSet::new(),
+        observations: SourceSet::new(true),
         dead: Vec::new(),
         residual_choice: matches!(claim.scheduler, ProbScheduler::Every),
         physical_locks: Vec::new(),
@@ -2469,40 +2521,7 @@ where
             ProbStateId(at),
         ));
     }
-    while let Some(at) = builder.pending.pop_front() {
-        builder.work(1)?;
-        let start = builder.source.product.edges.len();
-        match &builder.source.positions[at].control {
-            GeneralLongRunControl::Ready { .. } => builder.expand_ready(at)?,
-            GeneralLongRunControl::Free { .. } => builder.expand_free(at)?,
-            GeneralLongRunControl::Fire { .. } | GeneralLongRunControl::Tied { .. } => {
-                builder.expand_fire(at)?
-            }
-            GeneralLongRunControl::Operation { .. } => builder.expand_operation(at)?,
-            GeneralLongRunControl::Given { .. } => builder.commit_given(at)?,
-            GeneralLongRunControl::Wait { .. } => builder.wait_given(at)?,
-        }
-        if builder.source.product.edges.len() == start {
-            if builder.physical_lock(at)? {
-                Builder::<K>::reserve_capacity(
-                    &mut builder.admission,
-                    &mut builder.source.product.decided,
-                    1,
-                )?;
-                builder.source.product.decided.push((
-                    ProbStateId(at),
-                    fsl_eval::probabilistic::MonitorVerdict::Reject,
-                ));
-            } else {
-                Builder::<K>::reserve_capacity(
-                    &mut builder.admission,
-                    &mut builder.source.dead,
-                    1,
-                )?;
-                builder.source.dead.push(ProbStateId(at));
-            }
-        }
-    }
+    builder.expand_pending()?;
     builder.qualify_free_prefixes()?;
     builder.mark_zero_time_locks()?;
     Ok(builder.source)
@@ -2639,7 +2658,7 @@ mod tests {
             },
             positions: Vec::new(),
             enabled: Vec::new(),
-            observations: BTreeSet::new(),
+            observations: SourceSet::new(true),
             dead: Vec::new(),
             residual_choice: false,
             physical_locks: Vec::new(),
@@ -3157,7 +3176,7 @@ mod tests {
             },
             positions: vec![position],
             enabled: vec![Vec::new()],
-            observations: BTreeSet::new(),
+            observations: SourceSet::new(true),
             dead: Vec::new(),
             residual_choice: false,
             physical_locks: Vec::new(),
@@ -3427,7 +3446,7 @@ mod tests {
                 },
                 positions,
                 enabled: vec![Vec::new(), Vec::new()],
-                observations: BTreeSet::new(),
+                observations: SourceSet::new(true),
                 dead: Vec::new(),
                 residual_choice: true,
                 physical_locks: Vec::new(),
@@ -4239,7 +4258,7 @@ mod potential_law_tests {
             },
             positions: Vec::new(),
             enabled: Vec::new(),
-            observations: BTreeSet::new(),
+            observations: SourceSet::new(true),
             dead: Vec::new(),
             residual_choice: false,
             physical_locks: Vec::new(),
@@ -4658,6 +4677,193 @@ mod potential_law_tests {
     fn potential_native_query_preserves_original_spent_prefix_and_first_stop() {
         for case in 5..=8 {
             exercise(case);
+        }
+    }
+}
+
+#[cfg(test)]
+mod observation_index_tests {
+    use super::*;
+    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind, WorkScope};
+    use ix_trace_rs::trace;
+
+    type NativeKey = fn(
+        &Position,
+        &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<ProbabilityProductKey, ProbabilityDocumentError>;
+
+    fn insert(
+        indices: &mut SourceSet<usize>,
+        index: usize,
+        admission: &mut ProbabilityKeyAdmission<'_>,
+    ) -> Result<Option<()>, Error> {
+        indices.insert_by_with(
+            index,
+            (),
+            admission,
+            Builder::<NativeKey>::collection_work,
+            Builder::<NativeKey>::reserve_capacity,
+            |admission, left, right| {
+                Builder::<NativeKey>::collection_work(admission, Some(1))?;
+                Ok(left.cmp(right))
+            },
+        )
+    }
+
+    #[trace("FR-196-AC-30", "FR-204-AC-45")]
+    #[test]
+    fn edge_index_set_orders_deduplicates_and_queries_through_original_admission() {
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 23;
+        let mut indices = SourceSet::new(true);
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+            for index in [9, 2, 5] {
+                assert_eq!(insert(&mut indices, index, &mut admission).unwrap(), None);
+            }
+        }
+        assert_eq!(indices.keys().copied().collect::<Vec<_>>(), vec![2, 5, 9]);
+        let SourceMap::Admitted(records) = &indices else {
+            panic!("the producer index set uses original admitted storage");
+        };
+        let pointer = records.as_ptr();
+        let capacity = records.capacity();
+        let before = storage;
+        let spent = work.consumed_work();
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, before, &cancel);
+            assert_eq!(insert(&mut indices, 5, &mut admission).unwrap(), Some(()));
+            assert!(indices
+                .get_by(&9, &mut |left, right| {
+                    Builder::<NativeKey>::collection_work(&mut admission, Some(1))?;
+                    Ok::<_, Error>(left.cmp(right))
+                })
+                .unwrap()
+                .is_some());
+            assert!(indices
+                .get_by(&4, &mut |left, right| {
+                    Builder::<NativeKey>::collection_work(&mut admission, Some(1))?;
+                    Ok::<_, Error>(left.cmp(right))
+                })
+                .unwrap()
+                .is_none());
+        }
+        let SourceMap::Admitted(records) = &indices else {
+            unreachable!();
+        };
+        assert_eq!((records.as_ptr(), records.capacity()), (pointer, capacity));
+        assert_eq!(indices.keys().copied().collect::<Vec<_>>(), vec![2, 5, 9]);
+        assert_eq!(
+            storage, before,
+            "duplicate and borrowed queries request no new backing storage"
+        );
+        assert!(
+            work.consumed_work() > spent,
+            "the actual caller pays native comparisons/replacement"
+        );
+    }
+
+    #[trace("FR-196-AC-30", "FR-204-AC-45")]
+    #[test]
+    fn edge_index_set_growth_denies_before_mutation_without_refunding_prefix() {
+        let work = WorkScope::new(crate::timed_world::METER);
+        let cancel = Cancel::new();
+        let mut meter = work.meter();
+        let mut storage = 17;
+        let mut indices = SourceSet::new(true);
+        {
+            let mut admission =
+                ProbabilityKeyAdmission::new(&mut meter, &mut storage, 1 << 20, &cancel);
+            insert(&mut indices, 0, &mut admission).unwrap();
+            loop {
+                let SourceMap::Admitted(records) = &indices else {
+                    unreachable!();
+                };
+                if records.len() == records.capacity() {
+                    break;
+                }
+                let next = records.len();
+                insert(&mut indices, next, &mut admission).unwrap();
+            }
+        }
+        let SourceMap::Admitted(records) = &indices else {
+            unreachable!();
+        };
+        let before_keys = indices.keys().copied().collect::<Vec<_>>();
+        let (pointer, capacity) = (records.as_ptr(), records.capacity());
+        let before = storage;
+        let bound = before + u64::try_from(std::mem::size_of::<(usize, ())>()).unwrap();
+        let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, bound, &cancel);
+        assert!(matches!(insert(&mut indices, capacity, &mut admission),
+            Err(Error::Document(ProbabilityDocumentError::Limit {
+                limit: ProbabilityDocumentLimit::StorageBytes, bound: actual, ..
+            })) if actual == bound));
+        drop(admission);
+        let SourceMap::Admitted(records) = &indices else {
+            unreachable!();
+        };
+        assert_eq!((records.as_ptr(), records.capacity()), (pointer, capacity));
+        assert_eq!(indices.keys().copied().collect::<Vec<_>>(), before_keys);
+        assert_eq!(storage, before);
+    }
+
+    #[trace("FR-196-AC-30", "FR-204-AC-45")]
+    #[test]
+    fn edge_index_set_preserves_concrete_owner_first_work_storage_and_deadline_causes() {
+        for case in 0..3 {
+            let mut limits = crate::timed_world::METER;
+            if case == 1 {
+                limits.work_units = 3;
+            }
+            let work = WorkScope::new(limits);
+            if case == 1 {
+                work.meter()
+                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
+                    .unwrap();
+            }
+            let cancel = Cancel::new();
+            if case == 2 {
+                cancel.cancel(CancelCause::Deadline);
+                cancel.cancel(CancelCause::Requested);
+            }
+            let mut meter = work.meter();
+            let mut storage = 17;
+            // Storage is exhausted in every case; native work/cancel precedes reserve.
+            let mut admission = ProbabilityKeyAdmission::new(&mut meter, &mut storage, 17, &cancel);
+            let mut indices = SourceSet::new(true);
+            match (case, insert(&mut indices, 7, &mut admission)) {
+                (
+                    0,
+                    Err(Error::Document(ProbabilityDocumentError::Limit {
+                        limit: ProbabilityDocumentLimit::StorageBytes,
+                        bound: 17,
+                        ..
+                    })),
+                ) => {}
+                (1, Err(Error::Document(ProbabilityDocumentError::Accounting(error)))) => {
+                    assert_eq!(error.limit_kind, LimitKind::WorkUnits)
+                }
+                (
+                    2,
+                    Err(Error::Document(ProbabilityDocumentError::Cancelled(
+                        CancelCause::Deadline,
+                    ))),
+                ) => {}
+                (_, other) => panic!("native first cause changed: {other:?}"),
+            }
+            let SourceMap::Admitted(records) = &indices else {
+                unreachable!();
+            };
+            assert_eq!((records.len(), records.capacity()), (0, 0));
+            drop(admission);
+            assert_eq!(storage, 17);
+            if case == 1 {
+                assert_eq!(work.consumed_work(), 3);
+            }
         }
     }
 }
