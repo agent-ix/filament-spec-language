@@ -320,6 +320,7 @@ impl Check<'_, '_> {
             })
     }
 
+    #[implements("FR-169-AC-9")]
     fn run(&self, form: &StateGraphForm) -> Step<()> {
         self.poll()?;
         let mut initial = StateKeyMap::default();
