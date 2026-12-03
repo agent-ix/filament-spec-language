@@ -2893,6 +2893,7 @@ fn check_document_bytes(
     if bound_side.is_none()
         && reward.is_some()
         && matches!(claim.form, ProbForm::ExpectedReward { .. })
+        && (document.cyclic_dtmc || graph.initial_states.len() != 1)
     {
         return check_dtmc_expected_reward_exact(
             &graph,

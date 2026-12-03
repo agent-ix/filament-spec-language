@@ -601,3 +601,63 @@ fn mixed_infinity_dtmc_rows_keep_finite_properness_and_original_progress() {
         Err(ProbabilityDocumentError::Unsupported)
     );
 }
+
+/// The acyclic maximum retains both scheduler choices. False deeper values
+/// cannot certify even when the forged initial row satisfies its own equation
+/// and the requested bound; every height remains independently checked.
+#[trace("FR-198-AC-2", "FR-201-AC-21", "FR-201-AC-22")]
+#[test]
+fn acyclic_scheduler_rewards_check_every_value_and_height_before_certifying() {
+    let world = World::new(&prob_world::link(
+        "probabilistic Cost using inf on M over (m:M::Msg) under every scheduler on origin { expected accumulate cost until holds(m.delivered or m.attempts = 2) <= rational(6,5) }",
+    ));
+    let bytes = produce(&world, "Cost");
+    let document = read_probability_certificate(&bytes, limits(), &Cancel::new()).unwrap();
+    assert!(!document.cyclic_dtmc);
+    assert!(document.reward.is_some());
+    let ExactProbabilityCertificateCheck::Accepted(accepted) =
+        check(&world, &bytes, &Cancel::new(), limits()).unwrap()
+    else {
+        panic!("the actual acyclic maximum must certify");
+    };
+    assert_eq!(accepted.value(), &ratio(6, 5));
+    assert_eq!(accepted.document(), Some(bytes.as_slice()));
+    let next = document
+        .values
+        .iter()
+        .find(|row| row.value == ratio(1, 1))
+        .expect("one further send costs exactly one")
+        .state
+        .clone();
+    let mut wrong = document.clone();
+    for row in &mut wrong.values {
+        if row.state == next {
+            row.value = ratio(1, 2);
+        } else if row.value == ratio(6, 5) {
+            row.value = ratio(11, 10);
+        }
+    }
+    let forged = write_probability_certificate(&wrong, limits(), &Cancel::new()).unwrap();
+    assert_eq!(
+        check(&world, &forged, &Cancel::new(), limits()).unwrap(),
+        ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::InequalityFails,
+            at: ProbabilityCertificateLocus::ProductState(next.clone()),
+        })
+    );
+    let mut wrong = document.clone();
+    wrong
+        .ranking
+        .iter_mut()
+        .find(|(key, _)| key == &next)
+        .expect("every stopped state has its own height")
+        .1 = 0;
+    let forged = write_probability_certificate(&wrong, limits(), &Cancel::new()).unwrap();
+    assert_eq!(
+        check(&world, &forged, &Cancel::new(), limits()).unwrap(),
+        ExactProbabilityCertificateCheck::Rejected(ProbabilityCertificateRejection {
+            rule: ProbabilityCertificateRule::RankBroken,
+            at: ProbabilityCertificateLocus::ProductState(next),
+        })
+    );
+}
