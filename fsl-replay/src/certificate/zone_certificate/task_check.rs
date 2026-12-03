@@ -41,7 +41,6 @@ use std::rc::Rc;
 
 use filament_exact::{Cancel, Integer, Rational};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::simulation::model::{
     ClockAtom, ClockRole, EdgeKind, LocationInfo, ModelKeyBudget, ModelKeyError, Successors,
     TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate, TimedSystem,
@@ -1088,7 +1087,7 @@ fn check<O: Clone + Eq>(
     }
     matcher.assign()?;
     matcher.canonical()?;
-    let into = quotient_graph(&quotient, work, cancel)?;
+    let into = quotient_graph(&quotient, work)?;
     matcher.locked(&into)?;
     matcher.admitted(&into)?;
     drop(matcher);
@@ -1586,11 +1585,7 @@ struct Divergence {
 
 /// The strongly connected components of the quotient, and with them the
 /// vertices from which a cycle through a positive delay is reachable.
-fn quotient_graph<O>(
-    quotient: &TaskProductQuotient,
-    work: &Work<'_>,
-    cancel: &Cancel,
-) -> Step<Divergence, O> {
+fn quotient_graph<O>(quotient: &TaskProductQuotient, work: &Work<'_>) -> Step<Divergence, O> {
     let spend = || {
         if work.charge() {
             Ok(())
@@ -1599,44 +1594,37 @@ fn quotient_graph<O>(
         }
     };
     let count = quotient.vertices.len();
-    let mut graph = Graph::new();
-    let vertices: Vec<_> = (0..count)
-        .map(|_| graph.add_vertex(std::iter::empty::<Identity>()))
-        .collect();
+    let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut from: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut delay: Vec<Vec<usize>> = vec![Vec::new(); count];
     let mut by_from: Vec<Vec<usize>> = vec![Vec::new(); count];
     for (position, edge) in quotient.discrete.iter().enumerate() {
         spend()?;
-        graph
-            .add_edge(vertices[edge.from], vertices[edge.to], EdgeLabel::Stutter)
-            .map_err(|_| fault(CheckerFault::Graph))?;
+        if edge.to >= count || edge.from >= count {
+            return Err(fault(CheckerFault::Graph));
+        }
+        edges[edge.from].push(edge.to);
         from[edge.to].push(edge.from);
         by_from[edge.from].push(position);
     }
     for &(source, target) in &quotient.time {
         spend()?;
-        graph
-            .add_edge(vertices[source], vertices[target], EdgeLabel::Stutter)
-            .map_err(|_| fault(CheckerFault::Graph))?;
+        if target >= count || source >= count {
+            return Err(fault(CheckerFault::Graph));
+        }
+        edges[source].push(target);
         from[target].push(source);
         delay[source].push(target);
     }
-    let within: BTreeSet<_> = vertices.iter().copied().collect();
-    let found = components(&graph, &within, cancel).map_err(|error| match error {
-        FairnessError::Cancelled => match cancel.cause() {
-            Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::Cancelled { source },
-            )),
-            None => fault(CheckerFault::CancellationWithoutCause),
-        },
-        _ => fault(CheckerFault::Graph),
-    })?;
+    let found =
+        crate::certificate::scc::ordered_components(&edges, &from, None, &mut |_| spend(), || {
+            fault(CheckerFault::Graph)
+        })?;
     let mut component = vec![usize::MAX; count];
     for (number, members) in found.iter().enumerate() {
-        for vertex in members.vertices() {
+        for &vertex in members {
             spend()?;
-            component[vertex.index()] = number;
+            component[vertex] = number;
         }
     }
     let mut cyclic = vec![false; found.len()];

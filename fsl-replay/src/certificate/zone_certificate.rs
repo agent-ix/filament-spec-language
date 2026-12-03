@@ -103,7 +103,6 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     position_automaton, AutomatonError, ClockedEdge, Read, Stamp, WindowClaim, WindowRefusal,
 };
-use fsl_eval::fairness::{components, EdgeLabel, FairnessError, Graph, Identity};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
     claim_start, GuardedStep, ModelSimState, ModelSystem, PlaceConstraint, TerminalClass,
@@ -4168,43 +4167,39 @@ impl<O> Checker<'_, '_, O> {
     /// along the valid edges.
     fn divergent(&self) -> Step<Vec<bool>, O> {
         let count = self.certificate.nodes.len();
-        let mut graph = Graph::new();
-        let vertices: Vec<_> = (0..count)
-            .map(|_| graph.add_vertex(std::iter::empty::<Identity>()))
-            .collect();
+        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut into: Vec<Vec<usize>> = vec![Vec::new(); count];
         for (index, edge) in self.certificate.edges.iter().enumerate() {
             if self.covers[index].is_some() {
-                graph
-                    .add_edge(vertices[edge.from], vertices[edge.to], EdgeLabel::Stutter)
-                    .map_err(|_| fault(CheckerFault::Graph))?;
+                if edge.to >= count || edge.from >= count {
+                    return Err(fault(CheckerFault::Graph));
+                }
+                edges[edge.from].push(edge.to);
                 into[edge.to].push(edge.from);
             }
         }
-        let within: BTreeSet<_> = (0..count)
-            .filter(|&node| self.states[node].is_some())
-            .map(|node| vertices[node])
-            .collect();
-        let found = components(&graph, &within, self.cancel).map_err(|error| match error {
-            FairnessError::Cancelled => match self.cancel.cause() {
-                Some(source) => Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                    IncompleteCause::Cancelled { source },
-                )),
-                None => fault(CheckerFault::CancellationWithoutCause),
-            },
-            _ => fault(CheckerFault::Graph),
-        })?;
+        let within: Vec<bool> = self.states.iter().map(Option::is_some).collect();
+        let found = crate::certificate::scc::ordered_components(
+            &edges,
+            &into,
+            Some(&within),
+            &mut |_| self.poll(),
+            || fault(CheckerFault::Graph),
+        )?;
         let mut divergent = vec![false; count];
         for (node, divergent) in divergent.iter_mut().enumerate() {
             *divergent = self.states[node].is_some() && self.idles(node)?;
         }
-        for component in found.iter().filter(|component| component.has_edge()) {
+        for component in &found {
+            let has_edge = component.len() > 1
+                || component
+                    .first()
+                    .is_some_and(|&node| edges[node].contains(&node));
+            if !has_edge {
+                continue;
+            }
             self.poll()?;
-            let members: BTreeSet<usize> = component
-                .vertices()
-                .iter()
-                .map(|vertex| vertex.index())
-                .collect();
+            let members: BTreeSet<usize> = component.iter().copied().collect();
             let inside: Vec<usize> = members
                 .iter()
                 .flat_map(|&node| self.leaving[node].iter().copied())

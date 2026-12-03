@@ -72,6 +72,114 @@ use crate::certificate::closure::{
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::proof_result::IncompleteCause;
 
+/// Which pass of the component traversal a charged step belongs to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ComponentPass {
+    /// The first, finishing-order depth-first search.
+    Order,
+    /// Component assignment over predecessors and the closedness check.
+    Assign,
+}
+
+/// Iterative finishing-order and reverse-assignment passes over the caller's
+/// adjacency. The caller supplies the original work or cancellation operation;
+/// probability closedness retains its separate successor-edge pass.
+#[allow(clippy::type_complexity)]
+pub(crate) fn component_assignment<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<(Vec<usize>, Vec<Vec<usize>>), E> {
+    let count = edges.len();
+    if selected.is_some_and(|mask| mask.len() != count) {
+        return Err(malformed());
+    }
+    let included = |node: usize| selected.is_none_or(|mask| mask[node]);
+    let mut seen = vec![false; count];
+    let mut order = Vec::new();
+    for start in 0..count {
+        if !included(start) || seen[start] {
+            continue;
+        }
+        seen[start] = true;
+        let mut stack = vec![(start, 0)];
+        while let Some((state, offset)) = stack.last_mut() {
+            tick(ComponentPass::Order)?;
+            if let Some(&next) = edges[*state].get(*offset) {
+                *offset += 1;
+                if next >= count {
+                    return Err(malformed());
+                }
+                if included(next) && !seen[next] {
+                    seen[next] = true;
+                    stack.push((next, 0));
+                }
+            } else {
+                let (state, _) = stack.pop().ok_or(malformed())?;
+                order.push(state);
+            }
+        }
+    }
+    let mut component_of = vec![usize::MAX; count];
+    let mut components = Vec::new();
+    for start in order.into_iter().rev() {
+        if component_of[start] != usize::MAX {
+            continue;
+        }
+        let index = components.len();
+        let mut component = Vec::new();
+        let mut stack = vec![start];
+        component_of[start] = index;
+        while let Some(state) = stack.pop() {
+            tick(ComponentPass::Assign)?;
+            component.push(state);
+            for &next in reverse.get(state).ok_or(malformed())? {
+                tick(ComponentPass::Assign)?;
+                if next >= count {
+                    return Err(malformed());
+                }
+                if included(next) && component_of[next] == usize::MAX {
+                    component_of[next] = index;
+                    stack.push(next);
+                }
+            }
+        }
+        components.push(component);
+    }
+    Ok((component_of, components))
+}
+
+/// Components in ascending least-node order, with ascending members, matching
+/// the node discovery order used by timed certificate witnesses.
+pub(crate) fn ordered_components<E>(
+    edges: &[Vec<usize>],
+    reverse: &[Vec<usize>],
+    selected: Option<&[bool]>,
+    tick: &mut impl FnMut(ComponentPass) -> Result<(), E>,
+    malformed: impl Fn() -> E,
+) -> Result<Vec<Vec<usize>>, E> {
+    tick(ComponentPass::Order)?;
+    let (assignment, groups) = component_assignment(edges, reverse, selected, tick, &malformed)?;
+    let count = groups.len();
+    drop(groups);
+    let mut canonical = vec![usize::MAX; count];
+    let mut result: Vec<Vec<usize>> = Vec::with_capacity(count);
+    for (node, &group) in assignment.iter().enumerate() {
+        if group == usize::MAX {
+            continue;
+        }
+        tick(ComponentPass::Assign)?;
+        if canonical[group] == usize::MAX {
+            canonical[group] = result.len();
+            result.push(Vec::new());
+        }
+        result[canonical[group]].push(node);
+    }
+    Ok(result)
+}
+
 /// One component of a component certificate: its product states and the
 /// reason no fair accepting cycle stays inside it.
 /// Refinement traversal in `Clone`, `PartialEq` and `Debug` uses a heap
@@ -650,7 +758,13 @@ pub(crate) struct EmptyProduct;
 /// `product` under the clause's resolved `constraints`, polling `cancel` at
 /// every component, listed state and computed edge. It charges no budget
 /// (see the module doc).
-#[implements("FR-339-AC-1", "FR-339-AC-2", "FR-339-AC-3", "FR-339-AC-6", "FR-339-AC-7")]
+#[implements(
+    "FR-339-AC-1",
+    "FR-339-AC-2",
+    "FR-339-AC-3",
+    "FR-339-AC-6",
+    "FR-339-AC-7"
+)]
 pub(crate) fn check_partition<K: CertificateState>(
     product: &ProductGraph<K>,
     components: &[Component<K>],
