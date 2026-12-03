@@ -3185,7 +3185,7 @@ fn replay_on_each_window_subsystem(
     }
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
-    let initials = timed.initial();
+    let initials = timed.initial()?;
     let Some(initial) = initials.get(root.initial_index as usize) else {
         return Ok(Replay::Parity);
     };
@@ -5238,7 +5238,7 @@ fn check_timed_windows_mode(
     let timed = fsl_eval::simulation::model::TimedSystem::new(system, &claim.subject.alias)
         .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let scale = super::timed::window_digital_scale(system, &timed, claim, limits, cancel)?;
-    let starts = timed.initial();
+    let starts = timed.initial()?;
     let instances = Instances::of(system, claim)?;
     if starts.len() != instances.initials.len() {
         return Err(ProbabilityDocumentError::Malformed);

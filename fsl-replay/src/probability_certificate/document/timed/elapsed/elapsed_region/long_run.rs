@@ -1458,7 +1458,7 @@ fn enumerate_every(
         #[cfg(test)]
         max_key_bytes: 0,
     };
-    for (position, initial) in timed_system.try_initial()?.into_iter().enumerate() {
+    for (position, initial) in timed_system.initial()?.into_iter().enumerate() {
         for binding in &bindings {
             for instance in &instances {
                 let frame = Frame::initial(timed_system, &initial, caps, budget)?;
