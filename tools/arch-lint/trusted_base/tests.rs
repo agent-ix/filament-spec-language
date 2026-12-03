@@ -183,7 +183,7 @@ pub fn f(_: BTreeMap<StateKey, Integer>) -> Option<ModelSystem> { None }
 #[test]
 fn supplied_schedule_codec_does_not_admit_source_or_action_derivation() {
     const CODEC: &str = "fsl_replay::product_action::Schedule::read_canonical";
-    assert!(data::FSL.codec.contains(&CODEC));
+    assert!(data::FSL.codec.contains(&(CODEC, "C-1")));
     let fixture = Fixture::new();
     fixture.write("fsl-replay/src/product_action.rs", "pub struct Schedule; impl Schedule { pub fn read_canonical() {} pub fn of() {} } pub struct ProductAction; impl ProductAction { pub fn parse() {} }");
     fixture.checker("use crate::product_action::{Schedule,ProductAction}; fn read() { Schedule::read_canonical(); Schedule::of(); ProductAction::parse(); }");
