@@ -654,13 +654,14 @@ fn request(
             })
             .collect::<Vec<_>>()
             .join("\n");
+        text.push('\n');
     }
     if text.contains("refusingCount(") {
-        text.push_str("\nfunction refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
+        text.push_str("function refusingCount using v(n: Integer): Zero pure { count<Zero>(m in ints(sequence[n]): m > 0) }\n");
     }
     if text.contains("InUnitAny(") {
         text.push_str(
-            "\nfunction InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
+            "function InUnit using v(x: Int[0, 1]): Boolean pure { x >= 0 }\n\
              function InUnitAny using v(x: Int[0, 3]): Boolean pure { InUnit(x) }\n",
         );
     }
