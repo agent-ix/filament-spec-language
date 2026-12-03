@@ -671,7 +671,7 @@ fn a_composition_over_dependency_components_is_emitted_and_admitted() {
     .expect("IR admits the composition against its component packages");
 }
 
-#[trace("FR-530-AC-11", "FSpec-TC-985", "FSpec-FR-322-AC-672")]
+#[trace("FR-530-AC-11", "FSpec-TC-985", "FSpec-FR-322-AC-660")]
 #[test]
 fn a_selected_composition_profile_is_retained_in_the_body_and_lock() {
     const PROFILE: &str = "filament.composition.guarantee-powerset/v1";

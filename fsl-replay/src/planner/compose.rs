@@ -906,6 +906,7 @@ impl DischargeRecord {
     /// # Errors
     ///
     /// [`KeyWireError`] when a member cannot be written.
+    #[implements("FR-530-AC-12")]
     pub fn to_wire(&self) -> Result<Value, KeyWireError> {
         let entries: Result<Vec<Value>, KeyWireError> =
             self.entries.iter().map(DischargeEntry::to_wire).collect();
