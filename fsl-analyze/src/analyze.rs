@@ -4781,7 +4781,7 @@ mod tests {
                     items::native_evaluation(original)
                 };
                 let record = settle(
-                    RequestIndex(0),
+                    RequestIndex::new(0),
                     Capability::TemporalSatisfaction,
                     &engine,
                     EngineReport::Refused(refusal),

@@ -1783,7 +1783,12 @@ mod tests {
         let defaults = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let baseline = owned_model(subject.simulation.clone(), None, &defaults)
             .expect("the counter model admits");
-        let state = baseline.initial().into_iter().next().expect("one root");
+        let state = baseline
+            .try_initial()
+            .expect("the initial states construct")
+            .into_iter()
+            .next()
+            .expect("one root");
         let expected = baseline
             .encoded_state_key(&state, baseline.identity_limits())
             .expect("the complete canonical root");

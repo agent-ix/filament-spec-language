@@ -2799,7 +2799,8 @@ fn an_item_notes_each_witness_its_verdict_omits() {
                 expansion: subject.simulation.expansion,
                 meter: &subject.simulation.meter,
             },
-        );
+        )
+        .expect("the sampled outcome settles without a native construction failure");
         let category = settled.category();
         let terminal =
             settled.into_terminal(RequestIndex::new(0), fsl_foundation::BackendId::new("en-4"));

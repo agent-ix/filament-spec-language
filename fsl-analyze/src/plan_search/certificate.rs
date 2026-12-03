@@ -1417,7 +1417,8 @@ mod tests {
         })
         .expect("the model system admits");
         let initial = system
-            .initial()
+            .try_initial()
+            .expect("the initial states construct")
             .into_iter()
             .next()
             .expect("one initial state");
