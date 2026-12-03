@@ -1465,6 +1465,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
@@ -1627,6 +1628,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
@@ -1754,6 +1756,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
@@ -1915,6 +1918,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
@@ -2709,6 +2713,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
@@ -2908,6 +2913,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
@@ -3182,6 +3188,7 @@ impl Emitter<'_, '_, '_> {
             let mut emitter = Emitter {
                 builder,
                 module: &mut *module,
+                graph: self.graph,
                 shim: self.shim,
                 context: ctx,
                 exit,
