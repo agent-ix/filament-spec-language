@@ -117,6 +117,9 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                  function negated using v(n: Int[0, 16]): Integer pure decreases(n) {\
                  if n = 0 then 1 else -negated(n - 1)\
                  }\
+                 function input_values using v(n: Int[0, 4]): Sequence<Total> pure {\
+                 sequence[n]\
+                 }\
                  function selected using v(n: Int[0, 16]): Integer pure decreases(n) {\
                  if n = 0 then 0 else if selected(n - 1) = 0 then 1 else 2\
                  }\
@@ -124,10 +127,10 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                  if n = 0 then 0 else let values: Sequence<Integer>[1, 1] = sequence[collected(n - 1)] in size(values)\
                  }\
                  function queried using v(n: Int[0, 4]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else sum<Total>(x in sequence[n]: queried(n - 1) + x)\
+                 if n = 0 then 0 else sum<Total>(x in input_values(n): queried(n - 1) + x)\
                  }\
                  function folded using v(n: Int[0, 4]): Integer pure decreases(n) {\
-                 if n = 0 then 0 else fold<Total>(acc, x in sequence[n]: acc + folded(n - 1), identity: 0)\
+                 if n = 0 then 0 else fold<Total>(acc, x in input_values(n): acc + folded(n - 1), identity: 0)\
                  }",
             );
             let prepared = prepare(
@@ -137,6 +140,7 @@ fn non_tail_recursive_sum_uses_heap_continuations() {
                     "nested",
                     "twice",
                     "negated",
+                    "input_values",
                     "selected",
                     "collected",
                     "queried",

@@ -223,6 +223,9 @@ impl Machine {
         flags
             .set("is_pic", "false")
             .map_err(|_| MachineError::Unavailable)?;
+        flags
+            .set("preserve_frame_pointers", "true")
+            .map_err(|_| MachineError::Unavailable)?;
         let isa = cranelift_native::builder()
             .map_err(|_| MachineError::Unavailable)?
             .finish(settings::Flags::new(flags))
