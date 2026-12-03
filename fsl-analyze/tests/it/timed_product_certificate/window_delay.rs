@@ -270,7 +270,7 @@ fn a_compared_delay_fraction_pays_the_hand_indicator() {
 fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim() {
     let world = source("2 ms", "10 ms", "5 ms", "c.phase = 1", "0.6");
     let proof = document(&settle(&world, "Claim"));
-    for member in ["sum", "unit", "phase"] {
+    for member in ["sum", "unit", "phase", "noncanonical"] {
         let mut changed = proof.clone();
         for row in changed["values"].as_array_mut().expect("rows") {
             let bytes = URL_SAFE_NO_PAD
@@ -282,6 +282,7 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
                     "sum" => key[6][3] = json!(["4", "1"]),
                     "unit" => key[6][2] = Value::Null,
                     "phase" => key[5][2] = json!("collecting"),
+                    "noncanonical" => key[6][3] = json!(["03", "01"]),
                     _ => unreachable!(),
                 }
                 row["state"] = json!(URL_SAFE_NO_PAD
@@ -289,7 +290,20 @@ fn duration_certificate_rejects_changed_sum_unit_phase_and_clock_reading_claim()
                 break;
             }
         }
-        assert!(!accepted(&world, "Claim", &changed), "{member}");
+        let checked = check(&world, "Claim", &changed);
+        assert!(
+            matches!(
+                checked,
+                Err(ProbabilityDocumentError::Malformed)
+                    | Ok(ExactProbabilityCertificateCheck::Rejected(
+                        fsl_replay::ProbabilityCertificateRejection {
+                            rule: ProbabilityCertificateRule::Malformed,
+                            ..
+                        }
+                    ))
+            ),
+            "{member}: malformed duration key, got {checked:?}"
+        );
     }
     // The delivered monitor retains the clock-free profile. A clock P can
     // change during a delay while its held observation stays unchanged.
