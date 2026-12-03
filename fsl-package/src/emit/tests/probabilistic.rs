@@ -2744,7 +2744,11 @@ fn a_long_run_claim_retains_its_selected_event_position_profile() {
             Some(CheckedPackageRefusalCause::OperationLawUnselected)
         );
         assert_eq!(
-            refusal.primary_path().map(|path| path.as_str()),
+            refusal
+                .loci
+                .first()
+                .and_then(|location| location.path.as_ref())
+                .map(|path| path.as_str()),
             Some(pointer)
         );
         assert!(matches!(
