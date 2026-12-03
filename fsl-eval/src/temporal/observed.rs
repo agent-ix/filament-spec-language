@@ -2711,6 +2711,7 @@ pub fn evaluate_package_window_with_aggregates(
 }
 
 #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69", "FR-531-AC-78")]
+#[allow(clippy::too_many_arguments)]
 fn evaluate_package_finite_window_with_context(
     evaluator: &dyn crate::simulation::model::ModelEvaluator,
     subject: PackageClause<'_>,
