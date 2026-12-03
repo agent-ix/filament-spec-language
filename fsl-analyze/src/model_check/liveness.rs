@@ -3324,25 +3324,25 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         let mut meter = self.meter.borrow_mut();
         let (quotient, constraints) = match self.protocol_quotient(run)? {
             Ok(built) => built,
-            Err(stop) => return self.quotient_stop(stop, &run.product),
+            Err(stop) => return self.quotient_stop(stop),
         };
         let permuter = self.system.permuter();
         let rename = |transition: &Tr<S>, permutation: &Permutation| match permuter {
-            Some(permuter) => permuter
-                .permute_transition(transition, permutation, self.request.limits.identity)
-                .map_err(|error| run.product.key_expansion_stop(error)),
+            Some(permuter) => {
+                permuter.permute_transition(transition, permutation, run.product.identity)
+            }
             None => Ok(transition.clone()),
         };
         let mut analyzer =
             match Analyzer::new(&quotient, &constraints, &rename, &mut meter, self.cancel) {
                 Ok(analyzer) => analyzer,
-                Err(stop) => return self.quotient_stop(stop, &run.product),
+                Err(stop) => return self.quotient_stop(stop),
             };
         let all: BTreeSet<ProductStateId> =
             (0..quotient.enabled.len()).map(ProductStateId).collect();
         let analyses = match analyzer.analyze(&all) {
             Ok(analyses) => analyses,
-            Err(stop) => return self.quotient_stop(stop, &run.product),
+            Err(stop) => return self.quotient_stop(stop),
         };
         let Some(fair) = QuotientAnalysis::first_fair_in(&analyses) else {
             return Ok(Second::NoneFair);
@@ -4697,17 +4697,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
 
     /// The outcome of an analysis that stopped: the meter settles V-7
     /// naming it (FR-153 "Limits").
-    fn quotient_stop(
-        &self,
-        stop: QuotientStop,
-        product: &LassoSystem<'_, S>,
-    ) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
-        if let Some(ending) = self.halt_ending(product)? {
-            return match ending {
-                Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
-                Ending::Complete => Err(fault("a-recorded-quotient-stop-is-incomplete")),
-            };
-        }
+    fn quotient_stop(&self, stop: QuotientStop) -> Result<Second<Tr<S>>, ModelCheckRefusal> {
         match stop {
             QuotientStop::Meter(counter) => Ok(Second::Stopped(
                 IncompleteCause::ResourceExhausted,
@@ -4717,10 +4707,18 @@ impl<'r, S: LiveSubject> Run<'r, S> {
                 }),
             )),
             QuotientStop::Cancelled => self.cancelled(),
-            QuotientStop::Rename(stop) => match self.ending(Halt::Expansion(stop))? {
-                Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
-                Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
-            },
+            QuotientStop::Rename(ModelKeyExpansionError::Expansion(stop)) => {
+                match self.ending(Halt::Expansion(stop))? {
+                    Ending::Stopped(cause, limit) => Ok(Second::Stopped(cause, limit)),
+                    Ending::Complete => Err(fault("an-expansion-stop-is-a-stop")),
+                }
+            }
+            QuotientStop::Rename(ModelKeyExpansionError::Key(ModelKeyError::Encoding(error))) => {
+                Err(ModelCheckRefusal::Encoding(error))
+            }
+            QuotientStop::Rename(ModelKeyExpansionError::Key(other)) => {
+                Err(ModelCheckRefusal::KeyConstruction(other))
+            }
             QuotientStop::Fault(invariant) => Err(fault(invariant)),
         }
     }
@@ -4823,7 +4821,7 @@ impl<'r, S: LiveSubject> Run<'r, S> {
         match lifted {
             Ok(counterexample) => self.built(Ok(counterexample)).map(Second::from),
             Err(LoopStop::Lift(stop)) => self.built(Err(stop)).map(Second::from),
-            Err(LoopStop::Quotient(stop)) => self.quotient_stop(stop, &run.product),
+            Err(LoopStop::Quotient(stop)) => self.quotient_stop(stop),
         }
     }
 }
@@ -4842,21 +4840,25 @@ impl<'a> Run<'_, ModelSystem<'a>> {
         let mut meter = self.meter.borrow_mut();
         let (quotient, constraints) = match self.quotient(run, &mut meter)? {
             Ok(built) => built,
-            Err(stop) => return self.quotient_stop(stop, &run.product),
+            Err(stop) => return self.quotient_stop(stop),
         };
         let rename = |transition: &ModelTransition, permutation: &Permutation| {
-            self.system.permute_transition(transition, permutation)
+            self.system.permute_transition_with_identity(
+                transition,
+                permutation,
+                run.product.identity,
+            )
         };
         let mut analyzer =
             match Analyzer::new(&quotient, &constraints, &rename, &mut meter, self.cancel) {
                 Ok(analyzer) => analyzer,
-                Err(stop) => return self.quotient_stop(stop, &run.product),
+                Err(stop) => return self.quotient_stop(stop),
             };
         let all: BTreeSet<ProductStateId> =
             (0..quotient.enabled.len()).map(ProductStateId).collect();
         let analyses = match analyzer.analyze(&all) {
             Ok(analyses) => analyses,
-            Err(stop) => return self.quotient_stop(stop, &run.product),
+            Err(stop) => return self.quotient_stop(stop),
         };
         let Some(fair) = QuotientAnalysis::first_fair_in(&analyses) else {
             return Ok(Second::NoneFair);
@@ -4978,9 +4980,13 @@ impl<'a> Run<'_, ModelSystem<'a>> {
                     if let Err(incomplete) = meter.charge(Charge::new(ChargePoint::GraphExpand)) {
                         return Ok(Err(QuotientStop::Meter(incomplete.limit_kind)));
                     }
-                    let image = match self.system.permute_transition(&identity, generator) {
+                    let image = match self.system.permute_transition_with_identity(
+                        &identity,
+                        generator,
+                        run.product.identity,
+                    ) {
                         Ok(image) => image,
-                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop))),
+                        Err(stop) => return Ok(Err(QuotientStop::Rename(stop.into()))),
                     };
                     if identities.insert(image.clone()) {
                         queue.push_back(image);
