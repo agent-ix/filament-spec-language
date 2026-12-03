@@ -188,7 +188,12 @@ fn replay_probabilistic<R: PlanRules>(
 ) -> Result<Rational, PlanSearchError> {
     use super::distribution;
     let cancel = filament_exact::Cancel::new();
-    let Some(start) = system.initial().into_iter().next() else {
+    let Some(start) = system
+        .try_initial()
+        .map_err(|stop| native_failure(system, stop))?
+        .into_iter()
+        .next()
+    else {
         return Err(PlanSearchError::InitialStates(0));
     };
     let rejected = || PlanSearchError::ReplayRejected("the probabilistic plan is not admissible");
@@ -222,6 +227,9 @@ fn replay_probabilistic<R: PlanRules>(
         let actions = distribution::common_actions(system, &scenarios, &cancel).map_err(
             |error| match error {
                 distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
+                distribution::AdvanceError::NativeEvaluation(original) => {
+                    PlanSearchError::NativeEvaluation(original)
+                }
                 distribution::AdvanceError::FamilyIncomplete(cause) => {
                     PlanSearchError::RuleStopped(super::RuleStop::FamilyIncomplete(cause))
                 }
@@ -241,6 +249,9 @@ fn replay_probabilistic<R: PlanRules>(
         )
         .map_err(|error| match error {
             distribution::AdvanceError::Expansion(stop) => native_failure(system, stop),
+            distribution::AdvanceError::NativeEvaluation(original) => {
+                PlanSearchError::NativeEvaluation(original)
+            }
             distribution::AdvanceError::FamilyIncomplete(cause) => {
                 PlanSearchError::RuleStopped(super::RuleStop::FamilyIncomplete(cause))
             }
@@ -472,6 +483,10 @@ fn selected_outcome(
                         counter: incomplete.limit_kind.as_str(),
                         value: incomplete.limit,
                     }));
+                    Control::Stop
+                }
+                original @ ClauseOutcome::Allocation { .. } => {
+                    failure = Some(PlanSearchError::NativeEvaluation(original.clone()));
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(cause) => {

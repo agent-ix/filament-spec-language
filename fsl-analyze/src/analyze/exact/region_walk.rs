@@ -206,19 +206,26 @@ pub(super) fn initial_walk(
             let Some(places) = region_key_places(system, claim, key) else {
                 return Ok(None);
             };
-            Some(crate::exact_probabilistic::window_run(
+            let Some(window) = crate::exact_probabilistic::window_run(
                 system,
                 &timed,
                 claim,
                 &member,
                 &classes(&places.places),
-            )?)
+            ) else {
+                return Ok(None);
+            };
+            Some(window)
         }
         None => None,
     };
+    let clocks = initial.clocks().clone();
+    let Some(holds_clock) = holds_claim_clock(system, claim, key) else {
+        return Ok(None);
+    };
     Ok(Some(Walk {
-        clocks: initial.clocks().clone(),
-        z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
+        clocks,
+        z: holds_clock.then(|| whole(0)),
         window,
     }))
 }

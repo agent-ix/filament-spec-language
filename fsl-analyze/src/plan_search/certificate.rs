@@ -335,7 +335,7 @@ pub(crate) fn check<R: PlanRules>(
     // Rule `initial`: entry 0 is the initial node.
     let Some(start) = system
         .try_initial()
-        .map_err(PlanSearchError::Expansion)?
+        .map_err(|stop| super::stop_cause(super::RuleStop::NativeConstruction(stop)))?
         .into_iter()
         .next()
     else {
@@ -829,12 +829,16 @@ fn check_probabilistic_successors<R: PlanRules>(
         Err(super::distribution::AdvanceError::Expansion(stop)) => {
             return Err(match super::expansion_stop(stop, system) {
                 super::Stop::Cause(cause) => cause,
-                super::Stop::Error(_) | super::Stop::Negative(_) => PlanStopCause::LimitReached {
-                    limit: "model-expansion",
-                    value: 0,
-                    setting: "model-expansion".to_owned(),
-                },
+                super::Stop::Error(error) => PlanStopCause::NativeFailure(error),
+                super::Stop::Negative(_) => {
+                    PlanStopCause::NativeFailure(super::PlanSearchError::Expansion(stop))
+                }
             });
+        }
+        Err(super::distribution::AdvanceError::NativeEvaluation(original)) => {
+            return Err(PlanStopCause::NativeFailure(
+                super::PlanSearchError::NativeEvaluation(original),
+            ));
         }
         Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
             return Err(PlanStopCause::from_family_incomplete(cause));
@@ -876,14 +880,16 @@ fn check_probabilistic_successors<R: PlanRules>(
             Err(super::distribution::AdvanceError::Expansion(stop)) => {
                 return Err(match super::expansion_stop(stop, system) {
                     super::Stop::Cause(cause) => cause,
-                    super::Stop::Error(_) | super::Stop::Negative(_) => {
-                        PlanStopCause::LimitReached {
-                            limit: "model-expansion",
-                            value: 0,
-                            setting: "model-expansion".to_owned(),
-                        }
+                    super::Stop::Error(error) => PlanStopCause::NativeFailure(error),
+                    super::Stop::Negative(_) => {
+                        PlanStopCause::NativeFailure(super::PlanSearchError::Expansion(stop))
                     }
                 });
+            }
+            Err(super::distribution::AdvanceError::NativeEvaluation(original)) => {
+                return Err(PlanStopCause::NativeFailure(
+                    super::PlanSearchError::NativeEvaluation(original),
+                ));
             }
             Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
                 return Err(PlanStopCause::from_family_incomplete(cause));

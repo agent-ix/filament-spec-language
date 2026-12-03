@@ -1987,7 +1987,7 @@ mod tests {
 }
 
 /// Preserve the original physical constructor request without a configured bound.
-pub(super) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> Refusal {
+pub(crate) fn native_construction(stop: fsl_eval::simulation::ExpansionStop) -> Refusal {
     match stop.allocation_requested {
         Some(requested) => Refusal::Allocation(requested),
         None => Refusal::Failed(stop.cause),

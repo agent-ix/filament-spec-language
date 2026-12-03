@@ -2383,11 +2383,7 @@ impl<'a> Run<'_, 'a> {
                     .0;
                 let initial = system
                     .try_initial()
-                    .map_err(|stop| {
-                        ModelCheckRefusal::from(
-                            fsl_eval::simulation::NotSimulated::native_construction(stop),
-                        )
-                    })?
+                    .map_err(ModelCheckRefusal::StateUnobservable)?
                     .iter()
                     .position(|state| {
                         system

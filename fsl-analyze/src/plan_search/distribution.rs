@@ -21,6 +21,7 @@ pub(crate) enum DistributionKeyError {
 #[derive(Debug)]
 pub(crate) enum AdvanceError {
     Expansion(ExpansionStop),
+    NativeEvaluation(ClauseOutcome),
     FamilyIncomplete(fsl_foundation::semantic_incomplete::SemanticIncomplete),
     Undecided {
         state: Vec<u8>,
@@ -125,6 +126,7 @@ pub(crate) fn actions_at(
     let mut undecided = None;
     let mut denied = None;
     let mut family_incomplete = None;
+    let mut native_failure = None;
     system
         .visit_plan_candidates(state, &operations, Some(cancel), &mut |event| match event {
             Event::Begin(_) | Event::Disabled(_) => Control::Continue,
@@ -146,6 +148,7 @@ pub(crate) fn actions_at(
                             "established-invariant-broken",
                         ),
                         limit: None,
+                        allocation_requested: None,
                     });
                     Control::Stop
                 }
@@ -171,7 +174,12 @@ pub(crate) fn actions_at(
                     denied = Some(ExpansionStop {
                         cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                         limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
+                        allocation_requested: None,
                     });
+                    Control::Stop
+                }
+                original @ ClauseOutcome::Allocation { .. } => {
+                    native_failure = Some(original.clone());
                     Control::Stop
                 }
                 ClauseOutcome::FamilyIncomplete(_) => {
@@ -188,12 +196,16 @@ pub(crate) fn actions_at(
                             "established-invariant-broken",
                         ),
                         limit: None,
+                        allocation_requested: None,
                     });
                     Control::Stop
                 }
             },
         })
         .map_err(AdvanceError::Expansion)?;
+    if let Some(original) = native_failure {
+        return Err(AdvanceError::NativeEvaluation(original));
+    }
     if let Some(error) = family_incomplete {
         return Err(error);
     }

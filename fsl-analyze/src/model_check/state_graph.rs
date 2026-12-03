@@ -1070,10 +1070,12 @@ fn check_and_settle_state_graph_until(
                 Some(record) => ModelCheckRefusal::Admission(Box::new(
                     AdmissionFailure::Incomplete(Box::new(record)),
                 )),
-                None => ModelCheckRefusal::Fault(fsl_foundation::diagnostic::InternalFault::new(
-                    "analyze",
-                    "state-graph-settlement-stop",
-                )),
+                None => {
+                    ModelCheckRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                        "analyze",
+                        "state-graph-settlement-stop",
+                    ))
+                }
             })?;
             settled.push(record);
         }

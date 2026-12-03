@@ -588,7 +588,10 @@ fn on_each_window_document(
         })?;
     let mut roots = Vec::new();
     let mut witness_roots = Vec::new();
-    for (initial_index, initial) in timed.initial().into_iter().enumerate() {
+    let initials = timed
+        .initial()
+        .map_err(|stop| WindowDocumentFailure::Product(ProductRefusal::Expansion(stop)))?;
+    for (initial_index, initial) in initials.into_iter().enumerate() {
         let initial_index = u32::try_from(initial_index).map_err(|_| {
             WindowDocumentFailure::Document(fsl_replay::ProbabilityDocumentError::Malformed)
         })?;

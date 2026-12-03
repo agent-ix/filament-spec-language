@@ -477,6 +477,8 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RuleStop {
+    /// The original native model constructor stopped before a state existed.
+    NativeConstruction(ExpansionStop),
     /// The evaluation meter denied a charge (`accounting.<counter>`).
     Accounting {
         /// The counter, e.g. `work_units`.
@@ -848,6 +850,8 @@ pub enum PlanStatus {
 /// Why a search ended `incomplete` or `inconclusive` (FSpec FR-801, FR-650).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlanStopCause {
+    /// An original native failure prevented the next evaluation or model state.
+    NativeFailure(PlanSearchError),
     /// The requested policy set contains a policy with no admitted instance.
     Inconclusive(Box<fsl_replay::InconclusiveCause>),
     /// A planner limit or an evaluation-meter counter denied a charge.
@@ -1011,6 +1015,9 @@ pub struct PlanSearchRequest<'r> {
 /// A plan search that could not produce a result.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum PlanSearchError {
+    /// The original native clause failed, retaining its request and point.
+    #[error("native clause evaluation failed: {0:?}")]
+    NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
     /// The model has not exactly one initial state.
     #[error("a plan starts from exactly one bound initial state; the model has {0}")]
     InitialStates(usize),
@@ -1200,6 +1207,9 @@ impl From<RuleStop> for Stop {
 /// The `incomplete` cause of a stopped rule evaluation.
 pub(crate) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::NativeConstruction(stop) => {
+            PlanStopCause::NativeFailure(PlanSearchError::Expansion(stop))
+        }
         RuleStop::Accounting { counter, value } => PlanStopCause::LimitReached {
             limit: counter,
             value,
@@ -1641,11 +1651,10 @@ impl<R: PlanRules> Search<'_, '_, R> {
                                 "family-incomplete outcome maps to a semantic stop",
                             )))
                         }
-                        fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                            requested,
+                        original @ fsl_eval::simulation::model::ClauseOutcome::Allocation {
                             ..
-                        } => Err(Stop::Error(PlanSearchError::Expansion(
-                            ExpansionStop::allocation(*requested),
+                        } => Err(Stop::Error(PlanSearchError::NativeEvaluation(
+                            original.clone(),
                         ))),
                         fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
                         | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
@@ -1841,6 +1850,9 @@ impl<R: PlanRules> Search<'_, '_, R> {
                         ClauseOutcome::FamilyIncomplete(_) => Err(Stop::Cause(
                             family_incomplete_stop(&outcome)
                                 .expect("family-incomplete outcome maps to a semantic stop"),
+                        )),
+                        original @ ClauseOutcome::Allocation { .. } => Err(Stop::Error(
+                            PlanSearchError::NativeEvaluation(original.clone()),
                         )),
                         ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)

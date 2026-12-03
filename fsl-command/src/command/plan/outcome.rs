@@ -287,6 +287,21 @@ fn result_value(result: &PlanResult, package: &str) -> Result<Value, serde_json:
             entry
         }
         PlanResult::Simulation(runs) => runs.clone(),
+        PlanResult::NativeEvaluation(original) => match original {
+            fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                requested,
+                location,
+            } => serde_json::to_value(fsl_replay::OutcomeDocument::native_allocation(
+                fsl_replay::Operation::Analyze,
+                *requested,
+                location.as_ref(),
+            ))?,
+            _ => {
+                return Err(serde::ser::Error::custom(
+                    "the original native failure is not an allocation outcome",
+                ))
+            }
+        },
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),

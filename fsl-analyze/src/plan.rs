@@ -175,6 +175,8 @@ pub enum PlanResult {
     Analysis(Box<TerminalRecord>),
     /// The simulation item's FR-181 runs.
     Simulation(serde_json::Value),
+    /// The simulation's original native failure, retaining its point and request.
+    NativeEvaluation(fsl_eval::simulation::model::ClauseOutcome),
     /// The original runtime output conversion failed; no partial runs are published.
     ReferenceOutput(Box<fsl_replay::ReferenceOutputError>),
     /// The FR-752 entry's FR-190 record, whose `result` and `cause` carry
@@ -1015,6 +1017,15 @@ fn simulate(
                     evidence: None,
                     blocked_by: None,
                     result: Some(PlanResult::ReferenceOutput(error)),
+                });
+            }
+            Err(SimulationFault::NativeConstruction(original)) => {
+                return Ok(PlanDisposition {
+                    status: PlanStatus::Incomplete,
+                    method: node.method.name.clone(),
+                    evidence: None,
+                    blocked_by: None,
+                    result: Some(PlanResult::NativeEvaluation(original)),
                 });
             }
             Err(SimulationFault::Fault) => return Err(fault("simulation-adapter")),
