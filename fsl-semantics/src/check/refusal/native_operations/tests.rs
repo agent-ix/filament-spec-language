@@ -32,7 +32,7 @@ fn wrap(cause: CheckCause, seed: usize) -> CheckCause {
     match seed % 10 {
         0 => CheckCause::StateModel(Edge::new(StateModelRefusal {
             cause,
-            absent_dereferenced_model_field: seed % 2 == 0,
+            absent_dereferenced_model_field: seed.is_multiple_of(2),
             receiver: None,
         })),
         1 => CheckCause::TypeInvariant(Edge::new(TypeInvariantRefusal {

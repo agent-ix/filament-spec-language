@@ -200,19 +200,19 @@ pub enum CheckCause {
 impl From<&native::CheckCause> for CheckCause {
     fn from(value: &native::CheckCause) -> Self {
         match value {
-            native::CheckCause::TypeCheckAllocation(f0) => Self::TypeCheckAllocation(f0.clone()),
-            native::CheckCause::TypeCheckCapacity(f0) => Self::TypeCheckCapacity(f0.clone()),
+            native::CheckCause::TypeCheckAllocation(f0) => Self::TypeCheckAllocation(*f0),
+            native::CheckCause::TypeCheckCapacity(f0) => Self::TypeCheckCapacity(*f0),
             native::CheckCause::ProfileProhibitedOperator(f0) => {
-                Self::ProfileProhibitedOperator(f0.clone())
+                Self::ProfileProhibitedOperator(*f0)
             }
             native::CheckCause::LayerEquality {
-                selected: selected,
-                required: required,
-                span: span,
+                selected,
+                required,
+                span,
             } => Self::LayerEquality {
-                selected: selected.clone(),
-                required: required.clone(),
-                span: span.clone(),
+                selected: *selected,
+                required: *required,
+                span: *span,
             },
             native::CheckCause::StateModel(f0) => {
                 Self::StateModel(Box::new(StateModelRefusal::from(&**f0)))
@@ -225,61 +225,46 @@ impl From<&native::CheckCause> for CheckCause {
             native::CheckCause::Terminal(f0) => {
                 Self::Terminal(Box::new(TerminalRefusal::from(&**f0)))
             }
-            native::CheckCause::TerminalWithoutObjectType {
-                name: name,
-                span: span,
-            } => Self::TerminalWithoutObjectType {
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::CheckCause::TerminalWithoutObjectType { name, span } => {
+                Self::TerminalWithoutObjectType {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::CheckCause::UntypedMember(f0) => Self::UntypedMember(f0.clone()),
             native::CheckCause::Abstraction(f0) => Self::Abstraction(f0.clone()),
             native::CheckCause::Extension(f0) => Self::Extension(f0.clone()),
             native::CheckCause::Refinement(f0) => {
                 Self::Refinement(Box::new(RefinementRefusal::from(&**f0)))
             }
-            native::CheckCause::RefinementNotEmitted {
-                name: name,
-                span: span,
-            } => Self::RefinementNotEmitted {
+            native::CheckCause::RefinementNotEmitted { name, span } => Self::RefinementNotEmitted {
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::CheckCause::TimedNotChecked {
-                construct: construct,
-                span: span,
-            } => Self::TimedNotChecked {
-                construct: construct.clone(),
-                span: span.clone(),
+            native::CheckCause::TimedNotChecked { construct, span } => Self::TimedNotChecked {
+                construct: *construct,
+                span: *span,
             },
-            native::CheckCause::PlanUnsupported {
-                form: form,
-                span: span,
-            } => Self::PlanUnsupported {
+            native::CheckCause::PlanUnsupported { form, span } => Self::PlanUnsupported {
                 form: form.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::CheckCause::PlanUnknownField {
-                owner: owner,
-                field: field,
-                span: span,
-            } => Self::PlanUnknownField {
+            native::CheckCause::PlanUnknownField { owner, field, span } => Self::PlanUnknownField {
                 owner: owner.clone(),
                 field: field.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::CheckCause::SynthesisUnboundedDomain {
-                component: component,
-                span: span,
-            } => Self::SynthesisUnboundedDomain {
-                component: component.clone(),
-                span: span.clone(),
-            },
+            native::CheckCause::SynthesisUnboundedDomain { component, span } => {
+                Self::SynthesisUnboundedDomain {
+                    component: component.clone(),
+                    span: *span,
+                }
+            }
             native::CheckCause::PlanUnboundedParameter {
-                operation: operation,
-                parameter: parameter,
-                component: component,
-                origin: origin,
+                operation,
+                parameter,
+                component,
+                origin,
             } => Self::PlanUnboundedParameter {
                 operation: operation.clone(),
                 parameter: parameter.clone(),
@@ -287,29 +272,25 @@ impl From<&native::CheckCause> for CheckCause {
                 origin: origin.clone(),
             },
             native::CheckCause::ModelConformance(f0) => Self::ModelConformance(f0.clone()),
-            native::CheckCause::ModelIncomplete(f0) => Self::ModelIncomplete(f0.clone()),
-            native::CheckCause::TypeAdmission {
-                code: code,
-                cause: cause,
-                limit: limit,
-            } => Self::TypeAdmission {
-                code: code.clone(),
+            native::CheckCause::ModelIncomplete(f0) => Self::ModelIncomplete(*f0),
+            native::CheckCause::TypeAdmission { code, cause, limit } => Self::TypeAdmission {
+                code: *code,
                 cause: cause.clone(),
                 limit: limit.clone(),
             },
             native::CheckCause::EmptyPackage {
-                package_name: package_name,
-                sources: sources,
+                package_name,
+                sources,
             } => Self::EmptyPackage {
                 package_name: package_name.clone(),
                 sources: sources.clone(),
             },
             native::CheckCause::UnitBound {
-                member: member,
-                constraint: constraint,
-                keyword: keyword,
-                bound: bound,
-                expected: expected,
+                member,
+                constraint,
+                keyword,
+                bound,
+                expected,
             } => Self::UnitBound {
                 member: member.clone(),
                 constraint: constraint.clone(),
@@ -317,38 +298,31 @@ impl From<&native::CheckCause> for CheckCause {
                 bound: bound.clone(),
                 expected: expected.clone(),
             },
-            native::CheckCause::IllTyped(f0) => Self::IllTyped(f0.clone()),
+            native::CheckCause::IllTyped(f0) => Self::IllTyped(*f0),
             native::CheckCause::NullExpression => Self::NullExpression,
-            native::CheckCause::UndeclaredVariantCase {
-                owner: owner,
-                case: case,
-            } => Self::UndeclaredVariantCase {
-                owner: owner.clone(),
-                case: case.clone(),
-            },
+            native::CheckCause::UndeclaredVariantCase { owner, case } => {
+                Self::UndeclaredVariantCase {
+                    owner: owner.clone(),
+                    case: case.clone(),
+                }
+            }
             native::CheckCause::OperandTypeMismatch {
-                operator: operator,
-                left_type: left_type,
-                right_type: right_type,
+                operator,
+                left_type,
+                right_type,
             } => Self::OperandTypeMismatch {
-                operator: operator.clone(),
+                operator: *operator,
                 left_type: left_type.clone(),
                 right_type: right_type.clone(),
             },
-            native::CheckCause::WrongSnapshot(f0) => Self::WrongSnapshot(f0.clone()),
+            native::CheckCause::WrongSnapshot(f0) => Self::WrongSnapshot(*f0),
             native::CheckCause::MissingName(f0) => Self::MissingName(f0.clone()),
-            native::CheckCause::UnknownField {
-                owner: owner,
-                field: field,
-                span: span,
-            } => Self::UnknownField {
+            native::CheckCause::UnknownField { owner, field, span } => Self::UnknownField {
                 owner: owner.clone(),
                 field: field.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::CheckCause::ExecutionPointBinding(f0) => {
-                Self::ExecutionPointBinding(f0.clone())
-            }
+            native::CheckCause::ExecutionPointBinding(f0) => Self::ExecutionPointBinding(*f0),
             native::CheckCause::ClockReadingCall(f0) => Self::ClockReadingCall(f0.clone()),
             native::CheckCause::DuplicateClockDeclaration(f0) => {
                 Self::DuplicateClockDeclaration(f0.clone())
@@ -357,36 +331,24 @@ impl From<&native::CheckCause> for CheckCause {
                 Self::AmbiguousClockDeclaration(f0.clone())
             }
             native::CheckCause::MissingQualifiedName(f0) => Self::MissingQualifiedName(f0.clone()),
-            native::CheckCause::UnresolvedUnitName {
-                name: name,
-                packages: packages,
-            } => Self::UnresolvedUnitName {
+            native::CheckCause::UnresolvedUnitName { name, packages } => Self::UnresolvedUnitName {
                 name: name.clone(),
                 packages: packages.clone(),
             },
-            native::CheckCause::MissingSegment {
-                name: name,
-                offset: offset,
-                span: span,
-            } => Self::MissingSegment {
+            native::CheckCause::MissingSegment { name, offset, span } => Self::MissingSegment {
                 name: name.clone(),
-                offset: offset.clone(),
-                span: span.clone(),
+                offset: *offset,
+                span: *span,
             },
             native::CheckCause::MissingSelf => Self::MissingSelf,
-            native::CheckCause::AmbiguousName {
-                name: name,
-                loci: loci,
-            } => Self::AmbiguousName {
+            native::CheckCause::AmbiguousName { name, loci } => Self::AmbiguousName {
                 name: name.clone(),
                 loci: loci.clone(),
             },
             native::CheckCause::AmbiguousMember(f0) => Self::AmbiguousMember(f0.clone()),
             native::CheckCause::ReservedSlotName(f0) => Self::ReservedSlotName(f0.clone()),
             native::CheckCause::AmbiguousQualified(f0) => Self::AmbiguousQualified(f0.clone()),
-            native::CheckCause::UnsupportedNavigation(f0) => {
-                Self::UnsupportedNavigation(f0.clone())
-            }
+            native::CheckCause::UnsupportedNavigation(f0) => Self::UnsupportedNavigation(*f0),
             native::CheckCause::ObjectReadInValueInvariant => Self::ObjectReadInValueInvariant,
             native::CheckCause::PopulationFormOutsideRefinement => {
                 Self::PopulationFormOutsideRefinement
@@ -401,48 +363,41 @@ impl From<&native::CheckCause> for CheckCause {
                 }
             }
             native::CheckCause::TextLiteralOutsideBounds {
-                argument: argument,
-                min: min,
-                max: max,
-                profile: profile,
-                retained_length: retained_length,
+                argument,
+                min,
+                max,
+                profile,
+                retained_length,
             } => Self::TextLiteralOutsideBounds {
                 argument: argument.clone(),
-                min: min.clone(),
-                max: max.clone(),
-                profile: profile.clone(),
-                retained_length: retained_length.clone(),
+                min: *min,
+                max: *max,
+                profile: *profile,
+                retained_length: *retained_length,
             },
-            native::CheckCause::ReferenceLiteralTypeMismatch {
-                name: name,
-                actual: actual,
-            } => Self::ReferenceLiteralTypeMismatch {
-                name: name.clone(),
-                actual: actual.clone(),
-            },
+            native::CheckCause::ReferenceLiteralTypeMismatch { name, actual } => {
+                Self::ReferenceLiteralTypeMismatch {
+                    name: name.clone(),
+                    actual: actual.clone(),
+                }
+            }
             native::CheckCause::EmptyReferenceLiteralKey { span: span } => {
-                Self::EmptyReferenceLiteralKey { span: span.clone() }
+                Self::EmptyReferenceLiteralKey { span: *span }
             }
             native::CheckCause::IdentityObservingForm(f0) => {
                 Self::IdentityObservingForm(f0.clone())
             }
             native::CheckCause::NonBooleanRoot => Self::NonBooleanRoot,
             native::CheckCause::UnitMismatch => Self::UnitMismatch,
-            native::CheckCause::UnanchoredResult {
-                clause: clause,
-                operation: operation,
-            } => Self::UnanchoredResult {
-                clause: clause.clone(),
+            native::CheckCause::UnanchoredResult { clause, operation } => Self::UnanchoredResult {
+                clause: *clause,
                 operation: operation.clone(),
             },
             native::CheckCause::Unproved(f0) => Self::Unproved(f0.clone()),
             native::CheckCause::SumCase(f0) => Self::SumCase(f0.clone()),
-            native::CheckCause::UnprovedDecrease {
-                cycle: cycle,
-                obligation: obligation,
-            } => Self::UnprovedDecrease {
+            native::CheckCause::UnprovedDecrease { cycle, obligation } => Self::UnprovedDecrease {
                 cycle: cycle.clone(),
-                obligation: obligation.clone(),
+                obligation: *obligation,
             },
             native::CheckCause::ResourceExhausted(f0) => Self::ResourceExhausted(f0.clone()),
             native::CheckCause::IeeeProfileNotAdmitted => Self::IeeeProfileNotAdmitted,
@@ -454,36 +409,35 @@ impl From<&native::CheckCause> for CheckCause {
                 edges: edges.clone(),
             },
             native::CheckCause::DuplicateVerificationStep {
-                name: name,
-                first: first,
-                second: second,
+                name,
+                first,
+                second,
             } => Self::DuplicateVerificationStep {
                 name: name.clone(),
-                first: first.clone(),
-                second: second.clone(),
+                first: *first,
+                second: *second,
             },
             native::CheckCause::VerificationPlanBoundZero { span: span } => {
-                Self::VerificationPlanBoundZero { span: span.clone() }
+                Self::VerificationPlanBoundZero { span: *span }
             }
-            native::CheckCause::VerificationPlanInapplicableMethod {
-                method: method,
-                span: span,
-            } => Self::VerificationPlanInapplicableMethod {
-                method: method.clone(),
-                span: span.clone(),
-            },
+            native::CheckCause::VerificationPlanInapplicableMethod { method, span } => {
+                Self::VerificationPlanInapplicableMethod {
+                    method: method.clone(),
+                    span: *span,
+                }
+            }
             native::CheckCause::InvalidDispatchDeclaration(f0) => {
                 Self::InvalidDispatchDeclaration(f0.clone())
             }
             native::CheckCause::MissingSelection { role: role } => {
-                Self::MissingSelection { role: role.clone() }
+                Self::MissingSelection { role: *role }
             }
             native::CheckCause::UnsupportedFeature { loci: loci } => {
                 Self::UnsupportedFeature { loci: loci.clone() }
             }
             native::CheckCause::InternalFault(f0) => Self::InternalFault(f0.clone()),
             native::CheckCause::NodePreimage(f0) => Self::NodePreimage(f0.clone()),
-            native::CheckCause::Identity(f0) => Self::Identity(f0.clone()),
+            native::CheckCause::Identity(f0) => Self::Identity(*f0),
             native::CheckCause::ProtocolAnchor(f0) => {
                 Self::ProtocolAnchor(Box::new(ProtocolAnchorCause::from(&**f0)))
             }
@@ -827,481 +781,422 @@ impl From<&native::TemporalCause> for TemporalCause {
                 causes: causes.iter().map(TemporalCause::from).collect(),
             },
             native::TemporalCause::TimedFacetRequired {
-                construct: construct,
-                owner: owner,
-                selected: selected,
-                required: required,
-                span: span,
+                construct,
+                owner,
+                selected,
+                required,
+                span,
             } => Self::TimedFacetRequired {
-                construct: construct.clone(),
+                construct: *construct,
                 owner: owner.clone(),
                 selected: selected.clone(),
-                required: required.clone(),
-                span: span.clone(),
+                required: *required,
+                span: *span,
             },
-            native::TemporalCause::DuplicateTimeSource {
-                model: model,
-                first: first,
-                span: span,
-            } => Self::DuplicateTimeSource {
-                model: model.clone(),
-                first: first.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::MissingTimedModel {
-                name: name,
-                span: span,
-            } => Self::MissingTimedModel {
+            native::TemporalCause::DuplicateTimeSource { model, first, span } => {
+                Self::DuplicateTimeSource {
+                    model: model.clone(),
+                    first: *first,
+                    span: *span,
+                }
+            }
+            native::TemporalCause::MissingTimedModel { name, span } => Self::MissingTimedModel {
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::AmbiguousTimedModel {
-                name: name,
-                span: span,
-            } => Self::AmbiguousTimedModel {
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::AmbiguousTimedModel { name, span } => {
+                Self::AmbiguousTimedModel {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::UrgencyWithoutTimeSource { span: span } => {
-                Self::UrgencyWithoutTimeSource { span: span.clone() }
+                Self::UrgencyWithoutTimeSource { span: *span }
             }
             native::TemporalCause::TimeInvariantWithoutTimeSource { span: span } => {
-                Self::TimeInvariantWithoutTimeSource { span: span.clone() }
+                Self::TimeInvariantWithoutTimeSource { span: *span }
             }
             native::TemporalCause::AmbiguousTimedDeclaration { span: span } => {
-                Self::AmbiguousTimedDeclaration { span: span.clone() }
+                Self::AmbiguousTimedDeclaration { span: *span }
             }
-            native::TemporalCause::TimedStateObject {
-                ambiguous: ambiguous,
-                span: span,
-            } => Self::TimedStateObject {
-                ambiguous: ambiguous.clone(),
-                span: span.clone(),
+            native::TemporalCause::TimedStateObject { ambiguous, span } => Self::TimedStateObject {
+                ambiguous: *ambiguous,
+                span: *span,
             },
-            native::TemporalCause::ClockWithoutDenseTime {
-                field: field,
-                span: span,
-            } => Self::ClockWithoutDenseTime {
-                field: field.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::ClockWithoutDenseTime { field, span } => {
+                Self::ClockWithoutDenseTime {
+                    field: field.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::ClockReadOutsideConstraint { span: span } => {
-                Self::ClockReadOutsideConstraint { span: span.clone() }
+                Self::ClockReadOutsideConstraint { span: *span }
             }
-            native::TemporalCause::ClockReadingCycle {
-                cycle: cycle,
-                span: span,
-            } => Self::ClockReadingCycle {
+            native::TemporalCause::ClockReadingCycle { cycle, span } => Self::ClockReadingCycle {
                 cycle: cycle.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::ClockComparison { span: span } => {
-                Self::ClockComparison { span: span.clone() }
+                Self::ClockComparison { span: *span }
             }
             native::TemporalCause::NegativeClockConstant { span: span } => {
-                Self::NegativeClockConstant { span: span.clone() }
+                Self::NegativeClockConstant { span: *span }
             }
             native::TemporalCause::ClockBoundNotConstant { span: span } => {
-                Self::ClockBoundNotConstant { span: span.clone() }
+                Self::ClockBoundNotConstant { span: *span }
             }
             native::TemporalCause::NotAPlaceExpression { span: span } => {
-                Self::NotAPlaceExpression { span: span.clone() }
+                Self::NotAPlaceExpression { span: *span }
             }
-            native::TemporalCause::ClockWrite { span: span } => {
-                Self::ClockWrite { span: span.clone() }
-            }
+            native::TemporalCause::ClockWrite { span: span } => Self::ClockWrite { span: *span },
             native::TemporalCause::TimeInvariantShape { span: span } => {
-                Self::TimeInvariantShape { span: span.clone() }
+                Self::TimeInvariantShape { span: *span }
             }
             native::TemporalCause::ConflictingClockWrite { span: span } => {
-                Self::ConflictingClockWrite { span: span.clone() }
+                Self::ConflictingClockWrite { span: *span }
             }
             native::TemporalCause::ClockPresenceUnwritten { span: span } => {
-                Self::ClockPresenceUnwritten { span: span.clone() }
+                Self::ClockPresenceUnwritten { span: *span }
             }
             native::TemporalCause::UnprovedPresence { span: span } => {
-                Self::UnprovedPresence { span: span.clone() }
+                Self::UnprovedPresence { span: *span }
             }
             native::TemporalCause::PresenceNotChecked { span: span } => {
-                Self::PresenceNotChecked { span: span.clone() }
+                Self::PresenceNotChecked { span: *span }
             }
             native::TemporalCause::SelectionNotChecked { span: span } => {
-                Self::SelectionNotChecked { span: span.clone() }
+                Self::SelectionNotChecked { span: *span }
             }
             native::TemporalCause::UnknownClock { span: span } => {
-                Self::UnknownClock { span: span.clone() }
+                Self::UnknownClock { span: *span }
             }
             native::TemporalCause::UrgentOperation {
-                name: name,
-                ambiguous: ambiguous,
-                span: span,
+                name,
+                ambiguous,
+                span,
             } => Self::UrgentOperation {
                 name: name.clone(),
-                ambiguous: ambiguous.clone(),
-                span: span.clone(),
+                ambiguous: *ambiguous,
+                span: *span,
             },
-            native::TemporalCause::UrgentGuardReadsClock {
-                clock: clock,
-                span: span,
-            } => Self::UrgentGuardReadsClock {
-                clock: clock.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::TimedPredicate {
-                cause: cause,
-                span: span,
-            } => Self::TimedPredicate {
+            native::TemporalCause::UrgentGuardReadsClock { clock, span } => {
+                Self::UrgentGuardReadsClock {
+                    clock: clock.clone(),
+                    span: *span,
+                }
+            }
+            native::TemporalCause::TimedPredicate { cause, span } => Self::TimedPredicate {
                 cause: Box::new(CheckCause::from(&**cause)),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::TimedModelNotEmitted {
-                model: model,
-                member: member,
-                span: span,
+                model,
+                member,
+                span,
             } => Self::TimedModelNotEmitted {
                 model: model.clone(),
-                member: member.clone(),
-                span: span.clone(),
+                member: *member,
+                span: *span,
             },
-            native::TemporalCause::ExcludedClauseForm {
-                model: model,
-                form: form,
-                span: span,
-            } => Self::ExcludedClauseForm {
-                model: model.clone(),
-                form: form.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::InvalidTickPeriod { span: span } => {
-                Self::InvalidTickPeriod { span: span.clone() }
+            native::TemporalCause::ExcludedClauseForm { model, form, span } => {
+                Self::ExcludedClauseForm {
+                    model: model.clone(),
+                    form: *form,
+                    span: *span,
+                }
             }
-            native::TemporalCause::MalformedTimeUnit {
-                name: name,
-                span: span,
-            } => Self::MalformedTimeUnit {
+            native::TemporalCause::InvalidTickPeriod { span: span } => {
+                Self::InvalidTickPeriod { span: *span }
+            }
+            native::TemporalCause::MalformedTimeUnit { name, span } => Self::MalformedTimeUnit {
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::MissingTickOperation {
-                name: name,
-                span: span,
-            } => Self::MissingTickOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::AmbiguousTickOperation {
-                name: name,
-                span: span,
-            } => Self::AmbiguousTickOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::MissingTickOperation { name, span } => {
+                Self::MissingTickOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
+            native::TemporalCause::AmbiguousTickOperation { name, span } => {
+                Self::AmbiguousTickOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::ProfileSelection {
-                alias: alias,
-                selected: selected,
-                found: found,
-                span: span,
+                alias,
+                selected,
+                found,
+                span,
             } => Self::ProfileSelection {
                 alias: alias.clone(),
                 selected: selected.clone(),
                 found: found.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::MissingInterval { span: span } => {
-                Self::MissingInterval { span: span.clone() }
+                Self::MissingInterval { span: *span }
             }
             native::TemporalCause::OpenInterval { span: span } => {
-                Self::OpenInterval { span: span.clone() }
+                Self::OpenInterval { span: *span }
             }
-            native::TemporalCause::InvertedInterval {
-                lower: lower,
-                upper: upper,
-                span: span,
-            } => Self::InvertedInterval {
-                lower: lower.clone(),
-                upper: upper.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::InvertedInterval { lower, upper, span } => {
+                Self::InvertedInterval {
+                    lower: *lower,
+                    upper: *upper,
+                    span: *span,
+                }
+            }
             native::TemporalCause::ParameterType {
-                parameter: parameter,
-                fault: fault,
-                span: span,
+                parameter,
+                fault,
+                span,
             } => Self::ParameterType {
                 parameter: parameter.clone(),
                 fault: fault.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::TriggerType {
-                parameter: parameter,
-                span: span,
-            } => Self::TriggerType {
+            native::TemporalCause::TriggerType { parameter, span } => Self::TriggerType {
                 parameter: parameter.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::DuplicateTrigger {
-                name: name,
-                first: first,
-                span: span,
-            } => Self::DuplicateTrigger {
-                name: name.clone(),
-                first: first.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::DuplicateCapture {
-                name: name,
-                first: first,
-                span: span,
-            } => Self::DuplicateCapture {
-                name: name.clone(),
-                first: first.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::UnresolvedFairnessOperation {
-                name: name,
-                span: span,
-            } => Self::UnresolvedFairnessOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::AmbiguousFairnessOperation {
-                name: name,
-                span: span,
-            } => Self::AmbiguousFairnessOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::DuplicateTrigger { name, first, span } => {
+                Self::DuplicateTrigger {
+                    name: name.clone(),
+                    first: *first,
+                    span: *span,
+                }
+            }
+            native::TemporalCause::DuplicateCapture { name, first, span } => {
+                Self::DuplicateCapture {
+                    name: name.clone(),
+                    first: *first,
+                    span: *span,
+                }
+            }
+            native::TemporalCause::UnresolvedFairnessOperation { name, span } => {
+                Self::UnresolvedFairnessOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
+            native::TemporalCause::AmbiguousFairnessOperation { name, span } => {
+                Self::AmbiguousFairnessOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::FairnessUnderBoundedProfile { span: span } => {
-                Self::FairnessUnderBoundedProfile { span: span.clone() }
+                Self::FairnessUnderBoundedProfile { span: *span }
             }
             native::TemporalCause::AggregateModelSubject { span: span } => {
-                Self::AggregateModelSubject { span: span.clone() }
+                Self::AggregateModelSubject { span: *span }
             }
             native::TemporalCause::InvalidAggregateValue { span: span } => {
-                Self::InvalidAggregateValue { span: span.clone() }
+                Self::InvalidAggregateValue { span: *span }
             }
             native::TemporalCause::InvalidAggregateWindow { span: span } => {
-                Self::InvalidAggregateWindow { span: span.clone() }
+                Self::InvalidAggregateWindow { span: *span }
             }
             native::TemporalCause::AggregateWindowKindMismatch { span: span } => {
-                Self::AggregateWindowKindMismatch { span: span.clone() }
+                Self::AggregateWindowKindMismatch { span: *span }
             }
             native::TemporalCause::AggregateProfileUnsupported { span: span } => {
-                Self::AggregateProfileUnsupported { span: span.clone() }
+                Self::AggregateProfileUnsupported { span: *span }
             }
             native::TemporalCause::TimedIntervalUnderStepCount { span: span } => {
-                Self::TimedIntervalUnderStepCount { span: span.clone() }
+                Self::TimedIntervalUnderStepCount { span: *span }
             }
             native::TemporalCause::TimedIntervalNotChecked { span: span } => {
-                Self::TimedIntervalNotChecked { span: span.clone() }
+                Self::TimedIntervalNotChecked { span: *span }
             }
-            native::TemporalCause::NotEmitted {
-                name: name,
-                span: span,
-            } => Self::NotEmitted {
+            native::TemporalCause::NotEmitted { name, span } => Self::NotEmitted {
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::ProtocolFairnessNotEmitted {
-                constraint: constraint,
-                span: span,
-            } => Self::ProtocolFairnessNotEmitted {
-                constraint: constraint.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::InvalidTimedInterval {
-                reason: reason,
-                span: span,
-            } => Self::InvalidTimedInterval {
-                reason: reason.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::ModelTimeOnUntimedModel {
-                model: model,
-                span: span,
-            } => Self::ModelTimeOnUntimedModel {
-                model: model.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::ProtocolFairnessNotEmitted { constraint, span } => {
+                Self::ProtocolFairnessNotEmitted {
+                    constraint: constraint.clone(),
+                    span: *span,
+                }
+            }
+            native::TemporalCause::InvalidTimedInterval { reason, span } => {
+                Self::InvalidTimedInterval {
+                    reason: *reason,
+                    span: *span,
+                }
+            }
+            native::TemporalCause::ModelTimeOnUntimedModel { model, span } => {
+                Self::ModelTimeOnUntimedModel {
+                    model: model.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::UnitlessTimedBound { span: span } => {
-                Self::UnitlessTimedBound { span: span.clone() }
+                Self::UnitlessTimedBound { span: *span }
             }
             native::TemporalCause::ZeroDenominator { span: span } => {
-                Self::ZeroDenominator { span: span.clone() }
+                Self::ZeroDenominator { span: *span }
             }
-            native::TemporalCause::TimeQuantity {
-                cause: cause,
-                span: span,
-            } => Self::TimeQuantity {
+            native::TemporalCause::TimeQuantity { cause, span } => Self::TimeQuantity {
                 cause: cause.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::TimedProfileModelSteps { span: span } => {
-                Self::TimedProfileModelSteps { span: span.clone() }
+                Self::TimedProfileModelSteps { span: *span }
             }
-            native::TemporalCause::ModelClockName {
-                clock: clock,
-                span: span,
-            } => Self::ModelClockName {
+            native::TemporalCause::ModelClockName { clock, span } => Self::ModelClockName {
                 clock: clock.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::ClockRoleSpellsTick {
-                role: role,
-                profile: profile,
-                span: span,
+                role,
+                profile,
+                span,
             } => Self::ClockRoleSpellsTick {
                 role: role.clone(),
-                profile: profile.clone(),
-                span: span.clone(),
+                profile: *profile,
+                span: *span,
             },
             native::TemporalCause::TimedTraceSubject { span: span } => {
-                Self::TimedTraceSubject { span: span.clone() }
+                Self::TimedTraceSubject { span: *span }
             }
             native::TemporalCause::ModelTimeOnTraceSubject { span: span } => {
-                Self::ModelTimeOnTraceSubject { span: span.clone() }
+                Self::ModelTimeOnTraceSubject { span: *span }
             }
             native::TemporalCause::ClockSelection {
-                fault: fault,
-                clock: clock,
-                declaration: declaration,
-                profile: profile,
-                span: span,
+                fault,
+                clock,
+                declaration,
+                profile,
+                span,
             } => Self::ClockSelection {
                 fault: fault.clone(),
                 clock: clock.clone(),
                 declaration: declaration.clone(),
-                profile: profile.clone(),
-                span: span.clone(),
+                profile: *profile,
+                span: *span,
             },
             native::TemporalCause::InvalidTaskSet {
-                task_set: task_set,
-                tasks: tasks,
-                defect: defect,
-                span: span,
+                task_set,
+                tasks,
+                defect,
+                span,
             } => Self::InvalidTaskSet {
                 task_set: task_set.clone(),
                 tasks: tasks.clone(),
                 defect: defect.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::DuplicateTask {
-                task_set: task_set,
-                task: task,
-                first: first,
-                span: span,
+                task_set,
+                task,
+                first,
+                span,
             } => Self::DuplicateTask {
                 task_set: task_set.clone(),
                 task: task.clone(),
-                first: first.clone(),
-                span: span.clone(),
+                first: *first,
+                span: *span,
             },
-            native::TemporalCause::DuplicateTaskSet {
-                name: name,
-                first: first,
-                span: span,
-            } => Self::DuplicateTaskSet {
-                name: name.clone(),
-                first: first.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::MissingTaskSet {
-                claim: claim,
-                name: name,
-                span: span,
-            } => Self::MissingTaskSet {
+            native::TemporalCause::DuplicateTaskSet { name, first, span } => {
+                Self::DuplicateTaskSet {
+                    name: name.clone(),
+                    first: *first,
+                    span: *span,
+                }
+            }
+            native::TemporalCause::MissingTaskSet { claim, name, span } => Self::MissingTaskSet {
                 claim: claim.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::UnknownResponseTask {
-                claim: claim,
-                task_set: task_set,
-                task: task,
-                span: span,
+                claim,
+                task_set,
+                task,
+                span,
             } => Self::UnknownResponseTask {
                 claim: claim.clone(),
                 task_set: task_set.clone(),
                 task: task.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::UnknownReleaseTaskSet {
-                name: name,
-                operation: operation,
-                span: span,
+                name,
+                operation,
+                span,
             } => Self::UnknownReleaseTaskSet {
                 name: name.clone(),
                 operation: operation.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::TemporalCause::UnknownReleaseTask {
-                task_set: task_set,
-                task: task,
-                span: span,
+                task_set,
+                task,
+                span,
             } => Self::UnknownReleaseTask {
                 task_set: task_set.clone(),
                 task: task.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::UnresolvedReleaseOperation {
-                name: name,
-                span: span,
-            } => Self::UnresolvedReleaseOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::AmbiguousReleaseOperation {
-                name: name,
-                span: span,
-            } => Self::AmbiguousReleaseOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::UnresolvedReleaseOperation { name, span } => {
+                Self::UnresolvedReleaseOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
+            native::TemporalCause::AmbiguousReleaseOperation { name, span } => {
+                Self::AmbiguousReleaseOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::DuplicateRelease {
-                task_set: task_set,
-                task: task,
-                operation: operation,
-                first: first,
-                span: span,
+                task_set,
+                task,
+                operation,
+                first,
+                span,
             } => Self::DuplicateRelease {
                 task_set: task_set.clone(),
                 task: task.clone(),
                 operation: operation.clone(),
-                first: first.clone(),
-                span: span.clone(),
+                first: *first,
+                span: *span,
             },
             native::TemporalCause::UnknownModeSwitchTaskSet {
-                name: name,
-                operation: operation,
-                span: span,
+                name,
+                operation,
+                span,
             } => Self::UnknownModeSwitchTaskSet {
                 name: name.clone(),
                 operation: operation.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::TemporalCause::UnresolvedModeSwitchOperation {
-                name: name,
-                span: span,
-            } => Self::UnresolvedModeSwitchOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
-            native::TemporalCause::AmbiguousModeSwitchOperation {
-                name: name,
-                span: span,
-            } => Self::AmbiguousModeSwitchOperation {
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::TemporalCause::UnresolvedModeSwitchOperation { name, span } => {
+                Self::UnresolvedModeSwitchOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
+            native::TemporalCause::AmbiguousModeSwitchOperation { name, span } => {
+                Self::AmbiguousModeSwitchOperation {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::TemporalCause::DuplicateModeSwitch {
-                task_set: task_set,
-                operation: operation,
-                first: first,
-                span: span,
+                task_set,
+                operation,
+                first,
+                span,
             } => Self::DuplicateModeSwitch {
                 task_set: task_set.clone(),
                 operation: operation.clone(),
-                first: first.clone(),
-                span: span.clone(),
+                first: *first,
+                span: *span,
             },
         }
     }
@@ -1665,129 +1560,122 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
     fn from(value: &native::ProtocolAnchorCause) -> Self {
         match value {
             native::ProtocolAnchorCause::ObserveOnlyAction {
-                action: action,
-                boundary: boundary,
-                span: span,
+                action,
+                boundary,
+                span,
             } => Self::ObserveOnlyAction {
                 action: action.clone(),
                 boundary: boundary.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::Missing {
-                segments: segments,
-                segment: segment,
-                scope: scope,
-                span: span,
+                segments,
+                segment,
+                scope,
+                span,
             } => Self::Missing {
                 segments: segments.clone(),
                 segment: segment.clone(),
                 scope: scope.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::Ambiguous {
-                name: name,
-                loci: loci,
-                span: span,
-            } => Self::Ambiguous {
+            native::ProtocolAnchorCause::Ambiguous { name, loci, span } => Self::Ambiguous {
                 name: name.clone(),
                 loci: loci.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::WrongKind {
-                site: site,
-                admitted: admitted,
-                actual: actual,
-                span: span,
+                site,
+                admitted,
+                actual,
+                span,
             } => Self::WrongKind {
                 site: site.clone(),
                 admitted: admitted.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelMismatch {
-                receive_channel: receive_channel,
-                send_channel: send_channel,
-                span: span,
+                receive_channel,
+                send_channel,
+                span,
             } => Self::ChannelMismatch {
                 receive_channel: receive_channel.clone(),
                 send_channel: send_channel.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::Shadow {
-                name: name,
-                shadowed: shadowed,
-                span: span,
+                name,
+                shadowed,
+                span,
             } => Self::Shadow {
                 name: name.clone(),
                 shadowed: shadowed.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::MissingContract {
-                entry: entry,
-                span: span,
-            } => Self::MissingContract {
+            native::ProtocolAnchorCause::MissingContract { entry, span } => Self::MissingContract {
                 entry: entry.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::WrongContractAnchor {
-                entry: entry,
-                attempt_anchor: attempt_anchor,
-                clause_anchor: clause_anchor,
-                span: span,
+                entry,
+                attempt_anchor,
+                clause_anchor,
+                span,
             } => Self::WrongContractAnchor {
                 entry: entry.clone(),
                 attempt_anchor: attempt_anchor.clone(),
                 clause_anchor: clause_anchor.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::Unimplemented {
-                name: name,
-                construct: construct,
-                span: span,
+                name,
+                construct,
+                span,
             } => Self::Unimplemented {
                 name: name.clone(),
                 construct: construct.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::JoinFunctionMissing {
-                parallel: parallel,
-                function: function,
-                span: span,
+                parallel,
+                function,
+                span,
             } => Self::JoinFunctionMissing {
                 parallel: parallel.clone(),
                 function: function.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::JoinFunctionKind {
-                parallel: parallel,
-                function: function,
-                kind: kind,
-                span: span,
+                parallel,
+                function,
+                kind,
+                span,
             } => Self::JoinFunctionKind {
                 parallel: parallel.clone(),
                 function: function.clone(),
                 kind: kind.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::RefusedDependency {
-                function: function,
-                refused_dependency: refused_dependency,
-                consequence: consequence,
-                span: span,
+                function,
+                refused_dependency,
+                consequence,
+                span,
             } => Self::RefusedDependency {
                 function: function.clone(),
                 refused_dependency: refused_dependency.clone(),
-                consequence: consequence.clone(),
-                span: span.clone(),
+                consequence: *consequence,
+                span: *span,
             },
             native::ProtocolAnchorCause::JoinFunctionType {
-                parallel: parallel,
-                function: function,
-                expected_parameters: expected_parameters,
-                actual_parameters: actual_parameters,
-                expected_result: expected_result,
-                actual_result: actual_result,
-                span: span,
+                parallel,
+                function,
+                expected_parameters,
+                actual_parameters,
+                expected_result,
+                actual_result,
+                span,
             } => Self::JoinFunctionType {
                 parallel: parallel.clone(),
                 function: function.clone(),
@@ -1795,515 +1683,489 @@ impl From<&native::ProtocolAnchorCause> for ProtocolAnchorCause {
                 actual_parameters: actual_parameters.clone(),
                 expected_result: expected_result.clone(),
                 actual_result: actual_result.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::MissingProfile {
-                alias: alias,
-                span: span,
-            } => Self::MissingProfile {
+            native::ProtocolAnchorCause::MissingProfile { alias, span } => Self::MissingProfile {
                 alias: alias.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::WrongProfileKind {
-                alias: alias,
-                selected: selected,
-                required: required,
-                span: span,
+                alias,
+                selected,
+                required,
+                span,
             } => Self::WrongProfileKind {
                 alias: alias.clone(),
                 selected: selected.clone(),
                 required: required.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::MissingRoleType {
-                role: role,
-                context: context,
-                span: span,
+                role,
+                context,
+                span,
             } => Self::MissingRoleType {
                 role: role.clone(),
                 context: context.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ConnectionAdmission {
-                connection: connection,
-                code: code,
-                cause: cause,
-                detail: detail,
-                span: span,
+                connection,
+                code,
+                cause,
+                detail,
+                span,
             } => Self::ConnectionAdmission {
                 connection: connection.clone(),
-                code: code.clone(),
+                code: *code,
                 cause: cause.clone(),
                 detail: detail.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::MissingRole {
-                role: role,
-                span: span,
-            } => Self::MissingRole {
+            native::ProtocolAnchorCause::MissingRole { role, span } => Self::MissingRole {
                 role: role.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::BinderType {
-                binder: binder,
-                fault: fault,
-                span: span,
+                binder,
+                fault,
+                span,
             } => Self::BinderType {
                 binder: binder.clone(),
                 fault: fault.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::AttemptBinderRead {
-                binder: binder,
-                expected_result: expected_result,
-                actual_result: actual_result,
-                span: span,
+                binder,
+                expected_result,
+                actual_result,
+                span,
             } => Self::AttemptBinderRead {
                 binder: binder.clone(),
                 expected_result: expected_result.clone(),
                 actual_result: actual_result.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelRole {
-                channel: channel,
-                end: end,
-                name: name,
-                span: span,
+                channel,
+                end,
+                name,
+                span,
             } => Self::ChannelRole {
                 channel: channel.clone(),
-                end: end.clone(),
+                end: *end,
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelType {
-                channel: channel,
-                fault: fault,
-                span: span,
+                channel,
+                fault,
+                span,
             } => Self::ChannelType {
                 channel: channel.clone(),
                 fault: fault.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelDeliveryRange {
-                channel: channel,
-                lower: lower,
-                upper: upper,
-                span: span,
+                channel,
+                lower,
+                upper,
+                span,
             } => Self::ChannelDeliveryRange {
                 channel: channel.clone(),
-                lower: lower.clone(),
-                upper: upper.clone(),
-                span: span.clone(),
+                lower: *lower,
+                upper: *upper,
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelCarriesObject {
-                channel: channel,
-                name: name,
-                span: span,
+                channel,
+                name,
+                span,
             } => Self::ChannelCarriesObject {
                 channel: channel.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::RoleModel {
-                role: role,
-                context: context,
-                span: span,
+                role,
+                context,
+                span,
             } => Self::RoleModel {
                 role: role.clone(),
                 context: context.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::JoinList {
-                parallel: parallel,
-                fault: fault,
-                span: span,
+                parallel,
+                fault,
+                span,
             } => Self::JoinList {
                 parallel: parallel.clone(),
                 fault: fault.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::MemoryConflict {
-                outermost: outermost,
-                outermost_model: outermost_model,
-                nested: nested,
-                nested_model: nested_model,
-                span: span,
+                outermost,
+                outermost_model,
+                nested,
+                nested_model,
+                span,
             } => Self::MemoryConflict {
                 outermost: outermost.clone(),
-                outermost_model: outermost_model.clone(),
+                outermost_model: *outermost_model,
                 nested: nested.clone(),
-                nested_model: nested_model.clone(),
-                span: span.clone(),
+                nested_model: *nested_model,
+                span: *span,
             },
             native::ProtocolAnchorCause::WeakJoin {
-                parallel: parallel,
-                model: model,
-                policy: policy,
-                span: span,
+                parallel,
+                model,
+                policy,
+                span,
             } => Self::WeakJoin {
                 parallel: parallel.clone(),
-                model: model.clone(),
+                model: *model,
                 policy: policy.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::AccessOrdering {
-                attempt: attempt,
-                class: class,
-                ordering: ordering,
-                span: span,
+                attempt,
+                class,
+                ordering,
+                span,
             } => Self::AccessOrdering {
                 attempt: attempt.clone(),
-                class: class.clone(),
-                ordering: ordering.clone(),
-                span: span.clone(),
+                class: *class,
+                ordering: *ordering,
+                span: *span,
             },
             native::ProtocolAnchorCause::AccessShape {
-                attempt: attempt,
-                model: model,
-                locations: locations,
-                span: span,
+                attempt,
+                model,
+                locations,
+                span,
             } => Self::AccessShape {
                 attempt: attempt.clone(),
-                model: model.clone(),
+                model: *model,
                 locations: locations.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::NodeRole {
-                node: node,
-                name: name,
-                span: span,
-            } => Self::NodeRole {
+            native::ProtocolAnchorCause::NodeRole { node, name, span } => Self::NodeRole {
                 node: node.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::MissingChannel {
-                node: node,
-                name: name,
-                span: span,
-            } => Self::MissingChannel {
-                node: node.clone(),
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::ProtocolAnchorCause::MissingChannel { node, name, span } => {
+                Self::MissingChannel {
+                    node: node.clone(),
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::ProtocolAnchorCause::CarriesMismatch {
-                channel: channel,
-                expected: expected,
-                actual: actual,
-                span: span,
+                channel,
+                expected,
+                actual,
+                span,
             } => Self::CarriesMismatch {
                 channel: channel.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::VariantType {
-                repeat: repeat,
-                expected: expected,
-                actual: actual,
-                span: span,
+                repeat,
+                expected,
+                actual,
+                span,
             } => Self::VariantType {
                 repeat: repeat.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::KeyClause {
-                channel: channel,
-                cause: cause,
-                span: span,
+                channel,
+                cause,
+                span,
             } => Self::KeyClause {
                 channel: channel.clone(),
                 cause: Box::new(CheckCause::from(&**cause)),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::KeyModelState {
-                channel: channel,
-                span: span,
-            } => Self::KeyModelState {
+            native::ProtocolAnchorCause::KeyModelState { channel, span } => Self::KeyModelState {
                 channel: channel.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::KeyEquality {
-                channel: channel,
-                operator: operator,
-                key_text: key_text,
-                key_type: key_type,
-                span: span,
+                channel,
+                operator,
+                key_text,
+                key_type,
+                span,
             } => Self::KeyEquality {
                 channel: channel.clone(),
                 operator: operator.clone(),
                 key_text: key_text.clone(),
                 key_type: key_type.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::SlotClause {
-                node: node,
-                slot: slot,
-                cause: cause,
-                span: span,
+                node,
+                slot,
+                cause,
+                span,
             } => Self::SlotClause {
                 node: node.clone(),
-                slot: slot.clone(),
+                slot: *slot,
                 cause: Box::new(CheckCause::from(&**cause)),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::SlotModelState {
-                node: node,
-                slot: slot,
-                span: span,
-            } => Self::SlotModelState {
-                node: node.clone(),
-                slot: slot.clone(),
-                span: span.clone(),
-            },
+            native::ProtocolAnchorCause::SlotModelState { node, slot, span } => {
+                Self::SlotModelState {
+                    node: node.clone(),
+                    slot: *slot,
+                    span: *span,
+                }
+            }
             native::ProtocolAnchorCause::WrongObservation {
-                node: node,
-                owner: owner,
-                binder: binder,
-                field: field,
-                reason: reason,
-                span: span,
+                node,
+                owner,
+                binder,
+                field,
+                reason,
+                span,
             } => Self::WrongObservation {
                 node: node.clone(),
                 owner: owner.clone(),
                 binder: binder.clone(),
                 field: field.clone(),
-                reason: reason.clone(),
-                span: span.clone(),
+                reason: *reason,
+                span: *span,
             },
-            native::ProtocolAnchorCause::CausalCycle {
-                nodes: nodes,
-                span: span,
-            } => Self::CausalCycle {
+            native::ProtocolAnchorCause::CausalCycle { nodes, span } => Self::CausalCycle {
                 nodes: nodes.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::NoProgress {
-                repeat: repeat,
-                profile: profile,
-                span: span,
+                repeat,
+                profile,
+                span,
             } => Self::NoProgress {
                 repeat: repeat.clone(),
                 profile: profile.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::RepeatMaxConflict {
-                repeat: repeat,
-                span: span,
-            } => Self::RepeatMaxConflict {
-                repeat: repeat.clone(),
-                span: span.clone(),
-            },
+            native::ProtocolAnchorCause::RepeatMaxConflict { repeat, span } => {
+                Self::RepeatMaxConflict {
+                    repeat: repeat.clone(),
+                    span: *span,
+                }
+            }
             native::ProtocolAnchorCause::Exhaustiveness {
-                choice: choice,
-                cases: cases,
-                failed: failed,
-                span: span,
+                choice,
+                cases,
+                failed,
+                span,
             } => Self::Exhaustiveness {
                 choice: choice.clone(),
                 cases: cases.clone(),
                 failed: failed.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::AwaitedForm {
-                node: node,
-                event: event,
-                form: form,
-                profile: profile,
-                span: span,
+                node,
+                event,
+                form,
+                profile,
+                span,
             } => Self::AwaitedForm {
                 node: node.clone(),
                 event: event.clone(),
                 form: form.clone(),
                 profile: profile.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::AwaitWindow {
-                node: node,
-                lower: lower,
-                upper: upper,
-                span: span,
+                node,
+                lower,
+                upper,
+                span,
             } => Self::AwaitWindow {
                 node: node.clone(),
-                lower: lower.clone(),
-                upper: upper.clone(),
-                span: span.clone(),
+                lower: *lower,
+                upper: *upper,
+                span: *span,
             },
             native::ProtocolAnchorCause::MissingTemporalProfile {
-                construct: construct,
-                node: node,
-                span: span,
+                construct,
+                node,
+                span,
             } => Self::MissingTemporalProfile {
                 construct: construct.clone(),
                 node: node.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::RoleMax {
-                role: role,
-                minimum: minimum,
-                actual: actual,
-                span: span,
+                role,
+                minimum,
+                actual,
+                span,
             } => Self::RoleMax {
                 role: role.clone(),
-                minimum: minimum.clone(),
-                actual: actual.clone(),
-                span: span.clone(),
+                minimum: *minimum,
+                actual: *actual,
+                span: *span,
             },
             native::ProtocolAnchorCause::MissingRolePopulation {
-                role: role,
-                population: population,
-                span: span,
+                role,
+                population,
+                span,
             } => Self::MissingRolePopulation {
                 role: role.clone(),
                 population: population.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::RolePopulationType {
-                role: role,
-                population: population,
-                span: span,
+                role,
+                population,
+                span,
             } => Self::RolePopulationType {
                 role: role.clone(),
                 population: population.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::MissingRelationship {
-                relationship: relationship,
-                name: name,
-                span: span,
+                relationship,
+                name,
+                span,
             } => Self::MissingRelationship {
                 relationship: relationship.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::RelationshipExport {
-                relationship: relationship,
-                name: name,
-                required: required,
-                actual: actual,
-                export: export,
-                span: span,
+                relationship,
+                name,
+                required,
+                actual,
+                export,
+                span,
             } => Self::RelationshipExport {
                 relationship: relationship.clone(),
                 name: name.clone(),
                 required: required.clone(),
                 actual: actual.clone(),
                 export: export.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::MissingChannelConnection {
-                channel: channel,
-                name: name,
-                span: span,
+                channel,
+                name,
+                span,
             } => Self::MissingChannelConnection {
                 channel: channel.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelConnectionExport {
-                channel: channel,
-                name: name,
-                required: required,
-                actual: actual,
-                export: export,
-                span: span,
+                channel,
+                name,
+                required,
+                actual,
+                export,
+                span,
             } => Self::ChannelConnectionExport {
                 channel: channel.clone(),
                 name: name.clone(),
                 required: required.clone(),
                 actual: actual.clone(),
                 export: export.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelPortRole {
-                channel: channel,
-                role: role,
-                span: span,
+                channel,
+                role,
+                span,
             } => Self::ChannelPortRole {
                 channel: channel.clone(),
                 role: role.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelConnectionEnds {
-                channel: channel,
-                connection: connection,
-                expected: expected,
-                actual: actual,
-                span: span,
+                channel,
+                connection,
+                expected,
+                actual,
+                span,
             } => Self::ChannelConnectionEnds {
                 channel: channel.clone(),
                 connection: connection.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::ChannelConnectionCarries {
-                channel: channel,
-                expected: expected,
-                actual: actual,
-                span: span,
+                channel,
+                expected,
+                actual,
+                span,
             } => Self::ChannelConnectionCarries {
                 channel: channel.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ProtocolAnchorCause::RelatedConnection {
-                name: name,
-                message: message,
-                span: span,
+                name,
+                message,
+                span,
             } => Self::RelatedConnection {
                 name: name.clone(),
                 message: message.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::MissingRelated {
-                node: node,
-                name: name,
-                span: span,
-            } => Self::MissingRelated {
-                node: node.clone(),
-                name: name.clone(),
-                span: span.clone(),
-            },
+            native::ProtocolAnchorCause::MissingRelated { node, name, span } => {
+                Self::MissingRelated {
+                    node: node.clone(),
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
             native::ProtocolAnchorCause::RelatedEnd {
-                relationship: relationship,
-                end: end,
-                expected: expected,
-                actual: actual,
-                span: span,
+                relationship,
+                end,
+                expected,
+                actual,
+                span,
             } => Self::RelatedEnd {
                 relationship: relationship.clone(),
-                end: end.clone(),
+                end: *end,
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ProtocolAnchorCause::MissingRequirement {
-                name: name,
-                span: span,
-            } => Self::MissingRequirement {
-                name: name.clone(),
-                span: span.clone(),
-            },
-            native::ProtocolAnchorCause::RequirementKind {
-                name: name,
-                kind: kind,
-                span: span,
-            } => Self::RequirementKind {
-                name: name.clone(),
-                kind: kind.clone(),
-                span: span.clone(),
-            },
+            native::ProtocolAnchorCause::MissingRequirement { name, span } => {
+                Self::MissingRequirement {
+                    name: name.clone(),
+                    span: *span,
+                }
+            }
+            native::ProtocolAnchorCause::RequirementKind { name, kind, span } => {
+                Self::RequirementKind {
+                    name: name.clone(),
+                    kind: kind.clone(),
+                    span: *span,
+                }
+            }
             native::ProtocolAnchorCause::RequirementCycle {
-                protocol: protocol,
-                temporal: temporal,
-                span: span,
+                protocol,
+                temporal,
+                span,
             } => Self::RequirementCycle {
                 protocol: protocol.clone(),
                 temporal: temporal.clone(),
-                span: span.clone(),
+                span: *span,
             },
         }
     }
@@ -2339,39 +2201,33 @@ impl From<&native::StateGraphCause> for StateGraphCause {
     fn from(value: &native::StateGraphCause) -> Self {
         match value {
             native::StateGraphCause::NotStateLayer {
-                alias: alias,
-                identity: identity,
-                span: span,
+                alias,
+                identity,
+                span,
             } => Self::NotStateLayer {
                 alias: alias.clone(),
                 identity: identity.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::StateGraphCause::ReadsBeyondState { span: span } => {
-                Self::ReadsBeyondState { span: span.clone() }
+                Self::ReadsBeyondState { span: *span }
             }
             native::StateGraphCause::TemporalOperator { span: span } => {
-                Self::TemporalOperator { span: span.clone() }
+                Self::TemporalOperator { span: *span }
             }
-            native::StateGraphCause::Fairness { span: span } => {
-                Self::Fairness { span: span.clone() }
-            }
+            native::StateGraphCause::Fairness { span: span } => Self::Fairness { span: *span },
             native::StateGraphCause::AmbiguousName {
-                name: name,
-                earlier: earlier,
-                span: span,
+                name,
+                earlier,
+                span,
             } => Self::AmbiguousName {
                 name: name.clone(),
-                earlier: earlier.clone(),
-                span: span.clone(),
+                earlier: *earlier,
+                span: *span,
             },
-            native::StateGraphCause::Predicate {
-                role: role,
-                span: span,
-                cause: cause,
-            } => Self::Predicate {
-                role: role.clone(),
-                span: span.clone(),
+            native::StateGraphCause::Predicate { role, span, cause } => Self::Predicate {
+                role: *role,
+                span: *span,
                 cause: Box::new(CheckCause::from(&**cause)),
             },
         }
@@ -2387,12 +2243,12 @@ impl From<&native::StateModelRefusal> for StateModelRefusal {
     fn from(value: &native::StateModelRefusal) -> Self {
         match value {
             native::StateModelRefusal {
-                cause: cause,
-                absent_dereferenced_model_field: absent_dereferenced_model_field,
-                receiver: receiver,
+                cause,
+                absent_dereferenced_model_field,
+                receiver,
             } => Self {
                 cause: CheckCause::from(cause),
-                absent_dereferenced_model_field: absent_dereferenced_model_field.clone(),
+                absent_dereferenced_model_field: *absent_dereferenced_model_field,
                 receiver: receiver.clone(),
             },
         }
@@ -2408,12 +2264,12 @@ impl From<&native::TypeInvariantRefusal> for TypeInvariantRefusal {
     fn from(value: &native::TypeInvariantRefusal) -> Self {
         match value {
             native::TypeInvariantRefusal {
-                clause: clause,
-                position: position,
-                cause: cause,
+                clause,
+                position,
+                cause,
             } => Self {
                 clause: clause.clone(),
-                position: position.clone(),
+                position: *position,
                 cause: CheckCause::from(cause),
             },
         }
@@ -2427,11 +2283,8 @@ pub struct TerminalRefusal {
 impl From<&native::TerminalRefusal> for TerminalRefusal {
     fn from(value: &native::TerminalRefusal) -> Self {
         match value {
-            native::TerminalRefusal {
-                declaration: declaration,
-                cause: cause,
-            } => Self {
-                declaration: declaration.clone(),
+            native::TerminalRefusal { declaration, cause } => Self {
+                declaration: *declaration,
                 cause: CheckCause::from(cause),
             },
         }
@@ -2447,12 +2300,12 @@ impl From<&native::RefinementRefusal> for RefinementRefusal {
     fn from(value: &native::RefinementRefusal) -> Self {
         match value {
             native::RefinementRefusal {
-                refinement: refinement,
-                span: span,
-                cause: cause,
+                refinement,
+                span,
+                cause,
             } => Self {
                 refinement: refinement.clone(),
-                span: span.clone(),
+                span: *span,
                 cause: RefinementCause::from(cause),
             },
         }
@@ -2526,38 +2379,26 @@ impl From<&native::RefinementCause> for RefinementCause {
             native::RefinementCause::WrongProfile { selected: selected } => Self::WrongProfile {
                 selected: selected.clone(),
             },
-            native::RefinementCause::Unresolved {
-                name: name,
-                held_by: held_by,
-            } => Self::Unresolved {
+            native::RefinementCause::Unresolved { name, held_by } => Self::Unresolved {
                 name: name.clone(),
                 held_by: held_by.clone(),
             },
             native::RefinementCause::Ambiguous { name: name } => {
                 Self::Ambiguous { name: name.clone() }
             }
-            native::RefinementCause::MissingRow {
-                class: class,
-                name: name,
-            } => Self::MissingRow {
-                class: class.clone(),
+            native::RefinementCause::MissingRow { class, name } => Self::MissingRow {
+                class: *class,
                 name: name.clone(),
             },
-            native::RefinementCause::Conflicting {
-                name: name,
-                first: first,
-            } => Self::Conflicting {
+            native::RefinementCause::Conflicting { name, first } => Self::Conflicting {
                 name: name.clone(),
-                first: first.clone(),
+                first: *first,
             },
             native::RefinementCause::Malformed { name: name } => {
                 Self::Malformed { name: name.clone() }
             }
-            native::RefinementCause::Unsupported {
-                feature: feature,
-                profile: profile,
-            } => Self::Unsupported {
-                feature: feature.clone(),
+            native::RefinementCause::Unsupported { feature, profile } => Self::Unsupported {
+                feature: *feature,
                 profile: profile.clone(),
             },
             native::RefinementCause::UnsupportedRowForm { layer: layer } => {
@@ -2566,9 +2407,9 @@ impl From<&native::RefinementCause> for RefinementCause {
                 }
             }
             native::RefinementCause::AbstractRelationships {
-                form: form,
-                refinement: refinement,
-                profile: profile,
+                form,
+                refinement,
+                profile,
             } => Self::AbstractRelationships {
                 form: form.clone(),
                 refinement: refinement.clone(),
@@ -2576,39 +2417,38 @@ impl From<&native::RefinementCause> for RefinementCause {
             },
             native::RefinementCause::ClockRead => Self::ClockRead,
             native::RefinementCause::InternalList(f0) => Self::InternalList(f0.clone()),
-            native::RefinementCause::ListEntryConflict {
-                class: class,
-                entry: entry,
-            } => Self::ListEntryConflict {
-                class: class.clone(),
-                entry: entry.clone(),
-            },
+            native::RefinementCause::ListEntryConflict { class, entry } => {
+                Self::ListEntryConflict {
+                    class: class.clone(),
+                    entry: entry.clone(),
+                }
+            }
             native::RefinementCause::PopulationBound {
-                row: row,
-                population: population,
-                size: size,
+                row,
+                population,
+                size,
             } => Self::PopulationBound {
                 row: row.clone(),
                 population: population.clone(),
-                size: size.clone(),
+                size: *size,
             },
             native::RefinementCause::NodeArgumentCount {
-                node: node,
-                expected: expected,
-                actual: actual,
+                node,
+                expected,
+                actual,
             } => Self::NodeArgumentCount {
                 node: node.clone(),
-                expected: expected.clone(),
-                actual: actual.clone(),
+                expected: *expected,
+                actual: *actual,
             },
             native::RefinementCause::NodeArgumentType {
-                node: node,
-                position: position,
-                expected: expected,
-                actual: actual,
+                node,
+                position,
+                expected,
+                actual,
             } => Self::NodeArgumentType {
                 node: node.clone(),
-                position: position.clone(),
+                position: *position,
                 expected: expected.clone(),
                 actual: actual.clone(),
             },
@@ -2710,157 +2550,152 @@ impl From<&native::ObligationCause> for ObligationCause {
     fn from(value: &native::ObligationCause) -> Self {
         match value {
             native::ObligationCause::StageRead {
-                name: name,
-                stage: stage,
-                owner: owner,
-                read: read,
-                span: span,
+                name,
+                stage,
+                owner,
+                read,
+                span,
             } => Self::StageRead {
                 name: name.clone(),
-                stage: stage.clone(),
+                stage: *stage,
                 owner: owner.clone(),
-                read: read.clone(),
-                span: span.clone(),
+                read: *read,
+                span: *span,
             },
-            native::ObligationCause::ModelStateRead {
-                stage: stage,
-                owner: owner,
-                span: span,
-            } => Self::ModelStateRead {
-                stage: stage.clone(),
-                owner: owner.clone(),
-                span: span.clone(),
-            },
+            native::ObligationCause::ModelStateRead { stage, owner, span } => {
+                Self::ModelStateRead {
+                    stage: *stage,
+                    owner: owner.clone(),
+                    span: *span,
+                }
+            }
             native::ObligationCause::CaptureType {
-                capture: capture,
-                expected: expected,
-                actual: actual,
-                span: span,
+                capture,
+                expected,
+                actual,
+                span,
             } => Self::CaptureType {
                 capture: capture.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::Clause {
-                stage: stage,
-                owner: owner,
-                cause: cause,
-                span: span,
+                stage,
+                owner,
+                cause,
+                span,
             } => Self::Clause {
-                stage: stage.clone(),
+                stage: *stage,
                 owner: owner.clone(),
                 cause: Box::new(CheckCause::from(&**cause)),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::ForwardType {
-                compensation: compensation,
-                expected: expected,
-                actual: actual,
-                span: span,
+                compensation,
+                expected,
+                actual,
+                span,
             } => Self::ForwardType {
                 compensation: compensation.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::MissingRole {
-                compensation: compensation,
-                name: name,
-                span: span,
+                compensation,
+                name,
+                span,
             } => Self::MissingRole {
                 compensation: compensation.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::MissingOperation {
-                compensation: compensation,
-                name: name,
-                span: span,
+                compensation,
+                name,
+                span,
             } => Self::MissingOperation {
                 compensation: compensation.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::AmbiguousOperation {
-                compensation: compensation,
-                name: name,
-                span: span,
+                compensation,
+                name,
+                span,
             } => Self::AmbiguousOperation {
                 compensation: compensation.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::AmbiguousPopulation {
-                compensation: compensation,
-                populations: populations,
-                span: span,
+                compensation,
+                populations,
+                span,
             } => Self::AmbiguousPopulation {
                 compensation: compensation.clone(),
                 populations: populations.clone(),
-                span: span.clone(),
+                span: *span,
             },
-            native::ObligationCause::ZeroAttempts {
-                compensation: compensation,
-                span: span,
-            } => Self::ZeroAttempts {
+            native::ObligationCause::ZeroAttempts { compensation, span } => Self::ZeroAttempts {
                 compensation: compensation.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::AttemptTypeName {
-                compensation: compensation,
-                fault: fault,
-                span: span,
+                compensation,
+                fault,
+                span,
             } => Self::AttemptTypeName {
                 compensation: compensation.clone(),
                 fault: fault.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::AttemptType {
-                compensation: compensation,
-                name: name,
-                span: span,
+                compensation,
+                name,
+                span,
             } => Self::AttemptType {
                 compensation: compensation.clone(),
                 name: name.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::RetryBinder {
-                compensation: compensation,
-                binder: binder,
-                expected: expected,
-                actual: actual,
-                span: span,
+                compensation,
+                binder,
+                expected,
+                actual,
+                span,
             } => Self::RetryBinder {
                 compensation: compensation.clone(),
                 binder: binder.clone(),
                 expected: expected.clone(),
                 actual: actual.clone(),
-                span: span.clone(),
+                span: *span,
             },
             native::ObligationCause::Deadline {
-                compensation: compensation,
-                lower: lower,
-                upper: upper,
-                span: span,
+                compensation,
+                lower,
+                upper,
+                span,
             } => Self::Deadline {
                 compensation: compensation.clone(),
-                lower: lower.clone(),
-                upper: upper.clone(),
-                span: span.clone(),
+                lower: *lower,
+                upper: *upper,
+                span: *span,
             },
             native::ObligationCause::CommitPrecedesEffect {
-                profile: profile,
-                compensation: compensation,
-                commit: commit,
-                effect: effect,
-                span: span,
+                profile,
+                compensation,
+                commit,
+                effect,
+                span,
             } => Self::CommitPrecedesEffect {
                 profile: profile.clone(),
                 compensation: compensation.clone(),
                 commit: commit.clone(),
                 effect: effect.clone(),
-                span: span.clone(),
+                span: *span,
             },
         }
     }
