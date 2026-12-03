@@ -19,6 +19,10 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
     }});
     let valid = mutate_k2(|document| {
         type_named_mut(document, "OrderLifecycle")["clauses"][0]["origin"] = original.clone();
+        type_named_mut(document, "OrderLifecycle")["clauses"][0]["sourceSpan"] = json!({
+            "sourceIdentity": "ix://test/orders/language-source", "path": "orders.md",
+            "startLine": 7, "startColumn": 3, "endLine": 7, "endColumn": 20,
+        });
     });
     let package = read_k2(&valid).expect("filament guard is admitted");
     let NormalizeOutcome::Completed(view) =
