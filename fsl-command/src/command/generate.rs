@@ -4208,4 +4208,54 @@ mod tests {
         assert_eq!(details["setting"], "generate.output_bytes");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
     }
+    struct LimitedPreparation;
+    impl GenerateExecutor for LimitedPreparation {
+        type Prepared = FakePrepared;
+        fn prepare(&mut self, _inputs: &mut GenerateAdmittedInputs, _items: &[GenerateRequestItem], cancel: &Cancel)
+            -> GeneratePreparation<Self::Prepared> {
+            let identity = fsl_foundation::SourceIdentity::new("agent-ix", "limited-preparation");
+            let mut limits = fsl_replay::spine::SpineLimits::default().source;
+            limits.tokens = 1;
+            let failure = match fsl_replay::spine::parse_with_context(
+                &fsl_replay::spine::ParseRequest {source:&identity, path:"limited.native", bytes:UNIT.as_bytes()},
+                limits, cancel, &fsl_cst::ParserContext::new()) {
+                Ok(_) => panic!("the real parser must exhaust its one-token budget"),
+                Err(failure) => failure,
+            };
+            Err(GenerateSettlement::from_front_end_failure(fsl_replay::Operation::Check, failure).unwrap())
+        }
+        fn generate_item(&mut self, _prepared: &mut Self::Prepared, _index: usize, _item: &GenerateRequestItem,
+            _backend: &str, _claim: &GenerateClaimContext) -> GenerateExecution {
+            panic!("a preparation stop must not dispatch generation")
+        }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-9", "FR-286-AC-44")]
+    fn public_preparation_stop_retains_the_real_parsers_shared_limit_payload() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let result = generate_from_path(&request, None, &mut LimitedPreparation,
+            &super::super::limits::CommandLimits::generate(), RunLimits::default(), &Cancel::new())
+            .expect("the real parser stop remains a strict typed generate outcome");
+        assert_eq!(result.exit_code, 22);
+        let details = &result.outcome.items()[0]["diagnostics"][0]["details"];
+        assert_eq!(details["setting"], "s1.tokens");
+        assert_eq!(details["bound"], "1");
+        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-9")]
+    fn public_dependent_file_budget_stop_dispatches_no_generator() {
+        let directory = tempfile::tempdir().unwrap();
+        let request = package_request(directory.path());
+        let mut executor = FakeExecutor {cancel_in_callback:None, calls:0};
+        let result = generate_from_path(&request, None, &mut executor,
+            &super::super::limits::CommandLimits::generate(), RunLimits {dependent_bytes:1, ..RunLimits::default()}, &Cancel::new()).unwrap();
+        assert_eq!(result.exit_code, 22);
+        assert_eq!(executor.calls, 0);
+        assert!(result.outcome.items().iter().all(|item| item["artifacts"].as_array().unwrap().is_empty()));
+    }
+
 }
