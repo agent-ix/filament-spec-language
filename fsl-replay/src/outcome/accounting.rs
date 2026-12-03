@@ -181,12 +181,12 @@ pub struct FingerprintAccounting {
     key_inputs: AccountingSeed,
 }
 
-/// One shared FR-331 accounting record. `W` and `D` are the existing warning
-/// and diagnostic stream owners, never independently populated metadata mirrors.
+/// One shared FR-331 accounting core. `W` is the existing warning owner.
+/// A granted diagnostic stream composes through [`AccountingDiagnostics`].
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-#[serde(bound(deserialize = "W: Deserialize<'de>, D: Deserialize<'de>"))]
-pub struct AccountingRecord<W, D> {
+#[serde(bound(deserialize = "W: Deserialize<'de>"))]
+pub struct AccountingRecord<W> {
     request_index: AccountingCount,
     settled_by: AccountingSettlement,
     #[serde(
@@ -254,18 +254,128 @@ pub struct AccountingRecord<W, D> {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present"
     )]
-    load_buffering_diagnostics: Option<D>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "present"
-    )]
     tool: Option<BackendTool>,
+}
+
+/// The single diagnostic extension member, holding its actual projected stream.
+#[derive(Debug, Serialize)]
+pub struct AccountingDiagnostics<D> {
+    load_buffering_diagnostics: D,
+}
+
+impl<D> AccountingDiagnostics<D> {
+    /// Retain a stream already admitted by its context-aware owner.
+    pub fn new(stream: D) -> Self {
+        Self { load_buffering_diagnostics: stream }
+    }
+
+    /// Borrow the actual stream without cloning its owner.
+    pub fn stream(&self) -> &D {
+        &self.load_buffering_diagnostics
+    }
+}
+
+/// One canonical accounting core composed with a real diagnostic stream.
+/// The core's fields and the extension's one field are each declared once.
+#[derive(Debug)]
+pub struct AccountingWithDiagnostics<W, D> {
+    accounting: AccountingRecord<W>,
+    diagnostics: AccountingDiagnostics<D>,
+}
+
+#[derive(Serialize)]
+struct DiagnosticAccountingView<'a, W, D> {
+    #[serde(flatten)]
+    accounting: &'a AccountingRecord<W>,
+    #[serde(flatten)]
+    diagnostics: &'a AccountingDiagnostics<D>,
+}
+
+impl<W: Serialize, D: Serialize> Serialize for AccountingWithDiagnostics<W, D> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        DiagnosticAccountingView {
+            accounting: &self.accounting,
+            diagnostics: &self.diagnostics,
+        }.serialize(serializer)
+    }
+}
+
+impl<W, D> AccountingWithDiagnostics<W, D> {
+    /// Compose admitted owners without copying populated accounting members.
+    ///
+    /// # Errors
+    /// Returns an accounting violation or `DispositionExtras` for a stream on a disposition.
+    pub fn new(accounting: AccountingRecord<W>, diagnostics: AccountingDiagnostics<D>) -> Result<Self, AccountingError> {
+        accounting.validate()?;
+        accounting.result_only()?;
+        Ok(Self { accounting, diagnostics })
+    }
+
+    /// Borrow the canonical core for identity validation and routing.
+    pub fn accounting(&self) -> &AccountingRecord<W> { &self.accounting }
+
+    /// Borrow the stream's one typed member owner.
+    pub fn diagnostics(&self) -> &AccountingDiagnostics<D> { &self.diagnostics }
+}
+
+impl<W: serde::de::DeserializeOwned, D> AccountingWithDiagnostics<W, D> {
+    /// Admit a native composition using the diagnostic owner's contextual reader.
+    /// Raw-byte callers must first perform their canonical/unique-member check.
+    ///
+    /// # Errors
+    /// Returns the strict core, extension-shape or actual diagnostic-reader failure.
+    pub fn read_native_with<E: std::error::Error + 'static>(
+        value: serde_json::Value,
+        read_diagnostics: impl FnOnce(serde_json::Value) -> Result<D, E>,
+    ) -> Result<Self, AccountingCompositionReadError<E>> {
+        Self::read_with(value, AccountingRecord::read_native, read_diagnostics)
+    }
+
+    /// Admit a provider composition using the diagnostic owner's contextual reader.
+    /// Raw-byte callers must first perform their canonical/unique-member check.
+    ///
+    /// # Errors
+    /// Returns the strict core, extension-shape or actual diagnostic-reader failure.
+    pub fn read_provider_with<E: std::error::Error + 'static>(
+        value: serde_json::Value,
+        read_diagnostics: impl FnOnce(serde_json::Value) -> Result<D, E>,
+    ) -> Result<Self, AccountingCompositionReadError<E>> {
+        Self::read_with(value, AccountingRecord::read_provider, read_diagnostics)
+    }
+
+    fn read_with<E: std::error::Error + 'static>(
+        mut value: serde_json::Value,
+        read_accounting: impl FnOnce(serde_json::Value) -> Result<AccountingRecord<W>, AccountingReadError>,
+        read_diagnostics: impl FnOnce(serde_json::Value) -> Result<D, E>,
+    ) -> Result<Self, AccountingCompositionReadError<E>> {
+        let stream = value.as_object_mut()
+            .and_then(|members| members.remove("load_buffering_diagnostics"))
+            .filter(serde_json::Value::is_object)
+            .ok_or(AccountingCompositionReadError::Accounting(AccountingReadError::Contract(AccountingError::DiagnosticShape)))?;
+        let accounting = read_accounting(value).map_err(AccountingCompositionReadError::Accounting)?;
+        accounting.result_only().map_err(AccountingReadError::Contract).map_err(AccountingCompositionReadError::Accounting)?;
+        let diagnostics = AccountingDiagnostics::new(read_diagnostics(stream).map_err(AccountingCompositionReadError::Diagnostic)?);
+        Self::new(accounting, diagnostics).map_err(AccountingReadError::Contract).map_err(AccountingCompositionReadError::Accounting)
+    }
+}
+
+/// A composed accounting read failure that retains the diagnostic owner's error.
+#[derive(Debug, thiserror::Error)]
+pub enum AccountingCompositionReadError<E: std::error::Error + 'static> {
+    /// A core field or extension applicability violation.
+    #[error(transparent)]
+    Accounting(#[from] AccountingReadError),
+    /// The actual context-aware diagnostic reader's refusal.
+    #[error(transparent)]
+    Diagnostic(E),
 }
 
 /// A violation of accounting's identity, applicability or scalar contract.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountingError {
+    /// A diagnostic composition has no object stream member.
+    #[error("diagnostic accounting requires its typed stream object")]
+    DiagnosticShape,
     /// A JSON count cannot be represented exactly.
     #[error("an accounting count exceeds the exact JSON integer range")]
     UnsafeCount,
@@ -286,7 +396,7 @@ pub enum AccountingError {
     Fingerprint,
 }
 
-impl<W, D> AccountingRecord<W, D> {
+impl<W> AccountingRecord<W> {
     /// Begin a record with the actual request index and settlement.
     ///
     /// # Errors
@@ -310,7 +420,6 @@ impl<W, D> AccountingRecord<W, D> {
             reached: None,
             constraint: None,
             warnings: None,
-            load_buffering_diagnostics: None,
             tool: None,
         })
     }
@@ -421,16 +530,6 @@ impl<W, D> AccountingRecord<W, D> {
         Ok(())
     }
 
-    /// Retain the actual granted diagnostic stream from its existing owner.
-    ///
-    /// # Errors
-    /// Returns `DispositionExtras` for a disposition.
-    pub fn set_diagnostics(&mut self, diagnostics: D) -> Result<(), AccountingError> {
-        self.result_only()?;
-        self.load_buffering_diagnostics = Some(diagnostics);
-        Ok(())
-    }
-
     /// Retain the selected producer's actual tool record.
     ///
     /// # Errors
@@ -485,7 +584,6 @@ impl<W, D> AccountingRecord<W, D> {
                 || self.reached.is_some()
                 || self.constraint.is_some()
                 || self.warnings.is_some()
-                || self.load_buffering_diagnostics.is_some()
                 || self.tool.is_some())
         {
             return Err(AccountingError::DispositionExtras);
@@ -539,7 +637,7 @@ impl<W, D> AccountingRecord<W, D> {
     }
 }
 
-impl<W: serde::de::DeserializeOwned, D: serde::de::DeserializeOwned> AccountingRecord<W, D> {
+impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     /// Admit provider accounting through the shared field definition and applicability rules.
     ///
     /// # Errors
@@ -606,7 +704,7 @@ mod tests {
     use ix_trace_rs::trace;
     use serde_json::json;
 
-    type Record = AccountingRecord<RecordedWarning, ()>;
+    type Record = AccountingRecord<RecordedWarning>;
 
     #[trace("FR-286-AC-31", "FR-286-AC-32")]
     #[test]
