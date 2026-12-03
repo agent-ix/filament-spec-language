@@ -250,7 +250,7 @@ impl TaskKernel<'_, '_, '_> {
                     target,
                 )?,
             )?;
-            prior_miss = guard::or(self.funding, &prior_miss, &raw)?;
+            guard::or_move(self.funding, &mut prior_miss, raw)?;
         }
         let no_miss = guard::not(self.funding, &prior_miss)?;
         funding::spend(self.funding, control.jobs.len())?;
@@ -325,7 +325,7 @@ impl TaskKernel<'_, '_, '_> {
             for (other, candidate) in control.jobs.iter().enumerate() {
                 funding::spend(self.funding, 1)?;
                 if other != position && candidate.phase != JobPhase::Pending {
-                    outranked = guard::or(self.funding, &outranked, &self.best(control, other)?)?;
+                    guard::or_move(self.funding, &mut outranked, self.best(control, other)?)?;
                 }
             }
             for positive in [false, true] {

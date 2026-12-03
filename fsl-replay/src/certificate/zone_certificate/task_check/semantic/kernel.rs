@@ -3,14 +3,18 @@
 
 use ix_trace_rs::implements;
 
+use std::cell::{Cell, RefCell};
+
 use super::funding::{self, Checked, Funding};
 
 use filament_checked::model::task::{SchedulingPolicy, Wcet};
 use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{
     AutomatonClock, AutomatonDiagonal, CertificationRefusal, ClockRole, TaskAutomatonRefusal,
-    TaskProductClock, TaskProductClockKind, TaskProductPlan, TimedSystem,
+    TaskControl, TaskLocation, TaskProductClock, TaskProductClockKind, TaskProductPlan,
+    TimedSystem,
 };
+use fsl_eval::simulation::StateKey;
 
 use super::plan;
 
@@ -22,6 +26,12 @@ pub(super) struct Slot {
     pub(super) deadline: usize,
 }
 
+/// One source-key bucket in the private memo, ordered by source-key bytes.
+struct KeyGroup {
+    source: StateKey,
+    controls: Vec<(TaskControl, StateKey)>,
+}
+
 /// Reconstructed task semantics; no producer task-system instance is retained.
 pub(in super::super) struct TaskKernel<'t, 's, 'a> {
     pub(super) source: &'t TimedSystem<'s, 'a>,
@@ -30,6 +40,8 @@ pub(in super::super) struct TaskKernel<'t, 's, 'a> {
     clocks: Vec<AutomatonClock>,
     arrival: Vec<Option<usize>>,
     slots: Vec<Vec<Slot>>,
+    certification: Cell<Option<Result<(), CertificationRefusal>>>,
+    keys: RefCell<Vec<KeyGroup>>,
 }
 
 pub(super) fn zero() -> Rational {
@@ -228,6 +240,8 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
             clocks,
             arrival,
             slots,
+            certification: Cell::new(None),
+            keys: RefCell::new(Vec::new()),
         })
     }
 
@@ -241,6 +255,68 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
 
     pub(in super::super) fn plan(&self) -> &TaskProductPlan<'a> {
         &self.plan
+    }
+
+    /// Reuse only this kernel's independently encoded control keys. Native
+    /// StateKey clones retain shared immutable storage rather than copying it.
+    pub(in super::super) fn cached_product_key(&self, at: &TaskLocation) -> Checked<StateKey> {
+        funding::spend(self.funding, 1)?;
+        let mut groups = self.keys.borrow_mut();
+        let (mut low, mut high) = (0, groups.len());
+        let mut found = None;
+        while low < high {
+            funding::spend(self.funding, 1)?;
+            let middle = low + (high - low) / 2;
+            match funding::compare_bytes(
+                self.funding,
+                at.source_key().as_bytes(),
+                groups[middle].source.as_bytes(),
+            )? {
+                std::cmp::Ordering::Less => high = middle,
+                std::cmp::Ordering::Greater => low = middle + 1,
+                std::cmp::Ordering::Equal => {
+                    found = Some(middle);
+                    break;
+                }
+            }
+        }
+        if let Some(index) = found {
+            for (control, key) in &groups[index].controls {
+                funding::spend(self.funding, 1)?;
+                if funding::same_control(self.funding, at.control(), control)? {
+                    funding::spend(self.funding, 1)?;
+                    return Ok(key.clone());
+                }
+            }
+        }
+        let key = self.product_key(at)?;
+        let control = funding::control(self.funding, at.control())?;
+        funding::spend(self.funding, 1)?;
+        let retained = key.clone();
+        match found {
+            Some(index) => funding::push(
+                self.funding,
+                &mut groups[index].controls,
+                (control, retained),
+            )?,
+            None => {
+                let mut controls = Vec::new();
+                funding::push(self.funding, &mut controls, (control, retained))?;
+                funding::spend(
+                    self.funding,
+                    groups.len().saturating_sub(low).saturating_add(1),
+                )?;
+                funding::reserve(self.funding, &mut groups, 1)?;
+                groups.insert(
+                    low,
+                    KeyGroup {
+                        source: at.source_key().clone(),
+                        controls,
+                    },
+                );
+            }
+        }
+        Ok(key)
     }
 
     pub(in super::super) fn arrival_clock(&self, task: usize) -> Option<usize> {
@@ -258,8 +334,24 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
             .map_err(Into::into)
     }
 
+    /// Cache only completed facts about the immutable checked plan.
+    /// Work, allocation and cancellation stops are never stored.
     #[implements("FR-249-AC-4")]
     pub(in super::super) fn certification(&self) -> Checked<()> {
+        funding::spend(self.funding, 1)?;
+        let result = match self.certification.get() {
+            Some(result) => result,
+            None => {
+                let result = self.certification_facts()?;
+                funding::spend(self.funding, 1)?;
+                self.certification.set(Some(result));
+                result
+            }
+        };
+        result.map_err(Into::into)
+    }
+
+    fn certification_facts(&self) -> Checked<Result<(), CertificationRefusal>> {
         funding::spend(self.funding, 1)?;
         let tasks = self.plan.task_set.tasks();
         funding::spend(self.funding, tasks.len().saturating_mul(4))?;
@@ -268,13 +360,13 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                 .iter()
                 .any(|task| matches!(task.wcet(), Wcet::Dual { .. }))
         {
-            return Err(CertificationRefusal::DualWcetModeSwitch.into());
+            return Ok(Err(CertificationRefusal::DualWcetModeSwitch));
         }
         if tasks.iter().any(|task| plan::fixed_work(task).is_none()) {
-            return Err(CertificationRefusal::NotFixedWork.into());
+            return Ok(Err(CertificationRefusal::NotFixedWork));
         }
         if tasks.iter().any(|task| !task.jitter().is_zero()) {
-            return Err(CertificationRefusal::Jitter.into());
+            return Ok(Err(CertificationRefusal::Jitter));
         }
         if matches!(
             self.plan.policy,
@@ -286,11 +378,11 @@ impl<'t, 's, 'a> TaskKernel<'t, 's, 'a> {
                     .iter()
                     .any(|other| other.priority() == task.priority())
                 {
-                    return Err(CertificationRefusal::EqualPriorities.into());
+                    return Ok(Err(CertificationRefusal::EqualPriorities));
                 }
             }
         }
-        Ok(())
+        Ok(Ok(()))
     }
 
     pub(in super::super) fn diagonals(&self) -> Checked<Vec<AutomatonDiagonal>> {

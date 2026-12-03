@@ -169,6 +169,97 @@ pub(in super::super) fn control(
     })
 }
 
+/// Compare borrowed bytes while charging only the prefix actually examined.
+pub(super) fn compare_bytes(
+    funding: &dyn Funding,
+    left: &[u8],
+    right: &[u8],
+) -> Checked<std::cmp::Ordering> {
+    for (left, right) in left.iter().zip(right) {
+        spend(funding, 1)?;
+        let order = left.cmp(right);
+        if !order.is_eq() {
+            return Ok(order);
+        }
+    }
+    spend(funding, 1)?;
+    Ok(left.len().cmp(&right.len()))
+}
+
+fn same_transition(
+    funding: &dyn Funding,
+    left: &filament_semantic_value::model_transition::ModelTransition,
+    right: &filament_semantic_value::model_transition::ModelTransition,
+) -> Checked<bool> {
+    if !compare_bytes(
+        funding,
+        left.operation().as_bytes(),
+        right.operation().as_bytes(),
+    )?
+    .is_eq()
+    {
+        return Ok(false);
+    }
+    spend(funding, 1)?;
+    match (left.receiver(), right.receiver()) {
+        (None, None) => {}
+        (Some(left), Some(right)) => {
+            if !compare_bytes(funding, left.as_bytes(), right.as_bytes())?.is_eq() {
+                return Ok(false);
+            }
+        }
+        (None, Some(_)) | (Some(_), None) => return Ok(false),
+    }
+    spend(funding, 1)?;
+    if left.arguments().len() != right.arguments().len() {
+        return Ok(false);
+    }
+    for (left, right) in left.arguments().iter().zip(right.arguments()) {
+        spend(funding, 1)?;
+        if !compare_bytes(funding, left.as_bytes(), right.as_bytes())?.is_eq() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Native control equality for a checker-owned memo. No certificate or
+/// producer key participates in the lookup or establishes its authority.
+pub(super) fn same_control(
+    funding: &dyn Funding,
+    left: &fsl_eval::simulation::model::TaskControl,
+    right: &fsl_eval::simulation::model::TaskControl,
+) -> Checked<bool> {
+    spend(funding, 4)?;
+    if left.mode != right.mode
+        || left.missed != right.missed
+        || left.arrival_started.len() != right.arrival_started.len()
+        || left.jobs.len() != right.jobs.len()
+    {
+        return Ok(false);
+    }
+    for (left, right) in left.arrival_started.iter().zip(&right.arrival_started) {
+        spend(funding, 1)?;
+        if left != right {
+            return Ok(false);
+        }
+    }
+    for (left, right) in left.jobs.iter().zip(&right.jobs) {
+        spend(funding, 4)?;
+        if left.task_index != right.task_index
+            || left.slot != right.slot
+            || left.phase != right.phase
+            || left.started != right.started
+        {
+            return Ok(false);
+        }
+        if !same_transition(funding, &left.release, &right.release)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 pub(in super::super) fn sort_owned<T>(
     funding: &dyn Funding,
     values: &mut [T],

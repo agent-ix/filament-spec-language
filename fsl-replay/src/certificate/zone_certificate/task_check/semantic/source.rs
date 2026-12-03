@@ -83,7 +83,7 @@ impl TaskKernel<'_, '_, '_> {
     }
 
     #[implements("FR-249-AC-1")]
-    pub(in super::super) fn location_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
+    fn clock_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
         funding::spend(self.funding, 1)?;
         let mut invariant = Vec::new();
         for constraint in self
@@ -189,28 +189,75 @@ impl TaskKernel<'_, '_, '_> {
                 live,
             });
         }
-        let mut urgent = guard::falsity(self.funding)?;
-        for edge in self.scheduler_edges(at)? {
-            funding::spend(self.funding, 1)?;
-            if let EdgeKind::Scheduler(template) = &edge.kind {
-                if template.action != TaskTransitionAction::Release {
-                    urgent = guard::or(self.funding, &urgent, &edge.guard)?;
-                }
-            }
-        }
         Ok(LocationInfo {
             invariant,
-            time_stopped: self
-                .source
-                .is_urgent(at.source())
-                .map_err(TaskAutomatonRefusal::Source)?,
-            urgent,
+            time_stopped: false,
+            urgent: guard::falsity(self.funding)?,
             live,
         })
     }
 
+    fn finish_info(
+        &self,
+        at: &TaskLocation,
+        info: &mut LocationInfo,
+        scheduler: &[TaskEdge],
+    ) -> Checked<()> {
+        for edge in scheduler {
+            funding::spend(self.funding, 1)?;
+            if let EdgeKind::Scheduler(template) = &edge.kind {
+                if template.action != TaskTransitionAction::Release {
+                    guard::or_into(self.funding, &mut info.urgent, &edge.guard)?;
+                }
+            }
+        }
+        info.time_stopped = self
+            .source
+            .is_urgent(at.source())
+            .map_err(TaskAutomatonRefusal::Source)?;
+        Ok(())
+    }
+
+    #[implements("FR-249-AC-1")]
+    pub(in super::super) fn location_info(&self, at: &TaskLocation) -> Checked<LocationInfo> {
+        let mut info = self.clock_info(at)?;
+        if !at.control().missed {
+            let scheduler = self.scheduler_edges(at)?;
+            self.finish_info(at, &mut info, &scheduler)?;
+        }
+        Ok(info)
+    }
+
+    /// Derive the immutable scheduler once for urgency and successor storage.
+    /// Source invariants, scheduler admission, source urgency and source steps
+    /// keep the same evaluation order as the separate operations.
+    pub(in super::super) fn location_data(
+        &self,
+        at: &TaskLocation,
+    ) -> Checked<(LocationInfo, Option<Successors>)> {
+        let mut info = self.clock_info(at)?;
+        if at.control().missed {
+            return Ok((info, None));
+        }
+        let scheduler = self.scheduler_edges(at)?;
+        self.finish_info(at, &mut info, &scheduler)?;
+        let mut next = self.source_successors(at)?;
+        funding::reserve(self.funding, &mut next.edges, scheduler.len())?;
+        next.edges.extend(scheduler);
+        Ok((info, Some(next)))
+    }
+
     #[implements("FR-249-AC-1")]
     pub(in super::super) fn successors(&self, at: &TaskLocation) -> Checked<Successors> {
+        let mut next = self.source_successors(at)?;
+        let scheduler = self.scheduler_edges(at)?;
+        funding::reserve(self.funding, &mut next.edges, scheduler.len())?;
+        next.edges.extend(scheduler);
+        Ok(next)
+    }
+
+    #[implements("FR-249-AC-1")]
+    fn source_successors(&self, at: &TaskLocation) -> Checked<Successors> {
         funding::spend(self.funding, 1)?;
         self.certification()?;
         if at.control().missed {
@@ -471,9 +518,6 @@ impl TaskKernel<'_, '_, '_> {
                 },
             )?;
         }
-        let scheduler = self.scheduler_edges(at)?;
-        funding::reserve(self.funding, &mut result.edges, scheduler.len())?;
-        result.edges.extend(scheduler);
         Ok(result)
     }
 }

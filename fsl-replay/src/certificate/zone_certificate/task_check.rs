@@ -440,7 +440,7 @@ impl Explorer<'_, '_, '_, '_> {
 
     #[implements("FR-249-AC-3")]
     fn data(&mut self, location: &TaskLocation) -> Explored<(StateKey, Rc<LocationData>)> {
-        let key = self.automaton.product_key(location)?;
+        let key = self.automaton.cached_product_key(location)?;
         let data = self.data_with_key(location, &key)?;
         Ok((key, data))
     }
@@ -454,12 +454,7 @@ impl Explorer<'_, '_, '_, '_> {
         if let Some(data) = self.cache.get(key) {
             return Ok(Rc::clone(data));
         }
-        let info = self.automaton.location_info(location)?;
-        let successors = if location.control().missed {
-            None
-        } else {
-            Some(self.automaton.successors(location)?)
-        };
+        let (info, successors) = self.automaton.location_data(location)?;
         let target_keys = semantic::funding::filled(
             self.work,
             successors.as_ref().map_or(0, |next| next.edges.len()),
@@ -603,7 +598,7 @@ impl Explorer<'_, '_, '_, '_> {
                 let target_key = match known_key {
                     Some(key) => key,
                     None => {
-                        let key = self.automaton.product_key(&edge.target)?;
+                        let key = self.automaton.cached_product_key(&edge.target)?;
                         data.target_keys.borrow_mut()[edge_position] = Some(key.clone());
                         key
                     }

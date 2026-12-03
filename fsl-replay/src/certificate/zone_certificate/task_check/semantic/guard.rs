@@ -59,15 +59,46 @@ pub(super) fn and(funding: &dyn Funding, left: &Guard, right: &Guard) -> Checked
     })
 }
 
-pub(super) fn or(funding: &dyn Funding, left: &Guard, right: &Guard) -> Checked<Guard> {
-    let mut result = Vec::new();
-    for row in left.alternatives().iter().chain(right.alternatives()) {
-        funding::reserve(funding, &mut result, 1)?;
-        result.push(copy_row(funding, row)?);
+/// Extend an owned union, copying only the new rows. Existing rows keep their
+/// original order and storage instead of being cloned for every extension.
+pub(super) fn or_into(funding: &dyn Funding, left: &mut Guard, right: &Guard) -> Checked<()> {
+    funding::spend(funding, 1)?;
+    if left
+        .alternatives
+        .capacity()
+        .saturating_sub(left.alternatives.len())
+        < right.alternatives().len()
+    {
+        // A growth request may move every existing row header. Atom vectors
+        // stay owned by those rows and are not copied during that movement.
+        funding::spend(funding, left.alternatives.len())?;
     }
-    Ok(Guard {
-        alternatives: result,
-    })
+    funding::reserve(funding, &mut left.alternatives, right.alternatives().len())?;
+    for row in right.alternatives() {
+        funding::spend(funding, 1)?;
+        left.alternatives.push(copy_row(funding, row)?);
+    }
+    Ok(())
+}
+
+/// Append disposable rows by ownership transfer; no atom vector is cloned.
+pub(super) fn or_move(funding: &dyn Funding, left: &mut Guard, right: Guard) -> Checked<()> {
+    funding::spend(funding, 1)?;
+    let count = right.alternatives.len();
+    if left
+        .alternatives
+        .capacity()
+        .saturating_sub(left.alternatives.len())
+        < count
+    {
+        funding::spend(funding, left.alternatives.len())?;
+    }
+    funding::reserve(funding, &mut left.alternatives, count)?;
+    for row in right.alternatives {
+        funding::spend(funding, 1)?;
+        left.alternatives.push(row);
+    }
+    Ok(())
 }
 
 pub(super) fn not(funding: &dyn Funding, value: &Guard) -> Checked<Guard> {
