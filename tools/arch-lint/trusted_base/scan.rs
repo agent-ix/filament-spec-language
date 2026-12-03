@@ -27,6 +27,8 @@ pub(super) struct Reference {
 #[derive(Default)]
 struct BlockScope {
     names: HashMap<String, Resolved>,
+    closures: HashMap<String, Vec<Reference>>,
+    parameters: HashMap<String, usize>,
     globs: Vec<Resolved>,
 }
 
@@ -37,9 +39,58 @@ struct Scanner<'a> {
     self_type: Option<usize>,
     blocks: Vec<BlockScope>,
     found: Vec<Reference>,
+    collect_calls: bool,
+    local_call: bool,
+    calls: Vec<Reference>,
+    invoked_parameters: Option<&'a BTreeSet<(String, usize)>>,
+    parameter_calls: BTreeSet<(String, usize)>,
 }
 
 impl Scanner<'_> {
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn closure_calls(&mut self, node: &syn::ExprClosure) -> Vec<Reference> {
+        if node.asyncness.is_some() {
+            return Vec::new();
+        }
+        let enclosing = std::mem::take(&mut self.calls);
+        let parameter_calls = std::mem::take(&mut self.parameter_calls);
+        self.blocks.push(BlockScope::default());
+        syn::visit::visit_expr_closure(self, node);
+        self.blocks.pop();
+        self.parameter_calls = parameter_calls;
+        std::mem::replace(&mut self.calls, enclosing)
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn bound_closure(&self, path: &syn::ExprPath) -> Option<Vec<Reference>> {
+        let name = path.path.get_ident()?.to_string();
+        for scope in self.blocks.iter().rev() {
+            if scope.names.contains_key(&name) {
+                return scope.closures.get(&name).cloned();
+            }
+        }
+        None
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn called_parameter(&mut self, path: &syn::ExprPath) {
+        let Some(name) = path.path.get_ident() else {
+            return;
+        };
+        let name = name.to_string();
+        for scope in self.blocks.iter().rev() {
+            if scope.names.contains_key(&name) {
+                if let Some(position) = scope.parameters.get(&name) {
+                    self.parameter_calls.insert((
+                        format!("{}::{}", self.index.modules[self.module].path, self.within),
+                        *position,
+                    ));
+                }
+                return;
+            }
+        }
+    }
+
     fn record(&mut self, target: &Resolved, line: usize) {
         if matches!(
             target,
@@ -77,6 +128,7 @@ impl Scanner<'_> {
 
     /// Record what the path `segments` names, and every type it passes
     /// through (`T::f` names both `T` and `f`).
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn path(&mut self, leading_colon: bool, segments: &[String], line: usize) {
         let Some((head, rest)) = segments.split_first() else {
             return;
@@ -84,9 +136,11 @@ impl Scanner<'_> {
         if rest.is_empty() && !leading_colon {
             // A bare name counts only where an import binds it.
             if head != "Self" {
-                if let Some((found, Binding::Imported)) = self.first(head) {
-                    let found = self.index.dealias(found);
-                    self.record(&found, line);
+                if let Some((found, binding)) = self.first(head) {
+                    if self.local_call || matches!(binding, Binding::Imported) {
+                        let found = self.index.dealias(found);
+                        self.record(&found, line);
+                    }
                 }
             }
             return;
@@ -357,10 +411,217 @@ macro_rules! unless_test_only {
 }
 
 impl<'ast> Visit<'ast> for Scanner<'_> {
-    unless_test_only!(visit_local, syn::Local);
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_local(&mut self, node: &'ast syn::Local) {
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        if !self.collect_calls {
+            syn::visit::visit_local(self, node);
+            return;
+        }
+        // A let binding is not in scope in its own initializer or else arm.
+        let mut closure = None;
+        if let Some(initializer) = &node.init {
+            match initializer.expr.as_ref() {
+                syn::Expr::Closure(node) => closure = Some(self.closure_calls(node)),
+                syn::Expr::Path(path) => {
+                    closure = self.bound_closure(path);
+                    self.visit_expr(&initializer.expr);
+                }
+                _ => self.visit_expr(&initializer.expr),
+            }
+            if let Some((_, diverge)) = &initializer.diverge {
+                self.visit_expr(diverge);
+            }
+        }
+        self.visit_pat(&node.pat);
+        if let (Some(calls), syn::Pat::Ident(binding), Some(scope)) =
+            (closure, &node.pat, self.blocks.last_mut())
+        {
+            if binding.mutability.is_none() && binding.by_ref.is_none() && binding.subpat.is_none()
+            {
+                scope.closures.insert(binding.ident.to_string(), calls);
+            }
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_arm(&mut self, node: &'ast syn::Arm) {
+        if is_test_only(&node.attrs) {
+            return;
+        }
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_arm(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_closure(&mut self, node: &'ast syn::ExprClosure) {
+        if self.collect_calls {
+            // Constructing a closure does not invoke its body.
+            self.closure_calls(node);
+        } else {
+            syn::visit::visit_expr_closure(self, node);
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_async(&mut self, node: &'ast syn::ExprAsync) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_async(self, node);
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_let(&mut self, node: &'ast syn::ExprLet) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_let(self, node);
+            return;
+        }
+        self.visit_expr(&node.expr);
+        self.visit_pat(&node.pat);
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_if(&mut self, node: &'ast syn::ExprIf) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_if(self, node);
+            return;
+        }
+        self.blocks.push(BlockScope::default());
+        self.visit_expr(&node.cond);
+        self.visit_block(&node.then_branch);
+        self.blocks.pop();
+        if let Some((_, branch)) = &node.else_branch {
+            self.visit_expr(branch);
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_while(&mut self, node: &'ast syn::ExprWhile) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_while(self, node);
+            return;
+        }
+        self.blocks.push(BlockScope::default());
+        self.visit_expr(&node.cond);
+        self.visit_block(&node.body);
+        self.blocks.pop();
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_for_loop(&mut self, node: &'ast syn::ExprForLoop) {
+        if !self.collect_calls {
+            syn::visit::visit_expr_for_loop(self, node);
+            return;
+        }
+        self.visit_expr(&node.expr);
+        self.blocks.push(BlockScope::default());
+        self.visit_pat(&node.pat);
+        self.visit_block(&node.body);
+        self.blocks.pop();
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_impl_item_fn(&mut self, node: &'ast syn::ImplItemFn) {
+        if self.collect_calls && node.sig.asyncness.is_some() {
+            return;
+        }
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_impl_item_fn(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_trait_item_fn(&mut self, node: &'ast syn::TraitItemFn) {
+        if self.collect_calls {
+            self.blocks.push(BlockScope::default());
+        }
+        syn::visit::visit_trait_item_fn(self, node);
+        if self.collect_calls {
+            self.blocks.pop();
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_expr_call(&mut self, node: &'ast syn::ExprCall) {
+        if self.collect_calls {
+            let mut function = node.func.as_ref();
+            loop {
+                function = match function {
+                    syn::Expr::Paren(node) => &node.expr,
+                    syn::Expr::Group(node) => &node.expr,
+                    _ => break,
+                };
+            }
+            if let syn::Expr::Closure(closure) = function {
+                let calls = self.closure_calls(closure);
+                self.calls.extend(calls);
+                for argument in &node.args {
+                    self.visit_expr(argument);
+                }
+                return;
+            }
+            if let syn::Expr::Path(path) = function {
+                self.called_parameter(path);
+                if let Some(calls) = self.bound_closure(path) {
+                    self.calls.extend(calls);
+                }
+                let saved = std::mem::take(&mut self.found);
+                let local = std::mem::replace(&mut self.local_call, true);
+                let segments: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|segment| segment.ident.to_string())
+                    .collect();
+                self.path(
+                    path.path.leading_colon.is_some(),
+                    &segments,
+                    line_of(&path.path),
+                );
+                self.local_call = local;
+                let calls = std::mem::replace(&mut self.found, saved);
+                for reference in calls {
+                    let Resolved::Value(id) = reference.target else {
+                        continue;
+                    };
+                    let callee = &self.index.values[id].item;
+                    if callee.kind != Kind::Function {
+                        continue;
+                    }
+                    for (position, argument) in node.args.iter().enumerate() {
+                        if self.invoked_parameters.is_some_and(|parameters| {
+                            parameters.contains(&(callee.path.clone(), position))
+                        }) {
+                            let calls = match argument {
+                                syn::Expr::Closure(closure) => self.closure_calls(closure),
+                                syn::Expr::Path(path) => {
+                                    self.bound_closure(path).unwrap_or_default()
+                                }
+                                _ => Vec::new(),
+                            };
+                            self.calls.extend(calls);
+                        }
+                    }
+                    self.calls.push(reference);
+                }
+            }
+        }
+        syn::visit::visit_expr_call(self, node);
+    }
+
     unless_test_only!(visit_field, syn::Field);
     unless_test_only!(visit_variant, syn::Variant);
-    unless_test_only!(visit_arm, syn::Arm);
     unless_test_only!(visit_expr_block, syn::ExprBlock);
 
     // Of attribute and visibility paths, FR-1051 reads only the function
@@ -370,16 +631,31 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
     fn visit_visibility(&mut self, _: &'ast syn::Visibility) {}
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_item(&mut self, item: &'ast syn::Item) {
         if is_test_only(item_attributes(item)) {
             return;
         }
         match item {
             syn::Item::Fn(node) => {
+                if self.collect_calls && node.sig.asyncness.is_some() {
+                    return;
+                }
+                // An uncalled nested function is not a call by its enclosing
+                // route; local-function dispatch is not resolved by this index.
+                if self.collect_calls && !self.within.is_empty() {
+                    return;
+                }
+                if self.collect_calls {
+                    self.blocks.push(BlockScope::default());
+                }
                 let name = node.sig.ident.to_string();
                 self.named(&name, None, |scanner| {
                     syn::visit::visit_item(scanner, item);
                 });
+                if self.collect_calls {
+                    self.blocks.pop();
+                }
             }
             syn::Item::Struct(syn::ItemStruct { ident, .. })
             | syn::Item::Enum(syn::ItemEnum { ident, .. })
@@ -469,9 +745,17 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         }
     }
 
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_block(&mut self, node: &'ast syn::Block) {
         let mut scope = BlockScope::default();
         for statement in &node.stmts {
+            if self.collect_calls {
+                if let syn::Stmt::Item(syn::Item::Fn(function)) = statement {
+                    scope
+                        .names
+                        .insert(function.sig.ident.to_string(), Resolved::Unknown);
+                }
+            }
             let syn::Stmt::Item(syn::Item::Use(declaration)) = statement else {
                 continue;
             };
@@ -581,7 +865,54 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
     }
 
     // A bare constant or unit variant in a pattern parses as a binding.
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+    fn visit_fn_arg(&mut self, node: &'ast syn::FnArg) {
+        syn::visit::visit_fn_arg(self, node);
+        if !self.collect_calls {
+            return;
+        }
+        let syn::FnArg::Typed(argument) = node else {
+            return;
+        };
+        let syn::Pat::Ident(binding) = argument.pat.as_ref() else {
+            return;
+        };
+        if binding.mutability.is_some() || binding.by_ref.is_some() || binding.subpat.is_some() {
+            return;
+        }
+        let path = format!("{}::{}", self.index.modules[self.module].path, self.within);
+        let position = self
+            .index
+            .values
+            .iter()
+            .find(|value| value.item.path == path)
+            .and_then(|value| value.signature.as_ref())
+            .and_then(|signature| {
+                signature.inputs.iter().position(|input| {
+                    matches!(input, syn::FnArg::Typed(argument)
+                    if matches!(argument.pat.as_ref(), syn::Pat::Ident(parameter)
+                        if parameter.ident == binding.ident))
+                })
+            });
+        if let (Some(position), Some(scope)) = (position, self.blocks.last_mut()) {
+            scope.parameters.insert(binding.ident.to_string(), position);
+        }
+    }
+
+    #[implements("FR-1051-AC-20", "FR-1051-AC-22")]
     fn visit_pat_ident(&mut self, node: &'ast syn::PatIdent) {
+        if self.collect_calls {
+            if let Some(scope) = self.blocks.last_mut() {
+                scope.closures.remove(&node.ident.to_string());
+                scope.parameters.remove(&node.ident.to_string());
+                scope
+                    .names
+                    .insert(node.ident.to_string(), Resolved::Unknown);
+            }
+            syn::visit::visit_pat_ident(self, node);
+            return;
+        }
         if node.by_ref.is_none() && node.mutability.is_none() && node.subpat.is_none() {
             if let Some((Resolved::Value(id), Binding::Imported)) =
                 self.first(&node.ident.to_string())
@@ -612,6 +943,11 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
             self_type: None,
             blocks: Vec::new(),
             found: Vec::new(),
+            collect_calls: false,
+            local_call: false,
+            calls: Vec::new(),
+            invoked_parameters: None,
+            parameter_calls: BTreeSet::new(),
         };
         for item in &index.files[record.file].syntax.items {
             scanner.visit_item(item);
@@ -619,6 +955,53 @@ pub(super) fn references(index: &Index, wanted: impl Fn(usize) -> bool) -> Vec<R
         found.append(&mut scanner.found);
     }
     found
+}
+
+/// Actual free/associated calls, including invoked local closures and import aliases.
+/// Callback calls require a resolved callee's direct formal-parameter invocation;
+/// a function imported or mentioned without invocation contributes no edge.
+#[implements("FR-1051-AC-20", "FR-1051-AC-22")]
+pub(super) fn calls(index: &Index) -> Vec<Reference> {
+    let mut invoked_parameters = BTreeSet::new();
+    let mut calls = Vec::new();
+    for parameters_only in [true, false] {
+        let mut observed_parameters = BTreeSet::new();
+        let mut seen = BTreeSet::new();
+        for (module, record) in index.modules.iter().enumerate() {
+            if !seen.insert(record.file) {
+                continue;
+            }
+            let mut scanner = Scanner {
+                index,
+                module,
+                within: String::new(),
+                self_type: None,
+                blocks: Vec::new(),
+                found: Vec::new(),
+                collect_calls: true,
+                local_call: false,
+                calls: Vec::new(),
+                invoked_parameters: if parameters_only {
+                    None
+                } else {
+                    Some(&invoked_parameters)
+                },
+                parameter_calls: BTreeSet::new(),
+            };
+            for item in &index.files[record.file].syntax.items {
+                scanner.visit_item(item);
+            }
+            if parameters_only {
+                observed_parameters.append(&mut scanner.parameter_calls);
+            } else {
+                calls.append(&mut scanner.calls);
+            }
+        }
+        if parameters_only {
+            invoked_parameters = observed_parameters;
+        }
+    }
+    calls
 }
 
 #[cfg(test)]
@@ -654,6 +1037,11 @@ mod tests {
                     self_type: None,
                     blocks: Vec::new(),
                     found: Vec::new(),
+                    collect_calls: false,
+                    local_call: false,
+                    calls: Vec::new(),
+                    invoked_parameters: None,
+                    parameter_calls: BTreeSet::new(),
                 };
                 scanner.serde_paths(&meta);
                 scanner

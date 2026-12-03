@@ -263,6 +263,49 @@ not caught by mutation; the false-claim corpus is the evidence against them.
 
 ### Route parity and admission
 
+- The check records a semantic rule's canonical checker function and the
+  source and package entry functions that serve it. A common checker entry
+  may own the rules it applies as a set; an admission outside that common
+  entry has its own row. A producer that applies the same admission is a
+  third caller of that row, never a second owner. These records are data,
+  not a second implementation of the rule.
+- Over the resolved Rust call graph, every recorded caller SHALL reach the
+  one recorded owner. A function name or import alone is not a call. The
+  check SHALL fail on a missing or multiply defined owner, an owner outside
+  checker code and the trusted base, or a caller that does not reach it,
+  naming the rule and the source and package sites (and producer site when
+  recorded). This catches a route that substitutes its own function or an
+  inline copy; it does not claim to prove the function's semantics. Aliased
+  free and associated function calls are resolved as in "Names and
+  detection"; a registered method is called by its resolved associated path.
+- The registered rule sets and admissions are:
+
+  | Rule | Canonical owner | Source and package entry family |
+  | --- | --- | --- |
+  | probability-certificate | `probability_certificate::source::check_recompiled` | probability source and package certificate checks |
+  | model-trace | `model_check::replay::settle` | model trace replay |
+  | model-trace-fairness | `model_check::replay::admit_replay_fairness` | model trace replay, including checked-source replay |
+  | protocol-trace | `model_check::replay::ProtocolReplay::settle` | protocol trace replay |
+  | protocol-capacities | `model_check::replay::admit_protocol_capacities` | protocol trace replay |
+  | state-graph-evidence | `model_check::graph_replay::replay_evidence` | state-graph replay |
+  | state-graph-subject | `model_check::graph_replay::admit_subject_part` | state-graph replay |
+  | state-graph-reading | `model_check::graph_replay::admit_graph_reading` | state-graph replay |
+  | state-graph-timed-model | `model_check::graph_replay::open_graph_timing` | state-graph replay |
+  | state-graph-truth | `model_check::graph_replay::state_graph_truth` | state-graph replay |
+  | digital-closed-subject | `not_digitisable::digital_closed_constraint` (B-12) | digital state-graph replay; producer `state_graph_item::run_digital` |
+
+  Canonical paths in this table are relative to `fsl_replay`, except the
+  producer path relative to `fsl_analyze`. The data and this table SHALL
+  agree. Source/package decoding and data projection remain route-specific;
+  they do not decide a semantic rule. New split-route rules extend this
+  table and its data in the same change.
+- The digital closed-subject admission reads the checked subject's clock
+  constraints, including family guards and invariants, before reading any
+  evidence form. A strict `<` or `>` constraint refuses with the first
+  constraint's checked locus; a closed subject passes this admission on
+  both routes. The producer formats that locus and the checker reports
+  `digital_subject`; both use `digital_closed_constraint` to decide it.
+
 - Each rule a checker applies to a claim, subject or witness SHALL be one
   checker-side function, and every route that serves the rule SHALL call that
   function: the source route and the package (byte) route of a check entry
@@ -673,7 +716,8 @@ the definitional reference (AC-18, AC-19), the certificate mutation harness
 Routes table; the routes marked "not yet" still carry hand-derived truth in
 the corpus, and the five timed, region and hyper reference procedures with
 their seeds and AC-16 route coverage are QSL-3550, a later commit of the
-block. AC-20 to AC-22 are PLANNED: route parity and admission (this block).
+block. AC-20 to AC-22 are implemented by the rule-owner call check, shared
+checker admissions and paired source/package controls.
 AC-23, the call-site count of the exception rows, is implemented. AC-24 to
 AC-26, the runtime checks of the checker subject and of the producer's own
 derivations (QSL-3501), are implemented.
