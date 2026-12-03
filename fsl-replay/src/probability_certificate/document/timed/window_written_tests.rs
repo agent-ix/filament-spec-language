@@ -113,17 +113,16 @@ fn checked(nodes: &[PackageFormulaNode]) -> CheckedTemporalFormula {
     let predicates = nodes
         .iter()
         .enumerate()
-        .filter_map(|(index, node)| {
-            matches!(node, PackageFormulaNode::Holds { .. }).then(|| {
-                (
+        .filter(|(_, node)| matches!(node, PackageFormulaNode::Holds { .. }))
+        .map(|(index, _)| {
+            (
+                index,
+                CheckedPredicate::of_package(
+                    owner.clone(),
+                    crate::fixture_node(index as u8),
                     index,
-                    CheckedPredicate::of_package(
-                        owner.clone(),
-                        crate::fixture_node(index as u8),
-                        index,
-                    ),
-                )
-            })
+                ),
+            )
         })
         .collect();
     CheckedTemporalFormula::of_package_form(&owner, nodes, predicates)

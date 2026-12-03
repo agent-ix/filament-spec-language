@@ -754,6 +754,10 @@ fn timed_payload_callbacks_follow_the_prior_progression_and_owner_order() {
 #[test]
 fn timed_written_debug_preserves_all_derived_modes() {
     #[derive(Debug)]
+    #[expect(
+        dead_code,
+        reason = "original derived payload fields are read through Debug parity"
+    )]
     enum Prior {
         Truth(bool),
         Predicate { index: usize, reads_clock: bool },

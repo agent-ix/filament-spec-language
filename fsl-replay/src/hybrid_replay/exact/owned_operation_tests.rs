@@ -100,9 +100,9 @@ fn recursive_copy(node: &Formula) -> Formula {
 fn window(level: usize) -> Window {
     Window {
         lower: Rational::from_integer((-17_i64).into()),
-        lower_open: level % 2 == 0,
-        upper: (level % 3 != 0).then(|| Rational::from_integer(31_i64.into())),
-        upper_open: level % 2 != 0,
+        lower_open: level.is_multiple_of(2),
+        upper: (!level.is_multiple_of(3)).then(|| Rational::from_integer(31_i64.into())),
+        upper_open: !level.is_multiple_of(2),
     }
 }
 

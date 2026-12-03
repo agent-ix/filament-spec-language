@@ -13,7 +13,7 @@ fn retained_canonical_arguments_release_on_success_and_later_refusal() {
         .stack_size(512 * 1024)
         .spawn(|| {
             for refuse in [false, true] {
-                let result = (|| -> Result<(), &'static str> {
+                let result: Result<(), &'static str> = {
                     let mut form = Value::Bool(true);
                     for _ in 0..100_000 {
                         form = Value::Array(vec![form]);
@@ -36,7 +36,7 @@ fn retained_canonical_arguments_release_on_success_and_later_refusal() {
                     } else {
                         Ok(())
                     }
-                })();
+                };
                 assert_eq!(result.is_err(), refuse);
             }
         })

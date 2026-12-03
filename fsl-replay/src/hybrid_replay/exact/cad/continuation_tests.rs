@@ -443,7 +443,7 @@ fn cad_algebraic_root_work_boundaries_complete_on_a_small_stack() {
                 counter: filament_exact::LimitKind::WorkUnits,
             })
         );
-        assert!(consumed <= work - 1);
+        assert!(consumed < work);
         let (zero, _) = measured_sign(&mut prefix, &zero_query(DEPTH), u64::MAX);
         assert_eq!(zero, Ok(Ordering::Equal));
         assert_eq!(prefix.len(), DEPTH);
