@@ -960,9 +960,29 @@ impl Enc {
 
 /// The state key an engine encodes: FR-181's `simulation-state` envelope.
 pub struct ModelKey(
-    pub(super) Enc,
+    pub(super) ModelKeyValue,
     #[cfg(feature = "engine-probe")] pub(super) Option<Arc<dyn super::probe::ModelWorkObserver>>,
 );
+
+pub(super) enum ModelKeyValue {
+    Tree(Enc),
+    Canonical(Arc<quire_canonical::Document>),
+}
+
+impl ModelKey {
+    /// Retains a canonical document whose members the caller already computed.
+    ///
+    /// The caller owns its admission, accounting and model-state provenance.
+    /// This constructor stores the supplied handle without reading a model or
+    /// deriving, parsing or validating a key.
+    pub fn from_canonical_document(document: Arc<quire_canonical::Document>) -> Self {
+        Self(
+            ModelKeyValue::Canonical(document),
+            #[cfg(feature = "engine-probe")]
+            None,
+        )
+    }
+}
 
 impl Encode for ModelKey {
     #[implements("FR-120-AC-4")]
@@ -971,7 +991,10 @@ impl Encode for ModelKey {
         if let Some(observer) = &self.1 {
             observer.record(super::probe::ModelWorkEvent::TreeStateEncode, 1);
         }
-        self.0.encode_into(writer)
+        match &self.0 {
+            ModelKeyValue::Tree(tree) => tree.encode_into(writer),
+            ModelKeyValue::Canonical(document) => document.root().encode_into(writer),
+        }
     }
 }
 
@@ -1879,7 +1902,7 @@ pub fn declaration_identity_text(key: &DeclarationKey) -> Option<String> {
 #[implements("FR-120-AC-4")]
 pub(super) fn model_key(model: &StateModel, state: &ModelState, typing: Typing<'_>) -> ModelKey {
     ModelKey(
-        projection::model_state(model, state, typing),
+        ModelKeyValue::Tree(projection::model_state(model, state, typing)),
         #[cfg(feature = "engine-probe")]
         None,
     )
@@ -1893,7 +1916,9 @@ pub(super) fn initial_model_key(
     renaming: &InitialRenaming,
 ) -> ModelKey {
     ModelKey(
-        projection::initial_model_state(model, state, typing, overrides, renaming),
+        ModelKeyValue::Tree(projection::initial_model_state(
+            model, state, typing, overrides, renaming,
+        )),
         #[cfg(feature = "engine-probe")]
         None,
     )
@@ -1908,6 +1933,25 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    #[trace("FR-120-AC-4")]
+    #[test]
+    fn a_supplied_model_key_document_keeps_its_members_and_byte_boundary() {
+        let bytes = br#"{"state":{"name":"a\\b"},"type":"simulation-state"}"#;
+        let document = Arc::new(
+            quire_canonical::read(bytes, bytes.len() as u64).expect("literal canonical key"),
+        );
+        let key = ModelKey::from_canonical_document(Arc::clone(&document));
+        let ModelKeyValue::Canonical(retained) = &key.0 else {
+            panic!("the supplied document remains the storage owner");
+        };
+        assert!(Arc::ptr_eq(retained, &document));
+        assert_eq!(
+            quire_canonical::to_vec(&key, Limits::new(bytes.len() as u64)).unwrap(),
+            bytes,
+        );
+        assert!(quire_canonical::to_vec(&key, Limits::new(bytes.len() as u64 - 1)).is_err());
+    }
 
     fn value_enc(value: &Value, typing: Typing<'_>) -> Enc {
         let retained = super::value_enc(value, typing);

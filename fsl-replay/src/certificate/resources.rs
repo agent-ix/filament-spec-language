@@ -493,7 +493,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
         meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2)))
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
             .expect("caller prefix");
         let mut resources = CheckerResources {
             accounting: &mut meter,
@@ -507,7 +507,7 @@ mod tests {
             let meter = ModelRestoreBudget::meter(&mut budget);
             assert_eq!(meter.consumed(LimitKind::WorkUnits), 4);
             meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1)))
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(1_u64)))
                 .expect("restore work");
             assert!(IntegerDecimalBudget::work(&mut budget, 1).is_err());
         }
@@ -524,7 +524,7 @@ mod tests {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits(5)).with_cancel(cancel.clone());
         meter
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2)))
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(2_u64)))
             .expect("caller prefix");
         cancel.cancel(CancelCause::Deadline);
         let mut resources = CheckerResources {
