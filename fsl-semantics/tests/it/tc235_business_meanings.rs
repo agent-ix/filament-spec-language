@@ -819,7 +819,7 @@ fn tc235_m01_literal_k2_is_admitted_as_declared() {
         .filter_map(|record| match record {
             DomainPackageRecord::Clause(clause)
                 if clause.owner == machine.key
-                    && clause.language == "quire"
+                    && clause.language == "filament"
                     && !guards.contains(&clause.key.node) =>
             {
                 Some(clause.key.node.clone())
@@ -1059,7 +1059,7 @@ fn tc235_m03_record_shape_and_clause_meanings() {
         type_named_mut(document, "Money")["clauses"] =
             json!([clause("Money", "NonNegative", "self.amount_minor >= 0")]);
     });
-    let package = read_k2(&invariant_document).expect("quire clause is admitted");
+    let package = read_k2(&invariant_document).expect("Filament clause is admitted");
     let invariant_key = filament_checked::key::DeclarationKey {
         package: PACKAGE.to_owned(),
         node: id("Money/NonNegative"),

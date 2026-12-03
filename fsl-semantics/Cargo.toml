@@ -55,8 +55,8 @@ thiserror = "2.0.20"
 # FSpec FR-450 "Rust spellings": the identifier syntax of a `guarantee` declaration's Rust strings.
 unicode-ident = "1.0.24"
 unicode-normalization = "0.1.25"
-agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "4dedd425e00b9ac70f4a96260d9506a41ba3aaba" }
-agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "4dedd425e00b9ac70f4a96260d9506a41ba3aaba" }
+agent-ix-extraction-frontend = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
+agent-ix-semantic-ir = { git = "https://github.com/agent-ix/filament-core-data", rev = "e3dc4f46146c9a465511f42d692354e55119f750" }
 # `model::intake::lift_document` calls FCD's `lift`, which always writes its
 # document to a required output path (FR-099); this is that scratch
 # directory, not test-only.

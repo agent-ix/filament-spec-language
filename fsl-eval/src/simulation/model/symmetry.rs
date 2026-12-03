@@ -17,17 +17,23 @@ use filament_exact::{
     compare_keys, from_admitted, from_admitted_map, from_admitted_slots, CollectionKind,
     FieldValue, ObjectId, ObjectReference, OptionValue, UnionValue, UniverseId, Value,
 };
-use filament_semantic_value::model_transition::ModelTransition;
+use filament_semantic_value::identity_limits::IdentityLimits;
+use filament_semantic_value::model_transition::{ModelTransition, TransitionCause};
+use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use fsl_foundation::Setting;
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use quire_canonical::Limits;
 
 use super::encode::{self, declaration_text, Enc};
 use super::walk::stop;
-use super::{identity_limits, ModelSimState, ModelSystem, BROKEN};
+use super::{
+    identity_limits, ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem, BROKEN,
+};
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::{Permutation, SymmetryGroup};
+use crate::simulation::EncodingRefusal;
 
 #[derive(Default)]
 pub(super) struct PreparedPopulations(
@@ -37,25 +43,44 @@ pub(super) struct PreparedPopulations(
 struct PreparedPopulation {
     universes: Vec<UniverseId>,
     placeholder: Enc,
+    declaration_bytes: u64,
 }
 
 impl ModelSystem<'_> {
+    #[cfg(test)]
     #[implements("FR-152-AC-2")]
     fn prepared_population(
         &self,
         population: &DeclarationKey,
     ) -> Result<std::sync::Arc<PreparedPopulation>, ExpansionStop> {
+        self.prepared_population_with_identity(population, identity_limits())
+            .map_err(default_symmetry_stop)
+    }
+
+    #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
+    fn prepared_population_with_identity(
+        &self,
+        population: &DeclarationKey,
+        identity: IdentityLimits,
+    ) -> Result<std::sync::Arc<PreparedPopulation>, ModelKeyExpansionError> {
         let mut populations = self
             .symmetry_populations
             .0
             .lock()
             .expect("symmetry populations lock");
         if let Some(prepared) = populations.get(population) {
+            if prepared.declaration_bytes > identity.input_bytes {
+                declaration_text(population, Limits::new(identity.input_bytes)).map_err(
+                    |error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)),
+                )?;
+            }
             return Ok(prepared.clone());
         }
-        let limits = Limits::new(identity_limits().input_bytes);
-        let text = declaration_text(population, limits).map_err(|_| stop(BROKEN))?;
+        let limits = Limits::new(identity.input_bytes);
+        let text = declaration_text(population, limits)
+            .map_err(|error| ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)))?;
         let prepared = std::sync::Arc::new(PreparedPopulation {
+            declaration_bytes: u64::try_from(text.len()).unwrap_or(u64::MAX),
             universes: self.universes_of(population),
             placeholder: Enc::Object(vec![
                 ("type", Enc::text("symmetric")),
@@ -72,6 +97,14 @@ impl ModelSystem<'_> {
             populations.insert(population.clone(), prepared.clone());
         }
         Ok(prepared)
+    }
+}
+
+/// Legacy expansion APIs retain their default-budget stop representation.
+fn default_symmetry_stop(error: ModelKeyExpansionError) -> ExpansionStop {
+    match error {
+        ModelKeyExpansionError::Expansion(stop) => stop,
+        ModelKeyExpansionError::Key(_) => stop(BROKEN),
     }
 }
 
@@ -404,18 +437,38 @@ impl ModelSystem<'_> {
     ///
     /// `runtime_invariant`/`established-invariant-broken` when a renamed
     /// identity does not encode.
+    #[implements("FR-152-AC-2")]
     pub fn permute_transition(
         &self,
         transition: &ModelTransition,
         permutation: &Permutation,
     ) -> Result<ModelTransition, ExpansionStop> {
+        self.permute_transition_with_identity(transition, permutation, identity_limits())
+            .map_err(default_symmetry_stop)
+    }
+
+    /// Apply a transition permutation under the operation's identity allowance.
+    ///
+    /// # Errors
+    /// Preserves canonical byte-limit and allocation refusals and semantic expansion stops.
+    #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
+    pub fn permute_transition_with_identity(
+        &self,
+        transition: &ModelTransition,
+        permutation: &Permutation,
+        identity: IdentityLimits,
+    ) -> Result<ModelTransition, ModelKeyExpansionError> {
         if permutation.is_identity() {
             return Ok(transition.clone());
         }
         let renaming = self.renaming(permutation);
-        let limits = Limits::new(identity_limits().input_bytes);
-        let text = |enc: Enc| enc.canonical_text(limits).map_err(|_| stop(BROKEN));
-        let rename = |argument: &str| -> Result<String, ExpansionStop> {
+        let limits = Limits::new(identity.input_bytes);
+        let text = |enc: Enc| -> Result<String, ModelKeyExpansionError> {
+            enc.canonical_text(limits).map_err(|error| {
+                ModelKeyError::Encoding(EncodingRefusal::of(&error, identity)).into()
+            })
+        };
+        let rename = |argument: &str| -> Result<String, ModelKeyExpansionError> {
             // A `Clock` parameter's place (FR-230 "Operation parameters"):
             // the place of the same clock at the same slots on the image
             // of its object.
@@ -457,7 +510,25 @@ impl ModelSystem<'_> {
             arguments,
             limits,
         )
-        .map_err(|_| stop(BROKEN))
+        .map_err(|error| match error.cause() {
+            TransitionCause::InputBytes { bound, required } => {
+                ModelKeyError::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
+                    Setting::IdentityInputBytes,
+                    *bound,
+                    u128::from(*required),
+                )))
+                .into()
+            }
+            TransitionCause::Allocation { requested } => {
+                ModelKeyError::Encoding(EncodingRefusal::Allocation {
+                    requested: *requested,
+                })
+                .into()
+            }
+            TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => {
+                ModelKeyExpansionError::Expansion(stop(BROKEN))
+            }
+        })
     }
 
     /// ADR-021 SYM-7 (FR-152): the sort canonicaliser. For each class of
@@ -477,13 +548,28 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         group: &SymmetryGroup,
     ) -> Result<(ModelSimState, Permutation), ExpansionStop> {
+        self.canonicalise_with_identity(state, group, identity_limits())
+            .map_err(default_symmetry_stop)
+    }
+
+    /// Canonicalise a state under the operation's identity allowance.
+    ///
+    /// # Errors
+    /// Preserves canonical byte-limit and allocation refusals and semantic expansion stops.
+    #[implements("FR-152-AC-2", "FR-259-AC-6", "FR-259-AC-7")]
+    pub fn canonicalise_with_identity(
+        &self,
+        state: &ModelSimState,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
         let mut permutation = Permutation::identity();
         if !group.is_trivial() {
-            let limits = Limits::new(identity_limits().input_bytes);
+            let limits = Limits::new(identity.input_bytes);
             let prepared = group
                 .classes
                 .iter()
-                .map(|class| self.prepared_population(&class.population))
+                .map(|class| self.prepared_population_with_identity(&class.population, identity))
                 .collect::<Result<Vec<_>, _>>()?;
             let placeholder = |reference: &ObjectReference| {
                 prepared
@@ -515,7 +601,9 @@ impl ModelSystem<'_> {
                                 ),
                                 limits,
                             )
-                            .map_err(|_| stop(BROKEN))?
+                            .map_err(|error| {
+                                ModelKeyError::Encoding(EncodingRefusal::of(&error, identity))
+                            })?
                         }
                         None => Vec::new(),
                     };
@@ -532,7 +620,11 @@ impl ModelSystem<'_> {
                 );
             }
         }
-        Ok((self.permute(state, &permutation)?, permutation))
+        Ok((
+            self.permute(state, &permutation)
+                .map_err(ModelKeyExpansionError::Expansion)?,
+            permutation,
+        ))
     }
 }
 
@@ -753,6 +845,96 @@ mod tests {
             1,
             "caller-supplied unknown populations never grow retained metadata"
         );
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-152-AC-2")]
+    #[test]
+    fn prepared_symmetry_metadata_readmits_the_callers_byte_allowance() {
+        use super::{ModelKeyError, ModelKeyExpansionError};
+        use crate::simulation::EncodingRefusal;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+
+        let (world, group) = fixture();
+        let system = world.system();
+        let population = &group.classes[0].population;
+        let prepared = system
+            .prepared_population_with_identity(
+                population,
+                IdentityLimits {
+                    input_bytes: u64::MAX,
+                },
+            )
+            .expect("metadata admits without an implementation ceiling");
+        let exact = IdentityLimits {
+            input_bytes: prepared.declaration_bytes,
+        };
+        let same = system
+            .prepared_population_with_identity(population, exact)
+            .expect("exact declaration bytes admit cached metadata");
+        assert!(std::sync::Arc::ptr_eq(&prepared, &same));
+        for bound in [0, exact.input_bytes - 1] {
+            let result = system.prepared_population_with_identity(
+                population,
+                IdentityLimits { input_bytes: bound },
+            );
+            let Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+                limit,
+            )))) = result
+            else {
+                panic!("cached metadata must refuse the current smaller allowance");
+            };
+            let uncached_error = super::declaration_text(population, Limits::new(bound))
+                .expect_err("the canonical declaration exceeds the allowance");
+            assert_eq!(
+                limit,
+                match EncodingRefusal::of(&uncached_error, IdentityLimits { input_bytes: bound }) {
+                    EncodingRefusal::Limit(limit) => limit,
+                    other => panic!("expected identity byte refusal: {other:?}"),
+                }
+            );
+        }
+    }
+
+    #[trace("FR-259-AC-6", "FR-259-AC-7", "FR-152-AC-2")]
+    #[test]
+    fn symmetry_canonicalisation_preserves_keys_and_typed_byte_refusals() {
+        use super::{ModelKeyError, ModelKeyExpansionError};
+        use crate::simulation::EncodingRefusal;
+        use filament_semantic_value::identity_limits::IdentityLimits;
+
+        let (world, group) = fixture();
+        let system = world.system();
+        let state = distinct_state(&system, &group);
+        let default = system
+            .canonicalise(&state, &group)
+            .expect("default canonicalisation");
+        let raised = system
+            .canonicalise_with_identity(
+                &state,
+                &group,
+                IdentityLimits {
+                    input_bytes: u64::MAX,
+                },
+            )
+            .expect("raised canonicalisation");
+        assert_eq!(default.1, raised.1);
+        assert_eq!(
+            system
+                .encoded_state_key(&default.0, IdentityLimits::default())
+                .expect("default key"),
+            system
+                .encoded_state_key(&raised.0, IdentityLimits::default())
+                .expect("raised key"),
+        );
+        let result =
+            system.canonicalise_with_identity(&state, &group, IdentityLimits { input_bytes: 0 });
+        let Err(ModelKeyExpansionError::Key(ModelKeyError::Encoding(EncodingRefusal::Limit(
+            limit,
+        )))) = result
+        else {
+            panic!("canonicalisation preserves the identity byte refusal");
+        };
+        assert_eq!(limit.configured_bound(), 0);
     }
 
     /// FR-152-AC-4: canonicalising an evaluator state twice preserves its

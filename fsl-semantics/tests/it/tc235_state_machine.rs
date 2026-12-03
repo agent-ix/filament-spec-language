@@ -291,7 +291,7 @@ fn tc235_m06_state_machine_required_members_and_bindings() {
         .filter_map(|record| match record {
             DomainPackageRecord::Clause(clause)
                 if clause.owner == machine.key
-                    && clause.language == "quire"
+                    && clause.language == "filament"
                     && !guards.contains(&clause.key.node) =>
             {
                 Some(clause.key.node.clone())
@@ -355,7 +355,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
             clause("OrderLifecycle", "NotYetPlaced", "not self.placed"),
             {
             "identity": id("OrderLifecycle/PlacedPostcondition"),
-            "language": "quire",
+            "language": "filament",
             "clauseId": "PlacedPostcondition",
             "text": "self.placed",
             "sourceSpan": {
@@ -394,7 +394,7 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
     let ensures = &place.ensures[0];
     assert_eq!(ensures.operation, place.key);
     assert_eq!(ensures.position, 0);
-    assert_eq!(ensures.language, "quire");
+    assert_eq!(ensures.language, "filament");
     assert_eq!(ensures.text, "self.placed");
     assert!(
         ensures.artifact.is_some(),
@@ -444,7 +444,10 @@ fn operation_pre_is_kept_as_requires_in_order() {
         .collect();
     assert_eq!(
         kept,
-        [(0, "quire", "not self.placed"), (1, "quire", "self.placed")]
+        [
+            (0, "filament", "not self.placed"),
+            (1, "filament", "self.placed")
+        ]
     );
     assert!(place.ensures.is_empty());
 }
@@ -511,7 +514,7 @@ fn operation_clause_language_is_copied_from_declared_clause() {
         let declared = clause("OrderLifecycle", "External", "ocl expression");
         type_named_mut(document, "OrderLifecycle")["clauses"] = json!([{
             "identity": id("OrderLifecycle/NotYetPlaced"),
-            "language": "quire",
+            "language": "filament",
             "clauseId": "NotYetPlaced",
             "text": "not self.placed",
             "origin": origin("OrderLifecycle/NotYetPlaced"),

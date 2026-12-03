@@ -527,6 +527,7 @@ pub(super) fn relation_item<'a>(
     )
 }
 
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
 fn run_relation(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
@@ -590,6 +591,17 @@ fn run_relation(
     let outcome = match outcome {
         ModelRelationOutcome::Holds { certificate, stats } => HyperOutcome::Holds {
             certificates: vec![certificate],
+            stats: counts(stats),
+        },
+        ModelRelationOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
+            stats,
+        } => HyperOutcome::FingerprintComplete {
+            fingerprint_bits,
+            fingerprint_seed,
+            fingerprint_key_inputs,
             stats: counts(stats),
         },
         ModelRelationOutcome::Refuted {

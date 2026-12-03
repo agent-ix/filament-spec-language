@@ -2496,6 +2496,47 @@ mod family_incomplete_call_wire_tests {
     }
 
     #[test]
+    #[trace("FR-259-AC-6", "FR-259-AC-7")]
+    fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
+        use crate::spine::TemporalTraceRefusal;
+        use fsl_eval::simulation::EncodingRefusal;
+        use fsl_foundation::diagnostic::LimitExceeded;
+        let cases = [
+            (
+                EncodingRefusal::Limit(LimitExceeded::new(
+                    fsl_foundation::Setting::IdentityInputBytes,
+                    9,
+                    10,
+                )),
+                "stage_limit_exceeded",
+                "input-bytes-exceeded",
+                serde_json::json!({"kind":"input-bytes-exceeded", "bound":"9", "actual":"10", "setting":"identity.input_bytes"}),
+            ),
+            (
+                EncodingRefusal::Allocation { requested: 4096 },
+                "resource_exhausted",
+                "allocation-failed",
+                serde_json::json!({"requested":"4096"}),
+            ),
+        ];
+        for (error, code, cause, fields) in cases {
+            let bytes = write_clause_run_result(&report(ClauseDisposition::TemporalRefusal(
+                TemporalTraceRefusal::Encoding(error),
+            )))
+            .expect("a resource refusal writes");
+            let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
+            assert_eq!(value["disposition"]["outcome"]["code"], code);
+            assert_eq!(value["disposition"]["outcome"]["cause"], cause);
+            assert_eq!(value["disposition"]["outcome"]["fields"], fields);
+            assert_eq!(value["disposition"]["outcome"]["kind"], "refused");
+            assert!(value["disposition"].get("refusal").is_none());
+            let read = read_native_run_result(&bytes)
+                .expect("the strict native reader accepts the typed resource outcome");
+            assert!(matches!(read, NativeRunResult::Clause(_)));
+        }
+    }
+
+    #[test]
     #[trace("FR-090-AC-27")]
     fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
         let cause = SemanticIncomplete {
@@ -2575,6 +2616,7 @@ mod family_incomplete_call_wire_tests {
 impl Disposition {
     #[implements("FR-531-AC-69")]
     #[implements("FR-267-AC-14")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn of(
         value: &ClauseDisposition,
         counterexample: Option<&crate::ClauseRunCounterexample>,
@@ -3092,6 +3134,26 @@ impl Disposition {
                     result.outcome = Some(outcome);
                 }
                 None => {
+                    if let super::TemporalTraceRefusal::Encoding(error) = refusal {
+                        use filament_semantic_value::catalog::CatalogCoded;
+                        let catalog = refusal.catalog_code();
+                        let fields = match error {
+                            fsl_eval::simulation::EncodingRefusal::Limit(limit) => {
+                                limit.catalog_fields().unwrap_or_default()
+                            }
+                            fsl_eval::simulation::EncodingRefusal::Allocation { requested } => {
+                                BTreeMap::from([("requested", requested.to_string())])
+                            }
+                            fsl_eval::simulation::EncodingRefusal::NoEncoding(reason) => {
+                                BTreeMap::from([("reason", reason.clone())])
+                            }
+                        };
+                        result.outcome = Some(Outcome::refused(
+                            catalog.code(),
+                            catalog.cause(),
+                            Some(&fields),
+                        ));
+                    }
                     if let super::TemporalTraceRefusal::Fault(fault) = refusal {
                         result.internal_fault =
                             Some(InternalFault::new(fault.stage(), fault.invariant()));

@@ -1380,6 +1380,9 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// Canonical identity encoding preserved the selected caller allowance.
+    #[error(transparent)]
+    Encoding(fsl_eval::simulation::EncodingRefusal),
     /// A finite trace holds no observation (FR-327 "Inputs").
     #[error("a finite trace holds at least one observation")]
     EmptyTrace,
@@ -1448,6 +1451,7 @@ impl TemporalTraceRefusal {
     /// `unsupported_construct`/`expression-form` for a profile or trace shape
     /// the evaluator does not read, and
     /// `runtime_invariant`/`established-invariant-broken` for a fault.
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
@@ -1463,6 +1467,9 @@ impl TemporalTraceRefusal {
             | Self::LassoUnderBoundedProfile { .. }
             | Self::ProfileNotEvaluated { .. } => {
                 CatalogCode::new("unsupported_construct", "expression-form")
+            }
+            Self::Encoding(error) => {
+                fsl_eval::temporal::TemporalRefusal::Encoding(error.clone()).catalog_code()
             }
             Self::Fault(fault) => fault.catalog_code(),
         }
@@ -2156,6 +2163,7 @@ struct ClauseObservers<'capture> {
 #[implements("FR-109-AC-15", "FR-109-AC-16", "FR-109-AC-17")]
 #[implements("FR-255-AC-16")]
 #[implements("FR-096-AC-10")]
+#[implements("FR-194-AC-3")]
 fn run_compiling(
     request: ClauseRunRequest,
     temporal_selections: &[fsl_package::TemporalClockSelection],
@@ -2444,6 +2452,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -2475,6 +2484,7 @@ fn run_compiling(
             Ok(temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),
@@ -3017,6 +3027,7 @@ fn run_compiled_clause_selection(
     report
 }
 
+#[implements("FR-194-AC-3")]
 fn evaluate_compiled_selection(
     compiled: &CompiledClauseProgram,
     request: &ClauseRunRequest,
@@ -3130,6 +3141,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: None,
@@ -3161,6 +3173,7 @@ fn evaluate_compiled_selection(
             temporal::run_temporal(
                 &run,
                 &TemporalRun {
+                    max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                     name,
                     trace,
                     over: Some(over),

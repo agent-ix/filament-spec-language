@@ -600,7 +600,7 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: key("Order-clause"),
                 owner: key("Order"),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
             DomainPackageRecord::Relationship(RelationshipRecord {
@@ -695,7 +695,7 @@ mod tests {
             DomainPackageRecord::Clause(ClauseRecord {
                 key: key("Order/open-clause"),
                 owner: key("Order/open"),
-                language: "quire".to_owned(),
+                language: "filament".to_owned(),
                 text: "true".to_owned(),
             }),
             relationship("connection/bad", None),

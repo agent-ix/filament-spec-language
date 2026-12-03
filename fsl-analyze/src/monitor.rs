@@ -14,7 +14,7 @@ use fsl_foundation::source::Source;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace, run_package_temporal,
+    authenticate_emission, authenticate_package_trace, run_package_temporal_bounded,
     run_package_trace_subject, AuthenticationFailure, ClauseDisposition, ClauseRunReport,
     ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
@@ -97,7 +97,7 @@ pub struct MonitorLimits {
     /// The evaluator's accounting limits.
     pub accounting: ScalarLimits,
     /// FR-194's window limit, `monitor.max_window_values`, of every window
-    /// aggregate a `Samples` run reads.
+    /// aggregate the run reads.
     pub max_window_values: u64,
     /// FR-643's `monitor.retained_positions`: the most positions a stepping
     /// session keeps at once for one clause.
@@ -529,21 +529,29 @@ pub(crate) type Failure = StageFailure<MonitorRefusal>;
 /// a source the request does not supply; [`StageFailure::Cancelled`] when
 /// `cancel` is cancelled; [`StageFailure::Fault`] when admission or the
 /// evaluator faults.
+#[implements("FR-194-AC-3")]
 pub fn monitor(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
     limits: &MonitorLimits,
     cancel: &Cancel,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
+    monitor_with_evaluator(
+        run_package_temporal_bounded,
+        package,
+        request,
+        limits,
+        cancel,
+    )
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
-/// `Document` or `Typed` trace.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
+/// `Document` or `Typed` trace, with the covered-position capacity and the
+/// maximum values per aggregate window, in that order.
+pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>, u64, u64) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
-/// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
+/// routes supplied by the caller; [`monitor`] passes `run_package_temporal_bounded`.
 /// FR-283-AC-13 names a test trace evaluator that returns
 /// `TemporalRefusal::Fault`.
 pub fn monitor_with_evaluator(
@@ -730,6 +738,7 @@ impl Runs<'_> {
     /// FR-283 Behavior: every position of a `Document` or `Typed` trace is
     /// admitted, in position order, before any clause is evaluated, so an
     /// earlier clause's verdict never hides an admission failure.
+    #[implements("FR-641-AC-9")]
     fn admit_positions(&self, input: &TraceInput) -> Result<(), Failure> {
         let graph = self.package.graph();
         for clause in &self.request.clauses {
@@ -741,7 +750,7 @@ impl Runs<'_> {
             let named = node.named_populations();
             for (position, document) in input.documents().enumerate() {
                 self.cancelled()?;
-                if matches!(input, TraceInput::Timed { .. })
+                if matches!(&node.clause().over().1, ValueType::Composite(_))
                     && document.authority == fsl_replay::spine::SAMPLE_AUTHORITY
                 {
                     continue;
@@ -800,6 +809,7 @@ impl Runs<'_> {
     }
 
     /// One clause over a `Document` or `Typed` trace.
+    #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
     fn trace_run(
         &self,
         clause: &MonitorClause,
@@ -807,12 +817,14 @@ impl Runs<'_> {
         authentication: Option<&PackageAuthentication>,
     ) -> Result<ClauseRunReport, Failure> {
         self.cancelled()?;
-        let timed_samples = matches!(input, TraceInput::Timed { .. })
+        let sampled = self
+            .node(&clause.name)
+            .is_some_and(|node| matches!(&node.clause().over().1, ValueType::Composite(_)))
             && input
                 .documents()
                 .all(|document| document.authority == fsl_replay::spine::SAMPLE_AUTHORITY);
-        self.subject_check(clause, timed_samples)?;
-        let over = if timed_samples {
+        self.subject_check(clause, sampled)?;
+        let over = if sampled {
             None
         } else {
             Some(clause.over.as_ref().ok_or_else(|| {
@@ -822,21 +834,25 @@ impl Runs<'_> {
                 ))
             })?)
         };
-        let report = (self.evaluator)(&PackageTemporalRequest {
-            package: self.package,
-            packages: self.request.packages,
-            model_limits: self.limits.normalization,
-            snapshots: self.request.snapshots,
-            observation_limits: self.limits.observation,
-            accounting: self.limits.accounting,
-            name: &clause.name,
-            trace: input,
-            over,
-            ledger: None,
-            sources: self.request.sources,
-            authentication: authentication.map(PackageAuthentication::temporal),
-            cancel: self.cancel,
-        });
+        let report = (self.evaluator)(
+            &PackageTemporalRequest {
+                package: self.package,
+                packages: self.request.packages,
+                model_limits: self.limits.normalization,
+                snapshots: self.request.snapshots,
+                observation_limits: self.limits.observation,
+                accounting: self.limits.accounting,
+                name: &clause.name,
+                trace: input,
+                over,
+                ledger: None,
+                sources: self.request.sources,
+                authentication: authentication.map(PackageAuthentication::temporal),
+                cancel: self.cancel,
+            },
+            fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            self.limits.max_window_values,
+        );
         self.cancelled()?;
         Ok(report)
     }

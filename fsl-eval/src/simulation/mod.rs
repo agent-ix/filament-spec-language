@@ -72,5 +72,6 @@ pub use sampled::{
 };
 pub use subject::{
     Bounded, ConstraintError, Cut, InitialStateRefusal, SubjectSystem, SubjectTransition,
+    TransitionNumbering,
 };
 pub use trace::{replay, ReplayError, SampleProvenance, Step, StopReason, Trace};

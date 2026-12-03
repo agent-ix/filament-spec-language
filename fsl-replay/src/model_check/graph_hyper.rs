@@ -384,6 +384,7 @@ pub(super) fn atom_location(
 
 #[implements("FR-090-AC-27")]
 #[allow(clippy::too_many_arguments)]
+#[implements("FR-259-AC-6", "FR-259-AC-7")]
 fn replay_undefined(
     system: &ModelSystem<'_>,
     package: Option<&fsl_package::CheckedPackage>,
@@ -466,6 +467,11 @@ fn replay_undefined(
                 filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
             let reading = match letters.atom(evaluator_atom, bindings, &[state], &mut meter) {
                 Ok(reading) => reading,
+                Err(AtomStop::Encoding(error)) => {
+                    return Err(ReplayRefusal::ObservedTemporalRefusal(
+                        fsl_eval::temporal::TemporalRefusal::Encoding(error),
+                    ))
+                }
                 Err(AtomStop::Fault(fault)) => return Err(ReplayRefusal::Fault(fault)),
                 Err(AtomStop::FamilyIncomplete(cause)) => {
                     return Err(ReplayRefusal::FamilyIncomplete(cause));
