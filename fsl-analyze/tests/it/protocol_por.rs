@@ -203,3 +203,82 @@ fn independent_protocol_attempts_are_reduced_on_source_and_package_routes() {
         full_package.document()
     );
 }
+
+#[trace("TC-3303", "FR-162-AC-9", "FR-160")]
+#[test]
+fn independent_protocol_refutations_replay_on_source_and_package_routes() {
+    let (source, package) = both_routes("always holds(a.v = 0)", json!({"partial_order": true}));
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(item["record"]["result"], "refuted", "{}", run.document());
+        assert_eq!(
+            item["axes"]["settlement"], "decisive-counterexample",
+            "{item}"
+        );
+        let prefix = item["counterexample"]["prefix"]
+            .as_array()
+            .expect("a concrete counterexample prefix");
+        assert_eq!(prefix.len(), 1, "{item}");
+        assert_eq!(prefix[0]["transition"]["step"], "attempt", "{item}");
+        assert!(
+            prefix[0]["transition"]["node"]
+                .as_str()
+                .expect("transition node")
+                .ends_with("/A"),
+            "the first visible violation is attempt(A): {item}"
+        );
+        assert_eq!(
+            prefix[0]["transition"]["receiver"]["identity"], "a",
+            "{item}"
+        );
+        let state = crate::analyze_cli_support::decoded_state(&prefix[0]["post_state"]);
+        assert_eq!(
+            state["semantic"]["entries"][0]["value"]["entries"][0]["value"]["fields"][0]["value"]
+                ["value"],
+            "1",
+            "attempt(A) reaches a.v = 1: {state}"
+        );
+        assert_eq!(item["replay"]["reproduced"], true, "{item}");
+    }
+}
+
+#[trace("TC-3303", "FR-162-AC-10")]
+#[test]
+fn protocol_symmetry_is_refused_before_source_or_package_expansion() {
+    let (source, package) = both_routes("always holds(a.v <= 1)", json!({"symmetry": "declared"}));
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(
+            item["record"]["cause"]["kind"], "unsupported-requested-capability",
+            "{item}"
+        );
+        assert_eq!(item["record"]["cause"]["reduction"], "symmetry", "{item}");
+        assert!(
+            item["exploration"].is_null(),
+            "no product state is expanded: {item}"
+        );
+    }
+}
+
+#[trace("TC-3303", "FR-162-AC-11", "FR-159-AC-4")]
+#[test]
+fn nonpreserving_protocol_partial_order_is_refused_before_expansion() {
+    let formula = "always (holds(a.v = 0) implies eventually[0,1] holds(a.v = 1))";
+    let (source, package) = both_routes(formula, json!({"partial_order": true}));
+    for run in [&source, &package] {
+        let item = run.item(0);
+        assert_eq!(
+            item["record"]["cause"],
+            json!({
+                "kind": "reduction-not-preserving",
+                "reduction": "partial-order",
+                "form": "safety"
+            }),
+            "{item}"
+        );
+        assert!(
+            item["exploration"].is_null(),
+            "precheck expands no state: {item}"
+        );
+    }
+}
