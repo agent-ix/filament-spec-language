@@ -20,6 +20,124 @@ fn unit(formula: &str) -> String {
     )
 }
 
+#[trace("FR-234-AC-1", "FR-940-AC-6")]
+#[test]
+fn package_model_clause_retains_timed_binding_and_classification() {
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+
+    for formula in [
+        "always holds(c.phase = 0)",
+        "eventually[0 ms, 1 ms] holds(c.phase = 0)",
+        "always eventually holds(c.phase = 0)",
+    ] {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[]),
+            "profile tt = \"filament.temporal.timed/v1\";\n",
+            &format!("{DENSE}temporal Claim using tt over (c: M::Call) clock \"model-time\" on origin {{ {formula} }}\n"),
+        );
+        let request = world.request();
+        let emission =
+            fsl_package::emit_checked(&world.package, EmitLimits::fixture()).expect("emit");
+        let admitted = fsl_package::admit_checked_package(
+            emission.package().bytes(),
+            request.packages,
+            V2ReadLimits::fixture(),
+        )
+        .expect("admit producer bytes");
+        let mut budget = V2ReadLimits::fixture().native_join_budget();
+        let identities = emission
+            .identity_rows(&admitted, &mut budget)
+            .expect("identities");
+        let equality = emission
+            .equality_witness(&admitted, &mut budget)
+            .expect("equality");
+        let bare = BarePackage::new(&admitted)
+            .with_supply(
+                BareSupply {
+                    identities: &identities,
+                    equality: Some(&equality),
+                },
+                &mut budget,
+            )
+            .expect("authentic supply");
+        let input =
+            PackageModelInput::of(&bare, request.packages, ModelNormalizationLimits::default())
+                .expect("input");
+        let selected = bare.claim_name("Claim").expect("clause");
+        let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+            bare.node_key(&selected.declaration).expect("key"),
+            filament_exact::Origin::new(
+                filament_exact::Role::new("claim"),
+                selected.occurrence.ordinal,
+            ),
+        );
+        let (package, _) = input
+            .temporal_clause_with_source(&claim, 1000)
+            .expect("model clause");
+        let source = world.package.graph().temporal_clauses()[0].clause();
+        assert!(source.time_binding().is_some());
+        assert_eq!(package.time_binding(), source.time_binding(), "{formula}");
+        assert_eq!(package.binding_unit(), source.binding_unit(), "{formula}");
+        assert_eq!(package.timed_form(), source.timed_form(), "{formula}");
+        assert_eq!(
+            package.unsupported_punctual(),
+            source.unsupported_punctual(),
+            "{formula}"
+        );
+    }
+}
+
+#[trace("FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
+#[test]
+fn package_timed_clause_selects_en6_and_settles_complete_controls() {
+    for formula in [
+        "always holds(c.phase = 0)",
+        "always holds(c.phase = 1)",
+        "eventually[0 ms, 1 ms] holds(c.phase = 0)",
+    ] {
+        let ws = Workspace::new("package-timed-en6-controls");
+        let world =
+            crate::timed_world::world(&crate::timed_world::document(&["x"], &[]), "", DENSE);
+        let path = request_over(
+            &ws,
+            &unit(formula),
+            &world.document,
+            &world.snapshots.values().cloned().collect::<Vec<_>>(),
+            json!({"items": [{"claim": "Claim", "kind": "temporal-satisfaction"}]}),
+        );
+        let source = analyze(&path);
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("JSON");
+        let (members, _) = package_selection_named(&ws, &request["request"], "analyze-unit");
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove source");
+        std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
+            .expect("remove retained source");
+        let package = analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        assert_eq!(
+            package.item(0)["record"]["backend"],
+            "en-6",
+            "{formula}: {}",
+            package.document()
+        );
+        assert_eq!(
+            package.exit,
+            source.exit,
+            "{formula}: {}",
+            package.document()
+        );
+        assert_eq!(package.stdout, source.stdout, "{formula}");
+    }
+}
+
 /// Both timed forms run over one required direct Clock and a quiescent model.
 #[trace("FR-234-AC-1", "FR-632-AC-1", "FR-940-AC-6", "FR-850-AC-2")]
 #[test]
