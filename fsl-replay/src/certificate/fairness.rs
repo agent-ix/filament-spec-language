@@ -17,6 +17,7 @@ use ix_trace_rs::trace;
 use std::collections::BTreeSet;
 
 /// Select the authored enablement obligation and normalize its supplied members.
+#[implements("FR-131-AC-1", "FR-131-AC-2")]
 pub(crate) fn enablement_constraint(
     kind: FairnessKind,
     members: impl IntoIterator<Item = Identity>,
