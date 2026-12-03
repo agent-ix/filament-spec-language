@@ -5247,7 +5247,7 @@ struct ClockUnionResetProjection {
 type TimedModelsBySource<'a> =
     BTreeMap<(String, NodeKey), Vec<&'a fsl_semantics::check::TimedModel>>;
 
-#[implements("FR-940-AC-29")]
+#[implements("FR-940-AC-29", "FR-480-AC-22")]
 fn project_clock_union_resets(
     graph: &CheckedGraph,
     timed_models_by_source: &TimedModelsBySource<'_>,
@@ -8679,6 +8679,7 @@ pub(crate) fn timed_models_of<'g>(
 }
 
 /// Each source reaches this counter once, in the time-source vector's order.
+#[implements("FR-480-AC-22")]
 fn next_timed_root_ordinal<'a>(ordinals: &mut BTreeMap<&'a str, usize>, alias: &'a str) -> usize {
     let next = ordinals.entry(alias).or_default();
     let ordinal = *next;
@@ -9518,7 +9519,12 @@ pub(crate) fn emitted_document_nodes(
     "FR-531-AC-68",
     "NFR-141-AC-29"
 )]
-#[implements("FR-530-AC-11")]
+#[implements(
+    "FR-530-AC-11",
+    "FR-230-AC-32",
+    "FR-254-AC-14",
+    "FR-480-AC-22"
+)]
 fn emit_package_nodes(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
@@ -12767,6 +12773,7 @@ pub fn clock_configuration_invalid_field(
 /// declaration, a model-owned node with an empty body, no declaration and a
 /// `generated` occurrence at `generated` (FR-322 "Model-owned members").
 /// `known_nominals` holds positive results only within one append-only phase.
+#[implements("FSpec-FR-322-AC-1", "FSpec-FR-322-AC-105")]
 fn write_time_nominal(
     ids: &StructuralIds,
     graph: &CheckedGraph,
