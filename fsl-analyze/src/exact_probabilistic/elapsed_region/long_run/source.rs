@@ -524,6 +524,7 @@ where
         result.map_err(|error| Error::Document(admission.refusal(error)))
     }
 
+    #[implements("FR-204-AC-45")]
     fn collection_work(
         admission: &mut ProbabilityKeyAdmission<'_>,
         units: Option<usize>,
@@ -536,6 +537,7 @@ where
             .map_err(|_| Error::Document(admission.refusal(ModelKeyError::Denied)))
     }
 
+    #[implements("FR-204-AC-45")]
     fn compare_key_bytes(
         admission: &mut ProbabilityKeyAdmission<'_>,
         left: &[u8],
@@ -545,6 +547,7 @@ where
         Ok(left.cmp(right))
     }
 
+    #[implements("FR-204-AC-45")]
     fn copy_key_bytes(
         admission: &mut ProbabilityKeyAdmission<'_>,
         bytes: &[u8],

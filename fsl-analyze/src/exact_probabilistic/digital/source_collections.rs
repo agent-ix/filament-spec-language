@@ -50,6 +50,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         self.get_borrowed_by(key, compare)
     }
 
+    #[implements("FR-204-AC-45")]
     pub(super) fn get_borrowed_by<Q: Ord + ?Sized, E>(
         &self,
         key: &Q,
@@ -102,6 +103,7 @@ impl<K: Ord, V> SourceMap<K, V> {
         )
     }
 
+    #[implements("FR-204-AC-45")]
     pub(super) fn insert_by_with<C, E>(
         &mut self,
         key: K,
