@@ -104,6 +104,52 @@ fn clause_fact_inventory_step_interval() {
         unmetered.is_ok() && metered.is_ok(),
         "source-supported interval: unmetered={unmetered:?}; original-ledger={metered:?}"
     );
+    let public = unmetered.expect("the public form retains intervals");
+    let metered = metered.expect("the consuming-use form retains intervals");
+    let run = bare.temporal_clause_run_form(&claim).expect("run form");
+    let metered_run = bare
+        .temporal_clause_run_form_for_use(&claim, &mut budget)
+        .expect("consuming-use run form");
+    assert_eq!(public.formula, run.formula);
+    assert_eq!(metered.formula, metered_run.formula);
+    let Some(fsl_semantics::check::PackageFormulaNode::Unary {
+        interval: Some(fsl_semantics::check::CheckedInterval::Steps(interval)),
+        ..
+    }) = public.formula.first()
+    else {
+        panic!("the clause retains its checked step interval");
+    };
+    assert_eq!(interval.lower(), 1);
+    assert_eq!(
+        interval.upper(),
+        filament_semantic_value::bound::TemporalUpper::Finite(3)
+    );
+
+    let mut denied = fsl_package::NativeJoinBudget::new(0, 0);
+    let locus = filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(7),
+        form: "original-caller",
+    };
+    let first = denied
+        .accounted_charge(
+            filament_contract_model::NativeJoinChargeKind::Work,
+            1,
+            locus,
+        )
+        .expect_err("the caller's explicit zero allowance denies before reader entry");
+    let error = bare
+        .temporal_clause_form_for_use(&claim, &mut denied)
+        .expect_err("the original denial is retained");
+    let fsl_package::BareClauseFormRefusal::Use(
+        fsl_package::occurrence_source::UseSourceRefusal::Native(error),
+    ) = error
+    else {
+        panic!("the reader retains the original typed native refusal: {error:?}");
+    };
+    assert_eq!(error.denied(), Some(first));
+    assert_eq!(error.locus(), Some(locus));
+    assert_eq!(denied.first_unpaid(), Some(first));
+    assert_eq!(denied.first_unpaid_locus(), Some(locus));
 }
 
 fn protocol_fairness_request(ws: &Workspace, target: &str) -> std::path::PathBuf {
