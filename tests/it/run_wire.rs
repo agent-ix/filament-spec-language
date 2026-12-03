@@ -1380,6 +1380,51 @@ fn a_window_aggregate_over_a_progressed_sample_trace_matches_the_finite_verdict(
     }
 }
 
+#[test]
+#[trace("FR-194-AC-2", "FR-194-AC-14", "FR-641-AC-9")]
+fn progressed_position_windows_read_every_aggregate_kind_with_closed_ends() {
+    let directory = tempfile::tempdir().unwrap();
+    for (atom, expected) in [
+        ("count over past[0,2] = 3", "holds"),
+        ("sum of r.level over past[0,2] = 7", "holds"),
+        ("min of r.level over past[0,2] = 1", "holds"),
+        ("max of r.level over past[0,2] = 4", "holds"),
+        ("fraction holds(r.level > 1) over past[0,2] = 2/3", "holds"),
+        ("quantile 0.5 of r.level over past[0,2] = 2", "holds"),
+        ("quantile 0.95 of r.level over past[0,2] <= 2", "violated"),
+        ("sum of r.level over past[1,2] = 5", "holds"),
+    ] {
+        let unit = trace_unit()
+            + &format!("temporal Aggregate using e over (r: Reading) clock \"events\" on origin {{ always[2,2] ({atom}) }}\n");
+        std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+        for trace in [
+            json!({"finite": samples(&[1,4,2])}),
+            json!({"progressed": {"positions": samples(&[1,4,2]),
+                "progress": progress(2), "lower_boundary": "authoritative-origin",
+                "binding": binding(EVENTS, "events")}}),
+            json!({"progressed": {"positions": samples(&[1,4,2]),
+                "progress": {"watermark": 2, "completeness": "incomplete",
+                    "scope": "open", "execution": "open"},
+                "lower_boundary": "authoritative-origin", "binding": binding(EVENTS, "events")}}),
+        ] {
+            let request = trace_request(json!({"name": "Aggregate", "trace": trace}));
+            let path = directory.path().join("aggregate.json");
+            std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+            let output = run_file(&path);
+            let document = result(&output);
+            assert_eq!(
+                document["disposition"]["temporal"]["kind"], expected,
+                "{atom}: {document}"
+            );
+            assert_eq!(
+                output.status.code(),
+                Some(if expected == "holds" { 0 } else { 10 }),
+                "{document}"
+            );
+        }
+    }
+}
+
 /// FR-642, FR-641-AC-4 (TC-1664): a `timed` trace of exact rational stamps
 /// reaches FR-330 and a timed clause is answered: `Ack` holds when level 1
 /// is read at stamp 0.

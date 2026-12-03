@@ -2664,26 +2664,6 @@ pub(super) fn run_temporal(run: &CompiledRun<'_>, request: &TemporalRun<'_>) -> 
         };
     }
 
-    // FR-194: the closed finite event-position route and the timestamped
-    // finite-window route (one-shot and FR-820 carried) read window aggregates; a timed or lasso sample
-    // trace still refuses one.
-    if sampled
-        && !tape.is_some_and(|tape| tape.open_aggregates)
-        && !(matches!(trace, TraceInput::Finite(_))
-            && clause.profile() == TemporalProfile::EventPositionFalseExtension)
-        && !(matches!(trace, TraceInput::Timestamped { .. })
-            && clause.profile() == TemporalProfile::TimestampedEventFiniteWindow)
-        && clause
-            .formula()
-            .nodes()
-            .iter()
-            .any(|formula| matches!(formula, FormulaNode::Aggregate { .. }))
-    {
-        return early(ClauseDisposition::TraceRefused(Box::new(
-            site.window_aggregate(trace.kind()),
-        )));
-    }
-
     // FR-330-AC-17: a closed finite trace of samples under the event-position
     // profile is the trace-subject route's, which also reads window
     // aggregates.

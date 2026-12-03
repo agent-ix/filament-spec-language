@@ -689,6 +689,20 @@ pub fn evaluate_sampled_finite_window(
     )
 }
 
+/// The aggregate window follows the clause's selected position or timestamp profile.
+fn aggregate_window_trace(
+    clause: &TemporalClauseNode,
+    trace: &TimestampedTrace,
+) -> Result<WindowTrace, super::window::WindowRefusal> {
+    if clause.clause().evaluator_view().profile() == TemporalProfile::EventPositionFalseExtension {
+        Ok(WindowTrace::positions(
+            u64::try_from(trace.len()).unwrap_or(u64::MAX),
+        ))
+    } else {
+        trace.timed_window_trace()
+    }
+}
+
 fn evaluate_window_over(
     package: &CheckedPackage,
     clause: &TemporalClauseNode,
@@ -725,7 +739,7 @@ fn evaluate_window_over(
         .iter()
         .any(|node| matches!(node, FormulaNode::Aggregate));
     if aggregated {
-        match trace.timed_window_trace() {
+        match aggregate_window_trace(clause, trace) {
             Ok(windows) => letters.windows = Some(windows),
             Err(refusal) => {
                 return ObservedWindowRun {
@@ -852,14 +866,13 @@ impl CarriedWindow {
         // admitted trace, so a carried run reads the contents the one-shot
         // run reads.
         let evaluator_clause = clause.clause().evaluator_view();
-        if evaluator_clause.profile() == TemporalProfile::TimestampedEventFiniteWindow
-            && evaluator_clause
-                .formula()
-                .nodes()
-                .iter()
-                .any(|node| matches!(node, FormulaNode::Aggregate))
+        if evaluator_clause
+            .formula()
+            .nodes()
+            .iter()
+            .any(|node| matches!(node, FormulaNode::Aggregate))
         {
-            match trace.timed_window_trace() {
+            match aggregate_window_trace(clause, trace) {
                 Ok(windows) => letters.windows = Some(windows),
                 Err(refusal) => {
                     return ObservedWindowRun {
@@ -2897,7 +2910,7 @@ pub fn read_anchor_letter(
         },
     );
     letters.absent = absent;
-    letters.windows = Some(trace.timed_window_trace().ok()?);
+    letters.windows = Some(aggregate_window_trace(clause, trace).ok()?);
     let evaluator_clause = clause.clause().evaluator_view();
     let formula = evaluator_clause.formula();
     let mut atoms = Vec::new();

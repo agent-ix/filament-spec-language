@@ -716,6 +716,128 @@ fn a_progressed_trace_is_monitored() {
     );
 }
 
+#[test]
+#[trace("FR-194-AC-2", "FR-820-AC-1", "FR-820-AC-3")]
+fn progressed_aggregate_letters_match_batch_and_resume_for_every_kind() {
+    let atoms = [
+        "count over past[0,2] = 3",
+        "sum of r.level over past[0,2] = 7",
+        "min of r.level over past[0,2] = 1",
+        "max of r.level over past[0,2] = 4",
+        "fraction holds(r.level > 1) over past[0,2] = 2/3",
+        "quantile 0.5 of r.level over past[0,2] = 2",
+        "quantile 0.95 of r.level over past[0,2] <= 2",
+    ];
+    let cancel = Cancel::new();
+    let levels = [1, 4, 2];
+    for (kind, atom) in atoms.iter().enumerate() {
+        let source = format!("{UNIT}\ntemporal Aggregate using e over (r: Reading) clock \"events\" on origin {{ always[2,2] ({atom}) }}\n");
+        let world = world_source(&source);
+        let open = clause_open(
+            &world,
+            ClauseTraceKind::Progressed,
+            Some(events_binding()),
+            ProgressLowerBoundary::AuthoritativeOrigin,
+        );
+        let mut state = ClauseState::open(
+            world.unit.package(),
+            clause_node(&world, "Aggregate"),
+            &open,
+        )
+        .unwrap();
+        for (index, level) in levels.iter().enumerate() {
+            state
+                .advance(
+                    admitted(&world, "Aggregate", &text(*level), index as u64),
+                    &cancel,
+                )
+                .unwrap();
+            let assertion = ProgressAssertion {
+                completeness: ProgressCompleteness::Incomplete,
+                ..progress(index as u64)
+            };
+            let advance = state.assert_progress(&assertion, &cancel).unwrap();
+            let batch = batch_over(
+                &world,
+                "Aggregate",
+                &progressed_under(&levels[..=index], assertion),
+            );
+            assert_eq!(
+                members(&advance.report),
+                members(&batch),
+                "{atom} at {index}"
+            );
+            if index == 1 {
+                let bytes = state.to_bytes().unwrap();
+                state = ClauseState::from_bytes(
+                    world.unit.package(),
+                    clause_node(&world, "Aggregate"),
+                    &open,
+                    &bytes,
+                    &cancel,
+                )
+                .unwrap();
+            }
+        }
+        let finite = world.batch_report("Aggregate", &levels);
+        assert_eq!(state.report().category(), finite.category(), "{atom}");
+        assert_eq!(
+            state.report().category(),
+            if kind == atoms.len() - 1 {
+                filament_semantic_value::catalog::Category::Violation
+            } else {
+                filament_semantic_value::catalog::Category::Success
+            },
+            "{atom}"
+        );
+    }
+}
+
+#[test]
+#[trace("FR-194-AC-2", "FR-820-AC-2", "FR-643-AC-5", "FR-643-AC-8")]
+fn a_progressed_aggregate_session_holds_only_its_position_window() {
+    let source = UNIT.replace(
+        "always[0,9] (count where holds(r.level = 2)",
+        "always[0,99] (count where holds(r.level = 2)",
+    );
+    let world = world_source(&source);
+    let cancel = Cancel::new();
+    let mut session = world
+        .open(
+            &["Recent"],
+            MonitorTraceKind::Progressed,
+            Some(events_binding()),
+            4,
+        )
+        .unwrap();
+    let levels: Vec<i64> = (0..60).map(|index| index % 9).collect();
+    for (index, level) in levels.iter().enumerate() {
+        session.step(sample(&text(*level)), &cancel).unwrap();
+        let step = session
+            .assert_progress(progress(index as u64), &cancel)
+            .unwrap();
+        assert!(
+            !step.statuses[0].1.is_settled(),
+            "position {index}: {:?}",
+            step.statuses[0].1.record()
+        );
+    }
+    let outcome = session.finish(&cancel).unwrap();
+    let batch = batch_over(&world, "Recent", &progressed_levels(&levels, 59));
+    assert_eq!(
+        format!("{:?}", outcome.records[0].report().disposition),
+        format!("{:?}", batch.disposition)
+    );
+    assert!(
+        matches!(
+            batch.disposition,
+            spine::ClauseDisposition::Temporal(spine::TemporalVerdict::PendingWindow { .. })
+        ),
+        "{:?}",
+        batch.disposition
+    );
+}
+
 /// FR-643-AC-4 (TC-1667): a checkpoint after step 2, resumed, gives the
 /// reports of the uninterrupted session; another clause list refuses.
 #[test]

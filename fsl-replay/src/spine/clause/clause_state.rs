@@ -835,6 +835,8 @@ impl<'a> ClauseState<'a> {
             .and_then(|()| self.evaluate(self.progress, false, &mut meter, cancel));
         if evaluated.is_err() {
             self.restore(mark);
+        } else {
+            self.drop_position_window_samples(index);
         }
         evaluated
     }
@@ -1143,6 +1145,41 @@ impl<'a> ClauseState<'a> {
                 let values = &self.values;
                 self.texts
                     .retain(|position, _| values.contains_key(position));
+            }
+        }
+    }
+
+    /// A progressed event-position aggregate has an immutable past window.
+    fn position_windows(&self) -> bool {
+        self.reading == Reading::Observed
+            && self.open.kind == ClauseTraceKind::Progressed
+            && self.node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+            && self.window_reach().is_some()
+    }
+
+    /// Drop window members only after the call succeeds: a refused or cancelled
+    /// call must leave the preceding tape's values available for rollback.
+    fn drop_position_window_samples(&mut self, index: u64) {
+        if !self.position_windows() {
+            return;
+        }
+        let keep_from = index.saturating_sub(self.window_reach().unwrap_or(0));
+        let dropped: Vec<_> = self
+            .tape
+            .entries()
+            .iter()
+            .take(usize::try_from(keep_from).unwrap_or(usize::MAX))
+            .enumerate()
+            .filter_map(|(position, entry)| {
+                matches!(entry, TapeEntry::Anchored(..)).then_some(position)
+            })
+            .collect();
+        for position in dropped {
+            if let Some(TapeEntry::Anchored(_, letter)) = self.tape.entries().get(position) {
+                let letter = letter.clone();
+                self.tape.replace(position, TapeEntry::Read(letter));
+                self.texts
+                    .remove(&u64::try_from(position).unwrap_or(u64::MAX));
             }
         }
     }
@@ -1628,6 +1665,10 @@ impl<'a> ClauseState<'a> {
     /// again.
     fn drop_unread_window_samples(&mut self, assertion: Option<ProgressAssertion>) {
         use filament_exact::{Integer, Rational};
+        if self.position_windows() {
+            self.summarize_position_windows();
+            return;
+        }
         let Some(assertion) = assertion else {
             return;
         };
@@ -1728,6 +1769,48 @@ impl<'a> ClauseState<'a> {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Freeze the letters of position windows after a successful evaluation.
+    /// Later positions cannot change these atoms, even when the input is open.
+    fn summarize_position_windows(&mut self) {
+        if !matches!(self.report.disposition, ClauseDisposition::Temporal(_))
+            || self.report.refused_at.is_some()
+        {
+            return;
+        }
+        let admission = self.admission.borrow();
+        let Some(trace) = admission.trace_ref() else {
+            return;
+        };
+        let mut meter = Meter::new(self.open.limits.accounting);
+        for index in 0..self.tape.len() {
+            let Some(TapeEntry::Held(sample)) = self.tape.entries().get(index) else {
+                continue;
+            };
+            let sample = sample.clone();
+            if let Some(letter) = fsl_eval::temporal::read_anchor_letter(
+                self.package,
+                self.node,
+                &self.tape,
+                trace,
+                u64::try_from(index).unwrap_or(u64::MAX),
+                &[],
+                &mut meter,
+            ) {
+                self.tape
+                    .replace(index, TapeEntry::Anchored(sample, letter));
+            }
+        }
+        drop(admission);
+        if let Some(index) = self
+            .seen
+            .len()
+            .checked_sub(1)
+            .and_then(|index| u64::try_from(index).ok())
+        {
+            self.drop_position_window_samples(index);
         }
     }
 
