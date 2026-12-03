@@ -185,7 +185,7 @@ impl<'g, 'r> Reader<'g, 'r> {
     }
 
     /// One unit for each effective narrowing bound, in source conjunct order.
-    pub(crate) fn contract(
+    pub(super) fn contract(
         &mut self,
         conditions: &[Cursor<'g>],
         bx: HybridBox,
