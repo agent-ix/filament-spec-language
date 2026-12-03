@@ -405,8 +405,9 @@ pub enum DecisiveStop {
     Incomplete(Incomplete),
     /// The atom returned a semantic family incomplete result.
     FamilyIncomplete(crate::semantic_incomplete::SemanticIncomplete),
-    /// The descent broke an evaluator invariant.
+    /// Canonical identity encoding refused the selected caller allowance.
     Encoding(crate::simulation::EncodingRefusal),
+    /// The descent broke an evaluator invariant.
     Fault(InternalFault),
 }
 

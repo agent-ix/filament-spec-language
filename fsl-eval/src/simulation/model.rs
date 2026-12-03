@@ -2834,13 +2834,9 @@ impl<'a> ModelSystem<'a> {
         let key = state.memoized_key(|state| self.encode_state_key(state, identity))?;
         let actual = u128::try_from(key.as_bytes().len()).unwrap_or(u128::MAX);
         if actual > u128::from(identity.input_bytes) {
-            return Err(crate::simulation::EncodingRefusal::Limit(
-                fsl_foundation::diagnostic::LimitExceeded::new(
-                    fsl_foundation::Setting::IdentityInputBytes,
-                    identity.input_bytes,
-                    actual,
-                ),
-            ));
+            // Re-admit through the writer so a warm refusal reports the same
+            // first denied write as a cold encode under this allowance.
+            return self.encode_state_key(state.state(), identity).map(|_| key);
         }
         Ok(key)
     }
@@ -2928,13 +2924,8 @@ impl<'a> ModelSystem<'a> {
         if let Some(key) = keys.entries.get(transition) {
             let actual = u128::try_from(key.len()).unwrap_or(u128::MAX);
             if actual > u128::from(self.identity_limits().input_bytes) {
-                return Err(crate::simulation::EncodingRefusal::Limit(
-                    fsl_foundation::diagnostic::LimitExceeded::new(
-                        fsl_foundation::Setting::IdentityInputBytes,
-                        self.identity_limits().input_bytes,
-                        actual,
-                    ),
-                ));
+                return crate::simulation::key::canonical_bytes(transition, self.identity_limits())
+                    .map(|_| key.clone());
             }
             return Ok(key.clone());
         }
