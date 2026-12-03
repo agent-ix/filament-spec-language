@@ -1114,7 +1114,8 @@ document SHALL retain the existing exact `identity`, `objective`, `kind`,
 action transport, second reward expression or new unit algebra is added.
 
 - Admission SHALL require an untimed finite DTMC subject, the complete
-  admitted initial-state and S3-binding coverage, fully resolved workload and the
+  admitted initial-state and S3-binding coverage, a fully resolved workload
+  or independently verified single-distribution original graph, and the
   existing one-post-state-per-draw Markov restrictions. General MDP or
   nondeterministic every-scheduler, authored fairness, timed, multi-post, interval and
   refutation documents remain outside this proof profile. Expected-reward
@@ -1131,6 +1132,15 @@ action transport, second reward expression or new unit algebra is added.
   refusals, including FR-187's negative-reward refusal, SHALL retain their
   actual cause before profile evaluation; post-admission unsupported or
   undefined evaluation SHALL retain typed nonacceptance, not reward zero.
+  For FSpec FR-412-AC-45's minimum or maximum, an authored every-scheduler
+  claim with no workload SHALL be admitted as a DTMC only after the actual
+  checked original graph has at most one probability distribution at every
+  state. The original probabilities SHALL be retained; no workload, action
+  weights or default distribution may be synthesized. A state with multiple
+  choices SHALL retain `Unsupported` for this profile, including a state
+  reachable only after B. Producer and checker SHALL each perform their own
+  original-graph admission under their original caller controls before using
+  this profile; a selected discriminator or a constructor grants no admission.
 - The checker SHALL independently rebuild the graph reachable from the
   admitted initial state BEFORE the first B, evaluating B on that stopped
   traversal. A reached B SHALL absorb, with V zero and rank zero, without
@@ -1852,7 +1862,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-88 | A clock-reading expected-elapsed lower uses an observation-edge boundary of value and rank zero whenever the checked goal holds after that observation, including a no-op discrete step returning to a physical key first reached by an unobserved delay. The no-operation prefix of AC-81 retains initial lower 1. Adding an enabled no-op observation at x=1 gives remaining lower 0 at that running key; changing that row to 1 is rejected `InequalityFails` there by a fresh checker. A goal already true initially gives lower 0 and a positive initial lower is rejected `InequalityFails` at the initial key. The original policy continuation is still checked without absorption. | Test |
 | FR-201-AC-89 | The clock-reading expected-elapsed observation-aware profile admits only digital `lower` documents. A structurally valid `exact` or `upper` document for that clock-reading item returns unsupported, never an accepted value. Existing complete non-clock expected-elapsed profiles retain their admission and checking rules. | Test |
 | FR-201-AC-90 | When the source-backed checker returns an original-subject admission failure, `fsl-probability-check` reports `refused` for native `Refused`, and `stopped` for native `Incomplete` or `Fault`, preserving the original diagnostic in `reason`. It emits no accepted evidence, invented numeric limit or certificate locus for that failure. | Test |
-| FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original Requested/Deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserving the same meter and cancellation cause. | Test |
+| FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. A no-workload every-scheduler subject is admitted by producer and checker only after each independently checks at most one actual distribution per original state; a genuinely nondeterministic original state retains `Unsupported` for this profile. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original Requested/Deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserving the same meter and cancellation cause. | Test |
 
 ## Dependencies
 
