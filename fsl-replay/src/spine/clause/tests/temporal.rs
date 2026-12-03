@@ -5769,7 +5769,10 @@ fn a_model_closure_without_initial_states_refuses_before_instances() {
                 snapshots: simulation.snapshots,
                 initial: simulation.initial,
                 universes: vec![fsl_eval::simulation::model::PopulationUniverse {
-                    population: fixture::id("counters"),
+                    population: filament_checked::key::DeclarationKey {
+                        package: fixture::PACKAGE.to_owned(),
+                        node: fixture::id("counters"),
+                    },
                     keys: vec!["c1".to_owned()],
                 }],
             },
