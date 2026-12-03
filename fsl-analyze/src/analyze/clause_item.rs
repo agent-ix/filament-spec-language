@@ -257,6 +257,7 @@ impl<'a> ClauseSubject<'a> {
                 };
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
                 let report = settle_model_item(
+                    index,
                     ModelItem {
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
@@ -307,7 +308,7 @@ impl<'a> ClauseSubject<'a> {
                     },
                     cancel,
                 );
-                match report {
+                report.map_report(|report| match report {
                     EngineReport::Model(model) => {
                         let over = model
                             .counterexample
@@ -324,7 +325,7 @@ impl<'a> ClauseSubject<'a> {
                         )
                     }
                     other => other,
-                }
+                })
             },
         )
         .claimed(claim)
@@ -1083,6 +1084,7 @@ impl<'a> PackageClauseSubject<'a> {
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let report = settle_model_item(
+                    index,
                     ModelItem {
                         request: ModelCheckRequest {
                             fingerprint: subject.limits.model_check_search.fingerprint,
@@ -1139,7 +1141,7 @@ impl<'a> PackageClauseSubject<'a> {
                     }
                     None => report,
                 };
-                match report {
+                report.map_report(|report| match report {
                     EngineReport::Model(model) => {
                         let over = model
                             .counterexample
@@ -1156,7 +1158,7 @@ impl<'a> PackageClauseSubject<'a> {
                         )
                     }
                     other => other,
-                }
+                })
             },
         )
         .claimed(claim)
@@ -1592,6 +1594,7 @@ impl<'a> PackageProtocolWork<'a> {
                     self.replay(&trace, letters, payload)
                 });
                 let report = settle_protocol_item(
+                    index,
                     ProtocolItem {
                         request,
                         certificate,

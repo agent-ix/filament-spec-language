@@ -468,6 +468,11 @@ impl<W> AccountingRecord<W> {
         self.settled_by
     }
 
+    /// The consumed item-owned value of a limit already retained by its owner.
+    pub fn configured_limit(&self, name: &str) -> Option<u64> {
+        self.limits.as_ref()?.get(name).map(|count| count.get())
+    }
+
     fn result_only(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition {
             return Err(AccountingError::DispositionExtras);
@@ -504,6 +509,35 @@ impl<W> AccountingRecord<W> {
         let samples = witness_samples.map(AccountingCount::new).transpose()?;
         self.seed = Some(AccountingSeed::native(seed));
         self.witness_samples = samples;
+        Ok(())
+    }
+
+    /// Retain the original measured fingerprint search parameters.
+    pub fn set_fingerprint(
+        &mut self,
+        bits: u8,
+        seed: &[u8; 32],
+        key_inputs: u64,
+    ) -> Result<(), AccountingError> {
+        self.result_only()?;
+        if !matches!(bits, 64 | 128) {
+            return Err(AccountingError::Fingerprint);
+        }
+        self.fingerprint = Some(FingerprintAccounting {
+            bits: AccountingCount::new(u64::from(bits))?,
+            seed: super::hex_bytes(seed),
+            key_inputs: AccountingSeed::native(key_inputs),
+        });
+        Ok(())
+    }
+
+    /// Retain the configured positive resident search ceiling.
+    pub fn set_spill_memory_ceiling(&mut self, bytes: u64) -> Result<(), AccountingError> {
+        self.result_only()?;
+        if bytes == 0 {
+            return Err(AccountingError::Collection);
+        }
+        self.spill_memory_ceiling_bytes = Some(AccountingCount::new(bytes)?);
         Ok(())
     }
 
@@ -932,6 +966,49 @@ mod tests {
         }
         assert!(Record::read_native(json!({"request_index":0})).is_err());
         assert!(Record::read_native(json!({"settled_by":"result"})).is_err());
+    }
+    #[trace("FR-286-AC-31", "FR-286-AC-32")]
+    #[test]
+    fn no_grant_admission_is_closed_and_limit_merges_are_exact() {
+        let mut core = Record::new(RequestIndex::new(0), AccountingSettlement::Result).unwrap();
+        core.set_limit("max_states", 17).unwrap();
+        core.set_limit("max_states", 17).unwrap();
+        assert_eq!(
+            core.set_limit("max_states", 18),
+            Err(AccountingError::ConflictingLimit)
+        );
+        assert_eq!(core.configured_limit("max_states"), Some(17));
+        for stream in [json!(null), json!({"state":"complete"})] {
+            let mut input = serde_json::to_value(&core).unwrap();
+            input["load_buffering_diagnostics"] = stream;
+            assert!(
+                Record::read_native(input).is_err(),
+                "no grant admits no stream member"
+            );
+        }
+        for extra in [json!({"unknown":1}), json!({"settled_by":"disposition"})] {
+            let mut input =
+                json!({"request_index":0,"settled_by":"result","load_buffering_diagnostics":{}});
+            input
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            let decoded = AccountingWithDiagnostics::<RecordedWarning, ()>::read_native_with(
+                input,
+                |_| -> Result<(), std::io::Error> {
+                    panic!("reject core before diagnostic admission")
+                },
+            );
+            assert!(decoded.is_err());
+        }
+        assert_eq!(
+            AccountingCount::new(9_007_199_254_740_991).unwrap().get(),
+            9_007_199_254_740_991
+        );
+        assert_eq!(
+            AccountingCount::new(9_007_199_254_740_992),
+            Err(AccountingError::UnsafeCount)
+        );
     }
 }
 

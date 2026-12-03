@@ -27,14 +27,18 @@ use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
+use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::value_check::{
     integers, ClaimForm, ParameterDomain, ReproducedViolation, Selection, Stop, ValueTarget,
     Verdict,
 };
-use fsl_replay::{Cancel, DeclineCode, ProofRefusalCause, Value, ValueCheckUnsupported};
+use fsl_replay::{
+    Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause, Value, ValueCheckUnsupported,
+};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use fsl_semantics::check::Capability;
+use ix_trace_rs::implements;
 
 use crate::analyze::{AnalyzeItem, EngineReport, Refusal};
 use crate::claim_family::claim_family;
@@ -470,6 +474,7 @@ pub fn value_item<'a>(
 /// [`value_item`] for a claim whose declaration family the caller read: the
 /// package route (FR-940) reads it from its own rows, never from a checked
 /// graph.
+#[implements("FR-286-AC-31")]
 pub(crate) fn value_item_in<'a>(
     index: RequestIndex,
     family: Option<fsl_semantics::check::DeclarationFamily>,
@@ -503,7 +508,21 @@ pub(crate) fn value_item_in<'a>(
                         .catalog_code(),
                 ));
             };
-            match check_value(&request, budget, cancel) {
+            let accounting =
+                ItemAccounting::new(index, AccountingSettlement::Result).and_then(|mut record| {
+                    record.set_limit(ModelCheckLimit::ValueCheckMaxCases.as_str(), budget.get())?;
+                    Ok(record)
+                });
+            let outcome = check_value(&request, budget, cancel);
+            let accounting = accounting.and_then(|mut record| {
+                if let Ok(ValueOutcome::MaxCases(value)) = &outcome {
+                    let limit = ModelCheckLimit::ValueCheckMaxCases;
+                    record.set_limit(limit.as_str(), *value)?;
+                    record.mark_reached(limit.as_str())?;
+                }
+                Ok(record)
+            });
+            let report = match outcome {
                 Ok(outcome) => {
                     EngineReport::Value(Box::new(ValueReport::Found(outcome, parameters, claim)))
                 }
@@ -514,7 +533,8 @@ pub(crate) fn value_item_in<'a>(
                 Err(ValueRefusal::Fault(fault)) => {
                     EngineReport::Refused(Refusal::Failed(fault.catalog_code()))
                 }
-            }
+            };
+            report.with_accounting(accounting)
         },
     )
 }

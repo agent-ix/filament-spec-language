@@ -150,10 +150,29 @@ pub(super) fn stopped(capture: &mut Capture, report: &EngineReport) {
         _ => None,
     };
     if let Some(IncompleteCause::LimitReached { limit, value, .. }) = cause {
-        if matches!(limit, ModelCheckLimit::EvaluationMeter { .. }) {
+        if !matches!(
+            limit,
+            ModelCheckLimit::ExactProbMaxStates
+                | ModelCheckLimit::ExactProbMaxTransitions
+                | ModelCheckLimit::ExactProbMaxAutomatonStates
+                | ModelCheckLimit::ExactProbMaxIterations
+                | ModelCheckLimit::ExactProbMaxPrecisionBits
+                | ModelCheckLimit::ExactProbMaxRationalBits
+                | ModelCheckLimit::ExactProbMaxPolicyIterations
+                | ModelCheckLimit::ExactProbMaxWitnessPaths
+                | ModelCheckLimit::ExactProbMaxClocks
+                | ModelCheckLimit::ExactProbMaxClockScale
+                | ModelCheckLimit::ExactProbMaxClockCap
+                | ModelCheckLimit::MaxCandidates
+        ) {
             return;
         }
-        reached(capture, *limit, *value);
+        update(capture, |record| {
+            if record.configured_limit(limit.as_str()) == Some(*value) {
+                record.mark_reached(limit.as_str())?;
+            }
+            Ok(())
+        });
     }
 }
 
@@ -235,54 +254,6 @@ pub(super) fn replay<'a>(
     );
     witness_paths(capture, limits.max_witness_paths);
     limits
-}
-
-#[implements("FR-286-AC-31")]
-pub(super) fn zone(
-    capture: &mut Capture,
-    limits: &crate::zone_check::ZoneCheckLimits,
-    clocks: u64,
-    stop: Option<crate::zone_check::ZoneStop>,
-) {
-    use crate::zone_check::{ZoneCheckLimit, ZoneStop};
-    limit(capture, ModelCheckLimit::MaxClocks, clocks);
-    limit(
-        capture,
-        ModelCheckLimit::ZoneMaxSymbolicStates,
-        limits.max_symbolic_states,
-    );
-    limit(
-        capture,
-        ModelCheckLimit::ZoneMaxSymbolicTransitions,
-        limits.max_symbolic_transitions,
-    );
-    limit(
-        capture,
-        ModelCheckLimit::ZoneMaxAutomatonStates,
-        limits.max_automaton_states,
-    );
-    limit(
-        capture,
-        ModelCheckLimit::ZoneMaxZoneBytes,
-        limits.max_zone_bytes,
-    );
-    if let Some(ZoneStop::LimitReached(reached)) = stop {
-        let (name, bound) = match reached {
-            ZoneCheckLimit::MaxSymbolicStates(bound) => {
-                (ModelCheckLimit::ZoneMaxSymbolicStates, bound)
-            }
-            ZoneCheckLimit::MaxSymbolicTransitions(bound) => {
-                (ModelCheckLimit::ZoneMaxSymbolicTransitions, bound)
-            }
-            ZoneCheckLimit::MaxAutomatonStates(bound) => {
-                (ModelCheckLimit::ZoneMaxAutomatonStates, bound)
-            }
-            ZoneCheckLimit::MaxZoneBytes(bound) => (ModelCheckLimit::ZoneMaxZoneBytes, bound),
-            ZoneCheckLimit::MaxClocks(bound) => (ModelCheckLimit::MaxClocks, bound),
-        };
-        limit(capture, name, bound);
-        update(capture, |record| record.mark_reached(name.as_str()));
-    }
 }
 
 #[implements("FR-286-AC-31")]
@@ -411,5 +382,56 @@ pub(super) fn unbounded_stop(
         | UnboundedError::MissingReward
         | UnboundedError::ZeroWeightComponent
         | UnboundedError::Cancelled(_) => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay::outcome::accounting::AccountingSettlement;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-286-AC-31", "FSpec-FR-331-AC-85")]
+    #[test]
+    fn auxiliary_stop_does_not_replace_the_consumed_item_limit() {
+        let mut capture: Capture =
+            AccountingRecord::new(RequestIndex::new(7), AccountingSettlement::Result);
+        limit(
+            &mut capture,
+            ModelCheckLimit::ExactProbMaxAutomatonStates,
+            17,
+        );
+        let auxiliary = crate::zone_check::ZoneCheckLimits::default();
+        assert_eq!(auxiliary.max_automaton_states, 1_048_576);
+        let stopped_report =
+            EngineReport::Refused(Refusal::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ZoneMaxAutomatonStates,
+                value: auxiliary.max_automaton_states,
+                required: None,
+            }));
+        stopped(&mut capture, &stopped_report);
+        let mut equal: Capture =
+            AccountingRecord::new(RequestIndex::new(8), AccountingSettlement::Result);
+        limit(
+            &mut equal,
+            ModelCheckLimit::ExactProbMaxAutomatonStates,
+            auxiliary.max_automaton_states,
+        );
+        stopped(&mut equal, &stopped_report);
+        assert!(
+            serde_json::to_value(equal.unwrap())
+                .unwrap()
+                .get("reached")
+                .is_none(),
+            "equal counter spelling and value do not change the auxiliary setting owner"
+        );
+        let core = capture.expect("independent auxiliary stop leaves primary accounting valid");
+        assert_eq!(
+            serde_json::to_value(core).unwrap(),
+            serde_json::json!({
+                "request_index":7, "settled_by":"result", "limits":{"max_automaton_states":17}
+            })
+        );
     }
 }

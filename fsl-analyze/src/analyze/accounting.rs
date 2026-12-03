@@ -8,7 +8,7 @@ use fsl_replay::{ProofBasis, TerminalValue};
 
 use super::{AnalyzeRecord, Engine, Settlement};
 
-pub(super) fn update(
+pub(crate) fn update(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     apply: impl FnOnce(&mut ItemAccounting) -> Result<(), AccountingError>,
 ) {
@@ -57,21 +57,24 @@ fn capture(
         }
         reached(&mut accounting, hyper.limit_reached)?;
     }
-    if let Some(graph) = record.state_graph.as_deref() {
-        accounting.set_method(
-            exploration_method(&graph.record.value),
-            graph.record.max_depth,
-        )?;
-        accounting.set_sampling(graph.record.seed, Some(graph.record.witness_samples))?;
-        for (limit, value) in &graph.record.limits {
-            accounting.set_limit(limit.as_str(), *value)?;
-        }
-        reached(&mut accounting, graph.record.limit_reached)?;
-    }
     if let Some(zone) = record.zone_check.as_deref() {
         reached(&mut accounting, zone.limit_reached)?;
     }
     if let Some(terminal) = terminal {
+        if let TerminalValue::Inconclusive(
+            fsl_replay::InconclusiveCause::FingerprintCollisionBound {
+                fingerprint_bits,
+                fingerprint_seed,
+                fingerprint_key_inputs,
+            },
+        ) = terminal.value()
+        {
+            accounting.set_fingerprint(
+                *fingerprint_bits,
+                fingerprint_seed,
+                *fingerprint_key_inputs,
+            )?;
+        }
         for warning in terminal.warnings() {
             accounting.push_warning_once(warning)?;
         }
@@ -81,7 +84,17 @@ fn capture(
     Ok(accounting)
 }
 
-fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
+pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
+    accounting: &mut ItemAccounting,
+    model: &fsl_replay::ModelCheckRecord<T>,
+) -> Result<(), AccountingError> {
+    for (limit, value) in &model.limits {
+        accounting.set_limit(limit.as_str(), *value)?;
+    }
+    model_metadata(accounting, model)
+}
+
+pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition>(
     accounting: &mut ItemAccounting,
     model: &fsl_replay::ModelCheckRecord<T>,
 ) -> Result<(), AccountingError> {
@@ -91,10 +104,14 @@ fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
         exploration_method(&model.value)
     };
     accounting.set_method(method, model.depth)?;
-    for (limit, value) in &model.limits {
-        accounting.set_limit(limit.as_str(), *value)?;
+    if let Some(reached) = model.limit_reached {
+        if !matches!(
+            reached.limit,
+            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
+        ) {
+            accounting.mark_reached(reached.limit.as_str())?;
+        }
     }
-    reached(accounting, model.limit_reached)?;
     if let Some(memory) = model.memory_bound {
         accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;
         if memory.reached {
@@ -115,7 +132,7 @@ fn model_parameters<T: fsl_eval::simulation::SubjectTransition>(
     Ok(())
 }
 
-fn exploration_method(value: &TerminalValue) -> AccountingMethod {
+pub(crate) fn exploration_method(value: &TerminalValue) -> AccountingMethod {
     match value {
         TerminalValue::Proved {
             basis: ProofBasis::Reduced { reductions },
@@ -125,7 +142,7 @@ fn exploration_method(value: &TerminalValue) -> AccountingMethod {
     }
 }
 
-pub(super) fn reached(
+pub(crate) fn reached(
     accounting: &mut ItemAccounting,
     reached: Option<fsl_replay::ReachedLimit>,
 ) -> Result<(), AccountingError> {
@@ -172,7 +189,7 @@ pub(super) fn zone_checker(
     Ok(())
 }
 
-pub(super) fn value_stop(
+pub(crate) fn value_stop(
     accounting: &mut ItemAccounting,
     value: &TerminalValue,
 ) -> Result<(), AccountingError> {

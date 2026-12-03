@@ -798,11 +798,7 @@ fn prove<'a>(
         return fault();
     };
     accounting::update(accounting, |record| {
-        accounting::zone_checker(record, limits)?;
-        record.set_limit(
-            fsl_replay::ModelCheckLimit::MaxClocks.as_str(),
-            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS.get(),
-        )
+        accounting::zone_checker(record, limits)
     });
     let verdict = fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {

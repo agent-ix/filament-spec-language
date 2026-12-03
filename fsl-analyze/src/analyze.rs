@@ -32,7 +32,7 @@
 //! A cancelled [`Cancel`] settles every item that would run `incomplete`,
 //! with the cancellation cause kept.
 
-mod accounting;
+pub(crate) mod accounting;
 mod clause_item;
 mod derived_item;
 mod digital_item;
@@ -2745,6 +2745,17 @@ pub(crate) struct FiniteHyperReport {
 }
 
 impl EngineReport {
+    /// Transform the retained report without dropping its original accounting.
+    pub(crate) fn map_report(self, map: impl FnOnce(Self) -> Self) -> Self {
+        match self {
+            Self::Accounted {
+                original,
+                accounting,
+            } => (*original).map_report(map).with_accounting(*accounting),
+            report => map(report),
+        }
+    }
+
     /// Carry the shared accounting owner through the existing settlement path.
     pub(crate) fn with_accounting(
         self,
