@@ -370,8 +370,13 @@ fn coverage_report_class_counts_keep_each_actual_settlement_and_authored_class()
 #[test]
 #[trace("FR-352-AC-6", "FR-350-AC-3")]
 fn coverage_report_class_counts_distinguish_expected_limits_from_unexecuted_values() {
-    let refusal = json!({"disposition":"refusal", "code":"resource_exhausted", "cause":"insufficient-next-charge"});
-    let mut fixture = Fixture::new("runtime", "run", COUNTER, refusal);
+    // FR-090-AC-1 stops at the root function.call charge: zero consumed,
+    // next charge one. FR-277-AC-3 and FR-286 retain its typed limit result;
+    // this operation does not project that incomplete arm as a diagnostic.
+    let limit = json!({"disposition":"value", "value":{"kind":"incomplete", "limit":{
+        "kind":"work_units", "bound":"0", "counter":"1", "field":"work_units", "setting":"accounting.work_units"
+    }}});
+    let mut fixture = Fixture::new("runtime", "run", COUNTER, limit);
     fixture.run_call(
         json!([{"kind":"integer","decimal":"1"},{"kind":"integer","decimal":"2"}]),
         json!({"work_units":"0"}),
