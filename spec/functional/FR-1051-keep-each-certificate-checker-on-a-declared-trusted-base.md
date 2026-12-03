@@ -293,6 +293,25 @@ bounded-measure producers and checkers retain one interface data definition:
 - `fsl_eval::simulation::model::task_product::TaskProductRelease`
 - `fsl_eval::simulation::model::task_product::TaskProductTask`
 - `fsl_eval::simulation::model::task_product::TaskTransitionAction`
+- `fsl_eval::value::collections::Halt`
+- `fsl_eval::value::collections::Shape`
+- `fsl_eval::value::collections::Spec`
+- `fsl_eval::value::collections::Iteration`
+- `fsl_eval::value::collections::Absorbed`
+- `fsl_eval::value::collections::Flow`
+- `fsl_eval::value::collections::Finished`
+- `fsl_eval::value::collections::Sequence`
+- `fsl_eval::value::composite::ConstructionSite`
+- `fsl_eval::value::composite::FieldRead`
+- `fsl_eval::value::expression::causes::NonintegralNarrowing`
+- `fsl_eval::value::expression::causes::UnsupportedConstruct`
+- `fsl_eval::value::expression::causes::OnlyNotOneCause`
+- `fsl_eval::value::expression::causes::ModelQueryRefusal`
+- `fsl_eval::value::expression::causes::NamedPopulationIncomplete`
+- `fsl_eval::value::expression::causes::ObjectFieldIllTyped`
+- `fsl_eval::value::expression::causes::HistoryUnresolved`
+- `fsl_eval::value::expression::causes::NavigationRefusal`
+- `fsl_eval::value::expression::causes::ClockOriginUnavailable`
 
 This is a type-only extent. It admits no other SMT or probabilistic type,
 including `Term`, and no method or trait implementation, encoder, normalizer,
@@ -303,6 +322,11 @@ data. They admit neither `TaskAutomaton` nor `TaskProductSystem`, nor task
 selection, plan construction, scheduling, rank, lowering, transition, key or
 replay methods. Producer and checker derive those rules independently over
 the same native storage.
+The value entries retain only supplied collection/composite state and typed
+outcome payloads. They grant no collection transition, expression evaluator,
+field projection, admission, classification constructor or `From` method.
+Producer and checker derive expression meaning and collection transitions
+independently; raw stored fields carry no evaluator or callback authority.
 A stored-member
 accessor is shared only when separately recorded under its actual codec class.
 The checker constructs any semantic request fields from its own checked owner;
