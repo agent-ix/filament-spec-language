@@ -7,6 +7,7 @@ mod dependency_manifest;
 mod export;
 mod flow;
 mod handoff;
+mod hybrid_plan_synthesis;
 mod items;
 pub mod limits;
 mod model_based_test;
@@ -16,6 +17,7 @@ mod output_file;
 mod overrides;
 mod package_run;
 pub mod plan;
+mod prove;
 mod relationships;
 mod request_shape;
 mod runtime_sources;
@@ -45,6 +47,9 @@ pub use monitor::{
     MonitorSummary, TargetPreparer,
 };
 pub use output::NativeResult;
+pub use prove::{
+    prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits, ProveResult,
+};
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
 pub use tl::{record as tl_record, AtomMapping, TlRecord};
@@ -1594,7 +1599,7 @@ impl RunError {
         operation: fsl_replay::Operation,
     ) -> fsl_replay::OutcomeDocument {
         self.refusal_document(operation)
-            .with_empty_analyze_members()
+            .with_empty_lifecycle_members()
     }
 
     #[ix_trace_rs::string_edge]
@@ -1635,7 +1640,7 @@ impl RunError {
             )
             .with_diagnostics(vec![OutcomeDiagnostic::from_call_site_refusal(refusal)]),
             RunCause::SpineRun(refusal) => OutcomeDocument::from_run_refusal(operation, refusal),
-            RunCause::AnalyzeRefused(refusal) => refusal.document(),
+            RunCause::AnalyzeRefused(refusal) => refusal.document_for(operation),
             RunCause::MonitorRefused(refusal) => refusal.document(),
             RunCause::Replay(failure) => failure.outcome.clone(),
             RunCause::ReplayOutput { outcome, .. } => outcome.as_ref().clone(),
@@ -2475,8 +2480,9 @@ fn run_configured(
                     bytes,
                     limits,
                     overrides,
-                    &settle.engines,
+                    settle.engines,
                     settle.cancel,
+                    &settle,
                     #[cfg(feature = "test-support")]
                     plan_fault,
                 )? {
@@ -5074,9 +5080,13 @@ fn request_with_overrides<T: wire::ClocksRequest>(
 }
 
 fn request<T: wire::RequestKind>(bytes: &[u8]) -> Result<T> {
+    request_with_format(bytes, T::FORMAT)
+}
+
+fn request_with_format<T: wire::RequestKind>(bytes: &[u8], format: WireFormat) -> Result<T> {
     let Object(envelope): Object<wire::Envelope<'_>> = serde_json::from_slice(bytes)?;
-    if envelope.format != T::FORMAT.as_str() {
-        return Err(request_shape::not_read(T::FORMAT, &envelope.format));
+    if envelope.format != format.as_str() {
+        return Err(request_shape::not_read(format, &envelope.format));
     }
     let Object(request): Object<T> = serde_json::from_str(envelope.request.get())?;
     request.validate()?;

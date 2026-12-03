@@ -33,7 +33,7 @@ fn model(clocks: &[&str], operations: &[(&str, &[&str])], body: &str) -> World {
 
 /// TC-374's `Overtake`: `a` and `c` have given delays, `b` and `d` are free.
 /// `DDone` is `late`. On dense time its maximum is 1, at integer times 1/2.
-fn overtake(claims: &str) -> World {
+pub(super) fn overtake(claims: &str) -> World {
     model(
         &["x"],
         &[
@@ -223,6 +223,7 @@ fn assert_digital_proof(world: &World, claim: &str) {
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-10")]
 #[trace("FSpec-FR-331-AC-74")]
+#[trace("FR-204-AC-60")]
 #[test]
 fn overtake_mixed_delays_are_not_read_at_integer_times() {
     let world = overtake(&unbounded(
@@ -230,7 +231,120 @@ fn overtake_mixed_delays_are_not_read_at_integer_times() {
         "under W",
         "probability <= 0.6 [ eventually holds(c.late) ]",
     ));
-    assert_region_not_built(&world, "Overtake", RegionCause::MixedDelays);
+    let record = settle(&world, "Overtake");
+    assert_eq!(
+        record.terminal().map(|terminal| terminal.value()),
+        Some(&TerminalValue::Incomplete(
+            IncompleteCause::RouteUnavailableRegionMdp
+        )),
+        "{record:#?}"
+    );
+    assert_eq!(record.region_cause, Some(RegionCause::MixedDelays));
+    assert!(record.exact_probabilistic.is_none());
+    assert!(record.probabilistic_counterexample.is_none());
+    // Admission still requires regions; this source objective is not built.
+    assert!(matches!(
+        checker(&world, "Overtake"),
+        Ok(TimedProbabilityRoute::Region)
+    ));
+}
+
+#[trace("FR-204-AC-60", "FR-203-AC-37", "FR-125-AC-13", "FR-281-AC-11")]
+#[test]
+fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
+    let mut world = overtake(&unbounded(
+        "Overtake",
+        "under W",
+        "probability <= 0.6 [ eventually holds(c.late) ]",
+    ));
+    fn run<'a>(
+        world: &'a World,
+        simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+        cancel: &Cancel,
+    ) -> AnalyzeRecord {
+        analyze_items(
+            &Engines::fsl().expect("engines"),
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation,
+                        proof_bounds: Vec::new(),
+                    },
+                    claim: world
+                        .package
+                        .graph()
+                        .probabilistic_model()
+                        .claim("Overtake")
+                        .expect("claim"),
+                    limits: ExactProbLimits::default(),
+                },
+            )],
+            cancel,
+            fsl_replay::CertificationPolicy::AdmitAny,
+        )
+        .remove(0)
+    }
+    let mut empty_initial = world.request();
+    empty_initial.initial.clear();
+    let record = run(&world, empty_initial, &Cancel::new());
+    assert_eq!(
+        record.terminal().expect("no initial record").value(),
+        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
+    );
+    assert_eq!(record.region_cause, None);
+    let mut missing_universe = world.request();
+    missing_universe.initial.clear();
+    missing_universe.universes.clear();
+    let record = run(&world, missing_universe, &Cancel::new());
+    let fsl_analyze::analyze::Settlement::Disposed(disposed) = &record.settlement else {
+        panic!("an original RequiresBound refusal: {record:#?}");
+    };
+    assert_eq!(
+        disposed.kind,
+        fsl_analyze::analyze::DispositionKind::Unsupported
+    );
+    let diagnostic = disposed
+        .diagnostic
+        .as_ref()
+        .expect("the original extent diagnostic");
+    assert_eq!(
+        (diagnostic.code.code(), diagnostic.code.cause()),
+        ("unsupported_projection", "unbounded-extent")
+    );
+    assert!(
+        matches!(&diagnostic.payload, fsl_analyze::analyze::Payload::Unbounded {
+        kind, candidate, modes,
+    } if kind.to_wire() == "probabilistic-satisfaction" && candidate.as_str() == "en-5"
+        && modes.len() == 1 && modes[0].to_wire() == "unbounded"),
+        "{diagnostic:?}"
+    );
+    assert_eq!(record.region_cause, None);
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let record = run(&world, world.request(), &cancel);
+    assert_eq!(
+        record.terminal().expect("cancellation record").value(),
+        &TerminalValue::Incomplete(IncompleteCause::Cancelled {
+            source: filament_exact::CancelCause::Deadline
+        })
+    );
+    assert_eq!(record.region_cause, None);
+    // Keep a real initial snapshot but remove every instance of Call.
+    for bytes in world.snapshots.values_mut() {
+        let mut snapshot: Value = serde_json::from_slice(bytes).expect("snapshot");
+        snapshot["populations"][0]["objects"] = json!([]);
+        *bytes = serde_json::to_vec(&snapshot).expect("snapshot bytes");
+    }
+    let mut simulation = world.request();
+    simulation.universes[0].keys.clear();
+    let record = run(&world, simulation, &Cancel::new());
+    assert_eq!(
+        record.terminal().expect("no instance record").value(),
+        &TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
+    );
+    assert_eq!(record.region_cause, None);
+    assert!(record.exact_probabilistic.is_none() && record.probabilistic_counterexample.is_none());
 }
 
 #[trace("FSpec-TC-374", "FSpec-FR-421-AC-12")]

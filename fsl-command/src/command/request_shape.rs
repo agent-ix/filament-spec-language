@@ -27,6 +27,8 @@ pub(super) enum Family {
     Compile,
     /// `prepare_analyze` and the analyze entries.
     Analyze,
+    /// `prove` and its native-prove/1 request.
+    Prove,
     /// `monitor`.
     Monitor,
     /// `export_with_limits_and_overrides`, with its selection.
@@ -40,6 +42,7 @@ impl Family {
             Self::RunReader => "run-reader",
             Self::Compile => "compile",
             Self::Analyze => "analyze",
+            Self::Prove => "prove",
             Self::Monitor => "monitor",
             Self::Export(_) => "export",
         }
@@ -56,6 +59,7 @@ impl Family {
             Self::RunReader => &[WireFormat::RunRequest],
             Self::Compile => &[WireFormat::CompileRequest],
             Self::Analyze => &[WireFormat::AnalyzeRequest],
+            Self::Prove => &[WireFormat::ProveRequest],
             Self::Monitor => &[WireFormat::MonitorRequest],
             Self::Export(_) => &[WireFormat::RunRequest],
         }
@@ -66,6 +70,7 @@ impl Family {
         match format {
             WireFormat::CompileRequest => Self::Compile,
             WireFormat::AnalyzeRequest => Self::Analyze,
+            WireFormat::ProveRequest => Self::Prove,
             WireFormat::MonitorRequest => Self::Monitor,
             _ => Self::Run,
         }
@@ -73,10 +78,11 @@ impl Family {
 }
 
 /// The request formats `request_example` knows, in FR-1047's order.
-const EXAMPLE_FORMATS: [WireFormat; 5] = [
+const EXAMPLE_FORMATS: [WireFormat; 6] = [
     WireFormat::RunRequest,
     WireFormat::CompileRequest,
     WireFormat::AnalyzeRequest,
+    WireFormat::ProveRequest,
     WireFormat::MonitorRequest,
     WireFormat::ReplayRequest,
 ];
@@ -323,6 +329,13 @@ const ANALYZE: &[Entry] = &[
     libraries(),
 ];
 
+const PROVE_ITEM: &[Entry] = &[required("claim", Shape::Leaf("\"ClaimName\""))];
+
+const PROVE: &[Entry] = &[
+    PROGRAM_OR_PACKAGE,
+    required("items", Shape::ObjectsExample(PROVE_ITEM)),
+];
+
 const CLAUSE: &[Entry] = &[required("name", Shape::Leaf("\"Clause\""))];
 
 const MONITOR: &[Entry] = &[
@@ -420,6 +433,7 @@ fn shape(
         }
         (WireFormat::CompileRequest, _) => COMPILE,
         (WireFormat::AnalyzeRequest, _) => ANALYZE,
+        (WireFormat::ProveRequest, _) => PROVE,
         (WireFormat::MonitorRequest, Family::Monitor) => MONITOR,
         (WireFormat::MonitorRequest, _) => MONITOR_RUN,
         _ => REPLAY,
@@ -557,6 +571,9 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
         "/request",
         &mut missing,
     );
+    if family == Family::Prove && format == WireFormat::ProveRequest {
+        validate_prove(&request)?;
+    }
     if missing.is_empty() {
         return Ok(());
     }
@@ -588,6 +605,72 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<()> {
         return Ok(());
     }
     Err(missing_members(&missing, sentence))
+}
+
+/// FSpec FR-833 members that the shared analyze request does not carry.
+/// These are rejected before source or package files are read.
+#[implements("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
+fn validate_prove(request: &BTreeMap<String, &RawValue>) -> Result<()> {
+    let invalid = |member: String, reason: &str| RunCause::AnalyzeRequest {
+        member,
+        reason: reason.to_owned(),
+    };
+    if request.contains_key("program") && request.contains_key("package") {
+        return Err(invalid(
+            "/request/package".to_owned(),
+            "prove requires exactly one of program or package",
+        ));
+    }
+    let Some(items) = request.get("items") else {
+        return Err(invalid(
+            "/request/items".to_owned(),
+            "prove requires a non-empty items array",
+        ));
+    };
+    let Ok(items) = serde_json::from_str::<Vec<&RawValue>>(items.get()) else {
+        return Err(invalid(
+            "/request/items".to_owned(),
+            "prove items must be an array",
+        ));
+    };
+    if items.is_empty() {
+        return Err(invalid(
+            "/request/items".to_owned(),
+            "prove requires a non-empty items array",
+        ));
+    }
+    for field in ["request_index", "extent", "candidates"] {
+        if request.contains_key(field) {
+            return Err(invalid(
+                format!("/request/{field}"),
+                "candidate selection is produced by the native prove lifecycle",
+            ));
+        }
+    }
+    for (index, raw) in items.into_iter().enumerate() {
+        let Some(item) = object(raw) else {
+            continue; // The typed request reader owns this malformed item.
+        };
+        if item.contains_key("simulation")
+            || item
+                .get("kind")
+                .is_some_and(|kind| kind.get() == "\"simulation\"")
+        {
+            return Err(invalid(
+                format!("/request/items/{index}/kind"),
+                "prove items select claims, not simulations",
+            ));
+        }
+        for field in ["request_index", "extent", "candidates"] {
+            if item.contains_key(field) {
+                return Err(invalid(
+                    format!("/request/items/{index}/{field}"),
+                    "candidate selection is produced by the native prove lifecycle",
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Whether the envelope carries a member beyond `format` and `request`, or
@@ -689,6 +772,9 @@ fn reading_error(
         (WireFormat::RunRequest, _) => run(),
         (WireFormat::CompileRequest, _) => compile(),
         (WireFormat::AnalyzeRequest, _) => {
+            serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
+        }
+        (WireFormat::ProveRequest, _) => {
             serde_json::from_str::<Object<wire::AnalyzeRequest>>(&text).err()
         }
         (WireFormat::MonitorRequest, _) => {
@@ -901,6 +987,7 @@ pub fn request_example(
         (WireFormat::RunRequest, None) => RUN,
         (WireFormat::CompileRequest, None) => COMPILE,
         (WireFormat::AnalyzeRequest, None) => ANALYZE,
+        (WireFormat::ProveRequest, None) => PROVE,
         (WireFormat::MonitorRequest, None) => MONITOR,
         (_, None) => REPLAY,
     };
@@ -919,6 +1006,40 @@ const NODE_OBLIGATION: &str = "{\"model\":null,\"node_id\":{\"ordinal\":0,\"pack
 #[cfg(test)]
 mod tests {
     use super::is_missing_member;
+
+    #[test]
+    #[ix_trace_rs::trace("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4", "FSpec-FR-833-AC-5")]
+    fn prove_preflight_requires_one_subject_and_nonempty_claim_items() {
+        use super::{admit, Family};
+        use fsl_foundation::Code;
+        for request in [
+            serde_json::json!({"items": [{"claim": "Safe"}]}),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "package": {"directory":"pkg"},
+                "items": [{"claim":"Safe"}]
+            }),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "items": []
+            }),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "items": [{"claim":"Safe","kind":"simulation"}]
+            }),
+            serde_json::json!({
+                "program": {"source": {"file":"p.native","authority":"a","identity":"i","document":"d","formal_revision":1}},
+                "items": [{"claim":"Safe","candidates":[]}]
+            }),
+        ] {
+            let bytes = serde_json::to_vec(&serde_json::json!({
+                "format":"native-prove/1", "request":request
+            }))
+            .unwrap();
+            let error = admit(Family::Prove, &bytes).expect_err("invalid prove shape is refused");
+            assert_eq!(error.code(), Code::InvalidRequest);
+        }
+    }
 
     /// Serde words an absent required member as `missing field`; this pins
     /// the wording `is_missing_member` classifies on.

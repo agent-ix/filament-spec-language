@@ -38,6 +38,31 @@ pub(super) struct Region {
 }
 
 impl Region {
+    /// Append the race timer, initially zero, with its greatest support plus one.
+    #[implements("FR-204-AC-9", "FR-204-AC-11")]
+    pub(super) fn with_timer(&self, cap: u64) -> Option<Self> {
+        let mut caps = self.caps.clone();
+        let mut places = self.places();
+        caps.push(cap);
+        places.push(ClockPlace::Integer(0));
+        Self::of(&caps, &places)
+    }
+
+    /// Project away the race timer and compact the remaining fraction classes.
+    pub(super) fn without_timer(&self) -> Self {
+        let mut next = self.clone();
+        if let Some(clock) = next.caps.len().checked_sub(1) {
+            next.caps.pop();
+            next.integer.pop();
+            next.zero.remove(&clock);
+            next.saturated.remove(&clock);
+            for group in &mut next.open {
+                group.remove(&clock);
+            }
+        }
+        next.normalized()
+    }
+
     /// The cap associated with each current live coordinate.
     pub(super) fn caps(&self) -> &[u64] {
         &self.caps
@@ -102,6 +127,12 @@ impl Region {
             }
         }
         places
+    }
+
+    /// Whether a delay reaching this region lands on one instant (some clock
+    /// is at an integer), not on an open stretch of time.
+    pub(super) fn is_instant(&self) -> bool {
+        !self.zero.is_empty()
     }
 
     /// Whether every clock is saturated: time passes and the region stays.

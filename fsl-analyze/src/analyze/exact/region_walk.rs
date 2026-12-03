@@ -8,10 +8,11 @@
 //! the run from the stated delays (FR-921, ruling Q20).
 
 use crate::exact_probabilistic::ProductAction;
-use filament_exact::{Integer, Rational};
-use fsl_eval::simulation::model::{ClockValuation, ModelSystem, TimedSystem};
+use filament_exact::{Cancel, Integer, Rational};
+use fsl_eval::simulation::model::{ClockValuation, ModelSimState, ModelSystem, TimedSystem};
 use fsl_replay::ClockPlace;
 use fsl_semantics::check::CheckedProbabilisticClaim;
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
 use serde_json::{json, Value as JsonValue};
@@ -173,18 +174,27 @@ fn holds_claim_clock(
     Some(region_key_places(system, claim, key)?.places.len() > timed.places().len())
 }
 
-/// The walk at the subject's one initial state, whose key is `key`.
+/// The walk at the selected model initial, whose product key is `key`.
+#[implements("FR-203-AC-27", "FR-877-AC-20", "FR-877-AC-22")]
 pub(super) fn initial_walk(
     system: &ModelSystem<'_>,
     claim: &CheckedProbabilisticClaim,
     key: &fsl_replay::ProbabilityProductKey,
+    selected: &ModelSimState,
 ) -> Option<Walk> {
     let timed = TimedSystem::for_subject(system, &claim.subject).ok()?;
-    let mut initial = timed.initial().into_iter();
-    let first = initial.next()?;
-    if initial.next().is_some() {
-        return None;
-    }
+    let limits = filament_semantic_value::identity_limits::IdentityLimits::default();
+    let selected_key = system.state_key(selected, limits).ok()?.0;
+    // Timed initial enumeration may expand and reorder collection counts;
+    // select by concrete identity rather than an ordinal in that enumeration.
+    let initial = timed.initial().into_iter().find(|initial| {
+        initial.discrete().anchor() == selected.anchor()
+            && initial.discrete().reached_by() == selected.reached_by()
+            && system
+                .state_key(initial.discrete(), limits)
+                .ok()
+                .is_some_and(|key| key.0 == selected_key)
+    })?;
     let window = match window_member(key) {
         Some(member) => {
             let places = region_key_places(system, claim, key)?;
@@ -199,7 +209,7 @@ pub(super) fn initial_walk(
         None => None,
     };
     Some(Walk {
-        clocks: first.clocks().clone(),
+        clocks: initial.clocks().clone(),
         z: holds_claim_clock(system, claim, key)?.then(|| whole(0)),
         window,
     })
@@ -210,10 +220,12 @@ impl Walk {
     /// or idle, takes the realised delay into the target region, entering the
     /// idle tail takes none, any other step keeps the delay the product
     /// states.
+    #[implements("FR-204-AC-10", "FR-202-AC-8")]
     pub(super) fn elapsed_of(
         &self,
         system: &ModelSystem<'_>,
         claim: &CheckedProbabilisticClaim,
+        run: (&ModelSimState, &Cancel),
         action: &ProductAction,
         post: &fsl_replay::ProbabilityProductKey,
         stated: &Rational,
@@ -240,8 +252,99 @@ impl Walk {
                     None => realise_delay(&ticks, &target.caps, &target.places)?.div(&scale),
                 }
             }
+            ProductAction::FreeDelays(rows)
+                if rows.iter().any(|row| {
+                    row.free
+                        .iter()
+                        .any(|(_, delay)| matches!(delay, fsl_replay::FreeDelay::Class(_)))
+                }) =>
+            {
+                let [row] = rows.as_slice() else {
+                    return None;
+                };
+                self.race_elapsed(system, claim, run.0, row, post, run.1)
+            }
             _ => Some(stated.clone()),
         }
+    }
+
+    #[implements("FR-204-AC-10", "FR-202-AC-8")]
+    fn race_elapsed(
+        &self,
+        system: &ModelSystem<'_>,
+        claim: &CheckedProbabilisticClaim,
+        source: &ModelSimState,
+        row: &fsl_replay::FreeDelayRow,
+        post: &fsl_replay::ProbabilityProductKey,
+        cancel: &Cancel,
+    ) -> Option<Rational> {
+        let keyed = region_key_places(system, claim, post)?;
+        let scale = whole(keyed.scale);
+        let mut values: Vec<_> = self
+            .clocks
+            .values()
+            .iter()
+            .map(|clock| clock.mul(&scale))
+            .collect();
+        let mut caps = keyed.caps[..values.len()].to_vec();
+        if let Some(window) = &self.window {
+            for (value, cap) in window.race_clocks()? {
+                values.push(value);
+                caps.push(cap);
+            }
+        } else if let Some(clock) = &self.z {
+            values.push(clock.mul(&scale));
+            caps.push(*keyed.caps.last()?);
+        }
+        let enabled = system.actions_with_cancel(source, cancel).ok()?.ok()?;
+        let mut max_draw = 0;
+        for action in enabled {
+            let distribution = system.input().probabilistic.delays().iter().find(|delay| {
+                let named = delay.operation();
+                system.operation_text(named.declaring().clone(), named.name())
+                    == Some(action.identity.operation.as_str())
+            });
+            if let Some(filament_checked::model::probabilistic::DelayDistribution::Discrete(
+                support,
+            )) = distribution.map(|delay| delay.distribution())
+            {
+                for (delay, _) in support {
+                    let scaled = delay.mul(&scale);
+                    let ticks = u64::try_from(scaled.numerator().as_big()).ok()?;
+                    if *scaled.denominator() != Integer::from(1_u64) {
+                        return None;
+                    }
+                    max_draw = max_draw.max(ticks);
+                }
+            }
+        }
+        let timer_cap = max_draw.checked_add(1)?;
+        let class = row
+            .free
+            .iter()
+            .filter_map(|(_, delay)| match delay {
+                fsl_replay::FreeDelay::Class(class) => Some(*class),
+                _ => None,
+            })
+            .min()?;
+        let places = places_of(&values, &caps)?;
+        let target =
+            crate::exact_probabilistic::race_class_target(&caps, &places, timer_cap, class.steps)?;
+        let drawn = row.given.iter().map(|(_, delay)| *delay).min();
+        let given_wins = drawn.is_some_and(|draw| match target.last() {
+            Some(ClockPlace::Integer(value)) => draw < *value,
+            Some(ClockPlace::Open { integer, .. }) => draw <= *integer,
+            Some(ClockPlace::Saturated) | None => true,
+        });
+        if given_wins {
+            return whole(drawn?).div(&scale);
+        }
+        if class.steps == 0 {
+            return Some(whole(0));
+        }
+        values.push(whole(0));
+        caps.push(timer_cap);
+        realise_delay(&values, &caps, &target)?.div(&scale)
     }
 
     /// The walk after a step of `elapsed` into `post`: the valuation the

@@ -60,6 +60,7 @@ pub use general_long_run::{
     read_general_long_run_probability_certificate, write_general_long_run_probability_certificate,
     GeneralLongRunControl, GeneralLongRunDocument, ProbabilityLimitReading,
 };
+pub use key::digital_probability_product_key_with_delay;
 pub(super) use key::{same_model_state_key, same_product_key};
 mod mdp;
 mod scheduler_choice;

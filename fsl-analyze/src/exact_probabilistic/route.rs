@@ -171,7 +171,11 @@ pub(crate) fn every_delay_free(
 /// `given` when every operation of the subject has a `discrete` delay,
 /// `free` when none has a delay, `mixed` otherwise; `None` for a continuous
 /// delay.
-fn delay_class(system: &ModelSystem<'_>, claim: &CheckedProbabilisticClaim) -> Option<DelayClass> {
+#[implements("FR-877-AC-20", "FR-877-AC-21")]
+pub(super) fn delay_class(
+    system: &ModelSystem<'_>,
+    claim: &CheckedProbabilisticClaim,
+) -> Option<DelayClass> {
     let mut given = BTreeSet::new();
     for delay in system.input().probabilistic.delays() {
         let operation = delay.operation();

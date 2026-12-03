@@ -449,6 +449,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay::limits::AccountingLimits::default", "C-4"),
     ("fsl_replay::outcome::read_outcome_document", "C-1"),
     ("fsl_replay::probability_certificate::digital_probability_product_key", "C-1"),
+    ("fsl_replay::probability_certificate::document::key::delay::digital_probability_product_key_with_delay", "C-1"),
     ("fsl_replay::probability_certificate::monitor_member::MonitorMember::into_value", "C-1"),
     ("fsl_replay::probability_certificate::document::timed::digital_key_clocks", "C-1"),
     ("fsl_replay::model_check::graph_evidence_read::read_item_evidence", "C-1"),

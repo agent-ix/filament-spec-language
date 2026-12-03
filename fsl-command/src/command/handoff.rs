@@ -399,7 +399,7 @@ pub(super) fn admit(
             }
         }
     }
-    let mut evidence = fsl_package::checked_package_evidence(&supplied, &BTreeMap::new())
+    let mut evidence = fsl_package::checked_package_evidence(supplied, &BTreeMap::new())
         .map_err(|error| package_failure("models", error))?;
     let mut dependencies = Vec::new();
     let mut remaining = BTreeMap::new();

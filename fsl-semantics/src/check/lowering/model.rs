@@ -3372,6 +3372,7 @@ impl<'a> Lowering<'a> {
     /// the population `declaration`, keyed by its declaration key alone (no
     /// member type, no maximum, no clause). Every read of one population
     /// lowers to this one node.
+    #[implements("FR-391-AC-6", "FR-569-AC-11", "FR-531-AC-65", "FSpec-FR-322-AC-51")]
     pub(super) fn population_reference_node(
         &mut self,
         declaration: &DeclarationKey,
@@ -3393,10 +3394,22 @@ impl<'a> Lowering<'a> {
                 NodeTag::Relation,
                 "population",
                 None,
-                Some(vec![name]),
+                Some(vec![name.clone()]),
                 BodyTerm::aggregate(Vec::new()),
             )?;
-            return super::require_admitted(node, location);
+            let key = super::require_admitted(node, location)?;
+            if self
+                .occurrences
+                .first_origin(&key, OccurrenceRole::Declaration, |_| true)
+                .is_none()
+            {
+                self.record(
+                    key.clone(),
+                    OccurrenceRole::Declaration,
+                    type_declaration(name.as_str()),
+                );
+            }
+            return Ok(key);
         }
         let key = model_declaration_key(
             &model.selection.identity,

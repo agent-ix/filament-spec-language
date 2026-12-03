@@ -296,8 +296,9 @@ literal enabledness assertion about an excluded closure point.
   positions: the monitor is `["measure",null,phase]` for `steps` and
   `accumulate`, `phase` exactly one of `inactive`, `active`, `complete`,
   `censored` and `unactivated`, and `["fraction",null,phase]` for the
-  weighted fraction, `phase` `collecting` until the reward of the step
-  leaving the window's last position has been read and `complete` after it.
+  weighted fraction. With a reward weight, `phase` is `collecting` until the
+  reward of the step leaving the window's last position has been read and
+  `complete` after it; delay weighting completes at the horizon as below.
   The accumulator is `["steps",activated,amount]` for `steps`,
   `["reward",activated,reward,unit,amount]` for `accumulate` and
   `["weighted-fraction",weight,unit,true_sum,total_sum]` for the weighted
@@ -334,6 +335,21 @@ literal enabledness assertion about an excluded closure point.
     gives `censored`, a `collecting` fraction with `w < H` has value 0, and
     one with `w >= H` is `complete` with its sums, the locked position
     weighing 0 (FSpec FR-407-AC-27).
+  - Delay-weighted fraction: `weight` in the existing weighted-fraction
+    accumulator is the literal `"delay"`; `unit` is the original timed
+    objective's time UnitId. The sums are physical durations in that unit,
+    encoded as exact reduced nonnegative rationals, never scaled tick counts.
+    A legal delay adds only its duration before the horizon to the total and,
+    where the predicate held at the last actual position, to the true sum.
+    Private delay subdivisions add no observation. A discrete post updates
+    that held reading and adds no duration; a post at the endpoint has zero
+    remaining duration. The fraction is complete at the horizon. A legal
+    quiescent suffix fills the remaining duration with its held reading; a
+    time-lock before the horizon retains the preceding time-lock rule and
+    is not filled as though time continued. A zero-duration window retains
+    two zero sums and the existing undefined zero-weight reading. The
+    declared-reward array alternative keeps its original bytes. This literal
+    is not admitted as a reward identity, untimed fraction, or long-run key.
   - Terminal payoff: `probability op θ [M op c]` pays `[amount op c]` for a
     complete measure, `[+infinity op c]` for a censored one and 0 for an
     unactivated one; `mean of (fraction ...)` pays `t/T`, and
@@ -366,6 +382,11 @@ literal enabledness assertion about an excluded closure point.
 - Two keys differing in any member are different states; replacing any key
   with its model state key alone, or a region key with the digital key of the
   same integer parts, fails comparison.
+
+A mixed elapsed-quantile policy SHALL retain FR-196's existing class-row
+wire form and FR-877's signed transform optimization, independently derived
+from the complete objective product. Its transient race and source-progress
+clocks SHALL NOT appear as public model/claim clocks or pending states.
 
 ### Carriage
 
@@ -410,6 +431,8 @@ source transition nor a numerical certificate condition.
 | FR-920-AC-11 | The seven General controls and distinct COMMIT role use one shared native codec with original activation and authenticated clock-place identities. Malformed controls, roles, key references and pending shapes reject without falling back to the ordinary or reset-position family; their legacy round trips retain their bytes. | Test |
 | FR-920-AC-12 | General long-run evidence uses the exact published original identity/objective, values, ranking, policy, components and fixed corner-limit/v1 realization member sets. Its conditional form uses the existing ratio/optimum/vacuous roles without outer components or realization. All five optimization labels and the original liminf/limsup direction round trip through shared typed owners; unknown fields, wrong family/role or recipe payload reject, and the old timed/reset families continue rejecting General-only forms. | Test |
 | FR-920-AC-13 | On TC-709's `Send` (send at 2 ms, reply at 12 ms, costs 1 and 3), every value and ranking key of the FR-204-AC-56 quantile certificate of `steps from holds(c.phase = 0) until holds(c.phase = 2) within 12 ms <= 2`, and every key of the replayed witness refuting `steps from holds(c.phase = 1) until holds(c.phase = 2) within 11 ms <= 5` (which reaches the censored phase), is byte for byte the time-window-measure key the one digital key type writes from its own members: the model member is the digital state key with `["window",H,w]`, the monitor `["measure",null,phase]` and the accumulator `["steps",activated,amount]`, never `["censored"]`. The same document with one key rewritten to carry FR-196's untimed measure key around it, or with the monitor `["measure","0",phase]`, names a key the rebuilt product does not reach and is rejected `malformed` at `values`. | Test (TC-709) |
+| FR-920-AC-14 | The mixed quantile documents of FR-877-AC-20 retain their class-row representation and independently derived workload-minimum/workload-maximum spelling through write/read. No private race or source-progress clock becomes a public certificate clock or pending state. | Test |
+| FR-920-AC-15 | FSpec FR-725-AC-23's Given Send certificates use the existing `time-window-measure` objective and accumulator `["weighted-fraction","delay",unit,["3","1"],["5","1"]]`, with the original ms UnitId, and have initial value 3/5. Its scale-2 variant in FSpec FR-725-AC-24 encodes sums `["3","2"]` and `["5","2"]`, not tick counts. The one borrowed native shape validator rejects an unknown weighting literal, numeric weight, null Delay unit and wrong arity; complete funded key admission and independent reconstruction reject noncanonical rational sums and semantic mismatches with the existing malformed-key disposition. No unmetered scalar parsing or separate quota is introduced. Reward-array bytes and all long-run key families remain unchanged. | Test |
 
 ## Dependencies
 

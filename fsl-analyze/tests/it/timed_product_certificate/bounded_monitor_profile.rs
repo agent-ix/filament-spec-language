@@ -746,7 +746,6 @@ fn assert_window_refutations(world: &World) {
 /// without a position there.
 #[trace("FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 6.4: windows under a workload scheduler are not built (region_built)"]
 fn a_free_delay_instant_is_not_a_predicate_position() {
     for scheduler in ["under every scheduler", "under One"] {
         let world = empty_window_world(scheduler, " and self.x >= 3 ms", "");
@@ -755,8 +754,7 @@ fn a_free_delay_instant_is_not_a_predicate_position() {
     }
 }
 
-/// The free-delay half of the test above under every scheduler, which the
-/// window monitor builds; the workload half waits on QSL-3495 6.4.
+/// The free-delay half of the test above under every scheduler.
 #[trace("FR-204-AC-21")]
 #[test]
 fn a_free_delay_instant_is_not_a_predicate_position_under_every_scheduler() {
@@ -1189,8 +1187,19 @@ fn a_workload_refutation_through_a_resolution_replays() {
 /// `b`.
 #[trace("FR-204-AC-5", "FR-204-AC-21")]
 #[test]
-#[ignore = "QSL-3495 6.4: windows under a workload scheduler are not built (region_built)"]
 fn a_workload_refutes_a_window_through_the_step_inside_it() {
+    workload_window_refuted("");
+}
+
+/// The mixed half of the test above: `b` draws its delay while `a` is free,
+/// so the window refutation uses the region race kernel.
+#[trace("FR-204-AC-5", "FR-204-AC-21")]
+#[test]
+fn a_workload_refutes_a_window_through_the_step_inside_it_with_a_drawn_delay() {
+    workload_window_refuted("delay M::Call::b ~ discrete { 2 ms: 1 };\n");
+}
+
+fn workload_window_refuted(delay: &str) {
     let claims = claim_under(
         "Always",
         "under W",
@@ -1202,27 +1211,25 @@ fn a_workload_refutes_a_window_through_the_step_inside_it() {
         "<= 0.5",
         "eventually[1 ms, 2 ms] holds(true)",
     );
-    for delay in ["", "delay M::Call::b ~ discrete { 2 ms: 1 };\n"] {
-        let package_document =
-            timed_world::document(&["x"], &[("a", &["phase", "x"]), ("b", &["phase"])]);
-        let body = format!(
-            "{}\
-             pre CanA using v on M::Call::a {{ self.phase = 0 }}\n\
-             post DidA using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
-             pre CanB using v on M::Call::b {{ self.phase = 1 and self.x >= 2 ms }}\n\
-             post DidB using v on M::Call::b {{ self.phase = 2 }}\n\
-             {delay}\
-             workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
-             time invariant WaitA when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
-             time invariant WaitB when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
-             {claims}",
-            timed_world::DENSE,
-        );
-        let world = timed_world::world(&package_document, super::PROFILES, &body);
-        for claim in ["Always", "Eventually"] {
-            let record = settle(&world, claim);
-            assert!(is_refuted(&record), "{claim} {delay}: {record:#?}");
-        }
+    let package_document =
+        timed_world::document(&["x"], &[("a", &["phase", "x"]), ("b", &["phase"])]);
+    let body = format!(
+        "{}\
+         pre CanA using v on M::Call::a {{ self.phase = 0 }}\n\
+         post DidA using v on M::Call::a {{ self.phase = 1 and self.x = 0 ms }}\n\
+         pre CanB using v on M::Call::b {{ self.phase = 1 and self.x >= 2 ms }}\n\
+         post DidB using v on M::Call::b {{ self.phase = 2 }}\n\
+         {delay}\
+         workload W on M {{ weight Call::a = 1; weight Call::b = 1; }}\n\
+         time invariant WaitA when {{ self.phase = 0 }} {{ self.x <= 1 ms }}\n\
+         time invariant WaitB when {{ self.phase = 1 }} {{ self.x <= 2 ms }}\n\
+         {claims}",
+        timed_world::DENSE,
+    );
+    let world = timed_world::world(&package_document, super::PROFILES, &body);
+    for claim in ["Always", "Eventually"] {
+        let record = settle(&world, claim);
+        assert!(is_refuted(&record), "{claim} {delay}: {record:#?}");
     }
 }
 
@@ -1576,5 +1583,85 @@ fn nested_window_with_horizon_110_reads_its_closed_end() {
         assert_proved_values(&world, &[(proved, ratio(i64::from(holds), 1))]);
         let record = settle(&world, refuted);
         assert!(is_refuted(&record), "{fall_ms} ms {refuted}: {record:#?}");
+    }
+}
+
+/// A given-delay workload uses the same pointwise nested monitor: the fall
+/// at 110 ms belongs to the inner closed window, whereas the fall at 111 ms
+/// does not. Each phase has one enabled given identity, so both values and
+/// the refutation masses are deterministic.
+#[trace("FR-204-AC-21", "FR-921-AC-5")]
+#[test]
+fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
+    for (fall_ms, holds) in [(11, true), (10, false)] {
+        let claims = claim_under("Holds", "under One", ">= 0.99", HORIZON_110)
+            + &claim_under("Fails", "under One", "<= 0.01", HORIZON_110)
+            + "workload One on M { weight Call::rise = 1; weight Call::fall = 1; }\n";
+        let invariants = format!(
+            "time invariant WaitRise when {{ self.phase = 0 }} {{ self.x <= 100 ms }}\n\
+             time invariant WaitFall when {{ self.phase = 1 }} {{ self.x <= {fall_ms} ms }}\n"
+        );
+        let world = rise_and_fall(100, fall_ms, &invariants, &claims);
+        let (proved, refuted) = if holds {
+            ("Holds", "Fails")
+        } else {
+            ("Fails", "Holds")
+        };
+        let record = settle(&world, proved);
+        assert_eq!(proved_value(&record), ratio(i64::from(holds), 1));
+        let mut forged = document(&record);
+        assert_eq!(forged["objective"]["timed"]["route"], json!("region"));
+        assert!(accepted(&world, proved, &forged));
+
+        let product = match build_product(request(&world, proved), &Cancel::new()) {
+            Ok(ProbBuild::Built(product)) => product,
+            other => panic!("the nested workload product builds: {other:?}"),
+        };
+        let initial = product.initial[0].2;
+        let initial = URL_SAFE_NO_PAD.encode(
+            product.states[initial.index()]
+                .certificate_state
+                .as_ref()
+                .expect("initial region key")
+                .as_bytes(),
+        );
+        let row = forged["values"]
+            .as_array_mut()
+            .expect("certificate values")
+            .iter_mut()
+            .find(|row| row["state"].as_str() == Some(initial.as_str()))
+            .expect("the certificate states the actual initial value");
+        row["value"] = json!({"numerator": "1", "denominator": "7"});
+        assert_eq!(
+            rejected_rule(&world, proved, &forged),
+            ProbabilityCertificateRule::InequalityFails
+        );
+
+        let record = settle(&world, refuted);
+        assert!(is_refuted(&record), "{fall_ms} ms: {record:#?}");
+        assert_eq!(
+            record
+                .probabilistic_counterexample
+                .as_ref()
+                .expect("the independent replay accepts the refutation")
+                .mass()
+                .expect("finite path mass"),
+            &ratio(1, 1)
+        );
+
+        let stopped = settle_limited(&world, proved, |limits| {
+            limits.model.limits.max_states = 1;
+        });
+        let terminal = stopped.terminal().expect("the configured stop is terminal");
+        assert_eq!(
+            terminal.value(),
+            &TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::ExactProbMaxStates,
+                value: 1,
+                required: None,
+            })
+        );
+        assert!(terminal.exact_certificate_document().is_none());
+        assert!(stopped.probabilistic_counterexample.is_none());
     }
 }

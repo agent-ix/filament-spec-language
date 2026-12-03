@@ -527,7 +527,7 @@ pub(crate) fn check<R: PlanRules>(
                     },
                     Event::Undetermined {
                         outcome, clause, ..
-                    } => match outcome {
+                    } => match &outcome {
                         ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
                             // No disabled invocation (ADR-018 UE-6).
                             denied = Some(PlanStopCause::ContractUndefined {
@@ -544,8 +544,8 @@ pub(crate) fn check<R: PlanRules>(
                             });
                             Control::Stop
                         }
-                        ClauseOutcome::FamilyIncomplete(cause) => {
-                            denied = Some(PlanStopCause::FamilySemanticIncomplete(cause.clone()));
+                        ClauseOutcome::FamilyIncomplete(_) => {
+                            denied = super::family_incomplete_stop(&outcome);
                             Control::Stop
                         }
                         ClauseOutcome::KernelRefused(_)
@@ -832,7 +832,7 @@ fn check_probabilistic_successors<R: PlanRules>(
             });
         }
         Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-            return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+            return Err(PlanStopCause::from_family_incomplete(cause));
         }
         Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
             if let Some(clause) = clause {
@@ -881,7 +881,7 @@ fn check_probabilistic_successors<R: PlanRules>(
                 });
             }
             Err(super::distribution::AdvanceError::FamilyIncomplete(cause)) => {
-                return Err(PlanStopCause::FamilySemanticIncomplete(cause));
+                return Err(PlanStopCause::from_family_incomplete(cause));
             }
             Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
                 if let Some(clause) = clause {

@@ -546,6 +546,36 @@ pub enum ClauseOutcome {
 }
 
 impl ClauseOutcome {
+    /// Snapshot a family-owned incomplete cause into the shared clause result.
+    #[implements("FR-090-AC-27")]
+    pub(crate) fn from_incomplete_cause(
+        cause: &dyn filament_semantic_value::incomplete::IncompleteCoded,
+    ) -> Self {
+        Self::FamilyIncomplete(crate::semantic_incomplete::snapshot(cause))
+    }
+
+    /// Map a semantic family incomplete into a route-specific result.
+    ///
+    /// This exhaustive match is the shared classification point for routes
+    /// that preserve semantic incomplete causes. A new clause-outcome variant
+    /// must be classified here before any route can compile again.
+    #[implements("FR-090-AC-27")]
+    pub fn map_family_incomplete<T>(
+        &self,
+        map: impl FnOnce(&SemanticIncomplete) -> T,
+    ) -> Option<T> {
+        match self {
+            Self::FamilyIncomplete(cause) => Some(map(cause)),
+            Self::KernelUndefined(_)
+            | Self::KernelRefused(_)
+            | Self::FamilyUndefined(_)
+            | Self::FamilyRefused(_)
+            | Self::Incomplete(_)
+            | Self::NotBoolean
+            | Self::Stopped(_) => None,
+        }
+    }
+
     /// `resource_exhausted`/`insufficient-next-charge` for an incomplete
     /// evaluation; `None` otherwise.
     pub fn incomplete_code(&self) -> Option<CatalogCode> {
@@ -6041,6 +6071,48 @@ mod tests {
     use super::*;
     use fsl_semantics::model::state::ModelState;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn family_incomplete_mapping_preserves_the_typed_cause_only() {
+        let cause = SemanticIncomplete {
+            code: "unavailable_observation".to_owned(),
+            cause: "observation_not_supplied".to_owned(),
+            fields: Some(BTreeMap::from([(
+                "source".to_owned(),
+                "fixture".to_owned(),
+            )])),
+            occurrence_index: Some(3),
+        };
+        let outcome = ClauseOutcome::FamilyIncomplete(cause.clone());
+
+        assert_eq!(
+            outcome.map_family_incomplete(Clone::clone),
+            Some(cause.clone())
+        );
+        assert_eq!(
+            ClauseOutcome::NotBoolean.map_family_incomplete(Clone::clone),
+            None
+        );
+        assert_eq!(
+            ClauseOutcome::FamilyRefused(CatalogCode::new("refused", "not-admitted"))
+                .map_family_incomplete(Clone::clone),
+            None,
+            "family refusal remains a distinct outcome"
+        );
+        assert_eq!(
+            ClauseOutcome::Incomplete(Incomplete {
+                limit_kind: filament_exact::LimitKind::WorkUnits,
+                limit: 1,
+                consumed: 0,
+                next_charge: filament_exact::Integer::from(1_u64),
+                charge_point: filament_exact::ChargePoint::FunctionCall,
+            })
+            .map_family_incomplete(Clone::clone),
+            None,
+            "meter incompleteness remains a distinct outcome"
+        );
+    }
 
     /// FR-126-AC-26 (TC-521): a clock-range set of 2^40 initial states is
     /// generated on demand, the last holder varying fastest, so pulling three

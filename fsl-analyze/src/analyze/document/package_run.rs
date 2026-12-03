@@ -478,7 +478,18 @@ pub fn settle_package_run(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, None, negotiate, cancel)
+    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Analyze)
+}
+
+/// [`settle_package_run`] with the `prove` operation identity and its shared
+/// `aggregate`/`registry` outcome members.
+#[implements("FSpec-FR-833-AC-2")]
+pub fn settle_prove_package_run(
+    run: PackageRun<'_>,
+    negotiate: &dyn Negotiate,
+    cancel: &Cancel,
+) -> Result<SettledRun, PackageRunError> {
+    settle_package_run_inner(run, None, negotiate, cancel, fsl_replay::Operation::Prove)
 }
 
 /// Settle the value-validity records owned by a package call (FR-961).
@@ -490,7 +501,13 @@ pub fn settle_package_call(
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
 ) -> Result<SettledRun, PackageRunError> {
-    settle_package_run_inner(run, Some((function, call_items)), negotiate, cancel)
+    settle_package_run_inner(
+        run,
+        Some((function, call_items)),
+        negotiate,
+        cancel,
+        fsl_replay::Operation::Analyze,
+    )
 }
 
 #[ix_trace_rs::string_edge]
@@ -506,6 +523,7 @@ fn settle_package_run_inner(
     call: Option<(&str, &[super::CallItem])>,
     negotiate: &dyn Negotiate,
     cancel: &Cancel,
+    operation: fsl_replay::Operation,
 ) -> Result<SettledRun, PackageRunError> {
     let PackageRun {
         package,
@@ -1196,6 +1214,7 @@ fn settle_package_run_inner(
         &item_routes,
         &simulated,
         engines,
+        operation,
     )?)
 }
 

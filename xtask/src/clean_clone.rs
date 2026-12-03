@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! NFR-017 clean-clone gate.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(test)]
+use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 
 use ix_trace_rs::implements;
@@ -661,6 +663,28 @@ mod tests {
     use ix_trace_rs::trace;
     use std::path::PathBuf;
 
+    fn workspace_repository() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .expect("xtask lives under the workspace root")
+            .to_path_buf()
+    }
+
+    fn workspace_main_revision(repository: &Path) -> String {
+        let output = command(
+            "git",
+            ["rev-parse", "--verify", "refs/remotes/origin/main^{commit}"],
+            Some(repository),
+        )
+        .expect("resolve current origin/main commit");
+        assert!(
+            output.status.success(),
+            "origin/main must be fetched before the clean-clone measurement: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8_lossy(&output.stdout).trim().to_owned()
+    }
+
     fn scratch_repo(root: &Path, manifest: &str, lock: &str) -> PathBuf {
         let repo = root.join("repo");
         std::fs::create_dir_all(repo.join("src")).expect("repo source directory");
@@ -689,6 +713,36 @@ mod tests {
 
     fn base_manifest() -> &'static str {
         "[package]\nname = \"clean-clone-fixture\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+    }
+
+    #[test]
+    #[ignore = "scheduled clean-clone measurement; runs a fresh locked workspace build"]
+    #[trace("TC-1397", "NFR-017-M-1", "NFR-017-M-2")]
+    fn main_head_clean_clone_has_no_failed_steps_or_out_of_boundary_sources() {
+        let root = test_tempdir();
+        let tmp_root = root.path().join("gate-tmp");
+        std::fs::create_dir(&tmp_root).expect("clean gate temp root");
+        let repository = workspace_repository();
+        let main_revision = workspace_main_revision(&repository);
+
+        let result = run_at_in_for_test(repository.as_os_str(), &main_revision, true, &tmp_root);
+
+        assert_eq!(result.code, 0, "{}", result.stdout);
+        for evidence in [
+            "step 1 (clone and reject ambient Cargo configuration): passed",
+            "step 2 (create empty Cargo home and target): passed",
+            "step 3 (locked workspace build): passed",
+            "step 4 (verify package sources): passed",
+            "step 5 (run documented examples): passed",
+            "step 7 (temporary directory cleanup): passed",
+        ] {
+            assert!(
+                result.stdout.contains(evidence),
+                "missing {evidence}: {}",
+                result.stdout
+            );
+        }
+        assert_tmpdir_empty(&tmp_root);
     }
 
     fn base_lock() -> &'static str {
@@ -981,7 +1035,7 @@ mod tests {
     }
 
     #[test]
-    #[trace("TC-1397", "NFR-017-AC-4")]
+    #[trace("TC-1397", "NFR-017-AC-4", "NFR-017-M-3")]
     fn passing_clean_clone_run_cleans_tmpdir() {
         let root = test_tempdir();
         let tmpdir = root.path().join("tmpdir");

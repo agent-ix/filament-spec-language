@@ -124,6 +124,7 @@ pub struct AssemblyRun<'a> {
 /// every admitted source, and the source that owns each declaration when
 /// several units were combined.
 struct SourceUnits {
+    form_sources: Vec<RawSourceRef>,
     primary: RawSourceRef,
     sources: Vec<RawSourceRef>,
     source_owners: BTreeMap<String, RawSourceRef>,
@@ -989,12 +990,14 @@ struct Unit {
     declared: BTreeMap<String, Vec<(Declared, Span)>>,
     /// Each source `object` declaration, in source order (FR-569).
     objects: Vec<fsl_forms::ObjectForm>,
+    object_sources: Vec<Option<RawSourceRef>>,
     /// State clause declarations in declaration order (FR-102), resolved
     /// by the caller into `StateClauseDeclaration`s (FR-104).
     state_clauses: Vec<StateClauseForm>,
     /// Operation body declarations in declaration order (FR-102), resolved
     /// by the caller into `OperationBodyDeclaration`s (FR-104).
     operation_bodies: Vec<OperationBodyForm>,
+    operation_body_sources: Vec<Option<RawSourceRef>>,
     /// `bound` declarations in declaration order (FR-380), resolved by the
     /// caller into the admitted models' authored population bounds.
     population_bounds: Vec<PopulationBoundForm>,
@@ -1045,8 +1048,10 @@ struct Unit {
 }
 
 impl Unit {
+    #[implements("FR-096-AC-1", "FR-302-AC-7")]
     fn new(
         forms: Vec<fsl_forms::ParsedForm>,
+        form_sources: &[RawSourceRef],
         package_bearing: BTreeSet<String>,
         model_selection_spans: BTreeMap<String, Span>,
     ) -> Self {
@@ -1088,8 +1093,10 @@ impl Unit {
             functions: Vec::new(),
             declared: BTreeMap::new(),
             objects: Vec::new(),
+            object_sources: Vec::new(),
             state_clauses: Vec::new(),
             operation_bodies: Vec::new(),
+            operation_body_sources: Vec::new(),
             population_bounds: Vec::new(),
             protocols: Vec::new(),
             temporal_clauses: Vec::new(),
@@ -1139,7 +1146,10 @@ impl Unit {
             };
             match form {
                 DeclarationForm::Function(function) => unit.functions.push(*function),
-                DeclarationForm::Object(object) => unit.objects.push(*object),
+                DeclarationForm::Object(object) => {
+                    unit.objects.push(*object);
+                    unit.object_sources.push(form_sources.get(index).cloned());
+                }
                 DeclarationForm::Abstraction(abstraction) => unit.abstractions.push(*abstraction),
                 DeclarationForm::Guarantee(guarantee) => unit.guarantees.push(*guarantee),
                 DeclarationForm::Composition(composition) => {
@@ -1173,7 +1183,11 @@ impl Unit {
                     unit.enums.push(enumeration);
                 }
                 DeclarationForm::StateClause(clause) => unit.state_clauses.push(*clause),
-                DeclarationForm::OperationBody(body) => unit.operation_bodies.push(*body),
+                DeclarationForm::OperationBody(body) => {
+                    unit.operation_bodies.push(*body);
+                    unit.operation_body_sources
+                        .push(form_sources.get(index).cloned());
+                }
                 DeclarationForm::PopulationBound(bound) => unit.population_bounds.push(bound),
                 DeclarationForm::Protocol(protocol) => unit.protocols.push(*protocol),
                 DeclarationForm::Union(union) => {
@@ -3644,20 +3658,23 @@ struct SourceObjectTypeContext<'a> {
     names: &'a Names,
     spellings: &'a ModelSpellings,
     source_owners: &'a BTreeMap<String, RawSourceRef>,
+    object_sources: &'a [Option<RawSourceRef>],
 }
 
+#[implements("FR-096-AC-1", "FR-569-AC-6")]
 fn resolve_source_object_members(
     context: SourceObjectTypeContext<'_>,
     models: &mut [SelectedModel],
     object_types: &mut [ObjectTypeDeclaration],
     operations: &mut OperationTable,
     errors: &mut Vec<AssemblyError>,
-) -> BTreeMap<DeclarationKey, Span> {
+) -> BTreeMap<DeclarationKey, (Span, Option<RawSourceRef>)> {
     let SourceObjectTypeContext {
         unit,
         names,
         spellings,
         source_owners,
+        object_sources,
     } = context;
     let mut normalized_fields = BTreeMap::new();
     let mut normalized_operations = BTreeMap::new();
@@ -3667,7 +3684,7 @@ fn resolve_source_object_members(
         .filter(|model| !model.alias.is_empty())
         .map(|model| model.view.shared_model_index().clone())
         .collect::<Vec<_>>();
-    for object in &unit.objects {
+    for (object_index, object) in unit.objects.iter().enumerate() {
         let Some(index) = object_types
             .iter()
             .position(|declaration| declaration.name() == object.name.name)
@@ -3791,7 +3808,13 @@ fn resolve_source_object_members(
                     None => None,
                 };
                 let member = source_member_declaration_key(owner, &operation.name.name);
-                operation_spans.insert(member.clone(), operation.span);
+                operation_spans.insert(
+                    member.clone(),
+                    (
+                        operation.span,
+                        object_sources.get(object_index).cloned().flatten(),
+                    ),
+                );
                 normalized_operations.insert(member, (normalized_parameters, normalized_result));
             }
             let effect = existing_operations
@@ -4624,6 +4647,7 @@ impl PackageDeclarations {
         }
     }
 
+    #[implements("FR-096-AC-1", "FR-302-AC-7")]
     fn assemble_units_in_order(
         package_name: String,
         units: Vec<(RawSourceRef, ParsedUnit)>,
@@ -4642,6 +4666,7 @@ impl PackageDeclarations {
         };
         let source = source.clone();
         let mut source_owners = BTreeMap::new();
+        let mut form_sources = Vec::new();
         let sources: Vec<_> = units.iter().map(|(source, _)| source.clone()).collect();
         let mut state_clause_index = 0usize;
         let mut time_source_index = 0usize;
@@ -4650,6 +4675,7 @@ impl PackageDeclarations {
         let mut task_set_index = 0usize;
         for (source, unit) in &units {
             for form in unit.forms() {
+                form_sources.push(source.clone());
                 if matches!(
                     form.form(),
                     fsl_forms::DeclarationForm::Taskset(_)
@@ -4740,6 +4766,7 @@ impl PackageDeclarations {
                 execution_points: BTreeMap::new(),
             },
             SourceUnits {
+                form_sources,
                 primary: source,
                 sources,
                 source_owners,
@@ -4824,6 +4851,7 @@ impl PackageDeclarations {
 
     /// [`Self::assemble_with_cancel`] with accepted execution points keyed
     /// by exact authored state-clause name (FR-104-AC-15).
+    #[implements("FR-096-AC-1", "FR-302-AC-7")]
     pub fn assemble_with_execution_points_and_cancel(
         source: RawSourceRef,
         package_name: String,
@@ -4833,6 +4861,7 @@ impl PackageDeclarations {
         limits: AssemblyLimits,
         run: AssemblyRun<'_>,
     ) -> Result<Self, AssemblyRefusal> {
+        let form_sources = vec![source.clone(); unit.forms().len()];
         Self::assemble_with_execution_points_and_cancel_and_owners(
             package_name,
             unit,
@@ -4841,6 +4870,7 @@ impl PackageDeclarations {
             limits,
             run,
             SourceUnits {
+                form_sources,
                 primary: source.clone(),
                 sources: vec![source],
                 source_owners: BTreeMap::new(),
@@ -4850,7 +4880,7 @@ impl PackageDeclarations {
 
     #[implements("FR-091-AC-44")]
     #[implements("FR-104-AC-15")]
-    #[implements("FR-276-AC-2")]
+    #[implements("FR-276-AC-2", "FR-569-AC-11", "FR-531-AC-65", "FSpec-FR-322-AC-52")]
     fn assemble_with_execution_points_and_cancel_and_owners(
         package_name: String,
         unit: ParsedUnit,
@@ -4861,9 +4891,10 @@ impl PackageDeclarations {
         source_units: SourceUnits,
     ) -> Result<Self, AssemblyRefusal> {
         let SourceUnits {
+            form_sources,
             primary: source,
             sources,
-            source_owners,
+            mut source_owners,
         } = source_units;
         let source_order: Vec<SourceOwner> = sources.iter().map(SourceOwner::from).collect();
         let AssemblyRun {
@@ -4909,7 +4940,28 @@ impl PackageDeclarations {
             .iter()
             .map(|selection| (selection.alias.clone(), selection.span))
             .collect();
-        let mut unit = Unit::new(forms, package_bearing, model_selection_spans);
+        let mut unit = Unit::new(forms, &form_sources, package_bearing, model_selection_spans);
+        if !unit.objects.is_empty() {
+            source_name_collisions(&unit, &selections, &mut errors);
+            if !errors.is_empty() {
+                return refuse(errors);
+            }
+            // An empty owner map is the existing single-unit visibility marker.
+            if !source_owners.is_empty() {
+                for object in &unit.objects {
+                    let defining_source = source_owners
+                        .get(&object.name.name)
+                        .unwrap_or(&source)
+                        .clone();
+                    for member in &object.members {
+                        if let fsl_forms::ObjectMemberForm::Population(population) = member {
+                            source_owners
+                                .insert(population.name.name.clone(), defining_source.clone());
+                        }
+                    }
+                }
+            }
+        }
         // FR-393: retain the parsed timed forms through S2. FR-230 checks
         // their meaning, including the facet gate, at S3.
         let owner = SourceOwner::from(&source);
@@ -4935,7 +4987,6 @@ impl PackageDeclarations {
         // model, under the alias no `model` declaration can take.
         let mut source_object_identity_fields = BTreeMap::new();
         if !unit.objects.is_empty() {
-            source_name_collisions(&unit, &selections, &mut errors);
             if errors.is_empty() {
                 // An object type is visible only in the unit that declares
                 // it: each declaring unit gets its own source model.
@@ -5654,13 +5705,15 @@ impl PackageDeclarations {
                 );
             }
         }
-        for body in &unit.operation_bodies {
+        for (body_index, body) in unit.operation_bodies.iter().enumerate() {
             for form in expression_type_forms([&body.body]) {
                 check_names(
                     &unit,
                     &names,
                     &model_spellings,
-                    source_owners.get(&body.label.name),
+                    unit.operation_body_sources
+                        .get(body_index)
+                        .and_then(Option::as_ref),
                     &qualified,
                     &form,
                     &mut errors,
@@ -5830,6 +5883,7 @@ impl PackageDeclarations {
         if errors.is_empty() {
             source_operation_spans = resolve_source_object_members(
                 SourceObjectTypeContext {
+                    object_sources: &unit.object_sources,
                     unit: &unit,
                     names: &names,
                     spellings: &model_spellings,
@@ -5916,6 +5970,14 @@ impl PackageDeclarations {
                 .iter()
                 .map(|object| (object.name.name.clone(), object.name.span)),
         );
+        declared_type_spans.extend(unit.objects.iter().flat_map(|object| {
+            object.members.iter().filter_map(|member| match member {
+                fsl_forms::ObjectMemberForm::Population(population) => {
+                    Some((population.name.name.clone(), population.name.span))
+                }
+                _ => None,
+            })
+        }));
         declared_type_spans.extend(
             unit.aliases
                 .iter()
@@ -6128,7 +6190,12 @@ impl PackageDeclarations {
             &execution_points,
         );
         let state_graph_claims = state_graph_claims(unit.state_graph_claims, &resolve, &predicates);
-        let operation_bodies = operation_bodies(unit.operation_bodies, &resolve, &predicates);
+        let operation_bodies = operation_bodies(
+            unit.operation_bodies,
+            &unit.operation_body_sources,
+            &resolve,
+            &predicates,
+        );
         let protocol_attempts = protocol_attempts(
             &unit.protocols,
             &source_owners,
@@ -6177,6 +6244,7 @@ impl PackageDeclarations {
                 return refuse(errors);
             }
         };
+        let (operation_bodies, operation_body_sources) = operation_bodies;
         let hybrids = hybrid_declarations(unit.hybrids, &resolve)?;
         let (hybrid_claims, ordinary_clauses) = hybrid_claims(
             std::mem::take(&mut unit.temporal_clauses),
@@ -6301,12 +6369,18 @@ impl PackageDeclarations {
         package.function_sources = package
             .functions
             .iter()
-            .map(|function| {
-                package
-                    .source_owners
-                    .get(&function.name)
-                    .cloned()
-                    .unwrap_or_else(|| package.source.clone())
+            .enumerate()
+            .map(|(index, function)| {
+                (
+                    index,
+                    Some(
+                        package
+                            .source_owners
+                            .get(&function.name)
+                            .cloned()
+                            .unwrap_or_else(|| package.source.clone()),
+                    ),
+                )
             })
             .collect();
         package.function_selections = function_selections;
@@ -6323,6 +6397,7 @@ impl PackageDeclarations {
         package.hybrids = hybrids;
         package.hybrid_claims = hybrid_claims;
         package.operation_bodies = operation_bodies;
+        package.operation_body_sources = operation_body_sources;
         package.selected_views = selected_views;
         // FR-092: a protocol's node is declared at the protocol's name.
         declared_type_spans.extend(unit.protocols.iter().map(|protocol| {
@@ -7422,13 +7497,20 @@ fn operation_key_of(
 /// one body resolves to each key: a second refuses as
 /// [`AssemblyCause::DuplicateOperationBody`], naming every body declaration
 /// that resolved to the key.
+#[implements("FR-096-AC-1", "FR-302-AC-7")]
 fn operation_bodies(
     forms: Vec<OperationBodyForm>,
+    form_sources: &[Option<RawSourceRef>],
     resolve: &Resolve<'_>,
     predicates: &BTreeSet<&str>,
-) -> Result<Vec<OperationBodyDeclaration>, AssemblyRefusal> {
+) -> Result<
+    (
+        Vec<OperationBodyDeclaration>,
+        BTreeMap<DeclarationKey, RawSourceRef>,
+    ),
+    AssemblyRefusal,
+> {
     let Resolve {
-        source_owners,
         profiles,
         spellings,
         types,
@@ -7439,7 +7521,9 @@ fn operation_bodies(
     let selects_model = model_gate::selects_model(profiles);
     let mut errors = Vec::new();
     let mut bodies = Vec::with_capacity(forms.len());
-    for form in forms {
+    let mut body_sources = BTreeMap::new();
+    for (form_index, form) in forms.into_iter().enumerate() {
+        let original_source = form_sources.get(form_index).and_then(Option::as_ref);
         let error = |cause, span| AssemblyError { cause, span };
         let selection = profiles
             .iter()
@@ -7482,9 +7566,7 @@ fn operation_bodies(
             }
         };
         let context_name = super::source_model::qualified(alias, &object.name);
-        let Some(context) =
-            spellings.object_type(source_owners.get(&form.label.name), &context_name)
-        else {
+        let Some(context) = spellings.object_type(original_source, &context_name) else {
             errors.push(error(
                 AssemblyCause::UnresolvedTypeName { name: context_name },
                 form.target_span,
@@ -7532,6 +7614,9 @@ fn operation_bodies(
         let Some(selection) = selection else {
             continue;
         };
+        if let Some(source) = original_source {
+            body_sources.insert(key.clone(), source.clone());
+        }
         bodies.push(OperationBodyDeclaration {
             key,
             model: alias.to_owned(),
@@ -7563,7 +7648,7 @@ fn operation_bodies(
         }
     }
     if errors.is_empty() {
-        Ok(bodies)
+        Ok((bodies, body_sources))
     } else {
         refuse(errors)
     }

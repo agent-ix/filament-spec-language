@@ -236,8 +236,10 @@ pub enum ProductAction {
 }
 pub struct FreeDelayRow {
     pub given: Vec<(ScheduledIdentity, u64)>, // one drawn given-delay vector, digital units
-    pub free: Vec<(ScheduledIdentity, u64)>,  // the scheduler's delay for every free racing identity after that draw
+    pub free: Vec<(ScheduledIdentity, FreeDelay)>, // the scheduler's free delays after that draw
 }
+pub enum FreeDelay { Tick(u64), Class(ClassDelta) }
+pub struct ClassDelta { pub steps: u32, pub rank: u32 }
 ```
 
 Canonical semantic action bodies use exactly `["identity",schedule]`,
@@ -281,9 +283,11 @@ Each delay has elapsed reward one digital unit (1/scale in the model unit);
 Observe has elapsed reward zero. All delay guards/invariants still rederive.
 Identity/PostState follow the actual discrete draw/reset relation and emit
 a letter only when the post-state is resolved, never at a pending intermediate.
-WorkloadResolve and FreeDelays are enabled only in a timed product under a
-workload and never in an every-scheduler product. A state whose racing
-identities all have free delays offers UnitDelay and one
+WorkloadResolve is enabled only in a timed product under a workload.
+FreeDelays labels mixed given/free class rows under either every-scheduler
+or workload semantics; its encoding does not override FR-204's route
+admission. Under a workload, a state whose racing identities all have free
+delays offers UnitDelay and one
 `WorkloadResolve{identity, delay: 0}` whose `identity` is the first enabled
 identity and whose mass splits over every enabled identity by the workload's
 weights; a state whose racing identities all have given delays labels each
@@ -306,7 +310,11 @@ rewards; FR-198 and FR-201 evaluate a state's actions through the row-factored
 operator of FR-204, so `s · w^k` row choices (support size `s`, window size
 `w`, `k` free identities), not `(w^k)^s` actions, are built. A path step
 through the action names no given row, and replay recomputes its probability
-from the rows.
+from the rows. On the region route a row's free entry is a class delta
+`{steps, rank}` (FR-204 "Class rows"); a digital document carries the bare
+integer member `timed-product/v1` already carries and refuses a class delta
+object as `Malformed`; a region document carries the class delta object and
+refuses a bare integer as `Malformed`.
 The mixed state offers no WorkloadResolve: the choice made before the draw is
 the FreeDelays choice whose rows all hold one assignment, so a second name for
 it would duplicate a decision. FreeDelays adds no ProductKey member: the drawn
@@ -314,9 +322,10 @@ given vector is not an intermediate state (ADR-028 SCH-2 is not used for the
 race); FR-204 shows the two representations give equal values. Each built
 row-choice edge counts against `max_transitions`; an action not built adds
 none.
+
 TerminalStutter retains its existing untimed profile meaning and is not a
 synonym for IdleObserve. FR-202 owns choice entries/path replay, FR-201 owns
-certificate policy entries, and FR-204 enumerates these actual digital actions.
+certificate policy entries, and FR-204 enumerates these actual timed actions.
 
 ### Activation of an `on each` instance
 
@@ -935,6 +944,16 @@ substitutes for the selected unit. Amounts use the checked claim's
 normalized comparison unit for accumulate, and the checked weight's
 unit for weighted fraction; conversion is the existing exact unit graph.
 No new unit domain is minted by this representation.
+For a finite elapsed-window fraction `weighted by delay`, and only for that
+measure family, `weight` is instead the literal `"delay"`. Its `unit` is the
+original timed objective's authenticated time UnitId, and the two sums are
+exact durations in that unit. Scaled construction ticks are divided by the
+original scale before encoding; they are not physical-duration sums. The
+native accumulator owner admits this alternative once, and all consumers
+use that owner. A reward named `delay` still uses the declared-reward array
+and never aliases the literal. The monitor and duration rules are
+[FR-920](FR-920-emit-a-timed-product-probability-certificate.md)'s; there is
+no new virtual reward declaration or count-of-positions interpretation.
 An explicitly dimensionless compound-unit quantity still retains its
 actual compound UnitId; it is not a plain numeric reward with null unit.
 
@@ -1469,7 +1488,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-11 | A `steps from holds(A) until holds(B) within 3` measure whose `A` never holds ends every path at control `Measure{remaining: 0, phase: Unactivated}` with accumulator `Steps{activated: false, amount: 0}`, decided and not expanded. A `steps` measure activated at a terminal model state counts each stutter step up to its horizon. A fraction reads its predicate at the position the step leaves. | Test (TC-631) |
 | FR-196-AC-12 | Over every scheduler, a draw with several post-states followed by an accumulating step adds the draw's reward to the accumulator once, at the resolution; each resolution edge carries every reward at 0 and the draw edge carries the draw's. An `Undefined` path through such a draw names the complete product key of the post-state taken (`resolved`) and replays to one model state; every other step has `resolved: None`. An `Undefined` path over a claim `over` two objects carries the initial-state index and the binding of the undefined read, and its `key` is the complete pre-read product key at the undefined read (AC-13). A path to an instance that is undefined at an initial state has no step and position 0. | Test (TC-631, TC-641) |
 | FR-196-AC-13 | At every undefined read, `UndefinedPath.key` is the complete pre-read product key at that read: it retains the model state reached and the real control before evaluating the position's letter, and does not advance that control on the undefined result. For an undefined read at position 0, the key uses the initial model state and the claim-initialized non-null formula, measure or fraction control (or null control for an unbounded form); for a first undefined read after a step, it uses the reached post-state and the control carried from the preceding defined position. A resolved multi-post-state draw names the selected post-state with no pending draw. | Test (TC-641) |
-| FR-196-AC-14 | A mixed given/free workload race whose given identity `A` has the conditioned support 9 and 10 digital units and whose free identity `B` has the window `[1, 2]` offers four `FreeDelays` actions; each canonical body lists the row given `[9]` before the row given `[10]` (numeric order, although `"10"` precedes `"9"` as bytes), and its `given` names `A` only and its `free` `B` only. A body in byte order, with a row missing or repeated, with `free` empty or naming `A`, or with `B` delay 3 refuses. The state's ProductKey carries `pending: null` (no given-draw member), and two rows reaching one post-key with one elapsed amount are one merged edge whose probability is their sum. | Test (TC-631) |
+| FR-196-AC-14 | A mixed given/free workload race whose given identity `A` has the conditioned support 9 and 10 digital units and whose free identity `B` has the window `[1, 2]` offers four `FreeDelays` actions on a digital product and nine on the region route (`B` one of 1, (1, 2), 2 in each of two rows; the four whole-delay actions are among them); each canonical body lists the row given `[9]` before the row given `[10]` (numeric order, although `"10"` precedes `"9"` as bytes), and its `given` names `A` only and its `free` `B` only. A body in byte order, with a row missing or repeated, with `free` empty or naming `A`, or with `B` delay 3 refuses. The state's ProductKey carries `pending: null` (no given-draw member), and two rows reaching one post-key with one elapsed amount are one merged edge whose probability is their sum. | Test (TC-631) |
 | FR-196-AC-15 | Over FR-875's `Link` claim `E` under `Even`, with a start snapshot holding `m` undelivered and `n` delivered, the product has one initial key with `instance` `m` and `activation` `"active"` and one with `instance` `n` and `activation` `"waiting"`; every key reachable from `n`'s is waiting, so `n` holds vacuously with no value computed; `m`'s numerator is `391/400` and its denominator 1, so its value `391/400` equals the `on origin` claim's. Keys of `m` and `n` at one model state are distinct octets, and a key with the six members of an `on origin` claim is refused. | Test (TC-3060) |
 | FR-196-AC-16 | Over FSpec FR-407-AC-18's model with a further action `stay` at `s0` that loops at `s0` without activating, the reset process sends the state after `a` from which `g` is unreachable back to `s0` and gives the end component `{s0}` under `stay` a reset action; the conditioned minimum is `1/2` and the maximum 1, never 0 by a scheduler that stays forever, and over the model without `stay`, under the workload choosing `a` and `b` with `1/2` each, the value is `3/5`. | Test (TC-3060) |
 | FR-196-AC-17 | Under `filament.temporal.event-position.false-extension/v1`, EN-5 builds the bounded formula product with its FR-338 monitor for the reachability/v1 subset FR-201 admits: `eventually[0,2] holds(P)` over FR-201-AC-13's horizon-2 model settles with its exact value `3/4`, and `always[0,1] holds(P)` over FR-201-AC-16's model has minimum `1/4` and maximum `3/4`, accepted at those bounds. Each product reads a formula position once at its model state and applies the event-position false-extension closure at terminal model states; EN-5 does not substitute the timed-deadline monitor or refuse these admitted forms as `unsupported` or `not-yet-implemented`. | Test |
@@ -1487,6 +1506,7 @@ identity, without treating these fields as evidence of source-law validity.
 | FR-196-AC-29 | The General planner first rejects an empty strict whole-law DBM cell, then takes closure using the existing matrix owner and retains the original immutable Fire label. The impossible simultaneous guard from 0<x<y<1 never becomes feasible by relaxing first. A free proposal strictly below Given1 may close at 1 while retaining the original free-only tie law. Cell reconstruction charges the caller's existing work/storage/scalar budget and cancellation before allocation or numerical admission. | Test |
 | FR-196-AC-30 | On a quiescent Every/free source, every running Free row retains its original idle continuation without resetting COMMIT or rereading P. Tail entry and plan start are zero-time non-observations; an initial COMMIT0 cannot observe, while a legal positive wait permits IdleObserve and samples advanced clock-P. A clock-reading no-op preserves physical clocks/data but can replace the held letter. Unit and region accounting edges preserve the held letter and are never observations. Producer and checker reconstruct the same canonical idle-stage relation independently. | Test |
 | FR-196-AC-31 | A Ready source with multiple conditioned Given racers has exactly one automatic Identity choice, named by the first complete canonical Schedule, and every positive complete Given vector is an outcome of that choice with its exact joint mass. Reordering the same eligible Schedule identities before canonical sorting preserves its bytes. The representative is not fired or observed on the draw, and no policy may select a Given vector through a PostState-to-Ready alias. The following scheduler cell preserves the whole current vector and complete original tied law. | Test |
+| FR-196-AC-32 | A finite delay-weighted window preserves the predicate of the last actual position across private delay moves and adds each legal duration clipped to the remaining horizon to its exact total and, when that predicate holds, true sum. Send at 2 ms followed by reply at 12 ms has sums 3 and 5 ms for the phase-1 window `[0,5 ms]`; splitting the waiting intervals adds no observation or weight twice. A post at the endpoint adds zero duration. Scale-2 sums 3 and 5 ticks encode physical durations 3/2 and 5/2 in the authenticated time unit. Existing reward-array accumulators retain their bytes. | Test |
 
 ## Dependencies
 

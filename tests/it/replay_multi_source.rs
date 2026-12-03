@@ -360,6 +360,55 @@ fn d10_units(reverse: bool) -> D10Units {
     }
 }
 
+/// Keep the original two-unit D10 producer inputs beside any exported bytes.
+/// The optional directory is for regenerating the downstream admission corpus.
+#[trace("FR-531-AC-66")]
+#[test]
+fn d10_emission_keeps_original_consuming_source_regions() {
+    let units = d10_units(false);
+    let wire: Value = serde_json::from_slice(&units.package_bytes).expect("D10 emission JSON");
+    let rows = wire["checked_term_data"]["use_locations"]
+        .as_array()
+        .expect("D10 consuming locations");
+    assert!(
+        !rows.is_empty(),
+        "the authored preconditions consume expressions"
+    );
+    for row in rows {
+        let region = &row["region"];
+        assert_eq!(region["source"]["authority"], "test");
+        let (_, text) = units
+            .sources
+            .iter()
+            .find(|(identity, _)| region["source"]["identity"] == *identity)
+            .expect("the selected region belongs to an original D10 source");
+        let start = usize::try_from(region["start"].as_u64().expect("region start")).unwrap();
+        let end = usize::try_from(region["end"].as_u64().expect("region end")).unwrap();
+        assert!(start < end && text.get(start..end).is_some());
+        assert!(
+            wire["source_map"].as_array().unwrap().iter().any(|entry| {
+                entry["node_id"] == row["application"]
+                    && entry["ordinal"] == row["occurrence"]["ordinal"]
+                    && entry["role"] == row["occurrence"]["role"]
+                    && entry["regions"].as_array().unwrap().contains(region)
+            }),
+            "the selected region is retained from this application's source-map occurrence"
+        );
+    }
+    if let Some(directory) = std::env::var_os("FSL_IR_FIXTURE_DIRECTORY") {
+        let directory = std::path::PathBuf::from(directory).join("inherited-dispatch");
+        std::fs::create_dir_all(&directory).expect("fixture directory");
+        std::fs::write(directory.join("d10-package.json"), &units.package_bytes)
+            .expect("write genuine D10 emission");
+        std::fs::write(directory.join("model.json"), &units.model_document)
+            .expect("write original D10 model");
+        for (index, (_, text)) in units.sources.iter().enumerate() {
+            std::fs::write(directory.join(format!("u{}.native", index + 1)), text)
+                .expect("write original D10 unit");
+        }
+    }
+}
+
 fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
     let D10Units {
         sources: units,

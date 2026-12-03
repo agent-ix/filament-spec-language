@@ -2,10 +2,9 @@
 //! FR-560, FR-561, FR-562: the translator from the checked representation of
 //! one function to a Cranelift function.
 //!
-//! Every `Integer` operation is a call to the kernel shim of [`crate::exec`],
-//! which runs the operation the interpreter runs with the interpreter's
-//! charges. Integer registers carry exact-value-table handles; bounded
-//! intervals are prepare-time metadata, never a restriction on exact values.
+//! Checked bounded integers use machine registers only when their complete
+//! interval image fits. Unbounded or wide values use exact-value handles and
+//! the same kernel operations and charges as the interpreter.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,8 +24,9 @@ use filament_checked::node::{
 };
 use filament_exact::{
     ArithmeticOperator, CardinalityBound, CollectionKind, CollectionType, DecimalType,
-    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval, Meter, NodeKey,
-    OrderingOperator, Outcome, RationalDomain, ScalarLimits, Value, ValueType,
+    DivisionMember, DivisionProfile, Integer, IntegerDomain, IntegerInterval, Meter,
+    NativeIntegerInterval, NativeIntegerOperation, NativeIntegerPlan, NodeKey, OrderingOperator,
+    Outcome, RationalDomain, ScalarLimits, Value, ValueType,
 };
 use filament_semantic_value::declaration::CheckedEquality;
 use filament_semantic_value::declaration::EqualityOperand;
@@ -47,8 +47,12 @@ const MAX_DEPTH: usize = 192;
 
 /// What one shim call computes.
 pub(crate) enum OpKind {
+    /// Charge a native operation before generated machine code computes it.
+    ChargeNative(NativeCharge),
     /// An exact literal stored in the per-call value table.
     Literal(Value),
+    /// Materialize a register integer as an exact-value-table handle.
+    MaterializeInteger,
     PopulationObjects {
         population: DeclarationKey,
         value_type: ValueType,
@@ -192,20 +196,49 @@ pub(crate) enum OpKind {
     FrameLeave,
 }
 
+/// The exact meter schedule for a fast-path operation.
+#[derive(Clone, Copy)]
+pub(crate) enum NativeCharge {
+    /// Checked arithmetic with the interpreter's native meter schedule.
+    Arithmetic {
+        plan: NativeIntegerPlan,
+        unary: bool,
+    },
+}
+
+/// How a generated 64-bit operand is represented at a shim boundary.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Repr {
+    /// A Boolean or a checked bounded Integer in a machine register.
+    Register,
+    /// An index into the call-local exact value table.
+    Handle,
+}
+
 /// One kernel operation of a translated function and where it is.
 pub(crate) struct Op {
     pub(crate) kind: OpKind,
+    pub(crate) operands: [Repr; 2],
     pub(crate) location: ExpressionLocation,
 }
 
-/// The register representation of a checked value: a Boolean (`0` or `1`)
-/// or an exact-value handle, optionally with a proven integer interval.
+/// The register representation of a checked value: a Boolean (`0` or `1`),
+/// a proven bounded integer, or an exact-value handle.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Ty {
     Boolean,
     Int(i128, i128),
     /// A value carried by an exact-value-table handle.
     Opaque,
+}
+
+impl Ty {
+    fn repr(self) -> Repr {
+        match self {
+            Self::Boolean | Self::Int(..) => Repr::Register,
+            Self::Opaque => Repr::Handle,
+        }
+    }
 }
 
 fn fits_i64((low, high): (i128, i128)) -> bool {
@@ -325,6 +358,10 @@ pub(crate) fn integer_to_i64(value: &Integer) -> Option<i64> {
     };
     let wide = i128::from(magnitude);
     i64::try_from(if value.is_negative() { -wide } else { wide }).ok()
+}
+
+fn native_interval((low, high): (i128, i128)) -> Result<NativeIntegerInterval, Failure> {
+    NativeIntegerInterval::new(low, high).map_err(|_| fault("jit-native-interval-is-ordered"))
 }
 
 enum State {
@@ -673,9 +710,15 @@ impl Emitter<'_, '_, '_> {
                         }
                         _ => Ty::Opaque,
                     };
-                    let zero = self.builder.ins().iconst(types::I64, 0);
-                    let handle = self.shim_call(node, OpKind::Literal(value.clone()), zero, zero);
-                    Ok((handle, ty))
+                    if let (Ty::Int(..), Some(exact)) = (ty, integer_to_i64(integer)) {
+                        let register = self.builder.ins().iconst(types::I64, exact);
+                        Ok((register, ty))
+                    } else {
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        let handle =
+                            self.shim_call(node, OpKind::Literal(value.clone()), zero, zero);
+                        Ok((handle, Ty::Opaque))
+                    }
                 }
                 value => {
                     if type_of(node.value_type()) != Some(Ty::Opaque) {
@@ -697,11 +740,11 @@ impl Emitter<'_, '_, '_> {
                             Ty::Int(..) => (false, true),
                             Ty::Opaque => (false, false),
                         };
-                        let _ = self.shim_call(
+                        let _ = self.shim_call_typed(
                             node,
                             OpKind::BuildValue { boolean, integer },
-                            builder,
-                            value,
+                            (builder, Ty::Opaque),
+                            (value, ty),
                         );
                     }
                 }
@@ -729,11 +772,11 @@ impl Emitter<'_, '_, '_> {
                         Ty::Int(..) => (false, true),
                         Ty::Opaque => (false, false),
                     };
-                    let _ = self.shim_call(
+                    let _ = self.shim_call_typed(
                         node,
                         OpKind::BuildValue { boolean, integer },
-                        builder,
-                        value,
+                        (builder, Ty::Opaque),
+                        (value, ty),
                     );
                 }
                 let result = self.shim_call(
@@ -760,11 +803,11 @@ impl Emitter<'_, '_, '_> {
                         Ty::Int(..) => (false, true),
                         Ty::Opaque => (false, false),
                     };
-                    let _ = self.shim_call(
+                    let _ = self.shim_call_typed(
                         node,
                         OpKind::BuildValue { boolean, integer },
-                        builder,
-                        value,
+                        (builder, Ty::Opaque),
+                        (value, ty),
                     );
                 }
                 let result = self.shim_call(
@@ -803,7 +846,12 @@ impl Emitter<'_, '_, '_> {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
                 let (Ty::Int(al, ah), Ty::Int(bl, bh)) = (left_ty, right_ty) else {
-                    let result = self.shim_call(node, OpKind::Arithmetic(*operator), a, b);
+                    let result = self.shim_call_typed(
+                        node,
+                        OpKind::Arithmetic(*operator),
+                        (a, left_ty),
+                        (b, right_ty),
+                    );
                     return Ok((result, Ty::Opaque));
                 };
                 let (low, high) = match operator {
@@ -822,15 +870,57 @@ impl Emitter<'_, '_, '_> {
                         )
                     }
                 };
-                let result = self.shim_call(node, OpKind::Arithmetic(*operator), a, b);
-                Ok((
-                    result,
-                    if fits_i64((low, high)) {
-                        Ty::Int(low, high)
+                if fits_i64((low, high)) {
+                    let (native_operation, result) = match operator {
+                        Arithmetic::Add => (
+                            NativeIntegerOperation::Add {
+                                left: native_interval((al, ah))?,
+                                right: native_interval((bl, bh))?,
+                            },
+                            self.builder.ins().iadd(a, b),
+                        ),
+                        Arithmetic::Subtract => (
+                            NativeIntegerOperation::Subtract {
+                                left: native_interval((al, ah))?,
+                                right: native_interval((bl, bh))?,
+                            },
+                            self.builder.ins().isub(a, b),
+                        ),
+                        Arithmetic::Multiply => (
+                            NativeIntegerOperation::Multiply {
+                                left: native_interval((al, ah))?,
+                                right: native_interval((bl, bh))?,
+                            },
+                            self.builder.ins().imul(a, b),
+                        ),
+                    };
+                    if let Ok(plan) = NativeIntegerPlan::new(native_operation, None) {
+                        let _ = self.shim_call_with_repr(
+                            node,
+                            OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary: false }),
+                            a,
+                            b,
+                            [Repr::Register; 2],
+                        );
+                        Ok((result, Ty::Int(low, high)))
                     } else {
-                        Ty::Opaque
-                    },
-                ))
+                        let result = self.shim_call_typed(
+                            node,
+                            OpKind::Arithmetic(*operator),
+                            (a, left_ty),
+                            (b, right_ty),
+                        );
+                        Ok((result, Ty::Opaque))
+                    }
+                } else {
+                    let result = self.shim_call_typed(
+                        node,
+                        OpKind::Arithmetic(*operator),
+                        (a, left_ty),
+                        (b, right_ty),
+                    );
+                    Ok((result, Ty::Opaque))
+                }
             }
             NodeKind::Rational {
                 operator,
@@ -847,7 +937,7 @@ impl Emitter<'_, '_, '_> {
                     operator: *operator,
                     domain: domain.clone(),
                 };
-                let result = self.shim_call(node, kind, a, b);
+                let result = self.shim_call_typed(node, kind, (a, left_ty), (b, right_ty));
                 Ok((result, Ty::Opaque))
             }
             NodeKind::RationalNegate(operand, domain) => {
@@ -901,7 +991,14 @@ impl Emitter<'_, '_, '_> {
                     type_of(node.value_type()).ok_or_else(|| self.unsupported(node))?;
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let result = self.shim_call(node, OpKind::Size, value, zero);
-                Ok((result, result_type))
+                Ok((
+                    result,
+                    if matches!(result_type, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_type
+                    },
+                ))
             }
             NodeKind::Field {
                 operand,
@@ -929,7 +1026,14 @@ impl Emitter<'_, '_, '_> {
                 );
                 let result_type =
                     type_of(node.value_type()).ok_or_else(|| self.unsupported(node))?;
-                Ok((result, result_type))
+                Ok((
+                    result,
+                    if matches!(result_type, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_type
+                    },
+                ))
             }
             NodeKind::Contains(collection, item) => {
                 let (collection, collection_ty) = self.emit(node.at(*collection), depth + 1)?;
@@ -942,14 +1046,14 @@ impl Emitter<'_, '_, '_> {
                     Ty::Int(..) => (false, true),
                     Ty::Opaque => (false, false),
                 };
-                let result = self.shim_call(
+                let result = self.shim_call_typed(
                     node,
                     OpKind::Contains {
                         item_boolean,
                         item_integer,
                     },
-                    collection,
-                    item_value,
+                    (collection, collection_ty),
+                    (item_value, item_ty),
                 );
                 Ok((result, Ty::Boolean))
             }
@@ -972,7 +1076,15 @@ impl Emitter<'_, '_, '_> {
                     tuple,
                     zero,
                 );
-                Ok((result, type_of(node.value_type()).unwrap_or(Ty::Opaque)))
+                let result_type = type_of(node.value_type()).unwrap_or(Ty::Opaque);
+                Ok((
+                    result,
+                    if matches!(result_type, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_type
+                    },
+                ))
             }
             NodeKind::Index {
                 collection,
@@ -988,8 +1100,20 @@ impl Emitter<'_, '_, '_> {
                 }
                 let result_type =
                     type_of(node.value_type()).ok_or_else(|| self.unsupported(node))?;
-                let result = self.shim_call(node, OpKind::Index, collection, index_value);
-                Ok((result, result_type))
+                let result = self.shim_call_typed(
+                    node,
+                    OpKind::Index,
+                    (collection, collection_ty),
+                    (index_value, index_ty),
+                );
+                Ok((
+                    result,
+                    if matches!(result_type, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_type
+                    },
+                ))
             }
             NodeKind::DropFirst(collection) => {
                 let (collection, collection_ty) = self.emit(node.at(*collection), depth + 1)?;
@@ -1011,14 +1135,14 @@ impl Emitter<'_, '_, '_> {
                     Ty::Int(..) => (false, true),
                     Ty::Opaque => (false, false),
                 };
-                let result = self.shim_call(
+                let result = self.shim_call_typed(
                     node,
                     OpKind::RemoveOne {
                         item_boolean,
                         item_integer,
                     },
-                    collection,
-                    item,
+                    (collection, collection_ty),
+                    (item, item_ty),
                 );
                 Ok((result, Ty::Opaque))
             }
@@ -1072,20 +1196,27 @@ impl Emitter<'_, '_, '_> {
             }
             NodeKind::ConvertText(target, operand) => {
                 let (source, source_ty) = self.emit(node.at(*operand), depth + 1)?;
-                if source_ty != Ty::Opaque {
+                if source_ty == Ty::Boolean {
                     return Err(self.unsupported(node));
                 }
                 let result_ty = type_of(node.value_type()).ok_or_else(|| self.unsupported(node))?;
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call(
+                let result = self.shim_call_typed(
                     node,
                     OpKind::ConvertText {
                         target: target.clone(),
                     },
-                    source,
-                    zero,
+                    (source, source_ty),
+                    (zero, Ty::Opaque),
                 );
-                Ok((result, result_ty))
+                Ok((
+                    result,
+                    if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    },
+                ))
             }
             NodeKind::ConvertScalar(operand, source) => {
                 let (source, source_ty) = self.emit(node.at(*source), depth + 1)?;
@@ -1097,7 +1228,7 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call(
+                let result = self.shim_call_typed(
                     node,
                     OpKind::ConvertScalar {
                         operand: operand.clone(),
@@ -1105,10 +1236,17 @@ impl Emitter<'_, '_, '_> {
                         source_integer: matches!(source_ty, Ty::Int(..)),
                         integer_result: matches!(result_ty, Ty::Int(..)),
                     },
-                    source,
-                    zero,
+                    (source, source_ty),
+                    (zero, Ty::Opaque),
                 );
-                Ok((result, result_ty))
+                Ok((
+                    result,
+                    if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    },
+                ))
             }
             NodeKind::Query {
                 visit,
@@ -1160,6 +1298,11 @@ impl Emitter<'_, '_, '_> {
                 };
                 let element_ty =
                     type_of(collection_type.element()).ok_or_else(|| self.unsupported(node))?;
+                let element_ty = if matches!(element_ty, Ty::Int(..)) {
+                    Ty::Opaque
+                } else {
+                    element_ty
+                };
                 let element_boolean = element_ty == Ty::Boolean;
                 let element_integer = matches!(element_ty, Ty::Int(..));
                 let only_source_filter = matches!(
@@ -1220,7 +1363,7 @@ impl Emitter<'_, '_, '_> {
                     None => self.slots.remove(slot),
                 };
                 let (body_value, body_ty) = body_result?;
-                let _ = self.shim_call(
+                let _ = self.shim_call_typed(
                     node,
                     OpKind::IterationAbsorb {
                         shape,
@@ -1229,8 +1372,8 @@ impl Emitter<'_, '_, '_> {
                         result_boolean: body_ty == Ty::Boolean,
                         result_integer: matches!(body_ty, Ty::Int(..)),
                     },
-                    iteration,
-                    body_value,
+                    (iteration, Ty::Opaque),
+                    (body_value, body_ty),
                 );
                 self.builder.ins().jump(header, &[]);
                 self.builder.switch_to_block(finish_block);
@@ -1247,7 +1390,14 @@ impl Emitter<'_, '_, '_> {
                     iteration,
                     zero,
                 );
-                Ok((result, result_ty))
+                Ok((
+                    result,
+                    if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    },
+                ))
             }
             NodeKind::PopulationObjects { population } => {
                 let value_type = node.value_type().clone();
@@ -1305,6 +1455,11 @@ impl Emitter<'_, '_, '_> {
                 };
                 let element_ty =
                     type_of(collection_type.element()).ok_or_else(|| self.unsupported(node))?;
+                let element_ty = if matches!(element_ty, Ty::Int(..)) {
+                    Ty::Opaque
+                } else {
+                    element_ty
+                };
                 let element_boolean = element_ty == Ty::Boolean;
                 let element_integer = matches!(element_ty, Ty::Int(..));
                 let (source_value, source_ty) = self.emit(source_node, depth + 1)?;
@@ -1322,8 +1477,11 @@ impl Emitter<'_, '_, '_> {
                 let identity_integer = matches!(identity_ty, Some(Ty::Int(..)));
                 let mut accumulator_ty =
                     type_of(node.at(*step).value_type()).ok_or_else(|| self.unsupported(node))?;
-                if let (Some(Ty::Int(identity_low, identity_high)), Ty::Int(_, _)) =
-                    (identity_ty, accumulator_ty)
+                if let (
+                    Some(Ty::Int(identity_low, identity_high)),
+                    Ty::Int(_, _),
+                    Ty::Int(element_low, element_high),
+                ) = (identity_ty, accumulator_ty, element_ty)
                 {
                     if let NodeKind::Arithmetic(Arithmetic::Add, left, right) =
                         node.at(*step).kind()
@@ -1345,9 +1503,6 @@ impl Emitter<'_, '_, '_> {
                                 .bound()
                                 .map(|bound| i128::from(bound.maximum()))
                                 .ok_or_else(|| self.unsupported(node))?;
-                            let Ty::Int(element_low, element_high) = element_ty else {
-                                return Err(self.unsupported(node));
-                            };
                             let low = identity_low
                                 .checked_add(
                                     element_low
@@ -1376,7 +1531,7 @@ impl Emitter<'_, '_, '_> {
                 }
                 let shape = IterationShape::Fold;
                 let reduce = identity.is_none();
-                let iteration = self.shim_call(
+                let iteration = self.shim_call_typed(
                     node,
                     OpKind::IterationStart {
                         shape,
@@ -1387,8 +1542,8 @@ impl Emitter<'_, '_, '_> {
                         identity_boolean,
                         identity_integer,
                     },
-                    source_value,
-                    identity_value,
+                    (source_value, source_ty),
+                    (identity_value, identity_ty.unwrap_or(Ty::Opaque)),
                 );
                 let zero = self.builder.ins().iconst(types::I64, 0);
                 let header = self.builder.create_block();
@@ -1439,7 +1594,7 @@ impl Emitter<'_, '_, '_> {
                     None => self.slots.remove(binder),
                 };
                 let (step_value, step_ty) = step_result?;
-                let _ = self.shim_call(
+                let _ = self.shim_call_typed(
                     node,
                     OpKind::IterationAbsorb {
                         shape,
@@ -1448,8 +1603,8 @@ impl Emitter<'_, '_, '_> {
                         result_boolean: step_ty == Ty::Boolean,
                         result_integer: matches!(step_ty, Ty::Int(..)),
                     },
-                    iteration,
-                    step_value,
+                    (iteration, Ty::Opaque),
+                    (step_value, step_ty),
                 );
                 self.builder.ins().jump(header, &[]);
                 self.builder.switch_to_block(finish_block);
@@ -1466,26 +1621,44 @@ impl Emitter<'_, '_, '_> {
                     iteration,
                     zero,
                 );
-                Ok((result, result_ty))
+                Ok((
+                    result,
+                    if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    },
+                ))
             }
             NodeKind::Negate(operand) => {
                 let (a, ty) = self.emit(node.at(*operand), depth + 1)?;
                 let Ty::Int(low, high) = ty else {
                     let zero = self.builder.ins().iconst(types::I64, 0);
-                    let result = self.shim_call(node, OpKind::Negate, a, zero);
+                    let result =
+                        self.shim_call_typed(node, OpKind::Negate, (a, ty), (zero, Ty::Opaque));
                     return Ok((result, Ty::Opaque));
                 };
                 let interval = (high.saturating_neg(), low.saturating_neg());
+                if fits_i64(interval) {
+                    let operation = NativeIntegerOperation::Negate {
+                        operand: native_interval((low, high))?,
+                    };
+                    if let Ok(plan) = NativeIntegerPlan::new(operation, None) {
+                        let zero = self.builder.ins().iconst(types::I64, 0);
+                        let _ = self.shim_call_with_repr(
+                            node,
+                            OpKind::ChargeNative(NativeCharge::Arithmetic { plan, unary: true }),
+                            a,
+                            zero,
+                            [Repr::Register, Repr::Register],
+                        );
+                        return Ok((self.builder.ins().ineg(a), Ty::Int(interval.0, interval.1)));
+                    }
+                }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call(node, OpKind::Negate, a, zero);
-                Ok((
-                    result,
-                    if fits_i64(interval) {
-                        Ty::Int(interval.0, interval.1)
-                    } else {
-                        Ty::Opaque
-                    },
-                ))
+                let result =
+                    self.shim_call_typed(node, OpKind::Negate, (a, ty), (zero, Ty::Opaque));
+                Ok((result, Ty::Opaque))
             }
             NodeKind::IntegerDivision {
                 operator,
@@ -1498,23 +1671,52 @@ impl Emitter<'_, '_, '_> {
                 if !matches!(operator, IntegerDivisionOperator::Mod) && selection.is_none() {
                     return Err(self.unsupported(node));
                 }
-                let interval = match (left_ty, right_ty) {
-                    (Ty::Int(al, ah), Ty::Int(bl, bh)) => {
-                        division_interval(*operator, *selection, (al, ah), (bl, bh))
-                    }
-                    _ => None,
-                };
                 let kind = OpKind::Divide {
                     operator: *operator,
                     selection: *selection,
                 };
-                let result = self.shim_call(node, kind, a, b);
-                Ok((
-                    result,
-                    interval
-                        .filter(|&bounds| fits_i64(bounds))
-                        .map_or(Ty::Opaque, |(low, high)| Ty::Int(low, high)),
-                ))
+                if *operator == IntegerDivisionOperator::Mod {
+                    if let (Ty::Int(al, ah), Ty::Int(bl, bh)) = (left_ty, right_ty) {
+                        if bl > 0 {
+                            if let Some((low, high)) =
+                                division_interval(*operator, *selection, (al, ah), (bl, bh))
+                            {
+                                if fits_i64((low, high)) {
+                                    let operation = NativeIntegerOperation::Modulo {
+                                        dividend: native_interval((al, ah))?,
+                                        divisor: native_interval((bl, bh))?,
+                                    };
+                                    if let Ok(plan) = NativeIntegerPlan::new(operation, None) {
+                                        let _ = self.shim_call_with_repr(
+                                            node,
+                                            OpKind::ChargeNative(NativeCharge::Arithmetic {
+                                                plan,
+                                                unary: false,
+                                            }),
+                                            a,
+                                            b,
+                                            [Repr::Register; 2],
+                                        );
+                                        let remainder = self.builder.ins().srem(a, b);
+                                        let negative = self.builder.ins().icmp_imm_s(
+                                            IntCC::SignedLessThan,
+                                            remainder,
+                                            0,
+                                        );
+                                        let adjusted = self.builder.ins().iadd(remainder, b);
+                                        let result = self
+                                            .builder
+                                            .ins()
+                                            .select(negative, adjusted, remainder);
+                                        return Ok((result, Ty::Int(low, high)));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let result = self.shim_call_typed(node, kind, (a, left_ty), (b, right_ty));
+                Ok((result, Ty::Opaque))
             }
             NodeKind::Divide {
                 left,
@@ -1526,7 +1728,12 @@ impl Emitter<'_, '_, '_> {
                 if left_ty == Ty::Boolean || right_ty == Ty::Boolean {
                     return Err(self.unsupported(node));
                 }
-                let result = self.shim_call(node, OpKind::ExactDivide(domain.clone()), a, b);
+                let result = self.shim_call_typed(
+                    node,
+                    OpKind::ExactDivide(domain.clone()),
+                    (a, left_ty),
+                    (b, right_ty),
+                );
                 Ok((result, Ty::Opaque))
             }
             NodeKind::Order(operator, kind, left, right) => {
@@ -1542,14 +1749,14 @@ impl Emitter<'_, '_, '_> {
                 if !supported {
                     return Err(self.unsupported(node));
                 }
-                let result = self.shim_call(
+                let result = self.shim_call_typed(
                     node,
                     OpKind::Order {
                         operator: *operator,
                         kind: *kind,
                     },
-                    a,
-                    b,
+                    (a, left_ty),
+                    (b, right_ty),
                 );
                 Ok((result, Ty::Boolean))
             }
@@ -1559,9 +1766,21 @@ impl Emitter<'_, '_, '_> {
                     return Err(self.unsupported(node));
                 }
                 let zero = self.builder.ins().iconst(types::I64, 0);
-                let result = self.shim_call(node, OpKind::Coerce(target.clone()), a, zero);
+                let result = self.shim_call_typed(
+                    node,
+                    OpKind::Coerce(target.clone()),
+                    (a, ty),
+                    (zero, Ty::Opaque),
+                );
                 let result_type = type_of(node.value_type()).unwrap_or(ty);
-                Ok((result, result_type))
+                Ok((
+                    result,
+                    if matches!(result_type, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_type
+                    },
+                ))
             }
             NodeKind::Equality(_, checked, left, right) => {
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
@@ -1577,7 +1796,7 @@ impl Emitter<'_, '_, '_> {
                     right_boolean,
                     right_integer,
                 };
-                let result = self.shim_call(node, kind, a, b);
+                let result = self.shim_call_typed(node, kind, (a, left_ty), (b, right_ty));
                 Ok((result, Ty::Boolean))
             }
             NodeKind::Not(operand) => {
@@ -1609,14 +1828,14 @@ impl Emitter<'_, '_, '_> {
                 let _ = charged;
                 let arguments_builder = self.shim_call(node, OpKind::FrameStart, zero, zero);
                 for (value, ty) in &values {
-                    let _ = self.shim_call(
+                    let _ = self.shim_call_typed(
                         node,
                         OpKind::FrameArgument {
                             boolean: *ty == Ty::Boolean,
                             integer: matches!(ty, Ty::Int(..)),
                         },
-                        arguments_builder,
-                        *value,
+                        (arguments_builder, Ty::Opaque),
+                        (*value, *ty),
                     );
                 }
                 let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
@@ -1646,7 +1865,14 @@ impl Emitter<'_, '_, '_> {
                 let result = self.builder.inst_results(call)[0];
                 self.leave_on_failure();
                 let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
-                Ok((result, result_ty))
+                Ok((
+                    result,
+                    if matches!(result_ty, Ty::Int(..)) {
+                        Ty::Opaque
+                    } else {
+                        result_ty
+                    },
+                ))
             }
             _ => Err(self.unsupported(node)),
         }
@@ -1718,29 +1944,61 @@ impl Emitter<'_, '_, '_> {
         if condition_ty != Ty::Boolean {
             return Err(self.unsupported(node));
         }
-        let (then_block, else_block, merge) = (
+        let (then_block, else_block, then_exit, else_exit, merge) = (
+            self.builder.create_block(),
+            self.builder.create_block(),
             self.builder.create_block(),
             self.builder.create_block(),
             self.builder.create_block(),
         );
+        self.builder.append_block_param(then_exit, types::I64);
+        self.builder.append_block_param(else_exit, types::I64);
         self.builder.append_block_param(merge, types::I64);
         self.builder
             .ins()
             .brif(selector, then_block, &[], else_block, &[]);
         self.builder.switch_to_block(then_block);
         let (taken, then_ty) = self.emit(node.at(then), depth + 1)?;
-        self.builder.ins().jump(merge, &[taken.into()]);
+        self.builder.ins().jump(then_exit, &[taken.into()]);
         self.builder.switch_to_block(else_block);
         let (other, else_ty) = self.emit(node.at(otherwise), depth + 1)?;
-        self.builder.ins().jump(merge, &[other.into()]);
-        self.builder.switch_to_block(merge);
-        let joined = self.builder.block_params(merge)[0];
+        self.builder.ins().jump(else_exit, &[other.into()]);
         let ty = match (then_ty, else_ty) {
             (Ty::Boolean, Ty::Boolean) => Ty::Boolean,
             (Ty::Int(a, b), Ty::Int(c, d)) => Ty::Int(a.min(c), b.max(d)),
             (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
             _ => return Err(self.unsupported(node)),
         };
+        self.builder.switch_to_block(then_exit);
+        let taken = self.builder.block_params(then_exit)[0];
+        let taken = if ty == Ty::Opaque && matches!(then_ty, Ty::Int(..)) {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.shim_call_typed(
+                node,
+                OpKind::MaterializeInteger,
+                (taken, then_ty),
+                (zero, Ty::Opaque),
+            )
+        } else {
+            taken
+        };
+        self.builder.ins().jump(merge, &[taken.into()]);
+        self.builder.switch_to_block(else_exit);
+        let other = self.builder.block_params(else_exit)[0];
+        let other = if ty == Ty::Opaque && matches!(else_ty, Ty::Int(..)) {
+            let zero = self.builder.ins().iconst(types::I64, 0);
+            self.shim_call_typed(
+                node,
+                OpKind::MaterializeInteger,
+                (other, else_ty),
+                (zero, Ty::Opaque),
+            )
+        } else {
+            other
+        };
+        self.builder.ins().jump(merge, &[other.into()]);
+        self.builder.switch_to_block(merge);
+        let joined = self.builder.block_params(merge)[0];
         Ok((joined, ty))
     }
 
@@ -1748,12 +2006,34 @@ impl Emitter<'_, '_, '_> {
     /// when the shim recorded a stop (FR-561: the status is passed up
     /// unchanged).
     fn shim_call(&mut self, node: CheckedNode<'_>, kind: OpKind, a: Clif, b: Clif) -> Clif {
+        self.shim_call_with_repr(node, kind, a, b, [Repr::Handle; 2])
+    }
+
+    fn shim_call_typed(
+        &mut self,
+        node: CheckedNode<'_>,
+        kind: OpKind,
+        (a, a_ty): (Clif, Ty),
+        (b, b_ty): (Clif, Ty),
+    ) -> Clif {
+        self.shim_call_with_repr(node, kind, a, b, [a_ty.repr(), b_ty.repr()])
+    }
+
+    fn shim_call_with_repr(
+        &mut self,
+        node: CheckedNode<'_>,
+        kind: OpKind,
+        a: Clif,
+        b: Clif,
+        operands: [Repr; 2],
+    ) -> Clif {
         let Ok(index) = i64::try_from(self.ops.len()) else {
             self.refused = Some("jit-operation-index");
             return a;
         };
         self.ops.push(Op {
             kind,
+            operands,
             location: node.location().clone(),
         });
         let function = self
