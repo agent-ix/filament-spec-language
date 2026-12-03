@@ -1070,9 +1070,8 @@ fn source_policy_world(start: &[(&str, serde_json::Value)]) -> World {
 #[test]
 #[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
 fn source_policy_reads_share_the_request_work_counter() {
-    use filament_exact::{LimitKind, Meter};
+    use filament_exact::LimitKind;
     use fsl_analyze::plan_source::SourcePlan;
-    use fsl_eval::simulation::model::{read_clause, ClauseReading};
     use fsl_eval::simulation::TransitionSystem;
 
     let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
@@ -1083,20 +1082,21 @@ fn source_policy_reads_share_the_request_work_counter() {
         .next()
         .expect("one initial state");
     let node = &world.package.graph().temporal_clauses()[0];
-    let mut calibration = Meter::new(UNLIMITED);
-    assert_eq!(
-        read_clause(
-            &system,
-            node,
-            std::slice::from_ref(&state),
-            false,
-            &mut calibration
-        )
-        .expect("the policy reads the initial prefix"),
-        ClauseReading::Undecided,
-    );
-    let one_read = calibration.consumed(LimitKind::WorkUnits);
-    assert!(one_read > 0, "the policy read must charge work");
+    let synthesis = &world.package.graph().syntheses()[0];
+    let mut calibration = SourcePlan::new(
+        &world.package,
+        synthesis,
+        &system,
+        vec![node, node],
+        UNLIMITED,
+    )
+    .expect("the source plan and policies are checked");
+    assert!(matches!(
+        calibration.policy_start(0, &state),
+        Ok(MonitorStep::Continue(_))
+    ));
+    let one_read = system.evaluation_meter().consumed(LimitKind::WorkUnits);
+    assert!(one_read > 0, "the canonical policy read must charge work");
     let limits = ScalarLimits {
         work_units: one_read,
         ..UNLIMITED
@@ -3712,11 +3712,18 @@ fn source_policy_instances_exclude_unadmitted_universe_keys() {
     );
 }
 
-/// Positive unsupported forms remain explicit; staged monitor support does
-/// not silently discard captures or general liveness.
+/// Supported source-policy forms enter the policy adapter instead of being
+/// rejected at the former staged boundary.
 #[test]
+#[trace(
+    "FSpec-FR-803-AC-1",
+    "FSpec-FR-803-AC-2",
+    "FSpec-FR-803-AC-3",
+    "FSpec-FR-803-AC-5"
+)]
 fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() {
-    use fsl_analyze::plan_source::{PlanSourceError, SourcePlan};
+    use fsl_analyze::plan_source::SourcePlan;
+    use fsl_eval::simulation::TransitionSystem;
     for formula in [
         "eventually holds(c.number = 2)",
         "capture n: Int[0,4] = c.number; always holds(c.number >= n)",
@@ -3724,15 +3731,22 @@ fn positive_source_policy_stage_boundary_keeps_required_future_forms_explicit() 
     ] {
         let world = positive_policy_world(formula);
         let system = world_system(&world);
-        let result = SourcePlan::new(
+        let state = system
+            .initial()
+            .into_iter()
+            .next()
+            .expect("one initial state");
+        let node = &world.package.graph().temporal_clauses()[0];
+        let mut rules = SourcePlan::new(
             &world.package,
             &world.package.graph().syntheses()[0],
             &system,
-            vec![&world.package.graph().temporal_clauses()[0]],
+            vec![node],
             UNLIMITED,
-        );
+        )
+        .expect("the supported positive-length policy is admitted");
         assert!(
-            matches!(result, Err(PlanSourceError::UnsupportedForm { .. })),
+            matches!(rules.policy_start(0, &state), Ok(MonitorStep::Continue(_))),
             "{formula}"
         );
     }
