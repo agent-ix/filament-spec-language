@@ -18,7 +18,7 @@ request.
 
 ## Test Procedure
 
-1. Submit a Lean proof of `Ob_Low`, with and without `lean` present.
+1. Submit a Lean artifact proving `Ob_Low`; have the host-configured Lean child compile it, then check the resulting olean with FSL's structural checks and replay its declarations with the host-configured `lean4checker` for the same runtime-reported Lean release. Repeat with the configured Lean toolchain or `lean4checker` absent, unprobeable, and with a checker for a different Lean release. Verify the used versions appear in the trust base, and that the child's stdout and exit status do not decide the verdict.
 2. Submit a TLC trace of a seeded violation, then an edited trace.
 3. Submit evidence for an `unrepresented` record and for a stale package key.
 4. Submit evidence with `trace` and `export` members, with an unknown member, and with a mistyped `trace` or `export` (AC-4).
@@ -35,14 +35,14 @@ request.
 15. Submit TLC configurations outside the closed grammar, with a missing check definition, and a complete and an erroring run (AC-16, AC-17).
 16. Submit a trace that replays, one that does not and one with an undecodable value (AC-18).
 17. Give each of the four `export_evidence.*` settings on the evidence route and on routes that do not read them, reach each limit, and give one in `export.limits` and `--limit` (AC-19).
-18. Present a tool with a changed version or hash, a tool that vanishes, `apalache` and `tlaps` (AC-20).
+18. Present TLC with a runtime-reported version different from an earlier run and the required JSON trace interface; verify the run is allowed and that version appears in the trust base. Also present TLC without that interface. Present the configured Lean compiler and checker and verify their runtime-reported releases are recorded, then present a checker for a different Lean release, a tool with a failed version probe, a tool that vanishes after a passing probe, `apalache` and `tlaps` (AC-20).
 19. Submit `artifact` and `trace` paths with `..`, a symbolic link, a directory and an oversized file (AC-21).
 20. Read the result wire and exit code of each outcome (AC-22).
 21. Submit `apalache` and `tlaps` with and without a `trace`, and a bound package with an absent tool and a nonexistent artifact (AC-23).
 
 ## Expected Results
 
-- Step 1: `proved`, `trusted`, never `certified`; `tool-unavailable`, exit 21.
+- Step 1: `proved`, `trusted`, never `certified` only after FSL's olean checks and the host-configured `lean4checker` replay for the compiler's runtime-reported Lean release accept; the Lean child's output and exit status do not decide the verdict. The used runtime versions appear in the trust base. `tool-unavailable`, exit 21 when a configured Lean tool is absent or cannot be probed, or when the checker is incompatible.
 - Step 2: `refuted` after replay; nothing for the edited trace.
 - Step 3: `invalid-value` at each member.
 - Step 4: the two members are admitted; the unknown member and each mistyped member refuse at themselves.
@@ -57,7 +57,7 @@ request.
 - Step 15: refusal at `/export_evidence/artifact` for each bad configuration; `proved` unbounded or bounded; `failed` exit 30 for an erroring run.
 - Step 16: `refuted` only for the replaying trace; `inconclusive` exit 22 otherwise.
 - Step 17: applied on the evidence route, refused by name elsewhere; `incomplete` exit 22 naming the setting; the double setting refused `invalid-request`.
-- Step 18: `tool-unavailable` naming found and accepted versions; `failed` exit 30; `unsupported-requested-capability` exit 21.
+- Step 18: TLC with a new runtime-reported version is used if it exposes the required interface, and that version appears in the trust base without comparison to a static version or executable-hash allowlist; without the interface it settles `tool-unavailable`, exit 21. The configured Lean and checker versions appear in the trust base; an incompatible checker or failed version probe settles `tool-unavailable`, exit 21. A tool that vanishes after its passing probe settles `failed`, exit 30; `apalache` and `tlaps` settle `unsupported-requested-capability`, exit 21.
 - Step 19: refusal at the member.
 - Step 20: the result members and exit codes of FR-1022's table.
 - Step 21: `unsupported-requested-capability` naming the tool before any probe; `tool-unavailable` with no artifact read.
