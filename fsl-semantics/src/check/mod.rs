@@ -5891,12 +5891,14 @@ impl PackageDeclarations {
             return Err(refusals);
         }
         let checked_hybrid_syntheses = hybrid_synthesis::check_forms(
-            &self.synthesis_forms,
-            &self.hybrids,
-            &checked_hybrid.models,
-            &checked_hybrid.index,
-            &scope,
-            &self.source_owners,
+            hybrid_synthesis::Inputs {
+                forms: &self.synthesis_forms,
+                declarations: &self.hybrids,
+                models: &checked_hybrid.models,
+                index: &checked_hybrid.index,
+                scope: &scope,
+                source_owners: &self.source_owners,
+            },
             &mut nodes_used,
             limits.nodes(),
         )?;

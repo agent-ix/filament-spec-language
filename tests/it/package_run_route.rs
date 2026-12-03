@@ -18,8 +18,7 @@ const PICK: &str = "language \"ix:native\" edition \"1-draft\";\n\
      type Digit = Int[0, 9];\n\
      synthesis Pick using v grammar Digit domain Digit satisfies { Pick * Pick = 49 };\n";
 
-#[path = "../../examples/config-version/spine_unit.rs"]
-mod config_version_seed;
+use crate::support::config_version_spine::spine as config_version_seed;
 
 fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:w60-package:{file}"),

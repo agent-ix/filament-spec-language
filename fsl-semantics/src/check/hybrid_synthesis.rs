@@ -90,6 +90,17 @@ impl CheckedHybridSynthesis {
     }
 }
 
+/// Borrowed inputs to the hybrid synthesis checker.
+pub(crate) struct Inputs<'a> {
+    pub(crate) forms: &'a [SynthesisForm],
+    pub(crate) declarations: &'a [HybridDeclaration],
+    pub(crate) models: &'a [CheckedHybridModel],
+    pub(crate) index: &'a std::collections::BTreeMap<String, HybridModelIndex>,
+    pub(crate) scope: &'a Scope,
+    pub(crate) source_owners:
+        &'a std::collections::BTreeMap<String, fsl_foundation::source::provenance::RawSourceRef>,
+}
+
 /// Check synthesis declarations whose grammar names a checked hybrid model.
 ///
 /// This runs after the ordinary hybrid-model checker, so the plan binds to
@@ -97,18 +108,18 @@ impl CheckedHybridSynthesis {
 /// stage order.
 #[implements("FSpec-FR-819-AC-1")]
 pub(crate) fn check_forms(
-    forms: &[SynthesisForm],
-    declarations: &[HybridDeclaration],
-    models: &[CheckedHybridModel],
-    index: &std::collections::BTreeMap<String, HybridModelIndex>,
-    scope: &Scope,
-    source_owners: &std::collections::BTreeMap<
-        String,
-        fsl_foundation::source::provenance::RawSourceRef,
-    >,
+    inputs: Inputs<'_>,
     nodes_used: &mut u64,
     node_limit: u64,
 ) -> Result<Vec<CheckedHybridSynthesis>, Vec<SemanticCheckRefusal>> {
+    let Inputs {
+        forms,
+        declarations,
+        models,
+        index,
+        scope,
+        source_owners,
+    } = inputs;
     let mut checked = Vec::new();
     for (source_index, form) in forms.iter().enumerate() {
         let Some(declaration) = declarations

@@ -49,7 +49,7 @@ pub use monitor::{
 pub use output::NativeResult;
 pub use prove::{
     prove, prove_with_limits, prove_with_providers, prove_with_providers_and_limits,
-    prove_with_providers_and_limits_and_certification, ProveResult,
+    prove_with_providers_and_limits_and_certification, ProveResult, ProveRunOptions,
 };
 pub use replay::replay_with_limits;
 pub use request_shape::{request_example, RequestExampleError};
@@ -2476,17 +2476,17 @@ fn run_configured(
                     Ok((Some(result), engines))
                 } else if let Some(result) = check_argv(directory, bytes, overrides)? {
                     Ok((Some(result), engines))
-                } else if let Some(result) = synthesis::run_bytes(
+                } else if let Some(result) = synthesis::run_bytes(synthesis::RunContext {
                     directory,
                     bytes,
-                    limits,
+                    run_limits: limits,
                     overrides,
-                    settle.engines,
-                    settle.cancel,
-                    &settle,
+                    engines: settle.engines,
+                    cancel: settle.cancel,
+                    settle: &settle,
                     #[cfg(feature = "test-support")]
                     plan_fault,
-                )? {
+                })? {
                     Ok((Some(result), engines))
                 } else if let Some(result) =
                     items::run_bytes(directory, bytes, limits, overrides, &settle)?
@@ -4300,11 +4300,13 @@ fn complete_single(
         request_operand,
         intake,
         std::slice::from_ref(source),
-        false,
-        limits,
-        integer_division,
-        #[cfg(feature = "test-support")]
-        probe,
+        SourceCompletion {
+            unit_list: false,
+            limits,
+            integer_division,
+            #[cfg(feature = "test-support")]
+            probe,
+        },
     )
 }
 
@@ -4323,29 +4325,41 @@ fn complete_units(
         request_operand,
         intake,
         sources,
-        true,
-        limits,
-        integer_division,
-        #[cfg(feature = "test-support")]
-        probe,
+        SourceCompletion {
+            unit_list: true,
+            limits,
+            integer_division,
+            #[cfg(feature = "test-support")]
+            probe,
+        },
     )
 }
 
 /// Shared request, dependency, parsing, and emission pipeline for one source
 /// and an ordered source-unit list. Only the spine's single-unit versus
 /// multi-unit entry points vary by `unit_list`.
+struct SourceCompletion<'a> {
+    unit_list: bool,
+    limits: fsl_replay::spine::SpineLimits,
+    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
+    #[cfg(feature = "test-support")]
+    probe: Option<&'a mut dyn fsl_package::test_support::EmitProbe>,
+}
+
 fn complete_sources(
     request: &wire::CompileRequest,
     request_operand: &str,
     intake: &mut Intake<'_>,
     sources: &[FormalSource],
-    unit_list: bool,
-    limits: fsl_replay::spine::SpineLimits,
-    integer_division: Option<fsl_replay::AdmittedIntegerDivision>,
-    #[cfg(feature = "test-support")] mut probe: Option<
-        &mut dyn fsl_package::test_support::EmitProbe,
-    >,
+    completion: SourceCompletion<'_>,
 ) -> Result<CompileOutcome> {
+    let SourceCompletion {
+        unit_list,
+        limits,
+        integer_division,
+        #[cfg(feature = "test-support")]
+        mut probe,
+    } = completion;
     check_sources(
         request,
         Some(request_operand),
@@ -6437,7 +6451,7 @@ mod tests {
         ));
     }
 
- /// FR-869: a raised `s1.input_bytes` raises check's source read
+    /// FR-869: a raised `s1.input_bytes` raises check's source read
     /// ceiling, so the S1 limit is the bound that refuses.
     #[test]
     #[trace("TC-2457")]

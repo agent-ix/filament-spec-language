@@ -12,8 +12,9 @@ use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use ix_trace_rs::implements;
 use quire_canonical::{Encode, Limits};
+use std::collections::HashMap;
 use std::fs::File;
-use std::hash::{Hash, Hasher};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::os::unix::fs::FileExt;
 use std::sync::{Arc, OnceLock};
 use std::{cmp::Ordering, io};
@@ -192,6 +193,12 @@ impl StateKey {
         self.0.bytes()
     }
 
+    pub(crate) fn identity_hash(&self) -> u64 {
+        let mut hasher = DefaultHasher::new();
+        self.hash(&mut hasher);
+        hasher.finish()
+    }
+
     /// Construct a key from bytes already encoded as RFC 8785 JCS.
     pub fn from_canonical_bytes(bytes: Vec<u8>) -> Self {
         Self(Arc::new(StateKeyStorage::Memory(bytes.into())))
@@ -252,6 +259,264 @@ impl StateKey {
             out.push(char::from(HEX[usize::from(byte & 0x0f)]));
         }
         out
+    }
+}
+
+/// A collision-safe index for keys whose storage contains a lazy byte cache.
+/// The hash is only an index; equality still compares the complete canonical
+/// state key before an entry is reused.
+/// A collision-safe map indexed by full canonical state identity.
+///
+/// A state key's storage may contain a lazily populated byte cache, so the
+/// map indexes by a hash and confirms equality within each collision bucket.
+#[derive(Debug)]
+pub struct StateKeyMap<V> {
+    buckets: HashMap<u64, Vec<(StateKey, V)>>,
+    len: usize,
+}
+
+impl<V> Default for StateKeyMap<V> {
+    fn default() -> Self {
+        Self {
+            buckets: HashMap::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<V> StateKeyMap<V> {
+    /// Return the value associated with the full canonical key, if present.
+    pub fn get(&self, key: &StateKey) -> Option<&V> {
+        self.buckets
+            .get(&key.identity_hash())?
+            .iter()
+            .find_map(|(candidate, value)| (candidate == key).then_some(value))
+    }
+
+    /// Return the mutable value associated with the full canonical key, if present.
+    pub fn get_mut(&mut self, key: &StateKey) -> Option<&mut V> {
+        self.buckets
+            .get_mut(&key.identity_hash())?
+            .iter_mut()
+            .find_map(|(candidate, value)| (candidate == key).then_some(value))
+    }
+
+    /// Return whether `key` is present.
+    pub fn contains_key(&self, key: &StateKey) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Insert a value for the full canonical key, returning the replaced value.
+    pub fn insert(&mut self, key: StateKey, value: V) -> Option<V> {
+        let bucket = self.buckets.entry(key.identity_hash()).or_default();
+        if let Some((_, existing)) = bucket.iter_mut().find(|(candidate, _)| candidate == &key) {
+            return Some(std::mem::replace(existing, value));
+        }
+        bucket.push((key, value));
+        self.len += 1;
+        None
+    }
+
+    /// Number of distinct canonical keys stored in the map.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the map contains no canonical keys.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Entries in canonical state-key order.
+    pub fn iter(&self) -> Vec<(&StateKey, &V)> {
+        let mut entries: Vec<_> = self.buckets.values().flatten().collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        entries
+            .into_iter()
+            .map(|(key, value)| (key, value))
+            .collect()
+    }
+
+    /// Mutable entries in canonical state-key order.
+    pub fn iter_mut(&mut self) -> Vec<(&StateKey, &mut V)> {
+        let mut entries: Vec<_> = self
+            .buckets
+            .values_mut()
+            .flatten()
+            .map(|(key, value)| (&*key, value))
+            .collect();
+        entries.sort_by(|left, right| left.0.cmp(right.0));
+        entries
+    }
+
+    /// Keys in canonical state-key order.
+    pub fn keys(&self) -> Vec<&StateKey> {
+        self.iter().into_iter().map(|(key, _)| key).collect()
+    }
+}
+
+impl<V> FromIterator<(StateKey, V)> for StateKeyMap<V> {
+    fn from_iter<T: IntoIterator<Item = (StateKey, V)>>(iter: T) -> Self {
+        let mut map = Self::default();
+        for (key, value) in iter {
+            map.insert(key, value);
+        }
+        map
+    }
+}
+
+/// A collision-safe set over canonical state identities.
+/// A collision-safe set of full canonical state identities.
+#[derive(Debug, Default)]
+pub struct StateKeySet(StateKeyMap<()>);
+
+impl StateKeySet {
+    /// Number of distinct canonical keys stored in the set.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the set contains no canonical keys.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Keys in canonical state-key order.
+    pub fn iter(&self) -> Vec<&StateKey> {
+        self.0.keys()
+    }
+
+    /// Return whether the full canonical key is present.
+    pub fn contains(&self, key: &StateKey) -> bool {
+        self.0.get(key).is_some()
+    }
+
+    /// Insert the key, returning whether it was newly present.
+    pub fn insert(&mut self, key: StateKey) -> bool {
+        self.0.insert(key, ()).is_none()
+    }
+}
+
+/// A collision-safe index for immutable identities that may contain lazy
+/// state-key caches. Identity equality is checked within each hash bucket.
+#[derive(Debug)]
+pub struct IdentityMap<K, V> {
+    buckets: HashMap<u64, Vec<(K, V)>>,
+    len: usize,
+}
+
+impl<K, V> Default for IdentityMap<K, V> {
+    fn default() -> Self {
+        Self {
+            buckets: HashMap::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<K: Hash + Eq, V> IdentityMap<K, V> {
+    /// Return the value for `key`, if it exists.
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.buckets
+            .get(&identity_hash(key))?
+            .iter()
+            .find_map(|(candidate, value)| (candidate == key).then_some(value))
+    }
+
+    /// Return whether `key` is present.
+    pub fn contains_key(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
+    /// Return the mutable value for `key`, if it exists.
+    pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        self.buckets
+            .get_mut(&identity_hash(key))?
+            .iter_mut()
+            .find_map(|(candidate, value)| (candidate == key).then_some(value))
+    }
+
+    /// Insert `value`, returning the previous value for an equal key.
+    pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        let bucket = self.buckets.entry(identity_hash(&key)).or_default();
+        if let Some((_, existing)) = bucket.iter_mut().find(|(candidate, _)| candidate == &key) {
+            return Some(std::mem::replace(existing, value));
+        }
+        bucket.push((key, value));
+        self.len += 1;
+        None
+    }
+
+    /// Number of distinct keys.
+    pub fn len(&self) -> usize {
+        self.len
+    }
+
+    /// Whether the map contains no keys.
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+impl<K: Hash + Eq + Ord, V> IdentityMap<K, V> {
+    /// Entries in identity order.
+    pub fn iter(&self) -> Vec<(&K, &V)> {
+        let mut entries: Vec<_> = self.buckets.values().flatten().collect();
+        entries.sort_by(|left, right| left.0.cmp(&right.0));
+        entries
+            .into_iter()
+            .map(|(key, value)| (key, value))
+            .collect()
+    }
+
+    /// Keys in identity order.
+    pub fn keys(&self) -> Vec<&K> {
+        self.iter().into_iter().map(|(key, _)| key).collect()
+    }
+}
+
+fn identity_hash(value: &impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// A collision-safe set for identities that may contain lazy state-key caches.
+#[derive(Debug)]
+pub struct IdentitySet<K>(IdentityMap<K, ()>);
+
+impl<K> Default for IdentitySet<K> {
+    fn default() -> Self {
+        Self(IdentityMap::default())
+    }
+}
+
+impl<K: Hash + Eq> IdentitySet<K> {
+    /// Return whether `key` is present.
+    pub fn contains(&self, key: &K) -> bool {
+        self.0.get(key).is_some()
+    }
+
+    /// Insert `key`, returning whether it was newly present.
+    pub fn insert(&mut self, key: K) -> bool {
+        self.0.insert(key, ()).is_none()
+    }
+
+    /// Number of distinct keys.
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Whether the set contains no keys.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<K: Hash + Eq + Ord> IdentitySet<K> {
+    /// Keys in identity order.
+    pub fn iter(&self) -> Vec<&K> {
+        self.0.keys()
     }
 }
 

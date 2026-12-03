@@ -5202,13 +5202,15 @@ fn settle_run_for_operation(
             protocol_conformance: outcome.protocol_conformance,
             graphs: outcome.graphs,
         },
-        &settled,
-        &echoes,
-        &targets,
-        &routes,
-        &simulated,
-        engines,
-        operation,
+        WriteRunContext {
+            settled: &settled,
+            echoes: &echoes,
+            targets: &targets,
+            routes: &routes,
+            simulated: &simulated,
+            engines,
+            operation,
+        },
     )
 }
 
@@ -5607,6 +5609,16 @@ struct SettledParts {
     graphs: super::DocumentGraphs,
 }
 
+struct WriteRunContext<'a> {
+    settled: &'a BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
+    echoes: &'a BTreeMap<RequestIndex, Echo>,
+    targets: &'a BTreeMap<RequestIndex, BackendId>,
+    routes: &'a BTreeMap<RequestIndex, super::ItemRoute>,
+    simulated: &'a [(Value, Category)],
+    engines: &'a Engines,
+    operation: fsl_replay::Operation,
+}
+
 /// The FR-621 document of a run: the engines' records beside the items
 /// settled without running, each item's entry, the aggregate, the registry
 /// and the exit code. The source route and the package route (FR-850)
@@ -5615,14 +5627,17 @@ struct SettledParts {
 #[implements("FSpec-FR-833-AC-1")]
 fn write_run(
     outcome: SettledParts,
-    settled: &BTreeMap<RequestIndex, (Option<String>, TerminalRecord)>,
-    echoes: &BTreeMap<RequestIndex, Echo>,
-    targets: &BTreeMap<RequestIndex, BackendId>,
-    routes: &BTreeMap<RequestIndex, super::ItemRoute>,
-    simulated: &[(Value, Category)],
-    engines: &Engines,
-    operation: fsl_replay::Operation,
+    context: WriteRunContext<'_>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
+    let WriteRunContext {
+        settled,
+        echoes,
+        targets,
+        routes,
+        simulated,
+        engines,
+        operation,
+    } = context;
     let mut records: Vec<TerminalRecord> = outcome.records;
     records.extend(settled.values().map(|(_, record)| record.clone()));
     records.sort_by_key(TerminalRecord::request_index);

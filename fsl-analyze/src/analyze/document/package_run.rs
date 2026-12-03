@@ -64,7 +64,7 @@ use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
     unknown_claim, unknown_option, write_run, AnalyzeDocumentError, ItemReads, ItemSelection,
     Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun,
-    SubjectSelection,
+    SubjectSelection, WriteRunContext,
 };
 
 /// A `package` request (FR-850) whose item names a family the package route
@@ -1208,13 +1208,15 @@ fn settle_package_run_inner(
                 },
             },
         },
-        &settled,
-        &echoes,
-        &targets,
-        &item_routes,
-        &simulated,
-        engines,
-        operation,
+        WriteRunContext {
+            settled: &settled,
+            echoes: &echoes,
+            targets: &targets,
+            routes: &item_routes,
+            simulated: &simulated,
+            engines,
+            operation,
+        },
     )?)
 }
 
@@ -2256,12 +2258,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             self.binding.clone(),
             self.limits,
             claim,
-            ClauseLimits {
-                limits: form.limits.limits,
-                max_depth: form.max_depth,
-                max_candidates: form.max_candidates,
+            super::super::ClauseInvocation {
+                run: ClauseLimits {
+                    limits: form.limits.limits,
+                    max_depth: form.max_depth,
+                    max_candidates: form.max_candidates,
+                },
+                invocation: self.invocation.cloned(),
             },
-            self.invocation.cloned(),
         )
         .map_err(|refusal| match refusal {
             ClauseItemRefusal::Use(refusal) => {
@@ -4227,8 +4231,10 @@ impl<'a> WorkInputs<'_, 'a> {
                     self.binding.clone(),
                     self.limits,
                     &item.claim,
-                    form,
-                    self.invocation.cloned(),
+                    super::super::DeadlockInvocation {
+                        form,
+                        invocation: self.invocation.cloned(),
+                    },
                 )
                 .item(item.request_index)
             }

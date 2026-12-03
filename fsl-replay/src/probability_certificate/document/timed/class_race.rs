@@ -818,7 +818,6 @@ impl Race<'_, '_> {
                         std::slice::from_ref(row),
                         filament_semantic_value::identity_limits::IdentityLimits {
                             input_bytes: limits.bytes,
-                            ..Default::default()
                         },
                         &mut admission,
                         cancel,

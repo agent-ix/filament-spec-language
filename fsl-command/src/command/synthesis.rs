@@ -713,20 +713,34 @@ fn value_limits(selection: &Selection) -> RequestLimits {
 }
 
 /// Run the native-run/1 synthesis selection when present.
+pub(super) struct RunContext<'ctx, 'request> {
+    pub(super) directory: &'ctx Path,
+    pub(super) bytes: &'ctx [u8],
+    pub(super) run_limits: super::RunLimits,
+    pub(super) overrides: &'ctx super::RequestOverrides<'request>,
+    pub(super) engines: &'ctx fsl_analyze::analyze::Engines,
+    pub(super) cancel: &'ctx filament_exact::Cancel,
+    pub(super) settle: &'ctx super::settle::Settle<'request>,
+    #[cfg(feature = "test-support")]
+    pub(super) plan_fault: Option<&'ctx fsl_analyze::plan_search::PlanFault>,
+}
+
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]
 #[implements("FR-1010-AC-3")]
-pub(super) fn run_bytes(
-    directory: &Path,
-    bytes: &[u8],
-    run_limits: super::RunLimits,
-    overrides: &super::RequestOverrides<'_>,
-    engines: &fsl_analyze::analyze::Engines,
-    cancel: &filament_exact::Cancel,
-    settle: &super::settle::Settle<'_>,
-    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
-) -> super::Result<Option<super::RunResult>> {
+pub(super) fn run_bytes(context: RunContext<'_, '_>) -> super::Result<Option<super::RunResult>> {
+    let RunContext {
+        directory,
+        bytes,
+        run_limits,
+        overrides,
+        engines,
+        cancel,
+        settle,
+        #[cfg(feature = "test-support")]
+        plan_fault,
+    } = context;
     let started = Instant::now();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
     if document.get("format").and_then(Value::as_str)

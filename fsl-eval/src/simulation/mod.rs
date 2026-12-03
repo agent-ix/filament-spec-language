@@ -27,6 +27,7 @@ mod explore;
 mod footprint;
 mod frontier;
 mod key;
+pub use key::{IdentityMap, IdentitySet, StateKeyMap, StateKeySet};
 pub mod model;
 mod not_simulated;
 mod order;

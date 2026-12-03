@@ -15,8 +15,8 @@ use fsl_eval::hyper::{
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{ModelEvaluator, ModelSystem};
-use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::{ExpansionLimit, TransitionSystem};
+use fsl_eval::simulation::{IdentityMap, StateKey};
 use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
@@ -586,7 +586,7 @@ fn replay_product_trap(
     }
 
     let mut nodes = Vec::<ProductNode>::new();
-    let mut by_key = BTreeMap::<(StateKey, Option<usize>), usize>::new();
+    let mut by_key = IdentityMap::<(StateKey, Option<usize>), usize>::default();
     let mut queue = VecDeque::<usize>::new();
     for root in roots {
         let key = product_key(system, &root)?;

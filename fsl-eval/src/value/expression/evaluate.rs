@@ -3031,7 +3031,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 let division = node.at(*operand);
                 self.tasks
                     .push(Task::ApplyDivisionInDomain(division, domain.clone()));
-                for child in division.children().into_iter().rev() {
+                for child in division.children().rev() {
                     self.tasks.push(Task::Eval(child));
                 }
                 return Ok(());
@@ -3209,7 +3209,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             _ => {}
         }
         self.tasks.push(Task::Apply(node));
-        for child in node.children().into_iter().rev() {
+        for child in node.children().rev() {
             self.tasks.push(Task::Eval(child));
         }
         Ok(())

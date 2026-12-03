@@ -31,7 +31,7 @@
 //! set that would pass `max_witness_set` (FR-184) included.
 
 use std::cell::{Ref, RefCell};
-use std::collections::BTreeMap;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use filament_checked::model::temporal::{CheckedFormula, FormulaNodeId, TemporalProfile};
@@ -217,7 +217,55 @@ pub struct WitnessInputs<'r, 's> {
 }
 
 /// The members a successor's `X'` has collected, by identity.
-type Collected = BTreeMap<(Vec<crate::simulation::StateKey>, usize), WitnessMember>;
+#[derive(Default)]
+struct Collected {
+    buckets: HashMap<(Vec<u64>, usize), Vec<WitnessMember>>,
+    len: usize,
+}
+
+impl Collected {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn contains(&self, member: &WitnessMember) -> bool {
+        let (keys, automaton) = member.identity();
+        let identity = (
+            keys.iter()
+                .map(crate::simulation::StateKey::identity_hash)
+                .collect(),
+            automaton,
+        );
+        self.buckets.get(&identity).is_some_and(|bucket| {
+            bucket
+                .iter()
+                .any(|existing| existing.identity() == member.identity())
+        })
+    }
+
+    fn insert(&mut self, member: WitnessMember) {
+        let (keys, automaton) = member.identity();
+        let identity = (
+            keys.iter()
+                .map(crate::simulation::StateKey::identity_hash)
+                .collect(),
+            automaton,
+        );
+        let bucket = self.buckets.entry(identity).or_default();
+        bucket.push(member);
+        self.len += 1;
+    }
+
+    fn into_ordered_members(self) -> Vec<WitnessMember> {
+        let mut members: Vec<_> = self.buckets.into_values().flatten().collect();
+        members.sort_by(|left, right| left.identity().cmp(&right.identity()));
+        members
+    }
+}
 
 /// The existential joint steps of one member in canonical order, each with the
 /// existential components' post-states; `None` when a contract conjunction of
@@ -355,7 +403,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                     partner: Some(partner),
                 },
                 None => Property::Witnesses(WitnessSet {
-                    members: members.into_values().collect(),
+                    members: members.into_ordered_members(),
                 }),
             };
             let state = HyperState::new(components, property);
@@ -407,11 +455,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
     /// Add `member` to `collected` unless its identity is already there,
     /// stopping the run when the set would pass `max_witness_set` (FR-184).
     fn admit(&self, collected: &mut Collected, member: WitnessMember) -> Result<(), ExpansionStop> {
-        let identity = (
-            member.partner.state_keys().to_vec(),
-            member.automaton.index(),
-        );
-        if collected.contains_key(&identity) {
+        if collected.contains(&member) {
             return Ok(());
         }
         let count = u64::try_from(collected.len())
@@ -426,7 +470,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         if count > self.max_witness_set {
             return Err(self.joint.record(Halt::WitnessSet(count)));
         }
-        collected.insert(identity, member);
+        collected.insert(member);
         Ok(())
     }
 
@@ -627,7 +671,7 @@ impl TransitionSystem for WitnessProduct<'_, '_> {
             let next_state = HyperState::new(
                 posts.clone(),
                 Property::Witnesses(WitnessSet {
-                    members: next.into_values().collect(),
+                    members: next.into_ordered_members(),
                 }),
             );
             let key = HyperKey::property_key(&self.joint.systems, &next_state, &self.automaton());

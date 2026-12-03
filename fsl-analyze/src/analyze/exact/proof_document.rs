@@ -129,10 +129,12 @@ pub fn probability_proof_document(
         claim,
         item,
         certificate,
-        &[],
-        limits,
-        cancel,
-        work,
+        InfiniteProofOptions {
+            positive_infinity_values: &[],
+            limits,
+            cancel,
+            work,
+        },
     )
 }
 
@@ -143,11 +145,14 @@ pub(super) fn probability_proof_document_with_infinite_values(
     claim: &CheckedProbabilisticClaim,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
-    positive_infinity_values: &[fsl_replay::ProbabilityProductKey],
-    limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&WorkScope>,
+    options: InfiniteProofOptions<'_>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
+    let InfiniteProofOptions {
+        positive_infinity_values,
+        limits,
+        cancel,
+        work,
+    } = options;
     let mut cx = Cx::new(limits, cancel, work);
     proof_base(
         system,
@@ -158,6 +163,13 @@ pub(super) fn probability_proof_document_with_infinite_values(
         &mut cx,
     )
     .map(Base::assemble)
+}
+
+pub(super) struct InfiniteProofOptions<'a> {
+    pub(super) positive_infinity_values: &'a [fsl_replay::ProbabilityProductKey],
+    pub(super) limits: ProbabilityDocumentLimits,
+    pub(super) cancel: &'a Cancel,
+    pub(super) work: Option<&'a WorkScope>,
 }
 
 /// The producer's cyclic MDP document of `claim` alone: an unwindowed

@@ -6888,7 +6888,9 @@ impl<'a> Lowering<'a> {
             Keyed::MapValue(semantic_type) => {
                 let children = terms.iter().filter_map(|term| term.edge).collect();
                 let entries = terms
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|pair| {
                         MemberTerm::Group(GroupTerm::new(vec![
                             GroupMember::Leaf(pair[0].term.clone()),
