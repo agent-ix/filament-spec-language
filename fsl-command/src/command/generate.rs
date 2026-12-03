@@ -27,7 +27,7 @@ const DEFAULT_WORK_UNITS: u64 = 16_777_216;
 const DEFAULT_OUTPUT_BYTES: u64 = 16_777_216;
 static NEXT_OUTPUT_STAGE: AtomicU64 = AtomicU64::new(0);
 
-pub use fsl_analyze::analyze::{BackendTool as GenerateTool, EmptyToolMember as EmptyGenerateTool};
+pub use fsl_analyze::analyze::{BackendTool as GenerateTool};
 pub use fsl_analyze::analyze::document::RegistryEntry as GenerateRegistryEntry;
 pub use fsl_replay::outcome::{
     GenerateArtifactData as GenerateArtifact, GenerateItemResult, GenerateSourceMapEntry,
@@ -356,10 +356,11 @@ impl GeneratePackageInputs {
     /// strictly admitted package, charging the same native-join ledger used
     /// by its reader. Candidate selection remains with the driver.
     pub fn route_context(
-        &self,
+        &mut self,
         row_index: usize,
         request_index: usize,
-        inputs: GenerateRouteInputs<'_, '_>,
+        subject: &fsl_analyze::analyze::document::SubjectSelection,
+        hybrid_work_limit: u64,
     ) -> Result<
         (
             fsl_semantics::family::Requirements,
@@ -400,11 +401,13 @@ impl GeneratePackageInputs {
         rows.route_context(
             row_index,
             request_index,
-            subject,
-            model_input.as_ref(),
-            self.hybrid_read.as_ref(),
-            &mut self.native_join_budget,
-            hybrid_work_limit,
+            GenerateRouteInputs {
+                subject,
+                model_input: model_input.as_ref(),
+                hybrid_read: self.hybrid_read.as_ref(),
+                native_join_budget: &mut self.native_join_budget,
+                hybrid_work_limit,
+            },
         )
     }
     /// Whether the selected strict package row needs model admission for its
@@ -760,7 +763,6 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// Whether the selected strict package row needs model admission for its
     /// canonical route context.
     pub fn requires_model_input(&self, row_index: usize) -> Result<bool, GeneratePackageItemError> {
-        let GenerateRouteInputs {subject, model_input, hybrid_read, native_join_budget, hybrid_work_limit} = inputs;
         let row = self
             .rows
             .get(row_index)
@@ -867,11 +869,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         &self,
         row_index: usize,
         request_index: usize,
-        subject: &fsl_analyze::analyze::document::SubjectSelection,
-        model_input: Option<&fsl_eval::simulation::model::PackageModelInput<'_>>,
-        hybrid_read: Option<&fsl_package::HybridRead>,
-        native_join_budget: &mut filament_contract_model::NativeJoinBudget,
-        hybrid_work_limit: u64,
+        inputs: GenerateRouteInputs<'_, '_>,
     ) -> Result<
         (
             fsl_semantics::family::Requirements,
@@ -880,6 +878,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
         ),
         GeneratePackageItemError,
     > {
+        let GenerateRouteInputs {subject, model_input, hybrid_read, native_join_budget, hybrid_work_limit} = inputs;
         let row = self
             .rows
             .get(row_index)
