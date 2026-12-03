@@ -50,11 +50,14 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-    ) -> Vec<fsl_analyze::provider::ProviderVerdict> {
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let mut seen = self.0.lock().expect("the record lock");
         seen.calls += 1;
         seen.complete.push(complete(request));
-        vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()]
+        crate::provider_test_support::answers(
+            request,
+            vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+        )
     }
 }
 

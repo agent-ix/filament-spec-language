@@ -14,6 +14,7 @@
 //! The vectors place a clause at occurrence role `claim`; the tests build
 //! that key on the function's node, as the vector states it.
 
+use crate::provider_test_support::answers;
 use crate::value_validity_support::{package_of, package_with_source_mode};
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, HashMap};
@@ -1907,12 +1908,16 @@ struct Fake {
 }
 
 impl ExternalProvider for Fake {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderVerdict> {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let verdict = {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             self.verdict.clone()
         };
-        vec![verdict; request.items().len()]
+        answers(request, vec![verdict; request.items().len()])
     }
 }
 
@@ -2122,12 +2127,19 @@ fn a_record_claims_routed_item_is_its_record_item_at_the_request_index() {
 struct Serializing(std::sync::Arc<std::sync::Mutex<Vec<Json>>>);
 
 impl ExternalProvider for Serializing {
-    fn settle(&self, request: &ProviderRequest<'_>, _cancel: &Cancel) -> Vec<ProviderVerdict> {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        _cancel: &Cancel,
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         self.0
             .lock()
             .expect("the record")
             .push(serde_json::to_value(request).expect("the request serializes"));
-        vec![ProviderVerdict::Proved; request.items().len()]
+        answers(
+            request,
+            vec![ProviderVerdict::Proved; request.items().len()],
+        )
     }
 }
 
@@ -2380,12 +2392,16 @@ fn a_provider_proof_is_uncertified_first_party_and_trusted_as_a_plugin() {
 struct Cancelling(ProviderVerdict);
 
 impl ExternalProvider for Cancelling {
-    fn settle(&self, request: &ProviderRequest<'_>, cancel: &Cancel) -> Vec<ProviderVerdict> {
+    fn settle(
+        &self,
+        request: &ProviderRequest<'_>,
+        cancel: &Cancel,
+    ) -> Vec<fsl_analyze::provider::ProviderAnswer> {
         let verdict = {
             cancel.cancel(filament_exact::CancelCause::Deadline);
             self.0.clone()
         };
-        vec![verdict; request.items().len()]
+        answers(request, vec![verdict; request.items().len()])
     }
 }
 

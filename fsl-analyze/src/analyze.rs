@@ -1410,6 +1410,13 @@ pub struct AnalyzeOutcome {
     pub records: Vec<TerminalRecord>,
     /// Exactly the counterexamples whose native replay reproduced a refutation.
     pub counterexamples: Vec<ItemCounterexample>,
+    /// Diagnostics associated with individual provider-settled items.
+    pub diagnostics: Vec<(RequestIndex, OutcomeDiagnostic)>,
+    /// Admitted provider accounting, keyed by the native request indices.
+    pub provider_accounting: Vec<(
+        RequestIndex,
+        fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+    )>,
     /// Aggregate availability joined from the settled records to the
     /// request's required indices (FR-507-AC-5); a gap when the request
     /// repeats an index.
@@ -2089,6 +2096,9 @@ impl AnalyzeOutcome {
             &std::collections::BTreeMap::new(),
             &self.protocol_conformance,
         )
+        .map(|document| {
+            document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
+        })
     }
 }
 
@@ -3304,6 +3314,11 @@ pub struct AnalyzeRecord {
     /// (FR-290): the item is `inconclusive`/`replay-parity` and writes one
     /// item diagnostic with this reason (FR-621 `diagnostics`).
     pub unusable_counterexample: Option<crate::provider::UnusableCounterexample>,
+    /// Item-associated provider diagnostic retained for the outcome document.
+    pub provider_diagnostic: Option<fsl_replay::OutcomeDiagnostic>,
+    /// The admitted external-provider accounting record, moved with the item.
+    pub provider_accounting:
+        Option<fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>>,
 }
 
 /// How an item settled.
@@ -3369,6 +3384,8 @@ impl AnalyzeRecord {
             finite_hyper_counterexample: None,
             state_graph: None,
             unusable_counterexample: None,
+            provider_diagnostic: None,
+            provider_accounting: None,
         }
     }
 
@@ -4205,6 +4222,7 @@ fn claim_terminal(
 /// (`AnalyzeItem::new` takes the adapter's own `BackendId`); a future
 /// `Engine` trait must report the backend from the engine that ran, not from
 /// the item.
+#[implements("FR-281-AC-27")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -4301,21 +4319,23 @@ fn settle(
             settled
         }
         EngineReport::Provider(report) => {
-            let (settled_record, counterexample) =
-                crate::provider::settle_record(*report, index, backend, engine.descriptor.origin());
-            let mut settled = record(terminal(settled_record), None);
-            match counterexample {
+            let provider =
+                crate::provider::settle_report(*report, index, backend, engine.descriptor.origin());
+            let mut settled = record(terminal(provider.record), None);
+            settled.provider_diagnostic = provider.diagnostic;
+            settled.provider_accounting = provider.accounting;
+            match provider.counterexample {
                 Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
-                    settled.value_check = Some(found);
+                    settled.value_check = Some(found)
                 }
                 Some(crate::provider::ProviderCounterexample::Contract(found)) => {
-                    settled.contract_check = Some(found);
+                    settled.contract_check = Some(found)
                 }
                 Some(crate::provider::ProviderCounterexample::Mismatch(found)) => {
-                    settled.interface_mismatch = Some(found);
+                    settled.interface_mismatch = Some(found)
                 }
                 Some(crate::provider::ProviderCounterexample::Unusable(reason)) => {
-                    settled.unusable_counterexample = Some(reason);
+                    settled.unusable_counterexample = Some(reason)
                 }
                 None => {}
             }
